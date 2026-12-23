@@ -221,14 +221,14 @@ it("does not start an import again and again when each one fails", async () => {
   await waitForEnd(domain);
   shop.hasBulkAccess = false;
   shop.latency = 300;
-  await markProducts(
-    domain,
-    Array.from({ length: 1500 }, (_, index) => index + 1),
-  );
   const run = async () =>
     (await pool.query("select run_id from shopify_import where shop = $1", [domain])).rows[0]
       .run_id;
   const first = await run();
+  await markProducts(
+    domain,
+    Array.from({ length: 1500 }, (_, index) => index + 1),
+  );
   await vi.waitUntil(async () => (await run()) !== first, { timeout: 10_000 });
   expect(await waitForEnd(domain)).toMatchObject({ reason: "bulk_access_denied" });
   await sleep(1500);

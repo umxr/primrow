@@ -35,10 +35,19 @@ export type TestProduct = {
   tags?: string[];
   images?: number;
   option?: { name: string; translations?: Translations };
-  variants?: { value: string; price: number; compareAt?: number; translations?: Translations }[];
+  variants?: TestVariant[];
   metafields?: Record<string, { value: string; translations?: Translations }>;
   translations?: Translations;
   updatedAt?: Date;
+};
+
+export type TestVariant = {
+  value: string;
+  price: number;
+  compareAt?: number;
+  /** The prices that a merchant set for a market, by the ID of the market and in its currency. */
+  fixed?: Record<number, { price: number; compareAt?: number }>;
+  translations?: Translations;
 };
 
 export type TestCollection = {
@@ -57,6 +66,8 @@ const publicationId = (channel: string) =>
   gid("Publication", CHANNELS.indexOf(channel as "pos") + 1);
 /** Shopify gives a time without milliseconds. */
 const toTime = (date = new Date(0)) => date.toISOString().replace(/\.\d+/, "");
+const variantId = (productId: number, index: number) =>
+  gid("ProductVariant", `${productId}${index}`);
 const count = (value: number) => ({ count: value, precision: "EXACT" });
 
 /** Shopify gives a list with one object for each translated text of the locale. */
@@ -98,7 +109,8 @@ function listOf<T extends Listed>(
   return reverse ? found.toReversed() : found;
 }
 
-export function toRoot(store: TestStore): Entity {
+/** `onPricesRead` gets the size of each page of fixed prices that the app asks for. */
+export function toRoot(store: TestStore, onPricesRead = (_first: number) => {}): Entity {
   const active = store.markets.filter(({ isActive = true }) => isActive);
   const marketOf = ({ context }: Record<string, unknown>) =>
     active.find(({ countries }) => countries.includes((context as { country: string }).country));
@@ -213,7 +225,7 @@ export function toRoot(store: TestStore): Entity {
       variants: new Connection(
         variants.map((variant, index) => ({
           __typename: "ProductVariant",
-          id: gid("ProductVariant", `${id}${index}`),
+          id: variantId(id, index),
           position: index + 1,
           sku: `SKU-${id}-${index}`,
           availableForSale: true,
@@ -225,14 +237,20 @@ export function toRoot(store: TestStore): Entity {
             },
           ],
           contextualPricing: (args: Record<string, unknown>) => {
-            const { rate, currency } = marketOf(args) ?? { rate: 1, currency: "GBP" };
+            const {
+              id: market = 0,
+              rate,
+              currency,
+            } = marketOf(args) ?? { rate: 1, currency: "GBP" };
+            const fixed = variant.fixed?.[market];
+            const { price, compareAt } = fixed ?? variant;
             const money = (amount: number) => ({
-              amount: String(amount * rate),
+              amount: String(fixed ? amount : amount * rate),
               currencyCode: currency,
             });
             return {
-              price: money(variant.price),
-              compareAtPrice: variant.compareAt === undefined ? null : money(variant.compareAt),
+              price: money(price),
+              compareAtPrice: compareAt === undefined ? null : money(compareAt),
             };
           },
         })),
@@ -263,6 +281,62 @@ export function toRoot(store: TestStore): Entity {
     };
   };
 
+  /**
+   * As the real Shopify: in the order of the variants. A new fixed price changes neither the time of
+   * the product nor sends a webhook.
+   */
+  function* listFixedPrices({ id: market, currency }: TestMarket) {
+    for (const { id, variants = [] } of store.products.toSorted((a, b) => a.id - b.id)) {
+      for (const [index, { fixed }] of variants.entries()) {
+        const found = fixed?.[market];
+        if (!found) continue;
+        const money = (amount: number) => ({ amount: String(amount), currencyCode: currency });
+        yield {
+          __typename: "PriceListPrice",
+          originType: "FIXED",
+          price: money(found.price),
+          compareAtPrice: found.compareAt === undefined ? null : money(found.compareAt),
+          variant: {
+            __typename: "ProductVariant",
+            id: variantId(id, index),
+            product: { __typename: "Product", id: gid("Product", id) },
+          },
+        };
+      }
+    }
+  }
+  const numberOfVariant = ({ variant }: Entity) =>
+    Number(
+      String((variant as Entity).id)
+        .split("/")
+        .at(-1),
+    );
+
+  const toPriceList = (market: TestMarket): Entity => ({
+    __typename: "PriceList",
+    id: gid("PriceList", market.id),
+    name: `Prices of market ${market.id}`,
+    currency: market.currency,
+    fixedPricesCount: () => [...listFixedPrices(market)].length,
+    parent: {
+      adjustment: {
+        type: market.rate < 1 ? "PERCENTAGE_DECREASE" : "PERCENTAGE_INCREASE",
+        value: Math.abs(market.rate - 1) * 100,
+      },
+      settings: { compareAtMode: "ADJUSTED" },
+    },
+    catalog: { __typename: "MarketCatalog", id: gid("MarketCatalog", market.id), status: "ACTIVE" },
+    prices: ({ originType, first }: Record<string, unknown>) => {
+      if (originType !== "FIXED") throw new Refusal("Use the fixed prices only", "INVALID");
+      onPricesRead(Number(first));
+      const prices = [...listFixedPrices(market)];
+      return new Connection(
+        prices.toSorted((a, b) => numberOfVariant(a) - numberOfVariant(b)),
+        numberOfVariant,
+      );
+    },
+  });
+
   const readNode = (id: unknown): Entity | null => {
     const [, type, number] = /^gid:\/\/shopify\/(\w+)\/(\d+)$/.exec(String(id)) ?? [];
     if (!type) throw new Refusal(`Invalid ID ${id}`, "INVALID");
@@ -278,24 +352,11 @@ export function toRoot(store: TestStore): Entity {
     collection: ({ id }: Record<string, unknown>) => readNode(id),
     node: ({ id }: Record<string, unknown>) => readNode(id),
     nodes: ({ ids }: Record<string, unknown>) => (ids as string[]).map(readNode),
-    priceLists: () =>
-      new Connection(
-        active.map(({ id, currency, rate }) => ({
-          __typename: "PriceList",
-          id: gid("PriceList", id),
-          name: `Prices of market ${id}`,
-          currency,
-          fixedPricesCount: 0,
-          parent: {
-            adjustment: {
-              type: rate < 1 ? "PERCENTAGE_DECREASE" : "PERCENTAGE_INCREASE",
-              value: Math.abs(rate - 1) * 100,
-            },
-            settings: { compareAtMode: "ADJUSTED" },
-          },
-          catalog: { __typename: "MarketCatalog", id: gid("MarketCatalog", id), status: "ACTIVE" },
-        })),
-      ),
+    priceLists: () => new Connection(active.map(toPriceList)),
+    priceList: ({ id }: Record<string, unknown>) => {
+      const market = active.find((each) => gid("PriceList", each.id) === id);
+      return market ? toPriceList(market) : null;
+    },
     shop: { id: gid("Shop", 1), name: "Example", currencyCode: "GBP" },
     shopLocales: ({ published: filter }: Record<string, unknown>) =>
       store.locales

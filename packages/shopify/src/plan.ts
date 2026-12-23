@@ -14,10 +14,15 @@ export interface Plan {
   markets: PlannedMarket[];
   metafields: MetafieldDefinition[];
   /**
-   * Only for a comparison: Shopify does not tell when the price of a product in a market changes
-   * because of these.
+   * The price lists of the markets. Only for a comparison: Shopify does not tell when the price of a
+   * product in a market changes because of these.
    */
-  priceLists: object[];
+  priceLists: PriceList[];
+}
+
+export interface PriceList {
+  id: string;
+  catalog: { status: string };
 }
 
 /** Shopify gives prices and publications only for a country, so one country stands for the market. */
@@ -106,9 +111,9 @@ const METAFIELD_DEFINITIONS = `query ($after: String) {
 const PRICE_LISTS = `query ($after: String) {
   page: priceLists(first: 50, after: $after) {
     nodes {
-      id currency fixedPricesCount
+      id currency
       parent { adjustment { type value } settings { compareAtMode } }
-      catalog { id status }
+      catalog { __typename id status }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -204,13 +209,20 @@ export async function readPlan(graphql: Graphql, log: (message: string) => void)
   const usable = definitions
     .filter(({ access, type }) => access.storefront === "PUBLIC_READ" && isImportable(type.name))
     .map(({ namespace, key, type }) => ({ namespace, key, type: type.name }));
+  const priceLists = await readAll<{
+    id: string;
+    catalog: { __typename: string; id: string; status: string } | null;
+  }>(graphql, PRICE_LISTS);
   const plan = limitMetafields({
     locale,
     translations,
     publicationId: onlineStore.id,
     markets,
     metafields: usable,
-    priceLists: await readAll<object>(graphql, PRICE_LISTS),
+    priceLists: priceLists.flatMap((list) =>
+      // The other catalogs have prices for companies, and no shopper sees them.
+      list.catalog?.__typename === "MarketCatalog" ? [{ ...list, catalog: list.catalog }] : [],
+    ),
   });
 
   const leftOut = [

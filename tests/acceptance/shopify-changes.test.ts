@@ -93,8 +93,11 @@ async function installShop(store: TestStore) {
     (await search.search(storeId, { text, ...context })).map((id) => Number(id.split("/").at(-1)));
   // The limit for a change is not the limit for the first index of a store.
   const [first] = store.products;
+  const importedAt = Date.now();
   if (first)
     await waitUntil("the index is ready", async () => (await find(first.title)).length > 0, 60_000);
+  const duration = Date.now() - importedAt;
+  if (duration > LIMIT_MS) console.log(`The first index needed ${duration} ms:\n${server.log}`);
 
   return {
     domain,
@@ -320,7 +323,14 @@ it("repairs a missed webhook with the regular comparison", { timeout: TEST_MS },
   const merchant = await installShop(
     newStore(numbered(4, "Pen"), [{ id: 1, title: "Office", productIds: [1] }]),
   );
-  const { length } = merchant.shop.operations;
+  // The first look at the fixed prices can start an import, which these changes did not cause.
+  let length: number;
+  do {
+    length = merchant.shop.operations.length;
+    await shopifyDriver.requestComparison(database.url, merchant.domain, "recent");
+    await sleep(2000);
+    await waitForImport(merchant.domain);
+  } while (merchant.shop.operations.length > length);
   merchant.setProduct(1, { title: "Pencil" });
   merchant.setProduct(5, { title: "Eraser" });
   merchant.setCollection(1, { title: "School" });

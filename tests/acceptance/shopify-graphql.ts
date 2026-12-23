@@ -20,8 +20,14 @@ type Arguments = Record<string, unknown>;
 
 export class Connection {
   readonly items: () => Iterable<Entity>;
-  constructor(items: readonly Entity[] | (() => Iterable<Entity>)) {
+  /** For a list in the order of a number. Then a cursor stays correct when the list changes. */
+  readonly numberOf: ((item: Entity) => number) | undefined;
+  constructor(
+    items: readonly Entity[] | (() => Iterable<Entity>),
+    numberOf?: (item: Entity) => number,
+  ) {
     this.items = typeof items === "function" ? items : () => items;
+    this.numberOf = numberOf;
   }
 }
 
@@ -119,25 +125,32 @@ function select(query: Query, value: unknown, field: FieldNode): unknown {
   );
 }
 
-/** The cursor of an item is its position. */
+/** The cursor of an item is its number, or else its position. */
 function selectPage(query: Query, connection: Connection, field: FieldNode) {
   const { first, after } = query.arguments(field);
   if (typeof first !== "number" || first > 250) {
     throw new Refusal("A connection needs `first`, with 250 at most", "INVALID");
   }
+  const { numberOf } = connection;
   const all = [...connection.items()];
-  const start = after ? Number(after) : 0;
+  const next = numberOf ? all.findIndex((item) => numberOf(item) > Number(after)) : Number(after);
+  const start = !after ? 0 : next < 0 ? all.length : next;
   const page = all.slice(start, start + first);
   const end = start + page.length;
+  const cursorOf = (index: number) => {
+    const item = page[index];
+    return String(numberOf && item ? numberOf(item) : start + index + 1);
+  };
   return Object.fromEntries(
     query.fields(field.selectionSet).map((child) => {
       const name = child.name.value;
       if (name === "nodes") return [keyOf(child), select(query, page, child)];
       if (name === "edges") {
-        const edges = page.map((node, index) => ({ node, cursor: String(start + index + 1) }));
+        const edges = page.map((node, index) => ({ node, cursor: cursorOf(index) }));
         return [keyOf(child), select(query, edges, child)];
       }
-      const pageInfo = { hasNextPage: end < all.length, endCursor: page.length ? `${end}` : null };
+      const endCursor = page.length ? cursorOf(page.length - 1) : null;
+      const pageInfo = { hasNextPage: end < all.length, endCursor };
       return [keyOf(child), select(query, pageInfo, child)];
     }),
   );

@@ -23,7 +23,7 @@ const PAUSE_WHEN_THROTTLED_MS = 2000;
 const MAX_ATTEMPTS = 12;
 
 /** A new mark of an item that has a row makes it equal to a new row, but keeps the last read. */
-const mark = (items: string) => `
+export const mark = (items: string) => `
   insert into shopify_change (shop, item_id) ${items}
   on conflict (shop, item_id) do update set
     revision = default, marked_at = default, due_at = default, attempts = default`;

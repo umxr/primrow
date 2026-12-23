@@ -28,6 +28,8 @@ export interface FalseShop {
   failures: number;
   /** The next download that sends this part of its file stops, with a closed or a silent connection. */
   fault?: { after: number; type: "close" | "silence" } | undefined;
+  /** The size of each page of fixed prices that the app asked for. */
+  pricePages: number[];
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -206,7 +208,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         shop.throttled--;
         throw new Refusal("Throttled", "THROTTLED");
       }
-      const store = toRoot(shop.store);
+      const store = toRoot(shop.store, (first) => shop.pricePages.push(first));
       const operations = toOperations(shop);
       const node = ({ id }: { id: string }) =>
         (id.includes("BulkOperation") ? operations : store).node;
@@ -243,6 +245,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         latency: 0,
         isHeld: false,
         failures: 0,
+        pricePages: [],
         operations: [],
         downloads: [],
       };
