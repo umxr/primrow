@@ -57,7 +57,7 @@ export const driver: CatalogDriver = {
       createStore: (options) => catalog.createStore(options),
       saveMarket: (storeId, market) => store(storeId).saveMarket(market),
       saveProduct: (storeId, product) => store(storeId).saveProducts([toProduct(product)]),
-      saveCollection: (storeId, collection) => store(storeId).saveCollection(collection),
+      saveCollection: (storeId, collection) => store(storeId).saveCollections([collection]),
       async readProduct(storeId, id, context) {
         const product = await store(storeId).readProductForShopper(id, context);
         return (
@@ -75,8 +75,17 @@ export const driver: CatalogDriver = {
           }
         );
       },
-      readCollection: (storeId, id, context) =>
-        store(storeId).readCollectionForShopper(id, context),
+      async readCollection(storeId, id, context) {
+        const collection = await store(storeId).readCollectionForShopper(id, context);
+        // The acceptance tests have no words for the handle and the description.
+        return (
+          collection && {
+            id: collection.id,
+            title: collection.title,
+            productIds: collection.productIds,
+          }
+        );
+      },
       listProductIds: (storeId) => store(storeId).listProductIds(),
       close: () => pool.end(),
     };

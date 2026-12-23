@@ -1,9 +1,10 @@
-export { ShopifyError } from "./api.ts";
+export { NoAccessError, ShopifyError } from "./api.ts";
+export type { ImportStatus } from "./import.ts";
+export { IMPORT_FAILURES } from "./plan.ts";
 export {
   createShopify,
   type Installation,
   migrations,
-  NoAccessError,
   type Shopify,
   type ShopifyOptions,
 } from "./shopify.ts";

@@ -1,6 +1,15 @@
 import { createCatalog, inTransaction, type Migrations, type StoreId } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
-import { exchangeIdToken, type Grant, refreshGrant, requestGraphql, ShopifyError } from "./api.ts";
+import {
+  exchangeIdToken,
+  type Grant,
+  NoAccessError,
+  refreshGrant,
+  requestGraphql,
+  ShopifyError,
+} from "./api.ts";
+import { createImports, type ImportStatus } from "./import.ts";
+import { readLocales } from "./plan.ts";
 import {
   type AppRegistration,
   type ShopDomain,
@@ -23,11 +32,6 @@ export interface Installation {
   shop: string;
 }
 
-/** The app is not installed, or Shopify refused its tokens. The merchant must open the app. */
-export class NoAccessError extends Error {
-  override name = "NoAccessError";
-}
-
 export interface ShopifyOptions {
   /** Not the pool of the searches: a connection can wait many seconds for an answer of Shopify. */
   pool: Pool;
@@ -42,7 +46,10 @@ export interface Shopify {
    * expired token still tells which shop shows the page, but it must not give access to data.
    */
   verifyIdToken(idToken: string, options?: { acceptExpired?: boolean }): Installation;
-  /** Makes sure that we have a store and valid tokens. The first time installs the app. */
+  /**
+   * Makes sure that we have a store and valid tokens. The first time installs the app and starts
+   * the import of the catalog.
+   */
   openApp(idToken: string): Promise<Installation>;
   /**
    * Does the work of a webhook. Throws an InvalidWebhookError when Shopify did not sign it. After
@@ -54,12 +61,23 @@ export interface Shopify {
   ): Promise<{ topic: string; shopId: string | undefined }>;
   /** For background jobs. The token is valid for some more minutes, so do not keep it. */
   accessToken(installation: Installation): Promise<string>;
-  /** Gives the `data` of the answer. Throws a ShopifyError when the answer has errors. */
+  /**
+   * Gives the `data` of the answer. Throws a ShopifyError when the answer has errors. Without a
+   * signal, it waits 5 seconds for the answer.
+   */
   graphql<T>(
     installation: Installation,
     query: string,
     variables?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<T>;
+  /** Gives undefined when the shop never had an import. */
+  readImport(installation: Installation): Promise<ImportStatus | undefined>;
+  /**
+   * Does the imports of all shops until the signal stops it. Each server process runs it one time.
+   * `log` gets only IDs, counts and error codes.
+   */
+  runImports(options: { signal: AbortSignal; log: (message: string) => void }): Promise<void>;
 }
 
 /** We get a new access token this long before the present one expires. */
@@ -115,6 +133,7 @@ async function readAccess(
 export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const vault = createVault(encryptionKey);
+  const imports = createImports(pool, catalog, graphql);
 
   /** The last work of each shop in this process. These promises never reject. */
   const queues = new Map<string, Promise<unknown>>();
@@ -221,19 +240,16 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
   }
 
   async function createStoreFor(client: PoolClient, shop: ShopDomain, accessToken: string) {
-    const { shopLocales } = await requestGraphql<{
-      shopLocales: { locale: string; primary: boolean }[];
-    }>(shop, accessToken, "{ shopLocales { locale primary } }");
-    const primary = shopLocales.find((locale) => locale.primary);
-    if (!primary) throw new ShopifyError("Shopify gave no primary locale", 200);
-    const storeId = await catalog.createStore({ defaultLocale: primary.locale }, client);
+    const { locale } = await readLocales((query) => requestGraphql(shop, accessToken, query));
+    const storeId = await catalog.createStore({ defaultLocale: locale }, client);
     await client.query("insert into shopify_shop (domain, store_id) values ($1, $2)", [
       shop,
       storeId,
     ]);
   }
 
-  async function openApp(idToken: string): Promise<Installation> {
+  /** Makes sure that we have the tokens of the present installation. */
+  async function connect(idToken: string): Promise<Installation> {
     const { app, shop, issuedAt } = verifyIdToken(idToken, apps);
     const installation = { clientId: app.clientId, shop };
     // After an uninstall and a new installation, the old tokens are dead but look good. Only tokens
@@ -265,6 +281,8 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
       await saveGrant(client, installation, grant, requestedAt);
+      const isNewInstallation = !stored;
+      if (isNewInstallation) await imports.queue(client, installation);
       return undefined;
     });
     if (failure) throw failure;
@@ -316,15 +334,16 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     installation: Installation,
     query: string,
     variables?: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const { shop, accessToken } = await validAccess(installation);
     try {
-      return await requestGraphql<T>(shop, accessToken, query, variables);
+      return await requestGraphql<T>(shop, accessToken, query, variables, signal);
     } catch (error) {
       if (!(error instanceof ShopifyError && error.status === 401)) throw error;
     }
     const next = await validAccess(installation, accessToken);
-    return requestGraphql<T>(shop, next.accessToken, query, variables);
+    return requestGraphql<T>(shop, next.accessToken, query, variables, signal);
   }
 
   /**
@@ -391,7 +410,11 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       const { app, shop } = verifyIdToken(idToken, apps, options);
       return { clientId: app.clientId, shop };
     },
-    openApp,
+    async openApp(idToken) {
+      const installation = await connect(idToken);
+      await imports.queueIfNecessary(installation);
+      return installation;
+    },
     async receiveWebhook(headers, body) {
       const webhook = verifyWebhook(headers, body, apps);
       await processWebhook(webhook);
@@ -399,5 +422,7 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     },
     accessToken: async (installation) => (await validAccess(installation)).accessToken,
     graphql,
+    readImport: ({ shop }) => imports.readStatus(shop),
+    runImports: imports.run,
   };
 }

@@ -1,0 +1,234 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { type Entity, execute, executeBulk, Refusal } from "./shopify-graphql.ts";
+import { gid, type TestStore, toRoot } from "./shopify-store.ts";
+
+/** One store on the false Shopify, with the faults that a test wants. */
+export interface FalseShop {
+  store: TestStore;
+  /** The owner of an app must ask Shopify for access to bulk operations. */
+  hasBulkAccess: boolean;
+  /** Error codes for the next requests that ask for the progress of a bulk operation. */
+  refusals: string[];
+  /** The number of the next bulk operations that fail. */
+  failures: number;
+  /** The next download that sends this part of its file stops, with a closed or a silent connection. */
+  fault?: { after: number; type: "close" | "silence" } | undefined;
+  operations: Operation[];
+  downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
+}
+
+interface Operation {
+  id: string;
+  query: string;
+  status: "CREATED" | "RUNNING" | "COMPLETED" | "FAILED";
+  file: string;
+  signature: string;
+  roots: number;
+  objects: number;
+}
+
+export interface FalseShopify {
+  url: string;
+  /** All tokens and signatures that the false Shopify gave. */
+  secrets: string[];
+  /** Each query that the false Shopify refused because it is wrong. */
+  mistakes: string[];
+  addShop(domain: string, store: TestStore): FalseShop;
+  close(): Promise<void>;
+}
+
+const LINES_BETWEEN_PAUSES = 1000;
+
+export async function startFalseShopify(): Promise<FalseShopify> {
+  const folder = await mkdtemp(join(tmpdir(), "primrow-shopify-"));
+  const shops = new Map<string, FalseShop>();
+  const secrets: string[] = [];
+  const mistakes: string[] = [];
+  const secret = (prefix: string) => {
+    const value = prefix + randomBytes(16).toString("hex");
+    secrets.push(value);
+    return value;
+  };
+
+  /** Writes the file of the operation. A large store needs some time, as on the real Shopify. */
+  async function run(shop: FalseShop, operation: Operation, lines: Iterable<Entity>) {
+    const isFailure = shop.failures > 0;
+    if (isFailure) shop.failures--;
+    async function* write() {
+      let text = "";
+      for (const line of lines) {
+        if (!line.__parentId) operation.roots++;
+        operation.objects++;
+        text += `${JSON.stringify(line)}\n`;
+        if (operation.objects % LINES_BETWEEN_PAUSES === 0) {
+          yield text;
+          text = "";
+        }
+        // A failed operation has a file with only a part of the data.
+        if (isFailure && operation.objects === 2) break;
+      }
+      yield text;
+    }
+    await pipeline(write, createWriteStream(operation.file));
+    operation.status = isFailure ? "FAILED" : "COMPLETED";
+  }
+
+  function toOperation(operation: Operation): Entity {
+    const { id, status, objects, roots, signature } = operation;
+    const link = `${url}/bulk/${id.split("/").at(-1)}?signature=${signature}`;
+    return {
+      __typename: "BulkOperation",
+      id,
+      type: "QUERY",
+      status,
+      errorCode: status === "FAILED" ? "INTERNAL_SERVER_ERROR" : null,
+      query: operation.query,
+      // GraphQL gives a large number as a text.
+      objectCount: String(objects),
+      rootObjectCount: String(roots),
+      url: status === "COMPLETED" && objects > 0 ? link : null,
+      partialDataUrl: status === "FAILED" ? link : null,
+    };
+  }
+
+  function toOperations(shop: FalseShop): Entity {
+    const find = ({ id }: Record<string, unknown>) => {
+      const refusal = shop.refusals.shift();
+      if (refusal) throw new Refusal("The test wants this", refusal);
+      const operation = shop.operations.find((candidate) => candidate.id === id);
+      return operation ? toOperation(operation) : null;
+    };
+    return {
+      bulkOperation: find,
+      node: find,
+      bulkOperationRunQuery: ({ query, groupObjects }: Record<string, unknown>) => {
+        if (!shop.hasBulkAccess) throw new Refusal("Access denied", "ACCESS_DENIED");
+        const lines = executeBulk(String(query), groupObjects === true, toRoot(shop.store));
+        const number = randomBytes(6).readUIntBE(0, 6);
+        const operation: Operation = {
+          id: gid("BulkOperation", number),
+          query: String(query),
+          status: "RUNNING",
+          file: join(folder, `${number}.jsonl`),
+          signature: secret("signature-"),
+          roots: 0,
+          objects: 0,
+        };
+        shop.operations.push(operation);
+        run(shop, operation, lines).catch((error) => {
+          mistakes.push(String(error));
+          operation.status = "FAILED";
+        });
+        return {
+          bulkOperation: { ...toOperation(operation), status: "CREATED", url: null },
+          userErrors: [],
+        };
+      },
+    };
+  }
+
+  async function download(request: IncomingMessage, response: ServerResponse, path: URL) {
+    for (const shop of shops.values()) {
+      const operation = shop.operations.find(({ id }) => id.endsWith(path.pathname.slice(5)));
+      if (!operation) continue;
+      if (path.searchParams.get("signature") !== operation.signature) break;
+      const { size } = await stat(operation.file);
+      const start = Number(/^bytes=(\d+)-/.exec(request.headers.range ?? "")?.[1] ?? 0);
+      shop.downloads.push({ operation, start, headers: request.headers });
+      if (start >= size) {
+        response.writeHead(416, { "content-range": `bytes */${size}` }).end();
+        return;
+      }
+      response.writeHead(request.headers.range ? 206 : 200, {
+        "content-type": "application/jsonl",
+        "content-length": size - start,
+        ...(request.headers.range && { "content-range": `bytes ${start}-${size - 1}/${size}` }),
+      });
+      const { fault } = shop;
+      const end = fault ? Math.floor(size * fault.after) : size;
+      if (!fault || end <= start) {
+        await pipeline(createReadStream(operation.file, { start }), response);
+        return;
+      }
+      shop.fault = undefined;
+      const part = createReadStream(operation.file, { start, end: end - 1 });
+      await pipeline(part, response, {
+        end: false,
+      });
+      if (fault.type === "close") response.destroy();
+      return;
+    }
+    response.writeHead(403).end();
+  }
+
+  async function answer(request: IncomingMessage, response: ServerResponse) {
+    const path = new URL(request.url ?? "", "http://shopify");
+    if (path.pathname.startsWith("/bulk/")) return download(request, response, path);
+    let text = "";
+    for await (const chunk of request) text += chunk;
+    const reply = (status: number, body: object) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+
+    const shop = shops.get(String(request.headers["x-test-shop"]));
+    if (!shop) return reply(404, { errors: "Not Found" });
+    if (path.pathname === "/admin/oauth/access_token") {
+      return reply(200, {
+        access_token: secret("shpat_"),
+        refresh_token: secret("shprt_"),
+        scope: "read_products,read_locales,read_markets,read_translations,read_publications",
+        expires_in: 3600,
+        refresh_token_expires_in: 7_776_000,
+      });
+    }
+    if (!secrets.includes(String(request.headers["x-shopify-access-token"]))) {
+      return reply(401, { errors: "Invalid API key or access token" });
+    }
+    const { query, variables = {} } = JSON.parse(text);
+    try {
+      const root = { ...toRoot(shop.store), ...toOperations(shop) };
+      reply(200, { data: await execute(query, variables, root) });
+    } catch (error) {
+      const code = error instanceof Refusal ? error.code : "GRAPHQL_PARSE_FAILED";
+      if (!["ACCESS_DENIED", "THROTTLED"].includes(code)) mistakes.push(`${error}`);
+      reply(200, { errors: [{ message: String(error), extensions: { code } }] });
+    }
+  }
+
+  const server = createServer((request, response) => {
+    answer(request, response).catch(() => response.destroy());
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  return {
+    url,
+    secrets,
+    mistakes,
+    addShop(domain, store) {
+      const shop: FalseShop = {
+        store,
+        hasBulkAccess: true,
+        refusals: [],
+        failures: 0,
+        operations: [],
+        downloads: [],
+      };
+      shops.set(domain, shop);
+      return shop;
+    },
+    async close() {
+      server.closeAllConnections();
+      server.close();
+      await rm(folder, { recursive: true, force: true });
+    },
+  };
+}

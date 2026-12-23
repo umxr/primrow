@@ -9,15 +9,22 @@ export async function inTransaction<T>(
   const ignore = () => {};
   client.on("error", ignore);
   try {
-    await client.query("begin");
-    const result = await work(client);
-    await client.query("commit");
-    return result;
-  } catch (error) {
-    await client.query("rollback").catch(ignore);
-    throw error;
+    return await inTransactionOf(client, () => work(client));
   } finally {
     client.off("error", ignore);
     client.release();
+  }
+}
+
+/** For a caller that must keep one connection, for example because it has a lock. */
+export async function inTransactionOf<T>(client: PoolClient, work: () => Promise<T>): Promise<T> {
+  await client.query("begin");
+  try {
+    const result = await work();
+    await client.query("commit");
+    return result;
+  } catch (error) {
+    await client.query("rollback").catch(() => {});
+    throw error;
   }
 }

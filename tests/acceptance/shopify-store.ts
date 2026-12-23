@@ -1,0 +1,275 @@
+import { Connection, type Entity, Refusal } from "./shopify-graphql.ts";
+
+/** The words of the tests for a Shopify store. `toRoot` gives it the shape of the Admin API. */
+export interface TestStore {
+  /** The first locale is the primary one. */
+  locales: { locale: string; published: boolean }[];
+  markets: TestMarket[];
+  definitions: { key: string; type: string; isPublic: boolean }[];
+  products: TestProduct[];
+  collections: TestCollection[];
+}
+
+export type TestMarket = {
+  id: number;
+  countries: string[];
+  currency: string;
+  /** The amount of each price in this market, for one unit of the store currency. */
+  rate: number;
+  isActive?: boolean;
+};
+
+type Translations = Record<string, Record<string, string>>;
+
+export type TestProduct = {
+  id: number;
+  title: string;
+  status?: "ACTIVE" | "DRAFT" | "ARCHIVED" | "UNLISTED";
+  /** The sales channels that have the product. */
+  channels?: ("online_store" | "pos")[];
+  /** The IDs of the markets that do not have the product. */
+  notIn?: number[];
+  description?: string;
+  vendor?: string;
+  productType?: string;
+  tags?: string[];
+  images?: number;
+  option?: { name: string; translations?: Translations };
+  variants?: { value: string; price: number; compareAt?: number; translations?: Translations }[];
+  metafields?: Record<string, { value: string; translations?: Translations }>;
+  translations?: Translations;
+};
+
+export type TestCollection = {
+  id: number;
+  title: string;
+  productIds: number[];
+  channels?: ("online_store" | "pos")[];
+  translations?: Translations;
+};
+
+export const gid = (type: string, id: number | string) => `gid://shopify/${type}/${id}`;
+
+const CHANNELS = ["online_store", "pos"] as const;
+const publicationId = (channel: string) =>
+  gid("Publication", CHANNELS.indexOf(channel as "pos") + 1);
+const count = (value: number) => ({ count: value, precision: "EXACT" });
+
+/** Shopify gives a list with one object for each translated text of the locale. */
+const translator =
+  (translations: Translations = {}) =>
+  ({ locale, marketId }: Record<string, unknown>) =>
+    marketId
+      ? []
+      : Object.entries(translations[String(locale)] ?? {}).map(([key, value]) => ({
+          key,
+          value,
+          locale,
+          market: null,
+          outdated: false,
+        }));
+
+export function toRoot(store: TestStore): Entity {
+  const active = store.markets.filter(({ isActive = true }) => isActive);
+  const marketOf = ({ context }: Record<string, unknown>) =>
+    active.find(({ countries }) => countries.includes((context as { country: string }).country));
+  const publishedOn = (channels: readonly string[]) => (args: Record<string, unknown>) =>
+    channels.some((channel) => publicationId(channel) === args.publicationId);
+  let byId: Map<number, TestProduct> | undefined;
+  const findProduct = (id: number) => {
+    byId ??= new Map(store.products.map((product) => [product.id, product]));
+    return byId.get(id);
+  };
+
+  const toMarket = ({ id, countries, currency, isActive = true }: TestMarket): Entity => ({
+    __typename: "Market",
+    id: gid("Market", id),
+    name: `Market ${id}`,
+    handle: `market-${id}`,
+    status: isActive ? "ACTIVE" : "DRAFT",
+    type: "REGION",
+    currencySettings: { baseCurrency: { currencyCode: currency }, localCurrencies: false },
+    conditions: {
+      conditionTypes: ["REGION"],
+      regionsCondition: {
+        applicationLevel: "SPECIFIED",
+        regions: new Connection(
+          countries.map((code) => ({
+            __typename: "MarketRegionCountry",
+            id: gid("MarketRegionCountry", code),
+            name: code,
+            code,
+            currency: { currencyCode: currency },
+          })),
+        ),
+      },
+    },
+  });
+
+  const toProduct = (product: TestProduct): Entity => {
+    const {
+      id,
+      status = "ACTIVE",
+      channels = ["online_store"],
+      notIn = [],
+      option,
+      variants = [{ value: "Default Title", price: 10 }],
+      metafields = {},
+    } = product;
+    const optionValue = ({ value, translations }: (typeof variants)[number]) => ({
+      id: gid("ProductOptionValue", `${id}${variants.findIndex((v) => v.value === value)}`),
+      name: value,
+      translations: translator(translations),
+    });
+    return {
+      __typename: "Product",
+      id: gid("Product", id),
+      title: product.title,
+      handle: `product-${id}`,
+      descriptionHtml: product.description ?? "",
+      description: (product.description ?? "").replaceAll(/<[^>]*>/g, ""),
+      vendor: product.vendor ?? "",
+      productType: product.productType ?? "",
+      tags: product.tags ?? [],
+      status,
+      isGiftCard: false,
+      hasOnlyDefaultVariant: !option,
+      // It says nothing about the status, so a draft can be on a sales channel.
+      publishedOnPublication: publishedOn(channels),
+      // As the real Shopify: true also for a draft and for a product without a sales channel.
+      publishedInContext: (args: Record<string, unknown>) => {
+        const market = marketOf(args);
+        return !market || !notIn.includes(market.id);
+      },
+      translations: translator(product.translations),
+      options: [
+        {
+          id: gid("ProductOption", id),
+          name: option?.name ?? "Title",
+          position: 1,
+          translations: translator(option?.translations),
+          optionValues: variants.map(optionValue),
+        },
+      ],
+      media: new Connection(
+        Array.from({ length: product.images ?? 0 }, (_, index) => ({
+          __typename: "MediaImage",
+          id: gid("MediaImage", `${id}${index}`),
+          mediaContentType: "IMAGE",
+          alt: index === 0 ? `Image of ${product.title}` : null,
+          image: { url: `https://cdn.example.test/${id}-${index}.jpg` },
+          translations: translator(),
+        })),
+      ),
+      metafield: ({ namespace, key }: Record<string, unknown>) => {
+        const name = namespace ? `${namespace}.${key}` : String(key);
+        const found = metafields[name];
+        const definition = store.definitions.find((candidate) => candidate.key === name);
+        return found && definition
+          ? {
+              id: gid("Metafield", id),
+              namespace: name.split(".")[0],
+              key: name.split(".")[1],
+              type: definition.type,
+              value: found.value,
+              jsonValue: /^(single|multi)_line/.test(definition.type)
+                ? found.value
+                : JSON.parse(found.value),
+              translations: translator(found.translations),
+            }
+          : null;
+      },
+      variantsCount: count(variants.length),
+      variants: new Connection(
+        variants.map((variant, index) => ({
+          __typename: "ProductVariant",
+          id: gid("ProductVariant", `${id}${index}`),
+          position: index + 1,
+          sku: `SKU-${id}-${index}`,
+          availableForSale: true,
+          selectedOptions: [
+            {
+              name: option?.name ?? "Title",
+              value: variant.value,
+              optionValue: optionValue(variant),
+            },
+          ],
+          contextualPricing: (args: Record<string, unknown>) => {
+            const { rate, currency } = marketOf(args) ?? { rate: 1, currency: "GBP" };
+            const money = (amount: number) => ({
+              amount: String(amount * rate),
+              currencyCode: currency,
+            });
+            return {
+              price: money(variant.price),
+              compareAtPrice: variant.compareAt === undefined ? null : money(variant.compareAt),
+            };
+          },
+        })),
+      ),
+    };
+  };
+
+  return {
+    shop: { id: gid("Shop", 1), name: "Example", currencyCode: "GBP" },
+    shopLocales: ({ published: filter }: Record<string, unknown>) =>
+      store.locales
+        .map(({ locale, published }, index) => ({ locale, published, primary: index === 0 }))
+        .filter(({ published }) => filter === undefined || filter === null || published === filter),
+    markets: ({ query = "" }: Record<string, unknown>) =>
+      new Connection(
+        (/status:'?ACTIVE/i.test(String(query)) ? active : store.markets).map(toMarket),
+      ),
+    publications: () =>
+      new Connection(
+        CHANNELS.map((handle) => ({
+          __typename: "Publication",
+          id: publicationId(handle),
+          name: handle,
+          channels: new Connection([{ handle, name: handle, app: { handle, title: handle } }]),
+        })),
+      ),
+    metafieldDefinitions: ({ ownerType }: Record<string, unknown>) => {
+      if (ownerType !== "PRODUCT") throw new Refusal("Unknown owner type", "INVALID");
+      return new Connection(
+        store.definitions.map(({ key, type, isPublic }) => ({
+          namespace: key.split(".")[0],
+          key: key.split(".")[1],
+          type: { name: type },
+          access: { storefront: isPublic ? "PUBLIC_READ" : "NONE" },
+        })),
+      );
+    },
+    productsCount: ({ limit }: Record<string, unknown>) =>
+      // Shopify counts to 10,000 without this argument.
+      limit === null
+        ? count(store.products.length)
+        : { count: Math.min(store.products.length, 10_000), precision: "AT_LEAST" },
+    collectionsCount: () => count(store.collections.length),
+    products: () =>
+      new Connection(function* () {
+        for (const product of store.products) yield toProduct(product);
+      }),
+    collections: () =>
+      new Connection(
+        store.collections.map(({ id, title, productIds, channels, translations }) => ({
+          __typename: "Collection",
+          id: gid("Collection", id),
+          title,
+          handle: `collection-${id}`,
+          descriptionHtml: "",
+          description: "",
+          productsCount: count(productIds.length),
+          publishedOnPublication: publishedOn(channels ?? ["online_store"]),
+          publishedInContext: () => true,
+          translations: translator(translations),
+          products: new Connection(
+            productIds.flatMap((productId) => {
+              const product = findProduct(productId);
+              return product ? [toProduct(product)] : [];
+            }),
+          ),
+        })),
+      ),
+  };
+}

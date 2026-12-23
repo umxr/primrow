@@ -18,4 +18,4 @@ export type {
   StoreId,
   Variant,
 } from "./model.ts";
-export { inTransaction } from "./transaction.ts";
+export { inTransaction, inTransactionOf } from "./transaction.ts";
