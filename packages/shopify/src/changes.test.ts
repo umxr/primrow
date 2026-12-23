@@ -91,10 +91,16 @@ class TestShop {
     );
     await pool.query(
       `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state, plan,
-         reads_since, compare_since)
+         reads_since, compare_since, price_position)
        values ($1, $2, gen_random_uuid(), clock_timestamp(), 0, '{"step": "done"}', $3,
-         clock_timestamp(), clock_timestamp())`,
-      [this.domain, clientId, this.plan],
+         clock_timestamp(), clock_timestamp(), $4)`,
+      // The first pass of the prices is complete, because it starts an import.
+      [
+        this.domain,
+        clientId,
+        this.plan,
+        { priceListId: "", after: null, variantId: "0", needsImport: false },
+      ],
     );
     return this;
   }

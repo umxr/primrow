@@ -10,7 +10,8 @@ import { type Plan, readAll, readPlan } from "./plan.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
 
-const MAX_COMPARISONS = 4;
+/** They wait for Shopify most of the time, and keep no connection to the database in this time. */
+const MAX_COMPARISONS = 10;
 /** To read more items than this only to compare them takes longer than an import. */
 const MAX_FOUND = 10_000;
 
@@ -84,8 +85,8 @@ export async function runComparisons(
   pool: Pool,
   connectApi: ConnectApi,
 ): Promise<void> {
-  async function compare({ storeId, plan, since, startedAt, ...comparison }: Comparison) {
-    const { shop, runId } = comparison;
+  async function compare({ since, startedAt, ...comparison }: Comparison) {
+    const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
     const present = await readPlan(graphql, () => {});
     const hasSamePlan = isDeepStrictEqual(present, plan);
@@ -103,7 +104,7 @@ export async function runComparisons(
       await markFound(client, shop, found);
       await client.query(FORGET_OLD_READS, [shop]);
     });
-    await comparePrices(graphql, pool, { ...comparison, plan });
+    await comparePrices(graphql, pool, comparison, log);
   }
 
   let active = 0;

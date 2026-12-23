@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { createCatalog, migrate } from "@primrow/core";
+import { createCatalog, migrate, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { execute } from "../../../tests/acceptance/shopify-graphql.ts";
 import { gid, type TestStore, toRoot } from "../../../tests/acceptance/shopify-store.ts";
@@ -13,6 +13,7 @@ import { type Plan, readPlan } from "./plan.ts";
 let database: TestDatabase;
 let pool: Pool;
 let shop: string;
+let storeId: StoreId;
 let runId: string;
 let plan: Plan;
 let store: TestStore;
@@ -77,7 +78,7 @@ beforeEach(async () => {
   plan = await readPlan(graphql, () => {});
   shop = `${randomUUID()}.myshopify.com`;
   runId = randomUUID();
-  const storeId = await createCatalog(pool).createStore({ defaultLocale: "en" });
+  storeId = await createCatalog(pool).createStore({ defaultLocale: "en" });
   await pool.query("insert into shopify_shop (domain, store_id) values ($1, $2)", [shop, storeId]);
   await pool.query(
     `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state, plan,
@@ -100,7 +101,8 @@ const readRow = async () => {
 };
 async function compare() {
   const { pricePosition } = await readRow();
-  await comparePrices(graphql, pool, { shop, clientId: "app", runId, plan, pricePosition });
+  const comparison = { shop, clientId: "app", runId, storeId, plan, pricePosition };
+  await comparePrices(graphql, pool, comparison, () => {});
 }
 /** Gives the marked products, and removes the marks. */
 async function takeMarks() {
@@ -133,9 +135,10 @@ it("marks nothing in the first pass, and then imports one time", async () => {
   expect((await readRow()).isImporting).toBe(false);
 });
 
-it("starts no import for a shop without fixed prices", async () => {
+it("imports when all prices are gone at the first pass, because the catalog can have them", async () => {
   await compare();
-  expect((await readRow()).isImporting).toBe(false);
+  expect((await readRow()).isImporting).toBe(true);
+  await endImport();
   setPrices(new Map([[1, [15]]]));
   await compare();
   expect(await takeMarks()).toEqual([1]);
@@ -195,7 +198,7 @@ it("makes one import from a large change", async () => {
   await doFirstPass();
   setPrices(numbered(3000, [16]));
   await compare();
-  expect((await takeMarks()).length, "the marks stop after 1,000").toBeLessThanOrEqual(1250);
+  expect(await takeMarks(), "more marks also start an import").toHaveLength(1000);
   expect((await readRow()).isImporting).toBe(true);
   await endImport();
   await compare();
@@ -219,6 +222,67 @@ it("saves nothing after a new import started", async () => {
   onPage = async () => {};
   await compare();
   expect(await takeMarks()).toEqual([600]);
+});
+
+it("saves nothing after a new import started and completed", async () => {
+  setPrices(numbered(1, [15]));
+  await doFirstPass();
+  setPrices(numbered(1, [16]));
+  onPage = async () => {
+    await pool.query("update shopify_import set run_id = gen_random_uuid() where shop = $1", [
+      shop,
+    ]);
+  };
+  await compare();
+  expect(await takeMarks()).toEqual([]);
+});
+
+it("does not save an old page after a different comparison", async () => {
+  setPrices(numbered(600, [15]));
+  await doFirstPass();
+  const { promise, resolve: release } = Promise.withResolvers<void>();
+  onPage = async (page) => {
+    if (page === 1) await promise;
+  };
+  const slow = compare();
+  await vi.waitUntil(() => pages === 1);
+  setPrices(numbered(600, [16]));
+  onPage = async (page) => {
+    if (page === 3) throw refusedQuery(["THROTTLED"]);
+  };
+  await expect(compare()).rejects.toThrow("THROTTLED");
+  release();
+  await slow;
+  expect(await takeMarks()).toHaveLength(250);
+  const { rows } = await pool.query(
+    "select distinct amount::float from shopify_fixed_price where shop = $1 and variant_id <= 2500",
+    [shop],
+  );
+  expect(rows).toEqual([{ amount: 16 }]);
+});
+
+it("reads the active lists in each order that Shopify gives", async () => {
+  plan = {
+    ...plan,
+    priceLists: plan.priceLists.toReversed(),
+  };
+  const prices = numbered(300, [15, 25]);
+  setPrices(prices);
+  await doFirstPass();
+  setPrices(new Map(prices).set(10, [16, 25]).set(300, [15, 26]));
+  await compare();
+  expect(await takeMarks()).toEqual([10, 300]);
+
+  plan = {
+    ...plan,
+    priceLists: plan.priceLists.map((list) => ({
+      ...list,
+      catalog: { status: list.id === gid("PriceList", 1) ? "ACTIVE" : "DRAFT" },
+    })),
+  };
+  setPrices(prices);
+  await compare();
+  expect(await takeMarks()).toEqual([10]);
 });
 
 it("does not lose a change when two comparisons operate at the same time", async () => {

@@ -1,4 +1,4 @@
-import { inTransaction } from "@primrow/core";
+import { inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import type { Graphql } from "./api.ts";
 import { mark } from "./changes.ts";
@@ -8,7 +8,7 @@ import type { Installation } from "./shopify.ts";
 
 /**
  * One page of 250 prices costs 36 points. The smallest plan of Shopify gives 30,000 points between
- * two comparisons, so one comparison uses 6 % of them at most.
+ * two comparisons, so these pages use 6 % of them at most.
  */
 const MAX_PAGES = 50;
 
@@ -20,13 +20,14 @@ export interface PricePosition {
   variantId: string;
   /**
    * An import at the end of the pass reads all products, so the pass marks no products. The first
-   * pass needs it, because a price can change between the first import and this pass.
+   * pass needs it, because a price can change or go away between the first import and this pass.
    */
   needsImport: boolean;
 }
 
 export interface PriceComparison extends Installation {
   runId: string;
+  storeId: StoreId;
   plan: Plan;
   /** Null before the first pass. */
   pricePosition: PricePosition | null;
@@ -86,7 +87,6 @@ const SAVE_POSITION = "update shopify_import set price_position = $2 where shop 
 const MARK_PRODUCTS = mark("select $1, id from unnest($2::text[]) as changed (id)");
 const FORGET_OTHER_LISTS =
   "delete from shopify_fixed_price where shop = $1 and price_list_id <> all ($2)";
-const HAS_PRICES = "select from shopify_fixed_price where shop = $1 limit 1";
 
 const START = { priceListId: "", after: null, variantId: "0" };
 const NO_PRICES: Page<FixedPrice> = {
@@ -103,7 +103,8 @@ const numberOf = ({ variant }: FixedPrice) => variant.id.split("/").at(-1) as st
 export async function comparePrices(
   graphql: Graphql,
   pool: Pool,
-  { shop, clientId, runId, plan, pricePosition }: PriceComparison,
+  { shop, clientId, runId, storeId, plan, pricePosition }: PriceComparison,
+  log: (message: string) => void,
 ): Promise<void> {
   const lists = plan.priceLists
     .filter(({ catalog }) => catalog.status === "ACTIVE")
@@ -131,16 +132,17 @@ export async function comparePrices(
       ]);
       let needsImport = saved?.needsImport ?? true;
       if (!needsImport) {
-        await client.query(MARK_PRODUCTS, [shop, rows.map(({ id }) => id)]);
         changedCount += rows.length;
         // Without this, each part of a large change of the prices starts its own import.
         needsImport = changedCount > MANY_CHANGES;
+        if (!needsImport) await client.query(MARK_PRODUCTS, [shop, rows.map(({ id }) => id)]);
       }
       const nextList = lists[lists.indexOf(list) + 1];
       const isEnd = !to && !nextList;
       if (isEnd) {
         await client.query(FORGET_OTHER_LISTS, [shop, lists]);
-        if (needsImport && (await client.query(HAS_PRICES, [shop])).rowCount) {
+        if (needsImport) {
+          log(`Store ${storeId} needs a new import, because its fixed prices are new or changed`);
           await queueImportAfter(client, runId, { shop, clientId });
         }
         needsImport = false;
