@@ -9,6 +9,11 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@opensearch-project/opensearch": "^3.10.0"
+    "@opensearch-project/opensearch": "^3.10.0",
+    "@primrow/core": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

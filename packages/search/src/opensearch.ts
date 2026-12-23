@@ -1,9 +1,106 @@
-import { Client } from "@opensearch-project/opensearch";
-import type { SearchEngine } from "./engine.ts";
+import { type API, Client, errors } from "@opensearch-project/opensearch";
+import type { StoreId } from "@primrow/core";
+import { DOCUMENT_VERSION, isFieldName, TEXT_FIELDS } from "./document.ts";
+import {
+  type IndexWrite,
+  type Refusal,
+  type SearchEngine,
+  SearchEngineError,
+  type StoreIndexes,
+} from "./engine.ts";
 
 export interface OpenSearchOptions {
   url: string;
   requestTimeoutMs?: number;
+}
+
+/**
+ * For a change of the indexes. The engine itself stops such a change after 30 seconds, so it cannot
+ * happen after the indexer stopped to wait.
+ */
+const CHANGE = { requestTimeout: 65_000 };
+/** The indexer can send these requests again at any time. */
+const TRANSFER = { requestTimeout: 20_000 };
+/** The engine has a limit of 100 MB, and a large request uses much of its memory. */
+const MAX_REQUEST_LENGTH = 10_000_000;
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const STORE_ID = new RegExp(`^${UUID}$`);
+const INDEX_NAME = new RegExp(`^primrow-(${UUID})-\\d+$`);
+
+/** Refuses "*" and a list of names, because the engine then searches in more than one store. */
+function aliasOf(storeId: StoreId): string {
+  if (!STORE_ID.test(storeId)) throw new Error("The ID of the store is not valid");
+  return `primrow-${storeId}`;
+}
+
+/**
+ * The engine makes a missing index when a write uses its name, but not when a write needs an alias.
+ * A slow server thus cannot make an index again after a different server deleted it.
+ */
+const writeAliasOf = (index: string) => `${index}-write`;
+
+const EXACT = { type: "keyword", ignore_above: 1024 } as const;
+
+const NEW_INDEX: API.Indices_Create_RequestBody = {
+  settings: {
+    number_of_shards: 1,
+    // One server has no place for a copy. With more servers, each index has one copy.
+    auto_expand_replicas: "0-1",
+    // Without this setting, the first search after 30 quiet seconds waits for a refresh.
+    refresh_interval: "1s",
+    // How long a deletion can refuse an older write.
+    gc_deletes: "1h",
+  },
+  mappings: {
+    _meta: { version: DOCUMENT_VERSION },
+    // An index from before a new version of the document ignores the new fields.
+    dynamic: false,
+    // Without this, a title such as "2026-01-01" makes a date field, which refuses other titles.
+    date_detection: false,
+    dynamic_templates: [
+      { text: { path_match: "text.*", match_mapping_type: "string", mapping: { type: "text" } } },
+    ],
+    properties: {
+      // The only place that gets new fields: one for each text field and locale.
+      text: { type: "object", dynamic: true },
+      publishedIn: { type: "keyword" },
+      available: { type: "boolean" },
+      vendor: EXACT,
+      productType: EXACT,
+      tags: EXACT,
+      options: EXACT,
+      metafields: EXACT,
+      numbers: { type: "nested", properties: { key: EXACT, value: { type: "double" } } },
+      prices: {
+        type: "nested",
+        properties: {
+          market: { type: "keyword" },
+          currency: { type: "keyword" },
+          lowest: { type: "double" },
+          highest: { type: "double" },
+        },
+      },
+    },
+  },
+};
+
+/** The engine refuses the content of the request, so the same request always fails. */
+class RefusedError extends SearchEngineError {}
+const isRefusal = (status: number | undefined) => status === 400 || status === 413;
+
+/** Gives the body of the answer. */
+async function send<T>(request: Promise<{ body: T }>): Promise<T> {
+  try {
+    return (await request).body;
+  } catch (error) {
+    if (!(error instanceof errors.ResponseError)) {
+      throw new SearchEngineError((error as Error).name);
+    }
+    const { statusCode, body } = error;
+    const code = body?.error?.type ?? `status ${statusCode}`;
+    throw isRefusal(statusCode) ? new RefusedError(code) : new SearchEngineError(code);
+  }
 }
 
 export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine {
@@ -13,6 +110,63 @@ export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine
     maxRetries: 0,
   });
 
+  /** The engine does all of the actions or none. */
+  const changeAliases = (actions: object[]) =>
+    send(client.indices.updateAliases({ body: { actions } }, CHANGE));
+
+  async function deleteIndexes(storeId: StoreId, indexes: readonly string[], live?: string) {
+    await changeAliases([
+      // It changes nothing, but it fails when the live index does not exist. The caller then has old
+      // data, and one of the other indexes can be the live one.
+      ...(live ? [{ add: { index: live, alias: aliasOf(storeId) } }] : []),
+      ...indexes.map((index) => ({ remove_index: { index } })),
+    ]);
+  }
+
+  async function write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]> {
+    const [first] = writes;
+    if (!first) return [];
+    const lines = writes.flatMap(({ id, revision, document }) => {
+      const target = { _id: id, version: revision, version_type: "external_gte" };
+      return document
+        ? [JSON.stringify({ index: target }), JSON.stringify(document)]
+        : [JSON.stringify({ delete: target })];
+    });
+    const length = lines.reduce((sum, line) => sum + line.length, 0);
+    if (writes.length === 1 || length <= MAX_REQUEST_LENGTH) {
+      try {
+        return await writeLines(index, lines);
+      } catch (error) {
+        if (!(error instanceof RefusedError)) throw error;
+        if (writes.length === 1) return [{ id: first.id, code: error.code }];
+      }
+    }
+    // One document can make the engine refuse the full request. Two smaller requests find it.
+    const middle = Math.floor(writes.length / 2);
+    return [
+      ...(await write(index, writes.slice(0, middle))),
+      ...(await write(index, writes.slice(middle))),
+    ];
+  }
+
+  async function writeLines(index: string, lines: string[]): Promise<Refusal[]> {
+    const { items } = await send(
+      client.bulk(
+        // The client also accepts lines that are text, but its type does not tell it.
+        { index: writeAliasOf(index), require_alias: true, body: lines as unknown as object[] },
+        TRANSFER,
+      ),
+    );
+    return items.flatMap((item) => {
+      const result = item.index ?? item.delete;
+      // The index already has newer data after a conflict.
+      if (!result?.error || result.status === 409) return [];
+      const code = result.error.type;
+      if (!isRefusal(result.status)) throw new SearchEngineError(code);
+      return [{ id: result._id ?? "", code }];
+    });
+  }
+
   return {
     async ping() {
       const { body } = await client.cluster.health();
@@ -20,6 +174,97 @@ export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine
         throw new Error("OpenSearch cluster status is red");
       }
     },
+
+    async search(storeId, { text, locale, market, limit }) {
+      const locales = isFieldName(locale) ? ["default", locale] : ["default"];
+      const { hits } = await send(
+        client.search({
+          index: aliasOf(storeId),
+          body: {
+            size: limit,
+            _source: false,
+            track_total_hits: true,
+            query: {
+              bool: {
+                filter: [{ term: { publishedIn: { value: market } } }],
+                must: [
+                  {
+                    multi_match: {
+                      query: text,
+                      type: "cross_fields",
+                      operator: "and",
+                      fields: TEXT_FIELDS.flatMap((field) =>
+                        locales.map((locale) => `text.${field}.${locale}`),
+                      ),
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      );
+      const { total = 0 } = hits;
+      return {
+        ids: hits.hits.flatMap(({ _id }) => _id ?? []),
+        total: typeof total === "number" ? total : total.value,
+      };
+    },
+
+    async requestRebuild(storeId) {
+      const body = { _meta: { version: 0 } };
+      await send(client.indices.putMapping({ index: aliasOf(storeId), body }, CHANGE));
+    },
+
+    async readIndexes(storeId) {
+      const body = await send(
+        client.indices.get(
+          {
+            index: storeId ? `${aliasOf(storeId)}-*` : "primrow-*",
+            filter_path: ["*.aliases", "*.mappings._meta"],
+          },
+          TRANSFER,
+        ),
+      );
+      const stores = new Map<StoreId, StoreIndexes>();
+      for (const [name, { aliases, mappings }] of Object.entries(body)) {
+        const owner = INDEX_NAME.exec(name)?.[1] as StoreId | undefined;
+        if (!owner) continue;
+        const indexes = stores.get(owner) ?? { others: [] };
+        if (aliases?.[aliasOf(owner)]) {
+          indexes.live = { name, version: Number(mappings?._meta?.version ?? 0) };
+        } else {
+          indexes.others.push(name);
+        }
+        stores.set(owner, indexes);
+      }
+      return stores;
+    },
+
+    async createIndex(storeId) {
+      const index = `${aliasOf(storeId)}-${Date.now()}`;
+      const body = { ...NEW_INDEX, aliases: { [writeAliasOf(index)]: {} } };
+      await send(client.indices.create({ index, body }, CHANGE));
+      return index;
+    },
+
+    write,
+
+    async makeLive(storeId, index, previous) {
+      const alias = aliasOf(storeId);
+      await send(client.indices.refresh({ index }, CHANGE));
+      await changeAliases([
+        { add: { index, alias } },
+        // Fails when a different server already replaced the previous index.
+        ...(previous ? [{ remove: { index: previous, alias, must_exist: true } }] : []),
+      ]);
+      // A deletion in the same request makes searches fail for some milliseconds, because the engine
+      // closes the previous index before the searches know the new one.
+      if (previous) await deleteIndexes(storeId, [previous], index);
+    },
+
+    deleteIndexes,
+
     async close() {
       await client.close();
     },
