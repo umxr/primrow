@@ -1,0 +1,314 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createCatalog, migrate, type StoreId } from "@primrow/core";
+import { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import {
+  createShopify,
+  type Installation,
+  InvalidIdTokenError,
+  migrations,
+  NoAccessError,
+  ShopifyError,
+} from "./index.ts";
+
+const publicApp = { clientId: "public-app", secret: "public-secret" };
+const customApp = { clientId: "custom-app", secret: "custom-secret" };
+type App = typeof publicApp;
+
+const encryptionKey = randomBytes(32);
+let database: TestDatabase;
+const pools: Pool[] = [];
+/** Each server process has its own connections. */
+function startServer(key = encryptionKey) {
+  const pool = new Pool({ connectionString: database.url });
+  pools.push(pool);
+  return createShopify({ pool, apps: [publicApp, customApp], encryptionKey: key });
+}
+let pool: Pool;
+let server: ReturnType<typeof startServer>;
+let otherServer: ReturnType<typeof startServer>;
+
+/** An HTTP status, or no answer at all. */
+type Failure = number | "no answer";
+
+/** Keeps the rules of Shopify for tokens. */
+class FakeShopify {
+  expiresIn = 3600;
+  /** The next requests get these failures, and the requests after them get a normal answer. */
+  tokenFailures: Failure[] = [];
+  graphqlFailures: Failure[] = [];
+  tokenRequests: Record<string, string>[] = [];
+  graphqlRequests = 0;
+  #valid = new Set<string>();
+
+  uninstall() {
+    this.#valid.clear();
+  }
+
+  fetch = async (url: string, init: { body: string | URLSearchParams; headers: object }) => {
+    const isTokenRequest = url.endsWith("/admin/oauth/access_token");
+    const failure = (isTokenRequest ? this.tokenFailures : this.graphqlFailures).shift();
+    const parameters: Record<string, string> = isTokenRequest
+      ? Object.fromEntries(init.body as URLSearchParams)
+      : {};
+    if (isTokenRequest) this.tokenRequests.push(parameters);
+    else this.graphqlRequests++;
+    // Without this time, one server completes its work before the next one starts.
+    await sleep(50);
+    if (failure === "no answer") throw new TypeError("fetch failed");
+    if (failure) return new Response("{}", { status: failure });
+
+    if (!isTokenRequest) {
+      const token = new Headers(init.headers as HeadersInit).get("x-shopify-access-token") ?? "";
+      if (!this.#valid.has(token)) return new Response("{}", { status: 401 });
+      return Response.json({ data: { shopLocales: [{ locale: "de", primary: true }] } });
+    }
+    if (parameters.refresh_token && !this.#valid.has(parameters.refresh_token)) {
+      return Response.json({ error: "invalid_request" }, { status: 401 });
+    }
+    const [access, refresh] = [randomBytes(8).toString("hex"), randomBytes(8).toString("hex")];
+    this.#valid.add(access).add(refresh);
+    return Response.json({
+      access_token: access,
+      refresh_token: refresh,
+      expires_in: this.expiresIn,
+      refresh_token_expires_in: 7_776_000,
+      scope: "read_products,read_locales",
+    });
+  };
+}
+let shopify: FakeShopify;
+
+beforeAll(async () => {
+  database = await startPostgres();
+  pool = new Pool({ connectionString: database.url });
+  pools.push(pool);
+  await migrate(pool);
+  await migrate(pool, migrations);
+  server = startServer();
+  otherServer = startServer();
+}, 120_000);
+
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(pools.map((pool) => pool.end()));
+  await database?.stop();
+});
+
+let shop: string;
+beforeEach(() => {
+  shopify = new FakeShopify();
+  vi.stubGlobal("fetch", shopify.fetch);
+  shop = `shop-${randomBytes(4).toString("hex")}.myshopify.com`;
+});
+
+function idToken(app: App, changes: object = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: `https://${shop}/admin`,
+    dest: `https://${shop}`,
+    aud: app.clientId,
+    nbf: now,
+    exp: now + 60,
+    ...changes,
+  };
+  const content = [{ alg: "HS256" }, claims]
+    .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+    .join(".");
+  return `${content}.${createHmac("sha256", app.secret).update(content).digest("base64url")}`;
+}
+
+function sendWebhook(app: App, topic: string, triggeredAt = new Date(), payload: object = {}) {
+  const body = JSON.stringify(payload);
+  const headers = new Headers({
+    "shopify-api-key": app.clientId,
+    "x-shopify-topic": topic,
+    "x-shopify-shop-domain": shop,
+    "x-shopify-triggered-at": triggeredAt.toISOString(),
+    "x-shopify-hmac-sha256": createHmac("sha256", app.secret).update(body).digest("base64"),
+  });
+  return server.receiveWebhook(headers, Buffer.from(body));
+}
+
+/** The IDs of the stores in the core that belong to the shop. */
+async function storesOfShop() {
+  const { rows } = await pool.query<{ id: StoreId }>(
+    "select store.id from store join shopify_shop on store_id = store.id where domain = $1",
+    [shop],
+  );
+  return rows.map(({ id }) => id);
+}
+const countStores = async () => (await pool.query("select from store")).rowCount;
+
+/** Opens the app with an access token that needs a refresh in the next call. */
+async function openWithOldToken(expiresIn = 60): Promise<Installation> {
+  shopify.expiresIn = expiresIn;
+  const installation = await server.openApp(idToken(publicApp));
+  shopify.expiresIn = 3600;
+  shopify.tokenRequests = [];
+  return installation;
+}
+
+it("refreshes a token before it expires, one time for all servers", async () => {
+  const installation = await openWithOldToken();
+  const tokens = await Promise.all(
+    [server, otherServer, server, otherServer].map((each) => each.accessToken(installation)),
+  );
+  expect(shopify.tokenRequests).toMatchObject([{ grant_type: "refresh_token" }]);
+  expect(new Set(tokens).size).toBe(1);
+
+  expect(await server.accessToken(installation)).toBe(tokens[0]);
+  expect(shopify.tokenRequests, "the new token is valid for an hour").toHaveLength(1);
+});
+
+it("tries again with the same refresh token when Shopify has a problem", async () => {
+  const installation = await openWithOldToken(0);
+  shopify.tokenFailures = [503, "no answer", 429];
+  await expect(server.accessToken(installation)).rejects.toThrow(ShopifyError);
+
+  shopify.tokenFailures = [503, "no answer"];
+  expect(await server.accessToken(installation)).toBeTruthy();
+  const refreshTokens = shopify.tokenRequests.map(({ refresh_token }) => refresh_token);
+  expect(refreshTokens).toHaveLength(6);
+  expect(new Set(refreshTokens).size).toBe(1);
+});
+
+it("continues with a token that is still valid when a refresh is not possible", async () => {
+  const installation = await openWithOldToken(60);
+  shopify.tokenFailures = [500, 500, 500];
+  expect(await server.accessToken(installation)).toBeTruthy();
+});
+
+it("stops when Shopify refuses the tokens, until the merchant opens the app again", async () => {
+  const refusals = {
+    "the refresh token": () => openWithOldToken(),
+    "the access token": () => server.openApp(idToken(publicApp)),
+  };
+  for (const [name, open] of Object.entries(refusals)) {
+    const installation = await open();
+    shopify.uninstall();
+    const query = () => server.graphql(installation, "{ shop { id } }");
+    await expect(query(), name).rejects.toThrow(NoAccessError);
+
+    shopify.tokenRequests = [];
+    shopify.graphqlRequests = 0;
+    await expect(query(), name).rejects.toThrow(NoAccessError);
+    expect([shopify.tokenRequests.length, shopify.graphqlRequests], name).toEqual([0, 0]);
+
+    await server.openApp(idToken(publicApp));
+    await expect(query(), name).resolves.toBeTruthy();
+  }
+});
+
+it("does not decrypt tokens of a different installation or a different key", async () => {
+  const victim = await server.openApp(idToken(publicApp));
+  const other = await server.openApp(idToken(customApp));
+  await pool.query(
+    `update shopify_installation set tokens =
+       (select tokens from shopify_installation where shop = $1 and client_id = $2)
+     where shop = $1 and client_id = $3`,
+    [shop, victim.clientId, other.clientId],
+  );
+  await expect(server.accessToken(other)).rejects.toThrow("ENCRYPTION_KEY");
+  await expect(startServer(randomBytes(32)).accessToken(victim)).rejects.toThrow("ENCRYPTION_KEY");
+
+  // The next opening of the app repairs it.
+  await server.openApp(idToken(customApp));
+  expect(await server.accessToken(other)).not.toBe(await server.accessToken(victim));
+});
+
+it("makes one store when a merchant opens two apps for the first time at the same time", async () => {
+  const before = (await countStores()) ?? 0;
+  await Promise.all(
+    [server, otherServer].flatMap((each) => [
+      each.openApp(idToken(publicApp)),
+      each.openApp(idToken(customApp)),
+    ]),
+  );
+  expect(shopify.tokenRequests.map(({ client_id }) => client_id).sort()).toEqual([
+    customApp.clientId,
+    publicApp.clientId,
+  ]);
+  expect(await storesOfShop()).toHaveLength(1);
+  expect(await countStores()).toBe(before + 1);
+});
+
+it("keeps nothing of a first opening that fails in the middle", async () => {
+  const before = await countStores();
+  shopify.graphqlFailures = [500];
+  await expect(server.openApp(idToken(publicApp))).rejects.toThrow(ShopifyError);
+  expect(await countStores()).toBe(before);
+
+  const installation = await server.openApp(idToken(publicApp));
+  expect(await storesOfShop()).toHaveLength(1);
+  expect(await server.accessToken(installation)).toBeTruthy();
+});
+
+it("asks for a new ID token when Shopify refuses it, and permits a small clock difference", async () => {
+  shopify.tokenFailures = [400];
+  await expect(server.openApp(idToken(publicApp))).rejects.toThrow(InvalidIdTokenError);
+  expect(shopify.tokenRequests, "a new try with the same ID token cannot help").toHaveLength(1);
+
+  const now = Math.floor(Date.now() / 1000);
+  const verify = (changes: object) => () => server.verifyIdToken(idToken(publicApp, changes));
+  expect(verify({ exp: now - 3 })).not.toThrow();
+  expect(verify({ nbf: now + 3 })).not.toThrow();
+  expect(verify({ nbf: now + 60 })).toThrow(InvalidIdTokenError);
+});
+
+it("ignores a webhook from before the present installation", async () => {
+  const beforeInstallation = new Date(Date.now() - 1000);
+  const installation = await server.openApp(idToken(publicApp));
+  const scopes = async () =>
+    (await pool.query("select scopes from shopify_installation where shop = $1", [shop])).rows[0]
+      .scopes;
+
+  await sendWebhook(publicApp, "app/uninstalled", beforeInstallation);
+  await sendWebhook(publicApp, "app/scopes_update", beforeInstallation, { current: ["old"] });
+  expect(await server.accessToken(installation)).toBeTruthy();
+  expect(await scopes()).toEqual(["read_products", "read_locales"]);
+
+  await sendWebhook(publicApp, "app/scopes_update", new Date(), { current: ["read_products"] });
+  expect(await scopes()).toEqual(["read_products"]);
+  await sendWebhook(publicApp, "app/uninstalled", new Date());
+  await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
+});
+
+it("asks Shopify before shop/redact deletes a store that looks installed", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  if (!storeId) throw new Error("The shop has no store");
+  const catalog = createCatalog(pool).forStore(storeId);
+  await catalog.saveMarket({ id: "eu", currency: "EUR" });
+
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await storesOfShop(), "the app is installed").toHaveLength(1);
+
+  // Shopify did not deliver app/uninstalled.
+  shopify.uninstall();
+  shopify.graphqlFailures = ["no answer"];
+  await expect(sendWebhook(publicApp, "shop/redact")).rejects.toThrow(ShopifyError);
+  expect(await storesOfShop(), "Shopify did not answer").toHaveLength(1);
+
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await storesOfShop()).toEqual([]);
+  expect((await pool.query("select from market where store_id = $1", [storeId])).rowCount).toBe(0);
+  await sendWebhook(publicApp, "shop/redact");
+});
+
+it("keeps the store until the last app registration is gone", async () => {
+  await server.openApp(idToken(publicApp));
+  await sendWebhook(publicApp, "app/uninstalled");
+  await sendWebhook(customApp, "shop/redact");
+  expect(await storesOfShop(), "the custom app was never on this shop").toHaveLength(1);
+
+  await server.openApp(idToken(customApp));
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await storesOfShop(), "the custom app is installed").toHaveLength(1);
+
+  await sendWebhook(customApp, "app/uninstalled");
+  await sendWebhook(customApp, "shop/redact");
+  expect(await storesOfShop()).toEqual([]);
+});

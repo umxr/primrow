@@ -87,6 +87,19 @@ importers:
         specifier: ^3.10.0
         version: 3.10.0
 
+  packages/shopify:
+    dependencies:
+      '@primrow/core':
+        specifier: workspace:*
+        version: link:../core
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
 packages:
 
   '@asteasolutions/zod-to-openapi@9.3.0':
