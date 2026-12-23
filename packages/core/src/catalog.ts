@@ -18,8 +18,11 @@ import {
 } from "./shopper.ts";
 import { inTransaction } from "./transaction.ts";
 
+/** With a client, `createStore` and `deleteStore` are part of the transaction of that client. */
 export interface Catalog {
-  createStore(store: { defaultLocale: Locale }): Promise<StoreId>;
+  createStore(store: { defaultLocale: Locale }, client?: PoolClient): Promise<StoreId>;
+  /** Deletes the store and all its data. You can repeat it. */
+  deleteStore(storeId: StoreId, client?: PoolClient): Promise<void>;
   /** The only access to the data of a store, so that no operation can omit the store. */
   forStore(storeId: StoreId): StoreCatalog;
 }
@@ -173,13 +176,16 @@ function toRows(products: readonly Product[]) {
 
 export function createCatalog(pool: Pool): Catalog {
   return {
-    async createStore({ defaultLocale }) {
+    async createStore({ defaultLocale }, client) {
       const id = randomUUID() as StoreId;
-      await pool.query("insert into store (id, default_locale) values ($1, $2)", [
+      await (client ?? pool).query("insert into store (id, default_locale) values ($1, $2)", [
         id,
         defaultLocale,
       ]);
       return id;
+    },
+    async deleteStore(storeId, client) {
+      await (client ?? pool).query("delete from store where id = $1", [storeId]);
     },
     forStore: (storeId) => storeCatalog(pool, storeId),
   };

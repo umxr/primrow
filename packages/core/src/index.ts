@@ -1,5 +1,5 @@
 export { type Catalog, createCatalog, type StoreCatalog } from "./catalog.ts";
-export { migrate } from "./migrate.ts";
+export { type Migrations, migrate } from "./migrate.ts";
 export type {
   Collection,
   Image,
@@ -18,3 +18,4 @@ export type {
   StoreId,
   Variant,
 } from "./model.ts";
+export { inTransaction } from "./transaction.ts";
