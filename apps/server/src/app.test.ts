@@ -55,6 +55,7 @@ describe("with Shopify", () => {
   // The pool never connects, because these requests stop before the database.
   const shopify = createShopify({
     pool: new Pool(),
+    webhookPool: new Pool(),
     apps: [registration],
     encryptionKey: Buffer.alloc(32),
   });

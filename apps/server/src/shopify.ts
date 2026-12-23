@@ -103,7 +103,8 @@ export function addShopifyRoutes(
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
       const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);
-      log(`Shopify webhook ${topic} for shop ${shopId ?? "without an ID"}`);
+      // The webhooks for products and collections have no ID of the shop, and there are very many.
+      if (shopId) log(`Shopify webhook ${topic} for shop ${shopId}`);
       return c.body(null, 200);
     } catch (error) {
       if (!(error instanceof InvalidWebhookError)) throw error;

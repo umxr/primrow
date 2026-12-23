@@ -20,6 +20,20 @@ api_version = "2026-10"
   compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
   uri = "/shopify/webhooks"
 
+  # Primrow reads each changed item again, so it needs only the ID. Shopify sends two webhooks with the
+  # same content only one time, and `updated_at` makes the content of each change different.
+  [[webhooks.subscriptions]]
+  topics = [
+    "products/create",
+    "products/update",
+    "products/delete",
+    "collections/create",
+    "collections/update",
+    "collections/delete"
+  ]
+  uri = "/shopify/webhooks"
+  include_fields = [ "id", "admin_graphql_api_id", "updated_at" ]
+
 [build]
 # On the development store only, `shopify app dev` replaces application_url with its own URL.
 automatically_update_urls_on_dev = true
