@@ -44,7 +44,10 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 | ----------------- | ---------------------------------------------- |
 | `apps/server`     | REST API and, later, background jobs           |
 | `apps/admin`      | Admin portal                                   |
+| `packages/core`   | Product data model and database migrations     |
 | `packages/search` | Search engine interface and OpenSearch adapter |
+
+The server applies the database migrations when it starts. To change the tables, add a `.sql` file to `packages/core/migrations`. Do not change a file that is already on `main`, because the server applies each file only one time.
 
 ## Licence
 

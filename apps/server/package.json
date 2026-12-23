@@ -12,6 +12,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "@hono/zod-openapi": "^1.6.5",
+    "@primrow/core": "workspace:*",
     "@primrow/search": "workspace:*",
     "hono": "^5.0.5",
     "pg": "^8.23.1",
