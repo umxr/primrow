@@ -25,10 +25,14 @@ export interface KeyOwner {
 
 export interface Keys {
   /**
-   * Only this answer contains a secret key. Throws a KeyLimitError when the store has too many keys,
-   * and an UnknownStoreError when it does not exist.
+   * Only this answer contains a secret key. `madeBy` is the ID of the key that asks for the new one,
+   * and a merchant has none. Throws a KeyLimitError when the store has too many keys, an
+   * UnknownKeyError when `madeBy` does not exist now, and an UnknownStoreError without a store.
    */
-  create(storeId: StoreId, key: Pick<ApiKey, "type" | "name">): Promise<Required<ApiKey>>;
+  create(
+    storeId: StoreId,
+    key: Pick<ApiKey, "type" | "name"> & { madeBy?: string | undefined },
+  ): Promise<Required<ApiKey>>;
   /** The oldest key is first. */
   list(storeId: StoreId): Promise<ApiKey[]>;
   /** Gives false when the store has no key with this ID. */
@@ -42,12 +46,16 @@ export const MAX_KEYS = 50;
 export class KeyLimitError extends Error {
   override name = "KeyLimitError";
 }
+export class UnknownKeyError extends Error {
+  override name = "UnknownKeyError";
+}
 export class UnknownStoreError extends Error {
   override name = "UnknownStoreError";
 }
 
 const PREFIXES = { public: "pk_", secret: "sk_" };
 const KEY = /^(pk|sk)_[\w-]{32}$/;
+const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 /** False for a text that cannot be a key. Only the database knows if the key exists. */
 export const hasKeyFormat = (text: string) => KEY.test(text);
@@ -56,7 +64,7 @@ const hashOf = (key: string) => createHash("sha256").update(key).digest();
 
 export function createKeys(pool: Pool): Keys {
   return {
-    create: (storeId, { type, name }) =>
+    create: (storeId, { type, name, madeBy }) =>
       inTransaction(pool, async (client) => {
         // Two new keys at the same time cannot pass the limit. This lock does not wait for a save of
         // products, which can need seconds.
@@ -64,6 +72,15 @@ export function createKeys(pool: Pool): Keys {
           storeId,
         ]);
         if (store.rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
+        if (madeBy !== undefined) {
+          // A person can hold a request until the merchant deletes the key. The lock makes such a
+          // deletion wait for this key.
+          const maker = await client.query(
+            "select from api_key where store_id = $1 and id = $2 for key share",
+            [storeId, madeBy],
+          );
+          if (maker.rowCount === 0) throw new UnknownKeyError(`Key ${madeBy} does not exist`);
+        }
         const key = PREFIXES[type] + randomBytes(24).toString("base64url");
         const { rows } = await client.query<{ id: string; createdAt: Date }>(
           `insert into api_key (id, store_id, type, name, hash, public_key)
@@ -86,11 +103,11 @@ export function createKeys(pool: Pool): Keys {
     },
 
     async remove(storeId, id) {
-      // As text, because PostgreSQL refuses a text that is not a UUID.
-      const { rowCount } = await pool.query(
-        "delete from api_key where store_id = $1 and id::text = $2",
-        [storeId, id],
-      );
+      if (!UUID.test(id)) return false;
+      const { rowCount } = await pool.query("delete from api_key where store_id = $1 and id = $2", [
+        storeId,
+        id,
+      ]);
       return rowCount === 1;
     },
 

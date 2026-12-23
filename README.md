@@ -108,7 +108,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
 - Each key can do 100 requests each second, and 200 at once after a quiet time. The limit is for each server process.
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
-- The servers refuse a deleted key after less than 10 seconds.
+- The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.
 
 `/openapi.json` describes all endpoints, also those for the keys.
 

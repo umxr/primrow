@@ -5,6 +5,7 @@ import {
   type KeyOwner,
   type Keys,
   type StoreId,
+  UnknownKeyError,
   UnknownStoreError,
 } from "@primrow/core";
 import {
@@ -187,7 +188,8 @@ export function addApi(
         const error = "Send a secret key only in the Authorization header. Replace this key";
         return c.json({ error }, 401);
       }
-      const token = bearerTokenOf(c) ?? inAddress ?? "";
+      // Only a page of a storefront needs a key in the address.
+      const token = bearerTokenOf(c) ?? (types.includes("public") ? inAddress : undefined) ?? "";
       let caller: Caller | undefined;
       try {
         caller = await findCaller(token, types);
@@ -320,12 +322,14 @@ export function addApi(
     }),
     async (c) => {
       try {
-        const key = await keys.create(c.var.caller.storeId, c.req.valid("json"));
+        const { id, type, storeId } = c.var.caller;
+        const madeBy = type === "merchant" ? undefined : id;
+        const key = await keys.create(storeId, { ...c.req.valid("json"), madeBy });
         return c.json(toKeyAnswer(key), 201);
       } catch (error) {
         if (error instanceof KeyLimitError) return c.json({ error: error.message }, 409);
-        // The store went away after the check of the key.
-        if (error instanceof UnknownStoreError) {
+        // The key or the store went away after the check.
+        if (error instanceof UnknownKeyError || error instanceof UnknownStoreError) {
           return c.json({ error: "The key is not valid" }, 401);
         }
         throw error;

@@ -51,7 +51,7 @@ it("removes only a key of the same store, and all keys of a deleted store", asyn
   const [store, other] = [await newStore(), await newStore()];
   const { id, key } = await keys.create(store, { type: "public", name: "Storefront" });
   expect(await keys.remove(other, id)).toBe(false);
-  expect(await keys.remove(store, "not an ID")).toBe(false);
+  for (const wrong of ["not an ID", "\0", ""]) expect(await keys.remove(store, wrong)).toBe(false);
   expect(await keys.findOwner(key)).toBeDefined();
   expect(await keys.remove(store, id)).toBe(true);
   expect(await keys.remove(store, id)).toBe(false);
@@ -63,6 +63,19 @@ it("removes only a key of the same store, and all keys of a deleted store", asyn
   await expect(keys.create(store, { type: "public", name: "Late" })).rejects.toMatchObject({
     name: "UnknownStoreError",
   });
+});
+
+it("lets only a key that exists make a different key", async () => {
+  const store = await newStore();
+  const { id: madeBy } = await keys.create(store, { type: "secret", name: "Server" });
+  const next = { type: "secret", name: "Next", madeBy } as const;
+  await keys.create(store, next);
+  await expect(keys.create(await newStore(), next), "a different store").rejects.toMatchObject({
+    name: "UnknownKeyError",
+  });
+  await keys.remove(store, madeBy);
+  await expect(keys.create(store, next)).rejects.toMatchObject({ name: "UnknownKeyError" });
+  expect(await keys.list(store)).toHaveLength(1);
 });
 
 it("has a limit for the keys of a store, also when they arrive together", async () => {

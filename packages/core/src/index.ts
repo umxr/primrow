@@ -7,6 +7,7 @@ export {
   type KeyOwner,
   type Keys,
   type KeyType,
+  UnknownKeyError,
   UnknownStoreError,
 } from "./keys.ts";
 export { tryLock } from "./lock.ts";
