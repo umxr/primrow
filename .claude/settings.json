@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(!.env.example)",
+
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore *)",
+      "Bash(git clean *)",
+      "Bash(git stash drop *)",
+      "Bash(git stash clear *)",
+      "Bash(git branch -D *)",
+
+      "Bash(git push -f *)",
+      "Bash(git push * --force)",
+      "Bash(git push --force *)",
+      "Bash(git push * --force *)",
+      "Bash(git push * main)",
+      "Bash(git push *:main)",
+
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Bash(gh repo delete *)",
+      "Bash(gh repo edit *)",
+      "Bash(gh release create *)",
+
+      "Bash(npm publish *)",
+      "Bash(pnpm publish *)",
+      "Bash(pnpm * publish *)",
+      "Bash(docker push *)",
+      "Bash(vercel *--prod*)",
+      "Bash(vercel promote *)",
+      "Bash(railway up *)",
+      "Bash(railway down *)",
+      "Bash(railway delete *)",
+      "Bash(shopify app deploy *)",
+      "Bash(shopify app release *)",
+      "Bash(shopify theme push *)",
+      "Bash(shopify theme publish *)",
+
+      "Bash(docker compose down *-v*)",
+      "Bash(docker volume rm *)",
+      "Bash(docker volume prune *)",
+      "Bash(docker system prune *)",
+
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/settings*.json)",
+      "Edit(/scripts/check.sh)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh"]
+          }
+        ]
+      }
+    ]
+  }
+}
