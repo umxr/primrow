@@ -11,10 +11,12 @@ const owners: Record<string, KeyOwner> = {
   [secretKey]: { id: "2", type: "secret", storeId },
 };
 
+const noProducts = async () => ({ products: [], total: 0 });
 function start({
-  search = async () => ({ products: [], total: 0 }),
+  search = noProducts,
+  listCollection = noProducts,
   ...changes
-}: Partial<Keys> & Partial<Pick<SearchEngine, "search">> = {}) {
+}: Partial<Keys> & Partial<Pick<SearchEngine, "search" | "listCollection">> = {}) {
   const log = vi.fn();
   const onError = vi.fn();
   const keys: Keys = {
@@ -24,11 +26,11 @@ function start({
     remove: async () => true,
     ...changes,
   };
-  const app = createApp({ checks: {}, api: { keys, engine: { search } }, log, onError });
-  const read = (parameters: Record<string, string> = {}, init?: RequestInit) =>
+  const engine = { search, listCollection };
+  const app = createApp({ checks: {}, api: { keys, engine }, log, onError });
+  const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
-      `/v1/search?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,
-      init,
+      `${path}?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,
     );
   const post = (body: string, headers: Record<string, string> = {}) =>
     app.request("/v1/keys", {
@@ -125,6 +127,62 @@ it("lets a page on a different origin read each answer of the search, and only o
   const list = await app.request("/v1/keys", { headers: { authorization: `Bearer ${secretKey}` } });
   expect(list.status).toBe(200);
   expect(list.headers.get("access-control-allow-origin")).toBeNull();
+});
+
+it("lists a collection with the same rules as a search", async () => {
+  const listCollection = vi.fn(noProducts);
+  const { app, read } = start({ listCollection });
+  const path = (id: string) => `/v1/collections/${encodeURIComponent(id)}/products`;
+  const id = "gid://shop/Collection/1?a=ü%2F";
+  const response = await read({}, path(id));
+  expect(await response.json()).toEqual({ products: [], total: 0, page: 1 });
+  expect(response.headers.get("access-control-allow-origin")).toBe("*");
+  const all = { collection: id, market: "uk", locale: "en" };
+  expect(listCollection).toHaveBeenLastCalledWith(storeId, {
+    ...all,
+    sort: "collection",
+    page: 1,
+    limit: 24,
+  });
+  await read({ sort: "price_asc", page: "2", limit: "10" }, path(id));
+  expect(listCollection).toHaveBeenLastCalledWith(storeId, {
+    ...all,
+    sort: "price_asc",
+    page: 2,
+    limit: 10,
+  });
+
+  listCollection.mockClear();
+  for (const [name, value] of [
+    ["sort", "relevance"],
+    ["page", "417"],
+    ["limit", "101"],
+    ["market", "secret".repeat(40)],
+  ] as const) {
+    const refused = await read({ [name]: value }, path(id));
+    expect(refused.status, name).toBe(400);
+    expect(refused.headers.get("access-control-allow-origin")).toBe("*");
+    const { error } = (await refused.json()) as { error: string };
+    expect(error).toContain(name);
+    expect(error).not.toContain("secret");
+  }
+  expect((await read({}, path("x".repeat(201)))).status).toBe(400);
+  expect((await read({ key: "pk_wrong" }, path(id))).status).toBe(401);
+  expect((await read({ key: secretKey }, path(id))).status, "a secret key in the address").toBe(
+    401,
+  );
+  expect(listCollection).not.toHaveBeenCalled();
+
+  const allowed = await app.request(path(id), {
+    method: "OPTIONS",
+    headers: { origin: "https://shop.example", "access-control-request-method": "GET" },
+  });
+  expect(allowed.status).toBe(204);
+
+  const broken = start({ listCollection: () => Promise.reject(new SearchEngineError("no_index")) });
+  const later = await broken.read({}, path(id));
+  expect(later.status).toBe(503);
+  expect(later.headers.get("retry-after")).toBe("5");
 });
 
 it("asks the client to try again when the engine or the database fails, with one line in the log", async () => {
