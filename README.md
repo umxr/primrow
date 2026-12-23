@@ -31,6 +31,8 @@ Keep a copy of `ENCRYPTION_KEY`. With a new key, the server cannot read the stor
 
 To change the secret of an app, set `clientId:newSecret,clientId:oldSecret`. The server then uses the new secret for each new token. A store gets a new token when its merchant opens the app, so do not revoke the old secret in the Dev Dashboard before that. If you revoke it too early, the merchant must open the app again. One hour after you revoke the old secret, remove it from the setting.
 
+When a merchant installs the app, the server imports the full catalog: products, prices, translations, public metafields and the collections of the Online Store. The page of the app shows the progress. An import continues after a restart of the server. For this, `DATABASE_URL` must connect to PostgreSQL directly or through a pooler in session mode, because an import holds a lock on its connection.
+
 ### Use your own app
 
 Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli).
@@ -39,15 +41,18 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 2. In that file, set `application_url` to the address of your server, and set `embedded = true`.
 3. Copy the sections `[access_scopes]` and `[webhooks]` from `shopify.app.toml` to that file. Without the webhooks, the server does not know when a merchant removes the app.
 4. Run `shopify app deploy --config <name>`.
-5. Copy the client ID and the secret from the [Dev Dashboard](https://dev.shopify.com/dashboard) to `SHOPIFY_APPS`. Start the server again. If the store is not in your Shopify organization, also add the public IP address of your server to the IP allowlist of the app.
-6. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store.
+5. In the [Dev Dashboard](https://dev.shopify.com/dashboard), go to **Apps**, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Without it, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
+6. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again. If the store is not in your Shopify organization, also add the public IP address of your server to the IP allowlist of the app.
+7. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store and the import of the catalog.
+
+Did you make your app before Primrow had the import? Copy the section `[access_scopes]` again, because the import needs the scope `read_publications`. Then do steps 4 and 5, and open the app on each store.
 
 ### Test on a development store
 
 1. Do the steps in [Develop](#develop), but not `pnpm dev`.
 2. Set `ENCRYPTION_KEY` in the `.env` file. Shopify CLI gives the client ID and the secret to the server.
-3. Run `shopify app dev`. If you cannot use the app in `shopify.app.toml`, make your own app first and add `--config <name>`.
-4. Open the preview link and install the app. The page shows the domain of the connected store.
+3. Run `shopify app dev`. If you cannot use the app in `shopify.app.toml`, make your own app first and add `--config <name>`. Enable bulk queries for the app, as in [Use your own app](#use-your-own-app).
+4. Open the preview link and install the app. The page shows the domain of the connected store and the import of the catalog.
 
 After a change to `apps/admin`, start `shopify app dev` again, because the server uses the built page.
 
@@ -73,13 +78,13 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 
 ## Structure
 
-| Folder             | Contents                                                 |
-| ------------------ | -------------------------------------------------------- |
-| `apps/server`      | REST API and, later, background jobs                     |
-| `apps/admin`       | Admin portal                                             |
-| `packages/core`    | Product data model and database migrations               |
-| `packages/search`  | Search engine interface and OpenSearch adapter           |
-| `packages/shopify` | Shopify connector: installation, access tokens, webhooks |
+| Folder             | Contents                                          |
+| ------------------ | ------------------------------------------------- |
+| `apps/server`      | REST API and background jobs                      |
+| `apps/admin`       | Admin portal                                      |
+| `packages/core`    | Product data model and database migrations        |
+| `packages/search`  | Search engine interface and OpenSearch adapter    |
+| `packages/shopify` | Shopify connector: installation, import, webhooks |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 

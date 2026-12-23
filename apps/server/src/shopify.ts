@@ -2,16 +2,35 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
+  IMPORT_FAILURES,
   type Installation,
   InvalidIdTokenError,
   InvalidWebhookError,
   type Shopify,
 } from "@primrow/shopify";
+import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
 const Session = z.object({ shop: z.string() }).openapi("ShopifySession");
+const ImportCount = z.object({
+  imported: z.number().int(),
+  skipped: z.number().int().openapi({
+    description: "The items that shoppers cannot see, or that Primrow could not save",
+  }),
+});
+const ImportStatus = z
+  .object({
+    state: z.enum(["running", "done", "failed"]),
+    reason: z
+      .enum(IMPORT_FAILURES)
+      .optional()
+      .openapi({ description: "Only a failed import has it" }),
+    products: ImportCount,
+    collections: ImportCount,
+  })
+  .openapi("ShopifyImport");
 const Failure = z.object({ error: z.string() }).openapi("Failure");
 const content = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
 
@@ -27,6 +46,28 @@ const sessionRoute = createRoute({
   },
 });
 
+const importRoute = createRoute({
+  method: "get",
+  path: "/shopify/import",
+  summary: "Tell the progress of the import of the catalog",
+  security: [{ shopifyIdToken: [] }],
+  responses: {
+    200: { description: "The last import of the store", content: content(ImportStatus) },
+    401: { description: "The ID token is not valid. Get a new one", content: content(Failure) },
+    404: { description: "The store has no import. Open a session", content: content(Failure) },
+  },
+});
+
+const idTokenOf = (c: Context) =>
+  /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+
+/** The header tells App Bridge to get a new ID token. */
+function refuseIdToken(c: Context, error: unknown) {
+  if (!(error instanceof InvalidIdTokenError)) throw error;
+  c.header("X-Shopify-Retry-Invalid-Session-Request", "1");
+  return c.json({ error: error.message }, 401);
+}
+
 /** `log` gets only topics and IDs. */
 export function addShopifyRoutes(
   app: OpenAPIHono,
@@ -40,14 +81,20 @@ export function addShopifyRoutes(
   });
 
   app.openapi(sessionRoute, async (c) => {
-    const [, idToken = ""] = /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "") ?? [];
     try {
-      const { shop } = await shopify.openApp(idToken);
+      const { shop } = await shopify.openApp(idTokenOf(c));
       return c.json({ shop }, 200);
     } catch (error) {
-      if (!(error instanceof InvalidIdTokenError)) throw error;
-      c.header("X-Shopify-Retry-Invalid-Session-Request", "1");
-      return c.json({ error: error.message }, 401);
+      return refuseIdToken(c, error);
+    }
+  });
+
+  app.openapi(importRoute, async (c) => {
+    try {
+      const status = await shopify.readImport(shopify.verifyIdToken(idTokenOf(c)));
+      return status ? c.json(status, 200) : c.json({ error: "The store has no import" }, 404);
+    } catch (error) {
+      return refuseIdToken(c, error);
     }
   });
 

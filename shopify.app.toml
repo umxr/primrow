@@ -7,7 +7,7 @@ application_url = "https://example.com"
 embedded = true
 
 [access_scopes]
-scopes = "read_products,read_locales,read_markets,read_translations"
+scopes = "read_products,read_locales,read_markets,read_translations,read_publications"
 
 [auth]
 redirect_urls = [ ]

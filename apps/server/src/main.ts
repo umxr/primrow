@@ -19,8 +19,9 @@ function connect(options: PoolConfig = {}) {
   return pool;
 }
 const database = connect();
-// A connection can wait many seconds for Shopify, and a search must not wait for it.
-const shopifyDatabase = connect({ max: 5, connectionTimeoutMillis: 10_000 });
+// A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
+// each keep one connection.
+const shopifyDatabase = connect({ max: 7, connectionTimeoutMillis: 10_000 });
 
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)
@@ -38,6 +39,8 @@ const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
   apps && encryptionKey ? createShopify({ pool: shopifyDatabase, apps, encryptionKey }) : undefined;
 
+const log = (message: string) => console.log(message);
+
 const app = createApp({
   checks: {
     database: async () => {
@@ -49,7 +52,7 @@ const app = createApp({
     console.error(`${name} is not available:`, error instanceof Error ? error.message : error),
   adminDir: config.ADMIN_DIR,
   shopify,
-  log: (message) => console.log(message),
+  log,
   // As for a migration, the message of a database error can contain data, but its code cannot.
   onError: (error) =>
     console.error("A request failed:", (error as { code?: string }).code ?? error.message),
@@ -59,11 +62,18 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
   console.log(`Primrow listens on port ${port}`),
 );
 
-let stopping = false;
+const stopping = new AbortController();
+const imports = shopify?.runImports({ signal: stopping.signal, log });
+
+/** Docker kills a container after 10 seconds. */
+const MAX_STOP_MS = 5000;
+
 async function stop() {
-  if (stopping) return;
-  stopping = true;
-  await new Promise((resolve) => server.close(resolve));
+  if (stopping.signal.aborted) return;
+  stopping.abort();
+  // An import can wait for a long statement. The next server continues it, as after a crash.
+  setTimeout(() => process.exit(), MAX_STOP_MS).unref();
+  await Promise.all([new Promise((resolve) => server.close(resolve)), imports]);
   await Promise.all([database.end(), shopifyDatabase.end(), search.close()]);
 }
 process.on("SIGTERM", stop);

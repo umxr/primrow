@@ -9,6 +9,15 @@ import {
 const API_VERSION = "2026-10";
 const TIMEOUT_MS = 5000;
 const RETRY_DELAYS_MS = [200, 1000];
+/** The codes of a refused query that Shopify can accept later. */
+const TRANSIENT_CODES = [
+  "THROTTLED",
+  "INTERNAL_SERVER_ERROR",
+  "TIMEOUT",
+  // Too many bulk operations at the same time.
+  "LIMIT_REACHED",
+  "OPERATION_IN_PROGRESS",
+];
 
 /** Shopify did not answer, or gave an answer that we cannot use. The message contains no data. */
 export class ShopifyError extends Error {
@@ -17,17 +26,35 @@ export class ShopifyError extends Error {
   readonly status: number | undefined;
   /** The error code of a refused token, such as "invalid_grant". */
   readonly reason: string | undefined;
+  /** The error codes of a refused query, such as "THROTTLED". Its HTTP status is 200. */
+  readonly codes: readonly string[];
 
-  constructor(message: string, status?: number, reason?: string) {
+  constructor(message: string, status?: number, reason?: string, codes: readonly string[] = []) {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.codes = codes;
   }
 
   get isTransient(): boolean {
+    if (this.codes.length > 0) return this.codes.every((code) => TRANSIENT_CODES.includes(code));
     return this.status === undefined || this.status === 429 || this.status >= 500;
   }
 }
+
+/** Sends a query to the Admin API of one shop. */
+export type Graphql = <T>(query: string, variables?: Record<string, unknown>) => Promise<T>;
+
+/** The app is not installed, or Shopify refused its tokens. The merchant must open the app. */
+export class NoAccessError extends Error {
+  override name = "NoAccessError";
+}
+
+/** The message of an error of `fetch` can contain the address. */
+export const networkErrorKind = (error: unknown): string => {
+  const { name, cause } = error as Error & { cause?: { code?: string } };
+  return cause?.code ?? name;
+};
 
 /** The tokens of one installation, as Shopify gives them for an ID token or a refresh token. */
 export interface Grant {
@@ -42,6 +69,7 @@ async function post(
   path: string,
   body: string | URLSearchParams,
   headers: Record<string, string> = {},
+  signal = AbortSignal.timeout(TIMEOUT_MS),
 ): Promise<{ status: number; body: unknown }> {
   try {
     const response = await fetch(`https://${shop}${path}`, {
@@ -50,14 +78,13 @@ async function post(
       body,
       // A redirect must not take a token or a secret to a different server.
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal,
     });
     const text = await response.text();
     // A failure can come without JSON, but its status is still an answer.
     return { status: response.status, body: response.ok ? JSON.parse(text) : parseObject(text) };
   } catch (error) {
-    const { name, cause } = error as Error & { cause?: { code?: string } };
-    throw new ShopifyError(`Shopify did not answer: ${cause?.code ?? name}`);
+    throw new ShopifyError(`Shopify did not answer: ${networkErrorKind(error)}`);
   }
 }
 
@@ -149,24 +176,30 @@ export function refreshGrant(
   );
 }
 
+/** Shopify also refuses a query with the HTTP status 200. */
+export const refusedQuery = (codes: readonly string[]) =>
+  new ShopifyError(`Shopify refused a query: ${codes.join(", ")}`, 200, undefined, codes);
+
 export async function requestGraphql<T>(
   shop: ShopDomain,
   accessToken: string,
   query: string,
   variables: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   const { status, body } = await post(
     shop,
     `/admin/api/${API_VERSION}/graphql.json`,
     JSON.stringify({ query, variables }),
     { "content-type": "application/json", "x-shopify-access-token": accessToken },
+    signal,
   );
   if (status !== 200) throw new ShopifyError(`Shopify refused a query with ${status}`, status);
   const { data, errors } = body as { data?: T; errors?: { extensions?: { code?: string } }[] };
   if (errors || !data) {
     // The text of an error can contain the data of the query, but its code cannot.
     const codes = errors?.map((error) => error.extensions?.code ?? "no code") ?? ["no data"];
-    throw new ShopifyError(`Shopify refused a query: ${codes.join(", ")}`, status);
+    throw refusedQuery(codes);
   }
   return data;
 }
