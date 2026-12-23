@@ -36,7 +36,7 @@ pnpm dev            # server on port 3000, admin on port 5173
 | `pnpm ci:local` | All CI jobs. Runs before each `git push`       |
 | `pnpm format`   | Correct the format of all files                |
 
-Do you use Claude Code? The repository contains its rules, a `verify` skill and a Stop hook. See `CLAUDE.md` and `.claude/`.
+Do you use Claude Code? The repository contains its rules, a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `CLAUDE.md` and `.claude/`.
 
 ## Structure
 
