@@ -40,7 +40,6 @@ describe("loadConfig", () => {
     ["SHOPIFY_APPS", { ENCRYPTION_KEY: key }],
     ["SHOPIFY_APPS", { SHOPIFY_APPS: "id:hidden,hidden", ENCRYPTION_KEY: key }],
     ["SHOPIFY_APPS", { SHOPIFY_APPS: 'id"><script>:hidden', ENCRYPTION_KEY: key }],
-    ["SHOPIFY_APPS", { SHOPIFY_APPS: "id:hidden,id:hidden2", ENCRYPTION_KEY: key }],
     ["ENCRYPTION_KEY", { SHOPIFY_APPS: "id:hidden", ENCRYPTION_KEY: "hidden" }],
   ])("refuses a wrong %s and shows no value: %j", (setting, settings) => {
     const load = () => loadConfig({ ...valid, ...settings });

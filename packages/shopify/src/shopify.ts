@@ -29,6 +29,7 @@ export class NoAccessError extends Error {
 }
 
 export interface ShopifyOptions {
+  /** Not the pool of the searches: a connection can wait many seconds for an answer of Shopify. */
   pool: Pool;
   apps: readonly AppRegistration[];
   /** 32 bytes. */
@@ -66,6 +67,9 @@ interface StoredAccess {
 }
 
 type Tokens = Pick<Grant, "accessToken" | "refreshToken">;
+
+/** The answers for a store that is closed, frozen or deleted. A store in use never gives them. */
+const CLOSED_STORE = [402, 403, 404, 423];
 
 const isFresh = ({ expiresAt }: StoredAccess) =>
   expiresAt.getTime() > Date.now() + REFRESH_BEFORE_MS;
@@ -290,7 +294,11 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
         // The merchant can come back in the 48 hours before this webhook, and the webhook of the
         // uninstall can get lost. Thus only Shopify knows if the app is installed.
         await graphql(webhook, "{ shop { id } }").catch((error) => {
-          if (!(error instanceof NoAccessError)) throw error;
+          if (error instanceof NoAccessError) return;
+          if (!(error instanceof ShopifyError && CLOSED_STORE.includes(error.status ?? 0))) {
+            throw error;
+          }
+          return withShopLock(shop, (client) => removeTokens(client, webhook, triggeredAt));
         });
         return deleteStoreOf(webhook);
 

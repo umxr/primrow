@@ -2,18 +2,25 @@ import { serve } from "@hono/node-server";
 import { migrate } from "@primrow/core";
 import { createOpenSearchEngine } from "@primrow/search";
 import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 
 const config = loadConfig(process.env);
 
-const database = new Pool({
-  connectionString: config.DATABASE_URL,
-  connectionTimeoutMillis: 2000,
-});
-// Without this listener, a lost idle connection stops the process.
-database.on("error", (error) => console.error("Database connection lost:", error.message));
+function connect(options: PoolConfig = {}) {
+  const pool = new Pool({
+    connectionString: config.DATABASE_URL,
+    connectionTimeoutMillis: 2000,
+    ...options,
+  });
+  // Without this listener, a lost idle connection stops the process.
+  pool.on("error", (error) => console.error("Database connection lost:", error.message));
+  return pool;
+}
+const database = connect();
+// A connection can wait many seconds for Shopify, and a search must not wait for it.
+const shopifyDatabase = connect({ max: 5, connectionTimeoutMillis: 10_000 });
 
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)
@@ -29,7 +36,7 @@ const search = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
 
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
-  apps && encryptionKey ? createShopify({ pool: database, apps, encryptionKey }) : undefined;
+  apps && encryptionKey ? createShopify({ pool: shopifyDatabase, apps, encryptionKey }) : undefined;
 
 const app = createApp({
   checks: {
@@ -57,7 +64,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   await new Promise((resolve) => server.close(resolve));
-  await Promise.all([database.end(), search.close()]);
+  await Promise.all([database.end(), shopifyDatabase.end(), search.close()]);
 }
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

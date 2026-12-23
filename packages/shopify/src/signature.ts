@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** One app in the Dev Dashboard of Shopify. */
+/**
+ * One app in the Dev Dashboard of Shopify. While an app changes its secret, it is in the list two
+ * times. We send the first secret to Shopify, and accept signatures with each one.
+ */
 export interface AppRegistration {
   clientId: string;
   secret: string;
@@ -56,9 +59,10 @@ export function verifyIdToken(
   if (!claims) throw refuse("has no claims");
   if (decode(header)?.alg !== "HS256") throw refuse("does not use HS256");
 
-  const app = apps.find(({ clientId }) => clientId === claims.aud);
+  const registrations = apps.filter(({ clientId }) => clientId === claims.aud);
+  const [app] = registrations;
   if (!app) throw refuse("is for an app that this server does not have");
-  if (!isSignature(signature, content, app.secret, "base64url"))
+  if (!registrations.some(({ secret }) => isSignature(signature, content, secret, "base64url")))
     throw refuse("has no valid signature");
 
   const now = Date.now() / 1000;
@@ -83,11 +87,10 @@ export function verifyWebhook(
   body: Uint8Array,
   apps: readonly AppRegistration[],
 ): Webhook {
-  const app = apps.find(({ clientId }) => clientId === headers.get("shopify-api-key"));
   const signature = headers.get("x-shopify-hmac-sha256") ?? "";
-  if (!app || !isSignature(signature, body, app.secret, "base64")) {
-    throw new InvalidWebhookError("The webhook has no valid signature");
-  }
+  // No header has the client ID, but only one app has the secret that made the signature.
+  const app = apps.find(({ secret }) => isSignature(signature, body, secret, "base64"));
+  if (!app) throw new InvalidWebhookError("The webhook has no valid signature");
   const text = Buffer.from(body).toString();
   const payload = text.startsWith("{") ? parseObject(text) : undefined;
   if (!payload) throw new InvalidWebhookError("The webhook is not a JSON object");

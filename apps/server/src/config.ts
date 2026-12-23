@@ -15,8 +15,6 @@ const shopifyApps = z.string().transform((text, context): AppRegistration[] => {
   });
   if (apps.some(({ secret }) => !secret)) {
     context.addIssue("Use clientId:secret, with a comma between two apps");
-  } else if (new Set(apps.map(({ clientId }) => clientId)).size < apps.length) {
-    context.addIssue("Two apps have the same client ID");
   }
   return apps;
 });

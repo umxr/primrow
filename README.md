@@ -29,6 +29,8 @@ The server starts without Shopify. To use Shopify, set these two settings togeth
 
 Keep a copy of `ENCRYPTION_KEY`. With a new key, the server cannot read the stored tokens. Then each merchant must open the app again.
 
+To change the secret of an app, set `clientId:newSecret,clientId:oldSecret`. Remove the old secret after you revoke it in the Dev Dashboard and one hour passed.
+
 ### Use your own app
 
 Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli).

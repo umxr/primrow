@@ -37,6 +37,7 @@ type Failure = number | "no answer";
 /** Keeps the rules of Shopify for tokens. */
 class FakeShopify {
   expiresIn = 3600;
+  secrets = [publicApp.secret, customApp.secret];
   /** The next requests get these failures, and the requests after them get a normal answer. */
   tokenFailures: Failure[] = [];
   graphqlFailures: Failure[] = [];
@@ -66,7 +67,7 @@ class FakeShopify {
       if (!this.#valid.has(token)) return new Response("{}", { status: 401 });
       return Response.json({ data: { shopLocales: [{ locale: "de", primary: true }] } });
     }
-    if (![publicApp.secret, customApp.secret].includes(parameters.client_secret ?? "")) {
+    if (!this.secrets.includes(parameters.client_secret ?? "")) {
       return Response.json({ error: "invalid_client" }, { status: 401 });
     }
     if (parameters.refresh_token && !this.#valid.has(parameters.refresh_token)) {
@@ -124,16 +125,21 @@ function idToken(app: App, changes: object = {}) {
   return `${content}.${createHmac("sha256", app.secret).update(content).digest("base64url")}`;
 }
 
-function sendWebhook(app: App, topic: string, triggeredAt = new Date(), payload: object = {}) {
+function sendWebhook(
+  app: App,
+  topic: string,
+  triggeredAt = new Date(),
+  payload: object = {},
+  receiver = server,
+) {
   const body = JSON.stringify(payload);
   const headers = new Headers({
-    "shopify-api-key": app.clientId,
     "x-shopify-topic": topic,
     "x-shopify-shop-domain": shop,
     "x-shopify-triggered-at": triggeredAt.toISOString(),
     "x-shopify-hmac-sha256": createHmac("sha256", app.secret).update(body).digest("base64"),
   });
-  return server.receiveWebhook(headers, Buffer.from(body));
+  return receiver.receiveWebhook(headers, Buffer.from(body));
 }
 
 /** The IDs of the stores in the core that belong to the shop. */
@@ -317,6 +323,29 @@ it("asks Shopify before shop/redact deletes a store that looks installed", async
   expect(await storesOfShop()).toEqual([]);
   expect((await pool.query("select from market where store_id = $1", [storeId])).rowCount).toBe(0);
   await sendWebhook(publicApp, "shop/redact");
+});
+
+it("deletes the data of a closed store when shop/redact arrives", async () => {
+  await server.openApp(idToken(publicApp));
+  shopify.graphqlFailures = [402];
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("accepts the old and the new secret of an app while the secret changes", async () => {
+  const newApp = { ...publicApp, secret: "new-secret" };
+  // Shopify accepts only the new secret in a request.
+  shopify.secrets = [newApp.secret];
+  const changing = startServer({ apps: [newApp, publicApp] });
+  const installation = await changing.openApp(idToken(publicApp));
+  expect(changing.verifyIdToken(idToken(newApp))).toEqual(installation);
+
+  for (const app of [publicApp, newApp]) {
+    await expect(sendWebhook(app, "shop/redact", new Date(), {}, changing)).resolves.toBeTruthy();
+  }
+  await expect(sendWebhook(customApp, "shop/redact", new Date(), {}, changing)).rejects.toThrow(
+    "signature",
+  );
 });
 
 it("keeps the store until the last app registration is gone", async () => {
