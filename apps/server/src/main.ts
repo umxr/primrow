@@ -23,7 +23,7 @@ const database = connect();
 // each keep one connection.
 const shopifyDatabase = connect({ max: 7, connectionTimeoutMillis: 10_000 });
 // The indexer keeps connections while it waits for the search engine.
-const indexerDatabase = connect({ max: 5, connectionTimeoutMillis: 10_000 });
+const indexerDatabase = connect({ max: 8, connectionTimeoutMillis: 10_000 });
 
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)

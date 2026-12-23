@@ -36,7 +36,7 @@ afterAll(async () => {
 
 /** Each server process has its own connections. */
 function startIndexer(changes: Partial<SearchEngine> = {}) {
-  const pool = new Pool({ connectionString: database.url, max: 5 });
+  const pool = new Pool({ connectionString: database.url, max: 8 });
   pool.on("error", () => {});
   const controller = new AbortController();
   const running = runIndexer({
@@ -126,6 +126,48 @@ it("skips only the product that the engine refuses, and logs no text", async () 
   await soon(() => catalog.listChangedStores(), []);
   expect(log.filter((line) => line.includes(long)).length).toBeGreaterThan(1);
   expect(log.join()).not.toMatch(/good|secret|changed/i);
+});
+
+it("removes the old document when the engine refuses the new one", async () => {
+  const store = await newStore([product("1", "Hat"), product("2", "Hat")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1", "2"]);
+  // The engine accepts 1,000 fields, and each language is one field.
+  const locales = ["en", ...Array.from({ length: 1100 }, (_, i) => `l${i}`)];
+  const title = Object.fromEntries(locales.map((locale) => [locale, "Hidden"]));
+  await store.saveProducts([product("1", "", { title, publishedIn: [] })]);
+  await soon(() => find(store.id, "hat"), ["2"]);
+  await soon(() => catalog.listChangedStores(), []);
+});
+
+it("shows each change while the engine cannot make a new index", { timeout: 60_000 }, async () => {
+  const store = await newStore([product("1", "Hat")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1"]);
+  const before = (await liveIndex(store.id))?.name;
+  const setAllocation = (enable: "none" | null) =>
+    fetch(`${openSearch.url}/_cluster/settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ persistent: { "cluster.routing.allocation.enable": enable } }),
+    });
+  // An engine with a full disk also makes an index without a place for its data.
+  await setAllocation("none");
+  try {
+    await engine.requestRebuild(store.id);
+    await vi.waitUntil(async () => (await engine.readIndexes(store.id)).get(store.id)?.others[0], {
+      timeout: 15_000,
+    });
+    await store.saveProducts([product("1", "Cap")]);
+    await soon(() => find(store.id, "cap"), ["1"]);
+    expect((await liveIndex(store.id))?.name).toBe(before);
+  } finally {
+    await setAllocation(null);
+  }
+  await expect
+    .poll(async () => (await liveIndex(store.id))?.name, { timeout: 40_000 })
+    .not.toBe(before);
+  expect(await find(store.id, "cap")).toEqual(["1"]);
 });
 
 it("does the work of each store one time when two servers operate", async () => {

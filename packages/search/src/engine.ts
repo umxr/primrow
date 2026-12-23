@@ -63,7 +63,7 @@ export interface SearchEngine {
   // Only the indexer uses the operations below. It must have the lock of the store.
   /** Without a store, gives the indexes of all stores in one request. */
   readIndexes(storeId?: StoreId): Promise<Map<StoreId, StoreIndexes>>;
-  /** Gives the name of an empty index that no search uses. */
+  /** Gives the name of an empty index that no search uses. Rejects when it cannot accept writes. */
   createIndex(storeId: StoreId): Promise<string>;
   /** Rejects when the index does not exist. The indexer must then try all writes again. */
   write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]>;

@@ -18,7 +18,7 @@ Open http://localhost:3000. The page shows the status of the database and the se
 
 Before you store real data, set `POSTGRES_PASSWORD` in a `.env` file. See `.env.example`.
 
-The server makes a search index for each store from the data in PostgreSQL, and makes it again when OpenSearch loses it.
+The server makes a search index for each store from the data in PostgreSQL, and makes it again when OpenSearch loses it. After you restore PostgreSQL from a backup, delete all indexes with the name `primrow-*` in OpenSearch. If you do not, the indexes keep products that are newer than the backup. A store has no search results until its new index is complete.
 
 ## Connect a Shopify store
 

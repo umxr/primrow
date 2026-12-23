@@ -15,8 +15,9 @@ export interface OpenSearchOptions {
 }
 
 /**
- * For a change of the indexes. The engine itself stops such a change after 30 seconds, so it cannot
- * happen after the indexer stopped to wait.
+ * For a change of the indexes. The engine itself stops such a change after 30 seconds, so it does
+ * not happen after the indexer stopped to wait. Only an indexer that lost its lock can leave an
+ * empty index of a deleted store.
  */
 const CHANGE = { requestTimeout: 65_000 };
 /** The indexer can send these requests again at any time. */
@@ -244,7 +245,9 @@ export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine
     async createIndex(storeId) {
       const index = `${aliasOf(storeId)}-${Date.now()}`;
       const body = { ...NEW_INDEX, aliases: { [writeAliasOf(index)]: {} } };
-      await send(client.indices.create({ index, body }, CHANGE));
+      const result = await send(client.indices.create({ index, body }, CHANGE));
+      // The index exists, but the engine has no space for its data. The next build deletes it.
+      if (!result.shards_acknowledged) throw new SearchEngineError("no_active_shard");
       return index;
     },
 
