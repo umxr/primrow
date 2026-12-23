@@ -152,7 +152,7 @@ it("shows each change while the engine cannot make a new index", { timeout: 60_0
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ persistent: { "cluster.routing.allocation.enable": enable } }),
     });
-  // An engine with a full disk also makes an index without a place for its data.
+  // The engine makes the index, but it has no place for its data.
   await setAllocation("none");
   try {
     await engine.requestRebuild(store.id);

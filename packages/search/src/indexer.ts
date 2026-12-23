@@ -8,7 +8,7 @@ import {
 } from "@primrow/core";
 import type { Pool } from "pg";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
-import type { SearchEngine, StoreIndexes } from "./engine.ts";
+import { type SearchEngine, SearchEngineError, type StoreIndexes } from "./engine.ts";
 
 export interface IndexerOptions {
   /** Not the pool of the searches: each job keeps one connection while it waits for the engine. */
@@ -145,8 +145,11 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     });
     const end = creation.catch(() => {});
     while (live && isCreating && !signal.aborted) {
-      // After a failure, the changes stay in their list, and the next pass writes them.
-      await writeChangesTo(live, storeId, store).catch(() => {});
+      await writeChangesTo(live, storeId, store).catch((error) => {
+        // The changes stay in their list, and the next pass writes them. After a failure of the
+        // database, this job has no lock, and a different one must continue.
+        if (!(error instanceof SearchEngineError || signal.aborted)) throw error;
+      });
       await Promise.race([end, sleep(LOOK_FOR_CHANGES_MS)]);
     }
     return creation;
