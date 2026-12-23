@@ -93,8 +93,11 @@ async function installShop(store: TestStore) {
     (await search.search(storeId, { text, ...context })).map((id) => Number(id.split("/").at(-1)));
   // The limit for a change is not the limit for the first index of a store.
   const [first] = store.products;
+  const importedAt = Date.now();
   if (first)
     await waitUntil("the index is ready", async () => (await find(first.title)).length > 0, 60_000);
+  const duration = Date.now() - importedAt;
+  if (duration > LIMIT_MS) console.log(`The first index needed ${duration} ms:\n${server.log}`);
 
   return {
     domain,
