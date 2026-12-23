@@ -5,7 +5,7 @@ import { ShopifyError } from "./api.ts";
 import { describeError, isAboutData } from "./errors.ts";
 import { type Item, isProductId, toCollection, toItemId, toProduct } from "./items.ts";
 import type { Plan } from "./plan.ts";
-import { readItem } from "./read-item.ts";
+import { PAUSE_WHEN_THROTTLED_MS, readItem } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
 import type { Webhook } from "./signature.ts";
@@ -17,28 +17,47 @@ const MAX_READS_OF_SHOP = 5;
 /** After a crash, a different server can read the item after this time. */
 const CLAIM = "interval '5 seconds'";
 const RENEW_CLAIMS_MS = 1500;
-/** The smallest plan of Shopify gives the points for some more reads in this time. */
-const PAUSE_WHEN_THROTTLED_MS = 2000;
 /** With the longer wait after each failure, this is about 25 minutes. */
 const MAX_ATTEMPTS = 12;
 
-/** A new mark of an item that has a row makes it equal to a new row, but keeps the last read. */
+/**
+ * A page of 250 products of a collection costs 14 points, and the smallest plan of Shopify gives 100
+ * points each second. The queue uses 10 % of them, and the first pages of each comparison are free.
+ */
+const SECONDS_FOR_PAGE = 1.4;
+export const SECONDS_BETWEEN_COMPARISONS = 5 * 60;
+
+/**
+ * `items` gives the shop, the ID and the time of the next read. A new mark of an item that has a row
+ * makes it equal to a new row, but keeps the last read.
+ */
 export const mark = (items: string) => `
-  insert into shopify_change (shop, item_id) ${items}
+  insert into shopify_change (shop, item_id, due_at) ${items}
   on conflict (shop, item_id) do update set
-    revision = default, marked_at = default, due_at = default, attempts = default`;
+    revision = default, marked_at = default, due_at = excluded.due_at, attempts = default`;
 
 /** The app must know the shop, because the owner of an app can sign a webhook for any shop. */
 const MARK_ONE = mark(
-  "select shop, $3 from shopify_installation where shop = $1 and client_id = $2",
+  `select shop, $3, clock_timestamp() from shopify_installation
+   where shop = $1 and client_id = $2`,
 );
-/** Marks each item with a change that the catalog does not have, if it does not wait already. */
+/**
+ * Marks each item with a change that the catalog does not have, if it does not wait already. On
+ * Shopify, a change of one product also changes the time of each collection that contains it. In a
+ * busy shop, each comparison thus finds all large collections. They wait in a queue for each shop:
+ * the small ones are first, and a new one comes after those of the same size that wait already.
+ */
 const MARK_FOUND = mark(`
-  select $1, id from unnest($2::text[], $3::timestamptz[]) as found (id, changed_at)
-  where not exists (
-    select from shopify_change
-    where shop = $1 and item_id = id and (due_at is not null or updated_at = changed_at)
-  )
+  select $1, id, clock_timestamp() + greatest(0, seconds) * interval '1 second'
+  from (
+    select id, due_at,
+      sum(pages) over (order by pages, due_at is null, id) * ${SECONDS_FOR_PAGE}
+        - ${SECONDS_BETWEEN_COMPARISONS} as seconds
+    from unnest($2::text[], $3::timestamptz[], $4::integer[]) as found (id, changed_at, pages)
+    left join shopify_change on shop = $1 and item_id = id
+    where due_at is not null or updated_at is distinct from changed_at
+  ) queue
+  where due_at is null
   order by id`);
 
 const TOPIC = /^(products|collections)\/(create|update|delete)$/;
@@ -68,6 +87,8 @@ export async function markChange(pool: Pool, webhook: Webhook): Promise<void> {
 export interface FoundItem {
   id: string;
   updatedAt: string;
+  /** The number of pages of its products. Zero for a product, which does not wait. */
+  pages: number;
 }
 
 export const markFound = (client: PoolClient, shop: string, items: FoundItem[]) =>
@@ -75,6 +96,7 @@ export const markFound = (client: PoolClient, shop: string, items: FoundItem[]) 
     shop,
     items.map(({ id }) => id),
     items.map(({ updatedAt }) => updatedAt),
+    items.map(({ pages }) => pages),
   ]);
 
 /** An item that this server reads now. */

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Graphql, ShopifyError } from "./api.ts";
 import type { Line } from "./bulk.ts";
 import {
@@ -11,6 +12,11 @@ import type { Page, Plan } from "./plan.ts";
 
 /** Shopify refuses a query that can cost too much, for example for 50 markets and 20 locales. */
 const PAGE_SIZES = [250, 50, 10] as const;
+
+/** The smallest plan of Shopify gives the points for some more reads in this time. */
+export const PAUSE_WHEN_THROTTLED_MS = 2000;
+/** For one page. */
+const MAX_PAUSES = 10;
 
 type Answer = { item: (Line & { updatedAt: string }) | null };
 
@@ -40,12 +46,19 @@ export async function readItem(
     const query = `query ($id: ID!, $first: Int!, $after: String) {
       item: ${type}(id: $id) { ${selection} }
     }`;
+    let pauses = 0;
     for (;;) {
       try {
         return (await graphql<Answer>(query, { id, first, after })).item;
       } catch (error) {
-        const isTooLarge =
-          error instanceof ShopifyError && error.codes.includes("MAX_COST_EXCEEDED");
+        if (!(error instanceof ShopifyError)) throw error;
+        // A new start of the read asks for all previous pages again.
+        if (error.isThrottled && after !== null && pauses < MAX_PAUSES) {
+          pauses++;
+          await sleep(PAUSE_WHEN_THROTTLED_MS);
+          continue;
+        }
+        const isTooLarge = error.codes.includes("MAX_COST_EXCEEDED");
         const smaller = isTooLarge && sizes.next().value;
         if (!smaller) throw error;
         first = smaller;
