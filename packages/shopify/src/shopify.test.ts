@@ -388,7 +388,9 @@ it("gets new tokens when a merchant comes back before the webhook of the uninsta
   expect(await storesOfShop()).toHaveLength(1);
 });
 
-it("keeps the store of a merchant who comes back while Shopify has a problem", async () => {
+it("keeps the store of a merchant who comes back while Shopify has a problem", {
+  timeout: 20_000, // The tries again and the pauses need almost 5 seconds.
+}, async () => {
   const installation = await server.openApp(idToken(publicApp));
   shopify.uninstall();
   const uninstalledAt = new Date();

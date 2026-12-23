@@ -4,7 +4,21 @@ import type { Pool, PoolClient } from "pg";
  * Two types of work on the same store do not wait for each other. All versions of the server must use
  * the same numbers. The Shopify connector uses 0 for its installations.
  */
-const TYPES = { import: 1, index: 2 };
+const TYPES = { import: 1, index: 2, save: 3 };
+
+/**
+ * Waits until no other transaction has a conflict with this lock, and keeps it until the end of the
+ * transaction. Many transactions can have a shared lock together.
+ */
+export async function lockInTransaction(
+  client: PoolClient,
+  type: keyof typeof TYPES,
+  key: string,
+  mode: "shared" | "exclusive",
+): Promise<void> {
+  const lock = mode === "shared" ? "pg_advisory_xact_lock_shared" : "pg_advisory_xact_lock";
+  await client.query(`select ${lock}(hashtextextended($1, $2))`, [key, TYPES[type]]);
+}
 
 /** This connection has the lock, so a process that lost the lock cannot use it to change data. */
 export interface Lock {

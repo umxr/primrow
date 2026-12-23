@@ -1,5 +1,5 @@
 import { type API, Client, errors } from "@opensearch-project/opensearch";
-import type { Locale, StoreId } from "@primrow/core";
+import type { Locale, ShopperContext, StoreId } from "@primrow/core";
 import {
   type ByLocale,
   DOCUMENT_VERSION,
@@ -9,12 +9,13 @@ import {
 } from "./document.ts";
 import {
   type IndexWrite,
+  type ListQuery,
   type ProductCard,
   type Refusal,
   type SearchEngine,
   SearchEngineError,
-  type SearchQuery,
   SearchRefusedError,
+  type SearchResult,
   type StoreIndexes,
 } from "./engine.ts";
 
@@ -96,9 +97,15 @@ const NEW_INDEX: API.Indices_Create_RequestBody = {
           highest: { type: "double" },
         },
       },
+      collections: {
+        type: "nested",
+        properties: { id: { type: "keyword" }, rank: { type: "long" } },
+      },
     },
   },
 };
+
+const localesOf = (locale: Locale) => (isFieldName(locale) ? ["default", locale] : ["default"]);
 
 /** The engine leaves out an empty list. */
 type CardSource = Pick<ProductDocument, "vendor" | "available" | "card"> &
@@ -111,7 +118,7 @@ const cardFields = (locales: Locale[]) => [
   ),
 ];
 
-function toCard(id: string, source: CardSource, { locale, market }: SearchQuery): ProductCard {
+function toCard(id: string, source: CardSource, { locale, market }: ShopperContext): ProductCard {
   const { vendor, available, card } = source;
   /** Ignores inherited names, because a request can contain a locale such as "constructor". */
   const translate = (texts: ByLocale<string> = {}) =>
@@ -129,22 +136,16 @@ function toCard(id: string, source: CardSource, { locale, market }: SearchQuery)
   };
 }
 
-/** The ID is last in each order, so that two products never have the same place. */
-function sortOf({ sort = "relevance", market }: SearchQuery): API.Search_RequestBody["sort"] & {} {
-  // The type is for an index of an older server, which does not have this field.
-  const byId = { id: { order: "asc", unmapped_type: "keyword" } } as const;
-  if (sort === "relevance") return ["_score", byId];
-  return [
-    {
-      "prices.lowest": {
-        order: sort === "price_asc" ? "asc" : "desc",
-        missing: "_last",
-        nested: { path: "prices", filter: { term: { "prices.market": { value: market } } } },
-      },
-    },
-    byId,
-  ];
-}
+type Query = API.Search_RequestBody["query"] & {};
+type SortOrder = Exclude<API.Search_RequestBody["sort"], unknown[] | undefined>;
+
+const byPrice = (sort: "price_asc" | "price_desc", market: string): SortOrder => ({
+  "prices.lowest": {
+    order: sort === "price_asc" ? "asc" : "desc",
+    missing: "_last",
+    nested: { path: "prices", filter: { term: { "prices.market": { value: market } } } },
+  },
+});
 
 /** The engine refuses the content of the request, so the same request always fails. */
 class RefusedError extends SearchEngineError {}
@@ -186,6 +187,40 @@ export function createOpenSearchEngine({
       ...(live ? [{ add: { index: live, alias: aliasOf(storeId) } }] : []),
       ...indexes.map((index) => ({ remove_index: { index } })),
     ]);
+  }
+
+  /** Gives one page of the products that match all of these queries. */
+  async function list(
+    storeId: StoreId,
+    { locale, market, page = 1, limit }: ListQuery,
+    must: Query[],
+    order: SortOrder,
+  ): Promise<SearchResult> {
+    const request = client.search({
+      index: aliasOf(storeId),
+      body: {
+        from: (page - 1) * limit,
+        size: limit,
+        _source: cardFields(localesOf(locale)),
+        track_total_hits: true,
+        // The ID is last, so that two products never have the same place. Its type is for an index of
+        // an older server, which does not have this field.
+        sort: [order, { id: { order: "asc", unmapped_type: "keyword" } }],
+        query: { bool: { filter: [{ term: { publishedIn: { value: market } } }], must } },
+      },
+    });
+    // The time limit of the client starts only when the request gets a connection.
+    const timer = setTimeout(() => request.abort(), requestTimeoutMs);
+    const { hits } = await send(request).finally(() => clearTimeout(timer));
+    const { total = 0 } = hits;
+    return {
+      products: hits.hits.map(({ _id = "", _source }) => {
+        // The index is from an older server, and the indexer makes a new one now.
+        if (!_source?.card) throw new SearchEngineError("old_index");
+        return toCard(_id, _source as CardSource, { locale, market });
+      }),
+      total: typeof total === "number" ? total : total.value,
+    };
   }
 
   async function write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]> {
@@ -239,54 +274,35 @@ export function createOpenSearchEngine({
       if (!body.number_of_data_nodes) throw new Error("OpenSearch has no data node");
     },
 
-    async search(storeId, query) {
-      const { text, locale, market, page = 1, limit } = query;
-      const locales = isFieldName(locale) ? ["default", locale] : ["default"];
-      const request = client.search({
-        index: aliasOf(storeId),
-        body: {
-          from: (page - 1) * limit,
-          size: limit,
-          _source: cardFields(locales),
-          track_total_hits: true,
-          sort: sortOf(query),
-          query: {
-            bool: {
-              filter: [{ term: { publishedIn: { value: market } } }],
-              must: text
-                ? [
-                    {
-                      multi_match: {
-                        query: text,
-                        type: "cross_fields",
-                        operator: "and",
-                        fields: TEXT_FIELDS.flatMap((field) =>
-                          locales.map((locale) => `text.${field}.${locale}`),
-                        ),
-                      },
-                    },
-                  ]
-                : [],
+    async search(storeId, { text, sort = "relevance", ...query }) {
+      const words: Query[] = text
+        ? [
+            {
+              multi_match: {
+                query: text,
+                type: "cross_fields",
+                operator: "and",
+                fields: TEXT_FIELDS.flatMap((field) =>
+                  localesOf(query.locale).map((locale) => `text.${field}.${locale}`),
+                ),
+              },
             },
-          },
-        },
+          ]
+        : [];
+      const order = sort === "relevance" ? "_score" : byPrice(sort, query.market);
+      return list(storeId, query, words, order).catch((error) => {
+        throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
       });
-      // The time limit of the client starts only when the request gets a connection.
-      const timer = setTimeout(() => request.abort(), requestTimeoutMs);
-      const { hits } = await send(request)
-        .catch((error) => {
-          throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
-        })
-        .finally(() => clearTimeout(timer));
-      const { total = 0 } = hits;
-      return {
-        products: hits.hits.map(({ _id = "", _source }) => {
-          // The index is from an older server, and the indexer makes a new one now.
-          if (!_source?.card) throw new SearchEngineError("old_index");
-          return toCard(_id, _source as CardSource, query);
-        }),
-        total: typeof total === "number" ? total : total.value,
+    },
+
+    // The engine refuses this only when an older server made the index, and a new one comes soon.
+    listCollection(storeId, { collection, sort = "collection", ...query }) {
+      const isIn: Query = { term: { "collections.id": { value: collection } } };
+      const byRank: SortOrder = {
+        "collections.rank": { order: "asc", nested: { path: "collections", filter: isIn } },
       };
+      const order = sort === "collection" ? byRank : byPrice(sort, query.market);
+      return list(storeId, query, [{ nested: { path: "collections", query: isIn } }], order);
     },
 
     async requestRebuild(storeId) {

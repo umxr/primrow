@@ -9,10 +9,12 @@ import {
   UnknownStoreError,
 } from "@primrow/core";
 import {
+  COLLECTION_SORT_ORDERS,
   MAX_RESULTS,
   type SearchEngine,
   SearchEngineError,
   SearchRefusedError,
+  type SearchResult,
   SORT_ORDERS,
 } from "@primrow/search";
 import type { Context } from "hono";
@@ -20,7 +22,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { bearerTokenOf, content, failure } from "./http.ts";
-import { createKeyCache, KeyCheckError } from "./key-cache.ts";
+import { createKeyCache } from "./key-cache.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
@@ -38,7 +40,7 @@ export interface MerchantLogin {
 
 export interface ApiDependencies {
   keys: Keys;
-  engine: Pick<SearchEngine, "search">;
+  engine: Pick<SearchEngine, "search" | "listCollection">;
   login: MerchantLogin | undefined;
   /** Gets only IDs and error codes. */
   log?: ((message: string) => void) | undefined;
@@ -47,6 +49,35 @@ export interface ApiDependencies {
 /** A merchant can do the same as a secret key, but only for the endpoints of the keys. */
 type Caller = Omit<KeyOwner, "type"> & { type: KeyOwner["type"] | "merchant" };
 
+const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
+/** For each endpoint that gives products to a storefront. */
+const listParameters = {
+  market: z.string().min(1).max(200).openapi({
+    description: "The ID of the market. The answer has only its products and its prices",
+    example: "gid://shopify/Market/1",
+  }),
+  locale: z.string().min(1).max(35).openapi({
+    description: "The language. A text without a translation is in the default language",
+    example: "en",
+  }),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(24)
+    .openapi({
+      description: `The products on each page. page * limit can be ${MAX_RESULTS} at most`,
+    }),
+};
+const isInResults = ({ page, limit }: { page: number; limit: number }) =>
+  page * limit <= MAX_RESULTS;
+const NOT_IN_RESULTS = {
+  path: ["page"],
+  message: `page * limit can be ${MAX_RESULTS} at most`,
+};
+
 const SearchParameters = z
   .object({
     q: z.string().trim().max(200).optional().openapi({
@@ -54,32 +85,26 @@ const SearchParameters = z
         "The words of the shopper. A product must have each word. Without words, the answer has all products",
       example: "linen shirt",
     }),
-    market: z.string().min(1).max(200).openapi({
-      description: "The ID of the market. The answer has only its products and its prices",
-      example: "gid://shopify/Market/1",
-    }),
-    locale: z.string().min(1).max(35).openapi({
-      description: "The language. A text without a translation is in the default language",
-      example: "en",
-    }),
-    sort: z.enum(SORT_ORDERS).default("relevance").openapi({
-      description: "The price is the lowest price of a product. Products without a price are last",
-    }),
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(100)
-      .default(24)
-      .openapi({
-        description: `The products on each page. page * limit can be ${MAX_RESULTS} at most`,
-      }),
+    sort: z.enum(SORT_ORDERS).default("relevance").openapi({ description: PRICE_SORT }),
+    ...listParameters,
   })
-  .refine(({ page, limit }) => page * limit <= MAX_RESULTS, {
-    path: ["page"],
-    message: `page * limit can be ${MAX_RESULTS} at most`,
-  });
+  .refine(isInResults, NOT_IN_RESULTS);
+
+const CollectionParameters = z
+  .object({
+    sort: z
+      .enum(COLLECTION_SORT_ORDERS)
+      .default("collection")
+      .openapi({ description: `"collection" is the order of the merchant. ${PRICE_SORT}` }),
+    ...listParameters,
+  })
+  .refine(isInResults, NOT_IN_RESULTS);
+const CollectionId = z.object({
+  id: z.string().min(1).max(200).openapi({
+    description: "The ID of the collection. Encode it, because it can contain a slash",
+    example: "gid://shopify/Collection/1",
+  }),
+});
 
 const amount = () => z.string().openapi({ example: "19.90" });
 const SearchResults = z
@@ -173,6 +198,12 @@ export function addApi(
     log(message);
   }
 
+  function databaseFailed(c: Context, error: unknown) {
+    const { code, message } = error as Error & { code?: string };
+    logFailure(`The database gave no API key: ${code ?? message}`);
+    return unavailable(c);
+  }
+
   async function findCaller(token: string, types: Caller["type"][]): Promise<Caller | undefined> {
     const owner = await findOwner(token);
     if (owner || !login || !types.includes("merchant")) return owner;
@@ -194,9 +225,7 @@ export function addApi(
       try {
         caller = await findCaller(token, types);
       } catch (error) {
-        if (!(error instanceof KeyCheckError)) throw error;
-        logFailure(`The check of an API key failed: ${error.message}`);
-        return unavailable(c);
+        return databaseFailed(c, error);
       }
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
 
@@ -208,9 +237,11 @@ export function addApi(
       if (!types.includes(caller.type)) {
         return c.json({ error: "A public key cannot use this endpoint" }, 403);
       }
-      // The cache keeps a deleted key for some seconds, and the key must not make a new one then.
-      if (caller.type === "secret" && !types.includes("public") && !(await keys.findOwner(token))) {
-        return c.json({ error: "The key is not valid" }, 401);
+      // The cache keeps a deleted key for some seconds. The key can then only search.
+      if (caller.type === "secret" && !types.includes("public")) {
+        const owner = await keys.findOwner(token).catch((error: Error) => error);
+        if (owner instanceof Error) return databaseFailed(c, owner);
+        if (!owner) return c.json({ error: "The key is not valid" }, 401);
       }
       c.set("caller", caller);
       return next();
@@ -232,45 +263,73 @@ export function addApi(
 
   // A storefront is on a different origin. The keys have no such header, because no page of a
   // different site must change them.
-  app.use(
-    "/v1/search",
-    cors({
-      origin: "*",
-      allowMethods: ["GET"],
-      allowHeaders: ["Authorization"],
-      exposeHeaders: ["Retry-After"],
-      maxAge: 86_400,
-    }),
-  );
+  for (const path of ["/v1/search", "/v1/collections/:id/products"]) {
+    app.use(
+      path,
+      cors({
+        origin: "*",
+        allowMethods: ["GET"],
+        allowHeaders: ["Authorization"],
+        exposeHeaders: ["Retry-After"],
+        maxAge: 86_400,
+      }),
+    );
+  }
+
+  /** Gives the page of products, or the reason that there is none. */
+  async function answer(c: Context, storeId: StoreId, page: number, result: Promise<SearchResult>) {
+    try {
+      const { products, total } = await result;
+      return c.json({ products, total, page }, 200);
+    } catch (error) {
+      if (error instanceof SearchRefusedError) {
+        return c.json({ error: "q: The text has too many words" }, 400);
+      }
+      if (!(error instanceof SearchEngineError)) throw error;
+      logFailure(`A search of store ${storeId} failed: ${error.code}`);
+      return unavailable(c);
+    }
+  }
+  const forStorefronts = {
+    security: [{ publicKey: [] }, { apiKey: [] }],
+    middleware: allow("public", "secret"),
+    responses: {
+      200: { description: "One page of products", content: content(SearchResults) },
+      400: failure("A parameter is not valid"),
+      ...refusals,
+    },
+  };
 
   app.openapi(
     createRoute({
       method: "get",
       path: "/v1/search",
       summary: "Search the products of a store",
-      security: [{ publicKey: [] }, { apiKey: [] }],
-      middleware: allow("public", "secret"),
       request: { query: SearchParameters },
-      responses: {
-        200: { description: "One page of products", content: content(SearchResults) },
-        400: failure("A parameter is not valid"),
-        ...refusals,
-      },
+      ...forStorefronts,
     }),
-    async (c) => {
-      const { q: text, page, ...query } = c.req.valid("query");
+    (c) => {
+      const { q: text, ...query } = c.req.valid("query");
       const { storeId } = c.var.caller;
-      try {
-        const { products, total } = await engine.search(storeId, { ...query, text, page });
-        return c.json({ products, total, page }, 200);
-      } catch (error) {
-        if (error instanceof SearchRefusedError) {
-          return c.json({ error: "q: The text has too many words" }, 400);
-        }
-        if (!(error instanceof SearchEngineError)) throw error;
-        logFailure(`A search of store ${storeId} failed: ${error.code}`);
-        return unavailable(c);
-      }
+      return answer(c, storeId, query.page, engine.search(storeId, { ...query, text }));
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/collections/{id}/products",
+      summary: "List the products of a collection",
+      description: "The list is empty when the collection does not exist.",
+      request: { params: CollectionId, query: CollectionParameters },
+      ...forStorefronts,
+    }),
+    (c) => {
+      const { id: collection } = c.req.valid("param");
+      const query = c.req.valid("query");
+      const { storeId } = c.var.caller;
+      const result = engine.listCollection(storeId, { ...query, collection });
+      return answer(c, storeId, query.page, result);
     },
   );
 
@@ -298,7 +357,13 @@ export function addApi(
         ...refusals,
       },
     }),
-    async (c) => c.json({ keys: (await keys.list(c.var.caller.storeId)).map(toKeyAnswer) }, 200),
+    async (c) => {
+      try {
+        return c.json({ keys: (await keys.list(c.var.caller.storeId)).map(toKeyAnswer) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
   );
 
   app.openapi(
@@ -332,7 +397,7 @@ export function addApi(
         if (error instanceof UnknownKeyError || error instanceof UnknownStoreError) {
           return c.json({ error: "The key is not valid" }, 401);
         }
-        throw error;
+        return databaseFailed(c, error);
       }
     },
   );
@@ -353,9 +418,14 @@ export function addApi(
         ...refusals,
       },
     }),
-    async (c) =>
-      (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
-        ? c.body(null, 204)
-        : c.json({ error: "The store has no key with this ID" }, 404),
+    async (c) => {
+      try {
+        return (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
+          ? c.body(null, 204)
+          : c.json({ error: "The store has no key with this ID" }, 404);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
   );
 }

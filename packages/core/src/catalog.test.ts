@@ -1,7 +1,16 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
-import { type Catalog, createCatalog, migrate, type Product, type Variant } from "./index.ts";
+import {
+  type Catalog,
+  type Collection,
+  createCatalog,
+  migrate,
+  type Product,
+  type ProductState,
+  type Variant,
+} from "./index.ts";
 import { inTransaction } from "./transaction.ts";
 
 let database: TestDatabase;
@@ -38,6 +47,12 @@ const product = (id: string, changes: Partial<Product> = {}): Product => ({
   variants: [],
   metafields: {},
   ...changes,
+});
+
+const list = (id: string, productIds: string[]): Collection => ({
+  id,
+  title: { en: id },
+  productIds,
 });
 
 const variant = (id: string, amount = "1"): Variant => ({
@@ -239,8 +254,9 @@ it("removes products and collections by ID, in one store only", async () => {
   expect(await store.listProductIds()).toEqual(["b"]);
   expect(await store.readCollectionForMerchant("a")).toBeUndefined();
   expect(await store.readCollectionForMerchant("b")).toBeDefined();
-  expect(await store.readChangedProducts(), "the index must remove it too").toMatchObject([
+  expect(await store.readChangedProducts(), "the index must follow").toMatchObject([
     { id: "a", product: null },
+    { id: "b", collections: [{ id: "b" }] },
   ]);
   expect(await other.listProductIds()).toEqual(["a", "b"]);
   expect(await other.readCollectionForMerchant("a")).toBeDefined();
@@ -334,16 +350,194 @@ describe("the changes for the search index", () => {
     expect(await store.readChangedProducts()).toMatchObject([{ id: "a" }]);
   });
 
-  it("gives very large products in small parts", async () => {
+  it.each([
+    ["variants", 9000, 0],
+    ["collections", 0, 9000],
+  ])("gives products with very many %s in small parts", async (_, variantCount, listCount) => {
     const store = await newStore();
-    const variants = Array.from({ length: 9000 }, (_, i) => variant(`v${i}`));
+    const variants = Array.from({ length: variantCount }, (_, i) => variant(`v${i}`));
     const ids = ["a", "b", "c", "d"];
     await store.saveProducts(ids.map((id) => product(id, { variants })));
+    await store.saveCollections(Array.from({ length: listCount }, (_, i) => list(`c${i}`, ids)));
     const parts: string[][] = [];
     for (let after = ""; after !== "d"; after = parts.at(-1)?.at(-1) ?? "d") {
       parts.push((await store.readProductsAfter(after)).map(({ id }) => id));
     }
     expect(parts).toEqual([["a", "b", "c"], ["d"]]);
+  });
+});
+
+describe("the collections of the products in the search index", () => {
+  /** A store whose search index has all of these products. */
+  async function newIndexedStore(ids: string[]) {
+    const store = await newStore();
+    /** Accepts a state as the search engine does: it refuses an older revision. */
+    const index = new Map<string, ProductState>();
+    /** Gives the IDs of the changes in the order of the alphabet. */
+    async function writeChanges() {
+      const changes = await store.readChangedProducts();
+      for (const state of changes) {
+        if (state.revision >= (index.get(state.id)?.revision ?? 0)) index.set(state.id, state);
+      }
+      await store.forgetChanges(changes);
+      return changes.map(({ id }) => id).toSorted();
+    }
+    const show = (collection: string) =>
+      [...index.values()]
+        .flatMap(({ id, product, collections }) => {
+          const rank = collections.find(({ id }) => id === collection)?.rank;
+          return product && rank !== undefined ? [{ id, rank }] : [];
+        })
+        .toSorted((a, b) => a.rank - b.rank)
+        .map(({ id }) => id);
+    await store.saveProducts(ids.map((id) => product(id)));
+    await writeChanges();
+    return { ...store, writeChanges, show };
+  }
+
+  it("changes only the products that come, go or move", async () => {
+    const store = await newIndexedStore(["a", "b", "c", "d", "e", "other"]);
+    const { writeChanges, show } = store;
+    await store.saveCollections([list("1", ["a", "b", "later", "c", "d"]), list("2", ["d", "a"])]);
+    expect(await writeChanges()).toEqual(["a", "b", "c", "d"]);
+    expect([show("1"), show("2")]).toEqual([
+      ["a", "b", "c", "d"],
+      ["d", "a"],
+    ]);
+
+    await store.saveCollections([list("1", ["d", "a", "b", "later", "c"]), list("2", ["d", "a"])]);
+    expect(await writeChanges(), "one move").toEqual(["d"]);
+    expect(show("1")).toEqual(["d", "a", "b", "c"]);
+    await store.saveCollections([list("1", ["d", "a", "later", "c", "e"])]);
+    expect(await writeChanges(), "b goes and e comes").toEqual(["b", "e"]);
+    await store.saveCollections([
+      { ...list("1", ["d", "a", "later", "c", "e"]), title: { en: "New" } },
+    ]);
+    expect(await writeChanges(), "only the title").toEqual([]);
+
+    await store.saveProducts([product("later"), product("a", { vendor: "New" })]);
+    expect(await writeChanges()).toEqual(["a", "later"]);
+    expect([show("1"), show("2")]).toEqual([
+      ["d", "a", "later", "c", "e"],
+      ["d", "a"],
+    ]);
+  });
+
+  it("changes the products of a deleted collection, in one store only", async () => {
+    const [store, other] = [await newIndexedStore(["a", "b"]), await newIndexedStore(["a"])];
+    const all = [list("1", ["a", "gone"]), list("2", ["a", "b"]), list("3", ["b"])];
+    for (const each of [store, other]) {
+      await each.saveCollections(all);
+      await each.writeChanges();
+    }
+    await store.removeCollections(["1", "unknown"]);
+    expect(await store.writeChanges()).toEqual(["a"]);
+    expect([store.show("1"), store.show("2")]).toEqual([[], ["a", "b"]]);
+
+    const { rows } = await pool.query("select clock_timestamp() as now");
+    await store.saveMarket({ id: "eu", currency: "EUR" });
+    await store.saveProducts([product("a"), product("b")]);
+    await store.saveCollections([list("2", ["a", "b"])]);
+    await store.writeChanges();
+    await store.removeNotSavedSince(rows[0].now);
+    expect(await store.writeChanges()).toEqual(["b"]);
+    expect([store.show("2"), store.show("3")]).toEqual([["a", "b"], []]);
+    expect(await other.writeChanges()).toEqual([]);
+  });
+
+  it("puts a new product in a collection that the store saves at the same time", async () => {
+    const store = await newIndexedStore([]);
+    const client = await pool.connect();
+    const other = await pool.connect();
+    try {
+      // The product is first, and the index reads it before the end of the other transaction.
+      await Promise.all([client.query("begin"), other.query("begin")]);
+      await catalog.forStore(store.id, client).saveProducts([product("1")]);
+      const saving = catalog.forStore(store.id, other).saveCollections([list("c", ["1", "2"])]);
+      await Promise.race([saving, sleep(200)]);
+      await client.query("commit");
+      await saving;
+      await store.writeChanges();
+      await other.query("commit");
+      await store.writeChanges();
+      expect(store.show("c")).toEqual(["1"]);
+
+      // The collection is first.
+      await client.query("begin");
+      await catalog.forStore(store.id, client).saveCollections([list("c", ["3", "1"])]);
+      const later = store.saveProducts([product("3")]);
+      await Promise.race([later, sleep(200)]);
+      await store.writeChanges();
+      await client.query("commit");
+      await later;
+      await store.writeChanges();
+      expect(store.show("c")).toEqual(["3", "1"]);
+    } finally {
+      client.release();
+      other.release();
+    }
+  });
+
+  it("is correct after many saves of products and collections at the same time", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `p${i}`);
+    const store = await newIndexedStore(ids.slice(0, 20));
+    let isSaving = true;
+    const indexing = (async () => {
+      while (isSaving) await store.writeChanges();
+    })();
+    const orders = Array.from({ length: 30 }, (_, i) => [...ids.slice(i), ...ids.slice(0, i)]);
+    await Promise.all(
+      orders.flatMap((order, i) => [
+        store.saveProducts(order.slice(0, 15).map((id) => product(id, { tags: [`${i}`] }))),
+        store.saveCollections([list("x", order), list(`y${i % 3}`, order.slice(20))]),
+        ...(i % 5 === 0 ? [store.removeCollections(["y0"])] : []),
+      ]),
+    );
+    await store.saveProducts(ids.slice(0, 20).map((id) => product(id)));
+    isSaving = false;
+    await indexing;
+    await store.writeChanges();
+    const saved = new Set(await store.listProductIds());
+    for (const id of ["x", "y0", "y1", "y2"]) {
+      const { productIds = [] } = (await store.readCollectionForMerchant(id)) ?? {};
+      expect(store.show(id), id).toEqual(productIds.filter((product) => saved.has(product)));
+    }
+  });
+});
+
+/** PostgreSQL examines an empty table while the index has all changes. Then a save fills the table. */
+describe("when PostgreSQL believes that a full table is empty", () => {
+  const ids = Array.from({ length: 40_000 }, (_, i) => `p${i}`);
+  let store: Awaited<ReturnType<typeof newStore>>;
+  let limited: Pool;
+
+  beforeAll(async () => {
+    store = await newStore();
+    await store.saveProducts(ids.map((id) => product(id)));
+    await store.saveCollections([list("1", ids)]);
+    for (const table of ["product", "product_change", "collection_product"]) {
+      await pool.query(`
+        alter table ${table} set (autovacuum_enabled = off);
+        create table full_${table} as select * from ${table};
+        delete from ${table}`);
+      await pool.query(`vacuum (truncate false, analyze) ${table}`);
+      await pool.query(`insert into ${table} select * from full_${table}`);
+    }
+    limited = new Pool({ connectionString: database.url, statement_timeout: 1500 });
+  }, 60_000);
+
+  afterAll(() => limited?.end());
+
+  it("forgets a change in a short time", async () => {
+    const changes = await store.readChangedProducts();
+    await createCatalog(limited).forStore(store.id).forgetChanges(changes);
+    const [next] = await store.readChangedProducts();
+    expect(next?.revision).toBeGreaterThan(changes.at(-1)?.revision ?? Number.POSITIVE_INFINITY);
+  });
+
+  it("removes a collection in a short time", async () => {
+    await createCatalog(limited).forStore(store.id).removeCollections(["1"]);
+    expect(await store.readCollectionForMerchant("1")).toBeUndefined();
   });
 });
 

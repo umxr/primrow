@@ -1,22 +1,35 @@
 import type { Locale, StoreId } from "@primrow/core";
 import type { ProductDocument } from "./document.ts";
 
-export const SORT_ORDERS = ["relevance", "price_asc", "price_desc"] as const;
+/** The lowest price of a product counts. A product without a price in the market is last. */
+const PRICE_ORDERS = ["price_asc", "price_desc"] as const;
+export const SORT_ORDERS = ["relevance", ...PRICE_ORDERS] as const;
+/** The order "collection" is the order of the merchant. */
+export const COLLECTION_SORT_ORDERS = ["collection", ...PRICE_ORDERS] as const;
 
-/** The engine gives only the first products of a search, so `page * limit` has this maximum. */
+/** The engine gives only the first products of a list, so `page * limit` has this maximum. */
 export const MAX_RESULTS = 10_000;
 
-export interface SearchQuery {
-  /** A product must have each word. Without a text, the search finds all products. */
-  text?: string | undefined;
+/** What each list of products needs. */
+export interface ListQuery {
   locale: Locale;
   /** Only the products that are published in this market. */
   market: string;
-  /** The lowest price of a product counts. A product without a price in the market is last. */
-  sort?: (typeof SORT_ORDERS)[number];
   /** The first page is 1. */
   page?: number;
   limit: number;
+}
+
+export interface SearchQuery extends ListQuery {
+  /** A product must have each word. Without a text, the search finds all products. */
+  text?: string | undefined;
+  sort?: (typeof SORT_ORDERS)[number];
+}
+
+export interface CollectionQuery extends ListQuery {
+  /** The ID of the collection. */
+  collection: string;
+  sort?: (typeof COLLECTION_SORT_ORDERS)[number];
 }
 
 /** What a list of products shows, in the language and the market of the shopper. */
@@ -42,7 +55,7 @@ export interface PriceRange {
 
 export interface SearchResult {
   products: ProductCard[];
-  /** The number of all products that the search found. */
+  /** The number of products on all pages. */
   total: number;
 }
 
@@ -94,6 +107,11 @@ export interface SearchEngine {
    * when it can operate later, for example because the store has no index yet.
    */
   search(storeId: StoreId, query: SearchQuery): Promise<SearchResult>;
+  /**
+   * Gives no products for a collection that does not exist. Each error is a SearchEngineError, and
+   * the same request can operate later.
+   */
+  listCollection(storeId: StoreId, query: CollectionQuery): Promise<SearchResult>;
   /** Asks the servers to make a new index of all products. Does not wait for it. */
   requestRebuild(storeId: StoreId): Promise<void>;
 

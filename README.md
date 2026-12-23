@@ -104,7 +104,9 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 ```
 
 - `market` is the ID of a Shopify market, and `locale` is a language of the store. Both are necessary.
+- Format the amounts of a price for the shopper. They are numbers as text, and `9.5` can arrive for 9.50.
 - `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.
+- `/v1/collections/{id}/products` lists a collection. It has the same parameters, but no `q`, and `sort` is `collection` (the order of the merchant), `price_asc` or `price_desc`. Encode the ID, for example `gid%3A%2F%2Fshopify%2FCollection%2F1`.
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
 - Each key can do 100 requests each second, and 200 at once after a quiet time. The limit is for each server process.
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
