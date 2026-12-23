@@ -28,6 +28,8 @@ export interface PrimrowServer {
 export async function createPrimrowServer(
   databaseUrl: string,
   shopifyUrl: string,
+  /** The default address has no search engine. */
+  engineUrl = "http://127.0.0.1:1",
 ): Promise<PrimrowServer> {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -41,7 +43,7 @@ export async function createPrimrowServer(
     PATH: process.env.PATH,
     PORT: String(port),
     DATABASE_URL: databaseUrl,
-    OPENSEARCH_URL: "http://127.0.0.1:1",
+    OPENSEARCH_URL: engineUrl,
     SHOPIFY_APPS: `${app.id}:${app.secret}`,
     ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     FAKE_SHOPIFY_URL: shopifyUrl,
