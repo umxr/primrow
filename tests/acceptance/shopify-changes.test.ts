@@ -91,10 +91,10 @@ async function installShop(store: TestStore) {
   const context = { locale: "en", market: britain };
   const find = async (text: string) =>
     (await search.search(storeId, { text, ...context })).map((id) => Number(id.split("/").at(-1)));
-  // The index follows the import after a short time.
+  // The limit for a change is not the limit for the first index of a store.
   const [first] = store.products;
   if (first)
-    await waitUntil("the index is ready", async () => (await find(first.title)).length > 0);
+    await waitUntil("the index is ready", async () => (await find(first.title)).length > 0, 60_000);
 
   return {
     domain,
