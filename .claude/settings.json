@@ -22,7 +22,6 @@
       "Bash(git push * main)",
       "Bash(git push *:main)",
 
-      "Bash(gh pr merge *)",
       "Bash(gh api *merge*)",
       "Bash(gh repo delete *)",
       "Bash(gh repo edit *)",
