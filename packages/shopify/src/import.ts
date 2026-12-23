@@ -154,11 +154,14 @@ const tryLater = (database: Pool | PoolClient, run: Run, state?: State) =>
     state && withoutPlan(state),
   );
 
+/** The settings of this import can be new, and then all other data is from before them. */
 const fail = (database: Pool | PoolClient, run: Run, reason: ImportFailure) =>
   update(
     database,
     run,
-    `next_attempt_at = null, state = jsonb_build_object(
+    `next_attempt_at = null,
+     next_import_at = least(next_import_at, clock_timestamp() + interval '1 hour'),
+     state = jsonb_build_object(
        'step', 'failed', 'reason', $3::text,
        'products', state->'products', 'collections', state->'collections')`,
     reason,

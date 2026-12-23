@@ -24,7 +24,7 @@ const stops: (() => Promise<void>)[] = [];
 function startServer() {
   const pool = new Pool({ connectionString: database.url });
   pool.on("error", () => {});
-  const server = createShopify({ pool, apps: [app], encryptionKey });
+  const server = createShopify({ pool, webhookPool: pool, apps: [app], encryptionKey });
   const controller = new AbortController();
   const running = server.runJobs({
     signal: controller.signal,
@@ -245,3 +245,27 @@ it("does not start an import again and again when each one fails", async () => {
     timeout: 20_000,
   });
 }, 40_000);
+
+it("tries again after one hour when an import with new settings fails", async () => {
+  const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
+  await openApp(domain);
+  await waitForEnd(domain);
+  // The comparison finds the new rate only one time, because the failed import saves the settings.
+  shop.store = {
+    ...shop.store,
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 3 }],
+  };
+  shop.hasBulkAccess = false;
+  await pool.query("update shopify_import set next_comparison_at = now() where shop = $1", [
+    domain,
+  ]);
+  await vi.waitUntil(async () => (await waitForEnd(domain))?.state === "failed", {
+    timeout: 10_000,
+  });
+  const { rows } = await pool.query(
+    `select next_import_at between now() + interval '50 minutes' and now() + interval '1 hour'
+       as "isSoon" from shopify_import where shop = $1`,
+    [domain],
+  );
+  expect(rows).toEqual([{ isSoon: true }]);
+}, 30_000);

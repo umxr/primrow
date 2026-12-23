@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
+import { WITH_ACCESS } from "./access.ts";
 import type { Graphql } from "./api.ts";
 import { type FoundItem, markFound } from "./changes.ts";
 import { queueImportAfter } from "./import-queue.ts";
@@ -26,18 +27,18 @@ interface Comparison {
 
 /** The next time is also the time for a new try after a failure or a crash. */
 const CLAIM_NEXT = `
-  update shopify_import import set next_comparison_at = now() + interval '5 minutes'
-  from shopify_shop
-  where domain = import.shop and import.shop in (
-    select shop from shopify_import
-    join shopify_installation using (shop, client_id)
+  with next as (
+    select import.shop, installation.client_id
+    from shopify_import import ${WITH_ACCESS}
     where next_comparison_at <= now() and next_attempt_at is null and compare_since is not null
-      and tokens is not null
     order by next_comparison_at
     limit $1
-    for update of shopify_import skip locked
+    for update of import skip locked
   )
-  returning shop, client_id as "clientId", run_id as "runId", store_id as "storeId", plan,
+  update shopify_import import set next_comparison_at = now() + interval '5 minutes'
+  from next join shopify_shop on domain = next.shop
+  where import.shop = next.shop
+  returning import.shop, next.client_id as "clientId", run_id as "runId", store_id as "storeId", plan,
     compare_since as since, clock_timestamp() as "startedAt"`;
 
 /** The search of Shopify can find a change some time later, so the next comparison looks back. */

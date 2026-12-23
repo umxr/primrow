@@ -40,6 +40,11 @@ export interface Installation {
 export interface ShopifyOptions {
   /** Not the pool of the searches: a connection can wait many seconds for an answer of Shopify. */
   pool: Pool;
+  /**
+   * Only for the webhooks of products and collections, which need one short statement. A webhook has
+   * 5 seconds, and all connections of the other pool can wait for Shopify.
+   */
+  webhookPool: Pool;
   apps: readonly AppRegistration[];
   /** 32 bytes. */
   encryptionKey: Uint8Array;
@@ -140,7 +145,7 @@ async function readAccess(
   return rows[0];
 }
 
-export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Shopify {
+export function createShopify({ pool, webhookPool, apps, encryptionKey }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const vault = createVault(encryptionKey);
   const imports = createImports(pool, catalog, connectApi);
@@ -423,7 +428,7 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
 
       // customers/data_request and customers/redact need no work: we store no data of customers.
       default:
-        return markChange(pool, webhook);
+        return markChange(webhookPool, webhook);
     }
   }
 

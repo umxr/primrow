@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { WITH_ACCESS } from "./access.ts";
 import { START } from "./import.ts";
 import type { Installation } from "./shopify.ts";
 
@@ -30,25 +31,21 @@ const ONE_SHOP = "values ($2, $3)";
 const QUEUE = queue(ONE_SHOP);
 const QUEUE_AFTER_FAILURE = queue(ONE_SHOP, "import.state->>'step' = 'failed'");
 const QUEUE_AFTER_RUN = queue(ONE_SHOP, "import.next_attempt_at is null and import.run_id = $4");
-/** Many changes start no import after a failed one, because it can fail again immediately. */
+/**
+ * Many changes start no import after a failed one, because it can fail again immediately. The order
+ * makes PostgreSQL use the index. Without it, it can read all changes of all shops for each shop.
+ */
 const QUEUE_REGULAR = queue(
   `select import.shop, installation.client_id
-   from shopify_import import
-   cross join lateral (
-     select client_id from shopify_installation
-     where shop = import.shop and tokens is not null
-     order by client_id = import.client_id desc
-     limit 1
-   ) installation
+   from shopify_import import ${WITH_ACCESS}
    where import.next_attempt_at is null and (
      import.next_import_at <= now()
-     or import.state->>'step' = 'done' and (
-       select count(*) from (
-         select from shopify_change change
-         where change.shop = import.shop and due_at is not null
-         limit ${MANY_CHANGES + 1}
-       ) waiting
-     ) > ${MANY_CHANGES}
+     or import.state->>'step' = 'done' and exists (
+       select from shopify_change change
+       where change.shop = import.shop and due_at is not null
+       order by marked_at
+       offset ${MANY_CHANGES} limit 1
+     )
    )
    order by import.shop`,
   "import.next_attempt_at is null",

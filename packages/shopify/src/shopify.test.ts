@@ -25,7 +25,13 @@ const pools: Pool[] = [];
 function startServer(options: Partial<ShopifyOptions> = {}) {
   const pool = new Pool({ connectionString: database.url });
   pools.push(pool);
-  return createShopify({ pool, apps: [publicApp, customApp], encryptionKey, ...options });
+  return createShopify({
+    pool,
+    webhookPool: pool,
+    apps: [publicApp, customApp],
+    encryptionKey,
+    ...options,
+  });
 }
 let pool: Pool;
 let server: ReturnType<typeof startServer>;
@@ -453,6 +459,19 @@ it("continues to operate for other shops when one shop is slow", async () => {
   expect(await busy.accessToken(other)).toBeTruthy();
   answer();
   await Promise.all(openings);
+});
+
+it("accepts the webhook of a product while all other connections wait for Shopify", async () => {
+  await server.openApp(idToken(publicApp));
+  const small = new Pool({ connectionString: database.url, max: 1, connectionTimeoutMillis: 1000 });
+  pools.push(small);
+  const busy = startServer({ pool: small });
+  const connection = await small.connect();
+  await sendWebhook(publicApp, "products/update", new Date(), { id: 7 }, busy).finally(() =>
+    connection.release(),
+  );
+  const { rows } = await pool.query("select item_id from shopify_change where shop = $1", [shop]);
+  expect(rows).toEqual([{ item_id: "gid://shopify/Product/7" }]);
 });
 
 it("uses the signed domain of an uninstall, and not the header", async () => {

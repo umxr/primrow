@@ -20,7 +20,7 @@ function connect(options: PoolConfig = {}) {
 }
 const database = connect();
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
-// each keep one connection, and five saves of the same shop can wait for a batch of its import.
+// each keep one connection, and for each of them, five saves of its shop can wait for a batch.
 const shopifyDatabase = connect({ max: 12, connectionTimeoutMillis: 10_000 });
 // The indexer keeps connections while it waits for the search engine.
 const indexerDatabase = connect({ max: 5, connectionTimeoutMillis: 10_000 });
@@ -39,7 +39,9 @@ const search = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
 
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
-  apps && encryptionKey ? createShopify({ pool: shopifyDatabase, apps, encryptionKey }) : undefined;
+  apps && encryptionKey
+    ? createShopify({ pool: shopifyDatabase, webhookPool: database, apps, encryptionKey })
+    : undefined;
 
 const log = (message: string) => console.log(message);
 

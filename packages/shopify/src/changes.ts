@@ -1,6 +1,7 @@
 import { type Catalog, inTransaction, type StoreCatalog, type StoreId } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
-import { NoAccessError, ShopifyError } from "./api.ts";
+import { WITH_ACCESS } from "./access.ts";
+import { ShopifyError } from "./api.ts";
 import { describeError, isAboutData } from "./errors.ts";
 import { type Item, isProductId, toCollection, toItemId, toProduct } from "./items.ts";
 import type { Plan } from "./plan.ts";
@@ -95,8 +96,8 @@ interface Claim {
  */
 const CLAIM_NEXT = `
   with next as (
-    select change.shop, change.item_id
-    from shopify_import import
+    select change.shop, change.item_id, installation.client_id
+    from shopify_import import ${WITH_ACCESS}
     left join unnest($1::text[], $2::integer[]) as active (shop, reads) on active.shop = import.shop
     cross join lateral (
       select *, row_number() over (order by marked_at desc) + coalesce(reads, 0) as place
@@ -118,7 +119,7 @@ const CLAIM_NEXT = `
   join shopify_import import using (shop)
   join shopify_shop on domain = next.shop
   where change.shop = next.shop and change.item_id = next.item_id
-  returning change.shop, change.item_id as "itemId", change.revision, import.client_id as "clientId",
+  returning change.shop, change.item_id as "itemId", change.revision, next.client_id as "clientId",
     store_id as "storeId", import.plan, clock_timestamp() as "readAt"`;
 
 /** The rows that have a lock are in a transaction that saves their item. */
@@ -192,8 +193,10 @@ export async function runChanges(
   let renewAt = 0;
 
   /**
-   * An import can have newer data than a read from before its bulk query, and a plan can be old.
-   * Then the item stays due, so that the server reads it again.
+   * An import can have newer data than a read from before its bulk query, and a plan can be old. A
+   * read from before the start of an import can bring back an item that is not on Shopify now, and
+   * the import does not remove an item with a later save. Then the item stays due, so that the
+   * server reads it again.
    */
   function save(
     { shop, itemId, revision, readAt, plan, storeId }: Claim,
@@ -202,7 +205,7 @@ export async function runChanges(
   ) {
     return inTransaction(pool, async (client) => {
       const { rows } = await client.query<{ isCurrent: boolean }>(
-        `select plan = $2 and coalesce(reads_since <= $3, true) as "isCurrent"
+        `select plan = $2 and greatest(reads_since, started_at) <= $3 as "isCurrent"
            from shopify_import where shop = $1 for share`,
         [shop, plan, readAt],
       );
@@ -235,16 +238,10 @@ export async function runChanges(
     }
   }
 
-  async function endAfter(error: unknown, { shop, itemId, revision, readAt, storeId }: Claim) {
+  async function endAfter(error: unknown, { shop, itemId, revision, storeId }: Claim) {
     if (error instanceof OldReadError) return;
     if (signal.aborted) {
       await pool.query(RELEASE, [shop, itemId]);
-    } else if (error instanceof NoAccessError) {
-      // A new installation imports the full catalog, so only the marks from before it can go.
-      await pool.query("delete from shopify_change where shop = $1 and marked_at < $2", [
-        shop,
-        readAt,
-      ]);
     } else if (error instanceof ShopifyError && error.isThrottled) {
       pausedUntil.set(shop, Date.now() + PAUSE_WHEN_THROTTLED_MS);
       await pool.query(WAIT, [shop, itemId, revision]);

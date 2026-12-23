@@ -11,7 +11,7 @@ import {
   type TestStore,
   toRoot,
 } from "../../../tests/acceptance/shopify-store.ts";
-import { type Graphql, NoAccessError, refusedQuery, ShopifyError } from "./api.ts";
+import { type Graphql, refusedQuery, ShopifyError } from "./api.ts";
 import { markChange, runChanges } from "./changes.ts";
 import { runComparisons } from "./compare.ts";
 import { type Installation, migrations } from "./index.ts";
@@ -57,6 +57,8 @@ class TestShop {
   catalog!: ReturnType<ReturnType<typeof createCatalog>["forStore"]>;
   /** The ID of each item that a server read, in the order of the requests. */
   reads: string[] = [];
+  /** The client ID of each app registration that a server used. */
+  users = new Set<string>();
   /** Changes the answer to a read. It gets the answer that Shopify has at the time of the request. */
   answer = async (answer: unknown, _id: string): Promise<unknown> => answer;
 
@@ -141,8 +143,9 @@ const waitUntil = (isTrue: () => boolean | Promise<boolean>, timeout = 10_000) =
 function startServer(shops: TestShop[], run: typeof runComparisons = startChanges) {
   const pool = new Pool({ connectionString: database.url });
   const controller = new AbortController();
-  const connectApi = ({ shop }: Installation, signal: AbortSignal): Graphql => {
-    const { graphql } = shops.find(({ domain }) => domain === shop) as TestShop;
+  const connectApi = ({ shop, clientId }: Installation, signal: AbortSignal): Graphql => {
+    const { graphql, users } = shops.find(({ domain }) => domain === shop) as TestShop;
+    users.add(clientId);
     return (query, variables) => {
       const { promise, reject } = Promise.withResolvers<never>();
       const stop = () => reject(new ShopifyError("Shopify did not answer: AbortError"));
@@ -232,6 +235,7 @@ it("never replaces a newer read with an older one", async () => {
 
 it.each([
   ["a new bulk query started", "reads_since = clock_timestamp()"],
+  ["a new import started, which has no bulk query yet", "started_at = clock_timestamp()"],
   ["the settings of the shop changed", `plan = jsonb_set(plan, '{priceLists}', '[{}]')`],
 ])("does not save a read from before %s, and reads again", async (_, change) => {
   const shop = await new TestShop().install();
@@ -338,16 +342,27 @@ it("waits when Shopify gets too many queries, and does not count this as a failu
   expect(await shop.catalog.listProductIds()).toHaveLength(8);
 });
 
-it("forgets the changes of a shop that gives no access, and of no other shop", async () => {
-  const [closed, open] = [await new TestShop().install(), await new TestShop().install()];
-  closed.answer = () => Promise.reject(new NoAccessError("The merchant must open the app"));
-  open.setProduct(1, "Lamp");
-  await Promise.all(Array.from({ length: 30 }, (_, index) => closed.mark(index + 1)));
-  await open.mark();
-  startServer([closed, open]);
-  await waitUntil(async () => (await closed.changes()).length === 0);
-  await waitUntil(async () => (await open.titleOf()) === "Lamp");
-  expect(closed.reads.length).toBeLessThanOrEqual(5);
+it("uses an app that has access, also when the app of the last import is gone", async () => {
+  const shop = await new TestShop().install();
+  await pool.query("update shopify_installation set tokens = null, access_expires_at = null");
+  shop.setProduct(1, "Lamp");
+  await shop.mark();
+  startServer([shop]);
+  startServer([shop], runComparisons);
+  await sleep(1200);
+  expect(shop.reads, "no app has access").toEqual([]);
+
+  await pool.query(
+    `insert into shopify_installation (shop, client_id, tokens, access_expires_at, scopes,
+       scopes_at, confirmed_at)
+     values ($1, 'other-app', '', now(), '{}', now(), now())`,
+    [shop.domain],
+  );
+  await waitUntil(async () => (await shop.titleOf()) === "Lamp");
+  shop.setProduct(2, "Chair", { updatedAt: new Date(Date.now() + 1000) });
+  await pool.query("update shopify_import set next_comparison_at = now()");
+  await waitUntil(async () => (await shop.titleOf(2)) === "Chair");
+  expect([...shop.users]).toEqual(["other-app"]);
 });
 
 it("removes a product that the database refuses, and does not read it again and again", async () => {
