@@ -225,6 +225,9 @@ it("refuses an ID token that Shopify did not make for this app", async () => {
 it("refuses a webhook that Shopify did not sign, and changes nothing", async () => {
   const shop = "signed.myshopify.com";
   await openApp(idToken(publicApp, shop));
+  const installed = await database.dump();
+  await sendWebhook(publicApp, "app/uninstalled", shop, { secret: customApp.secret });
+  expect(await database.dump(), "one app cannot uninstall a different app").toBe(installed);
   await sendWebhook(publicApp, "app/uninstalled", shop);
   const before = await database.dump();
 
@@ -232,7 +235,6 @@ it("refuses a webhook that Shopify did not sign, and changes nothing", async () 
   expect(await sendWebhook(publicApp, "shop/redact", shop, { secret: "wrong" })).toBe(401);
   // This is a correct webhook of the custom app, but that app is not on this shop.
   await sendWebhook(publicApp, "shop/redact", shop, { secret });
-  await sendWebhook(publicApp, "app/uninstalled", shop, { secret });
   expect(await database.dump()).toBe(before);
 });
 
