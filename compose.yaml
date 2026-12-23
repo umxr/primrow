@@ -1,0 +1,70 @@
+name: primrow
+
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://primrow:${POSTGRES_PASSWORD:-primrow}@postgres:5432/primrow
+      OPENSEARCH_URL: http://opensearch:9200
+    ports:
+      - "127.0.0.1:${PRIMROW_PORT:-3000}:3000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  # PostgreSQL and OpenSearch have no public port. Only the server can connect to them.
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: primrow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-primrow}
+      POSTGRES_DB: primrow
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # The -h option prevents a false result from the temporary server of the first start.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "primrow"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      # The security plugin is off because this service has no public port.
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-512m} -Xmx${OPENSEARCH_HEAP:-512m}
+    volumes:
+      - opensearch:/usr/share/opensearch/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fs 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=3s'",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      start_interval: 1s
+
+volumes:
+  postgres:
+  opensearch:

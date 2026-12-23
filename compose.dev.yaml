@@ -1,0 +1,6 @@
+# Opens local ports, so that a server outside Docker can use the services.
+services:
+  postgres:
+    ports: ["127.0.0.1:5433:5432"]
+  opensearch:
+    ports: ["127.0.0.1:9201:9200"]

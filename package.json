@@ -1,0 +1,27 @@
+{
+  "name": "primrow",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@11.29.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:services": "docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres opensearch",
+    "dev": "pnpm --parallel --filter './apps/*' dev",
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "build": "pnpm -r build",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "smoke": "./scripts/smoke.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "^24.0.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
