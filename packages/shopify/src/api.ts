@@ -15,7 +15,7 @@ export class ShopifyError extends Error {
   override name = "ShopifyError";
   /** The HTTP status. Absent when there was no complete answer. */
   readonly status: number | undefined;
-  /** The error code of a refused token, such as "invalid_client". */
+  /** The error code of a refused token, such as "invalid_grant". */
   readonly reason: string | undefined;
 
   constructor(message: string, status?: number, reason?: string) {
@@ -109,6 +109,9 @@ async function withRetries<T>(request: () => Promise<T>): Promise<T> {
   return request();
 }
 
+/** Shopify gives these for a wrong secret and a wrong client ID. A new ID token cannot help. */
+const WRONG_SETTINGS = ["invalid_request", "application_cannot_be_found"];
+
 export async function exchangeIdToken(
   shop: ShopDomain,
   app: AppRegistration,
@@ -125,7 +128,11 @@ export async function exchangeIdToken(
       }),
     );
   } catch (error) {
-    if (error instanceof ShopifyError && error.status === 400) {
+    if (
+      error instanceof ShopifyError &&
+      error.status === 400 &&
+      !WRONG_SETTINGS.includes(error.reason ?? "")
+    ) {
       throw new InvalidIdTokenError("Shopify did not accept the ID token");
     }
     throw error;

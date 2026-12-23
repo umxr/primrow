@@ -68,10 +68,10 @@ class FakeShopify {
       return Response.json({ data: { shopLocales: [{ locale: "de", primary: true }] } });
     }
     if (!this.secrets.includes(parameters.client_secret ?? "")) {
-      return Response.json({ error: "invalid_client" }, { status: 401 });
+      return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     if (parameters.refresh_token && !this.#valid.has(parameters.refresh_token)) {
-      return Response.json({ error: "invalid_request" }, { status: 401 });
+      return Response.json({ error: "invalid_grant" }, { status: 401 });
     }
     const [access, refresh] = [randomBytes(8).toString("hex"), randomBytes(8).toString("hex")];
     this.#valid.add(access).add(refresh);
@@ -215,7 +215,11 @@ it("stops when Shopify refuses the tokens, until the merchant opens the app agai
 it("keeps the tokens when the settings have a wrong app secret", async () => {
   const installation = await openWithOldToken();
   const wrong = startServer({ apps: [{ ...publicApp, secret: "wrong" }] });
-  await expect(wrong.accessToken(installation)).rejects.toThrow("invalid_client");
+  await expect(wrong.accessToken(installation)).rejects.toThrow("invalid_request");
+  shop = `new-${shop}`;
+  await expect(wrong.openApp(idToken({ ...publicApp, secret: "wrong" }))).rejects.toThrow(
+    ShopifyError,
+  );
   expect(await server.accessToken(installation)).toBeTruthy();
 });
 

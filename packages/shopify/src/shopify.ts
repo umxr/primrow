@@ -83,6 +83,9 @@ const NO_ANSWER_ABOUT_ACCESS = [402, 403, 404, 423];
 /** Shopify sends shop/redact 48 hours after the uninstall. One hour is for late webhooks. */
 const UNINSTALL_BEFORE_REDACT_MS = 47 * 3_600_000;
 
+/** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
+const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];
+
 class UnreadableTokensError extends Error {
   override name = "UnreadableTokensError";
 }
@@ -268,8 +271,8 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
         return { shop: current.shop, accessToken: grant.accessToken };
       } catch (error) {
         if (!(error instanceof ShopifyError)) throw error;
-        // Only this reason is final. With a wrong secret in the settings, the tokens are still good.
-        if (error.status === 401 && error.reason === "invalid_request") {
+        // Each other refusal, for example of a wrong secret in the settings, keeps the tokens.
+        if (error.status === 401 && DEAD_REFRESH_TOKEN.includes(error.reason ?? "")) {
           await removeTokens(client, installation);
           return undefined;
         }
