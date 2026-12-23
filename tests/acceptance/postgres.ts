@@ -9,6 +9,8 @@ export interface TestDatabase {
   url: string;
   /** Each table, column, type, constraint and enum value that is not part of PostgreSQL. */
   schema(): Promise<string[]>;
+  /** All data as text, with binary data in hexadecimal. */
+  dump(): Promise<string>;
   stop(): Promise<void>;
 }
 
@@ -55,6 +57,17 @@ export async function startPostgres(): Promise<TestDatabase> {
       url: `postgres://postgres:test@${address}/postgres`,
       schema: async () =>
         (await docker("exec", id, "psql", "-U", "postgres", "-tAc", SCHEMA_QUERY)).split("\n"),
+      dump: () =>
+        docker(
+          "exec",
+          id,
+          "pg_dump",
+          "-U",
+          "postgres",
+          "--data-only",
+          "--inserts",
+          "--restrict-key=test",
+        ),
       stop,
     };
   } catch (error) {

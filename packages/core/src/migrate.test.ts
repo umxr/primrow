@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -22,7 +26,7 @@ afterAll(async () => {
 });
 
 it("applies each migration one time when servers start together, and again later", async () => {
-  await Promise.all([server(), server(), server(), server()].map(migrate));
+  await Promise.all([server(), server(), server(), server()].map((pool) => migrate(pool)));
 
   const pool = server();
   const state = async () => ({
@@ -35,4 +39,19 @@ it("applies each migration one time when servers start together, and again later
 
   await migrate(pool);
   expect(await state()).toEqual(before);
+});
+
+it("applies a file of a second package that has the same name", async () => {
+  const pool = server();
+  await migrate(pool);
+  const directory = await mkdtemp(join(tmpdir(), "primrow-"));
+  try {
+    await writeFile(join(directory, "0001_catalog.sql"), "create table extra (id text)");
+    const second = { prefix: "second/", folder: pathToFileURL(`${directory}/`) };
+    await migrate(pool, second);
+    await migrate(pool, second);
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+  expect((await database.schema()).join("\n")).toContain("column public.extra.id text");
 });

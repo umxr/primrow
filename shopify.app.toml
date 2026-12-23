@@ -1,0 +1,25 @@
+# The development app. Shopify CLI uses this file for `shopify app dev`.
+# Another app needs a different client_id. See "Connect a Shopify store" in README.md.
+
+client_id = "ad2886bc93b055c0c0016709bed303f2"
+name = "primrow"
+application_url = "https://example.com"
+embedded = true
+
+[access_scopes]
+scopes = "read_products,read_locales,read_markets,read_translations"
+
+[auth]
+redirect_urls = [ ]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled", "app/scopes_update" ]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "/shopify/webhooks"
+
+[build]
+# On the development store only, `shopify app dev` replaces application_url with its own URL.
+automatically_update_urls_on_dev = true

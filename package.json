@@ -10,6 +10,7 @@
   "scripts": {
     "dev:services": "docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres opensearch",
     "dev": "pnpm --parallel --filter './apps/*' dev",
+    "dev:shopify": "pnpm --filter @primrow/admin build && pnpm --filter @primrow/server dev:shopify",
     "lint": "biome ci .",
     "format": "biome check --write .",
     "typecheck": "pnpm -r typecheck",

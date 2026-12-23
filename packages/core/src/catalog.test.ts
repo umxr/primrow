@@ -154,6 +154,24 @@ it("keeps the order of variants and collection items when a save changes it", as
   expect(await items()).toEqual(["2", "10", "1"]);
 });
 
+it("deletes one store with all its data, and no other store", async () => {
+  const ids = [
+    await catalog.createStore({ defaultLocale: "en" }),
+    await catalog.createStore({ defaultLocale: "en" }),
+  ] as const;
+  for (const id of ids) {
+    const store = catalog.forStore(id);
+    await store.saveMarket({ id: "eu", currency: "EUR" });
+    await store.saveProducts([jacket]);
+    await store.saveCollection({ id: "c", title: { en: "C" }, productIds: ["jacket"] });
+  }
+  await catalog.deleteStore(ids[0]);
+  await catalog.deleteStore(ids[0]);
+
+  expect(await database.dump()).not.toContain(ids[0]);
+  expect(await catalog.forStore(ids[1]).readProductsForMerchant(["jacket"])).toEqual([jacket]);
+});
+
 it("does not mix two saves of the same products at the same time", async () => {
   const store = await newStore();
   const ids = Array.from({ length: 20 }, (_, i) => `p${i}`);

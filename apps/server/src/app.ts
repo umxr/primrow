@@ -1,4 +1,8 @@
+import { serveStatic } from "@hono/node-server/serve-static";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { type Shopify, ShopifyError } from "@primrow/shopify";
+import { HTTPException } from "hono/http-exception";
+import { addEmbeddedPage, addShopifyRoutes } from "./shopify.ts";
 
 /** Resolves when the dependency is available. Rejects when it is not. */
 export type DependencyCheck = () => Promise<void>;
@@ -7,6 +11,11 @@ export interface AppDependencies {
   checks: Record<string, DependencyCheck>;
   onCheckError?: (name: string, error: unknown) => void;
   checkTimeoutMs?: number;
+  /** Folder with the built admin application. */
+  adminDir?: string | undefined;
+  shopify?: Shopify | undefined;
+  log?: (message: string) => void;
+  onError?: (error: Error) => void;
 }
 
 const Readiness = z
@@ -41,8 +50,30 @@ function withTimeout(check: DependencyCheck, ms: number): Promise<void> {
   return Promise.race([check(), promise]).finally(() => clearTimeout(timer));
 }
 
-export function createApp({ checks, onCheckError, checkTimeoutMs = 2000 }: AppDependencies) {
+export function createApp({
+  checks,
+  onCheckError,
+  checkTimeoutMs = 2000,
+  adminDir,
+  shopify,
+  log,
+  onError,
+}: AppDependencies) {
   const app = new OpenAPIHono();
+
+  app.onError((error, c) => {
+    if (error instanceof HTTPException) return error.getResponse();
+    onError?.(error);
+    return error instanceof ShopifyError
+      ? c.json({ error: "Shopify did not give the necessary data. Try again later." }, 502)
+      : c.json({ error: "The server has a problem. Try again later." }, 500);
+  });
+
+  // No other site can show our pages in a frame. The page in the Shopify admin replaces this.
+  app.use(async (c, next) => {
+    c.header("Content-Security-Policy", "frame-ancestors 'none'");
+    await next();
+  });
 
   app.openapi(healthRoute, (c) => c.body(null, 200));
 
@@ -62,10 +93,17 @@ export function createApp({ checks, onCheckError, checkTimeoutMs = 2000 }: AppDe
     return c.json({ ready, dependencies: Object.fromEntries(entries) }, ready ? 200 : 503);
   });
 
+  if (shopify) addShopifyRoutes(app, shopify, log);
+
   app.doc31("/openapi.json", {
     openapi: "3.1.0",
     info: { title: "Primrow API", version: "0.0.0" },
   });
+
+  if (adminDir) {
+    if (shopify) addEmbeddedPage(app, shopify, adminDir);
+    app.use("/*", serveStatic({ root: adminDir }));
+  }
 
   return app;
 }

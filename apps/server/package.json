@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
+    "dev:shopify": "SHOPIFY_APPS=\"$SHOPIFY_API_KEY:$SHOPIFY_API_SECRET\" ADMIN_DIR=../admin/dist pnpm dev",
     "start": "node src/main.ts",
     "typecheck": "tsc -p ."
   },
@@ -14,6 +15,7 @@
     "@hono/zod-openapi": "^1.6.5",
     "@primrow/core": "workspace:*",
     "@primrow/search": "workspace:*",
+    "@primrow/shopify": "workspace:*",
     "hono": "^5.0.5",
     "pg": "^8.23.1",
     "zod": "^4.6.7"

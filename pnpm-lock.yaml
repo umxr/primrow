@@ -57,6 +57,9 @@ importers:
       '@primrow/search':
         specifier: workspace:*
         version: link:../../packages/search
+      '@primrow/shopify':
+        specifier: workspace:*
+        version: link:../../packages/shopify
       hono:
         specifier: ^5.0.5
         version: 5.0.5
@@ -86,6 +89,19 @@ importers:
       '@opensearch-project/opensearch':
         specifier: ^3.10.0
         version: 3.10.0
+
+  packages/shopify:
+    dependencies:
+      '@primrow/core':
+        specifier: workspace:*
+        version: link:../core
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
 packages:
 

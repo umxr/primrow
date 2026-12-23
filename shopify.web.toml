@@ -1,0 +1,6 @@
+# `shopify app dev` starts the server with this command. The server also gives the admin page.
+roles = [ "frontend", "backend" ]
+webhooks_path = "/shopify/webhooks"
+
+[commands]
+dev = "pnpm dev:shopify"
