@@ -8,7 +8,7 @@ import {
 } from "@primrow/core";
 import type { Pool } from "pg";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
-import type { SearchEngine, StoreIndexes } from "./engine.ts";
+import { type SearchEngine, SearchEngineError, type StoreIndexes } from "./engine.ts";
 
 export interface IndexerOptions {
   /** Not the pool of the searches: each job keeps one connection while it waits for the engine. */
@@ -62,7 +62,8 @@ function createRetries(log: (message: string) => void) {
 
 /**
  * Keeps the search index of each store equal to its catalog until the signal stops it. Each server
- * process runs it one time. It uses 5 connections of the pool.
+ * process runs it one time. Its jobs keep up to 6 connections of the pool: the builds do not count
+ * the other jobs. Its short queries need some more.
  */
 export async function runIndexer({ pool, engine, signal, log }: IndexerOptions): Promise<void> {
   const catalog = createCatalog(pool);
@@ -94,10 +95,21 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
       revision,
       ...(product && { document: toDocument(product, defaultLocale) }),
     }));
-    const refused = await Promise.all(targets.map((index) => engine.write(index, writes)));
-    for (const { id, code } of refused.flat()) {
-      log(`The index of store ${storeId} does not accept product ${id}: ${code}`);
-    }
+    await Promise.all(
+      targets.map(async (index) => {
+        const refused = await engine.write(index, writes);
+        for (const { id, code } of refused) {
+          log(`The index of store ${storeId} does not accept product ${id}: ${code}`);
+        }
+        // The old document can show a product that is hidden now, or an old price.
+        const ids = new Set(refused.map(({ id }) => id));
+        const removals = writes.filter(({ id }) => ids.has(id));
+        await engine.write(
+          index,
+          removals.map(({ id, revision }) => ({ id, revision })),
+        );
+      }),
+    );
   }
 
   /** Gives the number of changes. A crash before the end only repeats the same writes. */
@@ -109,13 +121,38 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     return changes.length;
   }
 
-  async function writeChanges(storeId: StoreId, store: StoreCatalog) {
-    const found = await readIndexesOf(storeId);
-    if (!found.live || !acceptsChanges(found)) return;
+  async function writeChangesTo(live: string, storeId: StoreId, store: StoreCatalog) {
     for (let batch = 0; batch < MAX_BATCHES; batch++) {
       signal.throwIfAborted();
-      if ((await writeNextChanges(store, storeId, [found.live.name])) === 0) return;
+      if ((await writeNextChanges(store, storeId, [live])) === 0) return;
     }
+  }
+
+  async function writeChanges(storeId: StoreId, store: StoreCatalog) {
+    const found = await readIndexesOf(storeId);
+    if (found.live && acceptsChanges(found)) await writeChangesTo(found.live.name, storeId, store);
+  }
+
+  /**
+   * An engine without space can need 30 seconds to refuse a new index, and the build then starts
+   * again. The shoppers must see each change also in this time. The job keeps the lock of the store
+   * until the engine answers, because nothing finds an index that arrives after a deletion.
+   */
+  async function createIndex(storeId: StoreId, store: StoreCatalog, live?: string) {
+    let isCreating = true;
+    const creation = engine.createIndex(storeId).finally(() => {
+      isCreating = false;
+    });
+    const end = creation.catch(() => {});
+    while (live && isCreating && !signal.aborted) {
+      await writeChangesTo(live, storeId, store).catch((error) => {
+        // The changes stay in their list, and the next pass writes them. After a failure of the
+        // database, this job has no lock, and a different one must continue.
+        if (!(error instanceof SearchEngineError || signal.aborted)) throw error;
+      });
+      await Promise.race([end, sleep(LOOK_FOR_CHANGES_MS)]);
+    }
+    return creation;
   }
 
   /** The lock of the store makes sure that no build is active. */
@@ -137,7 +174,7 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     if (found.others.length > 0) await engine.deleteIndexes(storeId, found.others, live);
 
     if (found.live?.version !== DOCUMENT_VERSION) {
-      const next = await engine.createIndex(storeId);
+      const next = await createIndex(storeId, store, live);
       let count = 0;
       let page = await store.readProductsAfter("");
       while (page.length > 0) {
@@ -155,7 +192,8 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
   }
 
   async function start(storeId: StoreId, work: Work) {
-    const name = `The index of store ${storeId}`;
+    // The changes of a store do not wait for the next try of its build.
+    const name = `The ${work === build ? "new index" : "index"} of store ${storeId}`;
     if (jobs.has(storeId) || retries.waitMs(name) > 0) return;
     const lock = await tryLock(pool, "index", storeId);
     if (!lock) return;
