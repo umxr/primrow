@@ -170,10 +170,9 @@ export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine
 
   return {
     async ping() {
+      // The status "red" can come from one index without a place, and the other stores operate.
       const { body } = await client.cluster.health();
-      if (body.status === "red") {
-        throw new Error("OpenSearch cluster status is red");
-      }
+      if (!body.number_of_data_nodes) throw new Error("OpenSearch has no data node");
     },
 
     async search(storeId, { text, locale, market, limit }) {

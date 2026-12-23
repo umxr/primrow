@@ -21,18 +21,19 @@ afterEach(() => {
   server = undefined;
 });
 
-describe("OpenSearch engine", () => {
-  it.each(["green", "yellow"])("is available when the cluster is %s", async (status) => {
-    const engine = await engineWithResponse(200, { status });
+describe("ping", () => {
+  // One index without a place makes the cluster red, and all other stores operate.
+  it.each(["green", "yellow", "red"])("resolves when the cluster is %s", async (status) => {
+    const engine = await engineWithResponse(200, { status, number_of_data_nodes: 1 });
     await expect(engine.ping()).resolves.toBeUndefined();
   });
 
-  it("is not available when the cluster is red", async () => {
-    const engine = await engineWithResponse(200, { status: "red" });
-    await expect(engine.ping()).rejects.toThrow("red");
+  it("rejects when no node with data is in the cluster", async () => {
+    const engine = await engineWithResponse(200, { status: "red", number_of_data_nodes: 0 });
+    await expect(engine.ping()).rejects.toThrow("no data node");
   });
 
-  it("is not available when the engine returns an error", async () => {
+  it("rejects when the engine returns an error", async () => {
     const engine = await engineWithResponse(503, { error: "unavailable" });
     await expect(engine.ping()).rejects.toThrow();
   });

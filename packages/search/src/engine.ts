@@ -53,7 +53,7 @@ export class SearchEngineError extends Error {
  * No code outside this package may import an engine client.
  */
 export interface SearchEngine {
-  /** Rejects if the engine cannot serve searches. */
+  /** Rejects if the engine cannot serve searches. One index with a problem does not count. */
   ping(): Promise<void>;
   /** Rejects when the store has no index. */
   search(storeId: StoreId, query: SearchQuery): Promise<SearchResult>;
