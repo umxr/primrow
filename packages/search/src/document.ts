@@ -1,10 +1,11 @@
-import type { Locale, Localized, Product } from "@primrow/core";
+import type { Locale, Localized, LocalizedText, Price, Product } from "@primrow/core";
+import type { PriceRange } from "./engine.ts";
 
 /**
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 1;
+export const DOCUMENT_VERSION = 2;
 
 export const TEXT_FIELDS = [
   "title",
@@ -18,9 +19,12 @@ export const TEXT_FIELDS = [
 ] as const;
 
 /** The key is "default" for the default locale of the store, and else the locale. */
-type Texts = Record<string, string[]>;
+export type ByLocale<T> = Record<string, T>;
+type Texts = ByLocale<string[]>;
 
 export interface ProductDocument {
+  /** Gives products with the same price one fixed order, so that no product is on two pages. */
+  id: string;
   /** For the words of a shopper. */
   text: Record<(typeof TEXT_FIELDS)[number], Texts>;
 
@@ -37,7 +41,15 @@ export interface ProductDocument {
   options: string[];
   metafields: string[];
   numbers: { key: string; value: number | number[] }[];
-  prices: { market: string; currency: string; lowest: number; highest: number }[];
+  /** The numbers are for a sort order, and the range has the exact amounts for the shopper. */
+  prices: { market: string; lowest: number; highest: number; range: PriceRange }[];
+
+  /** Only for the answer of a search. The engine cannot search in it. */
+  card: {
+    title: ByLocale<string>;
+    handle?: ByLocale<string>;
+    image?: { url: string; alt?: ByLocale<string> };
+  };
 }
 
 /** One value for a name and its value. The name has no "=", so that two pairs are never equal. */
@@ -51,10 +63,20 @@ const withoutTags = (html: string) => html.replace(/<[a-z/!][^<>]*>/gi, " ");
 
 const unique = <T>(values: T[]) => [...new Set(values)];
 
+/** The list has the prices of one market, and it is not empty. */
+function toRange(prices: Price[]): PriceRange {
+  // When two variants have the lowest price, the first one of the merchant counts.
+  const sorted = prices.toSorted((a, b) => Number(a.amount) - Number(b.amount));
+  const [lowest, highest] = [sorted[0], sorted.at(-1)] as [Price, Price];
+  const { amount: min, currency, compareAt } = lowest;
+  return { min, max: highest.amount, currency, ...(compareAt !== undefined && { compareAt }) };
+}
+
 export function toDocument(product: Product, defaultLocale: Locale): ProductDocument {
   const { vendor, productType, tags, variants } = product;
+  const [image] = product.images;
 
-  function toTexts(values: Localized<string | string[]>[]): Texts {
+  function byLocale<T, U>(values: Localized<T>[], combine: (values: T[]) => U): ByLocale<U> {
     const entries = values.flatMap((value) => Object.entries(value));
     const locales = Map.groupBy(entries, ([locale]) =>
       locale === defaultLocale ? "default" : locale,
@@ -62,9 +84,12 @@ export function toDocument(product: Product, defaultLocale: Locale): ProductDocu
     return Object.fromEntries(
       [...locales]
         .filter(([locale]) => isFieldName(locale))
-        .map(([locale, texts]) => [locale, unique(texts.flatMap(([, text]) => text))]),
+        .map(([locale, values]) => [locale, combine(values.map(([, value]) => value))]),
     );
   }
+  const toTexts = (values: Localized<string | string[]>[]): Texts =>
+    byLocale(values, (texts) => unique(texts.flat()));
+  const toCardText = (text: LocalizedText) => byLocale([text], ([value]) => value as string);
   const same = (texts: string[]) => toTexts([{ [defaultLocale]: texts }]);
   /** The catalog refuses a text without the default locale. */
   const inDefaultLocale = <T>(value: Localized<T>) => value[defaultLocale] as T;
@@ -77,6 +102,7 @@ export function toDocument(product: Product, defaultLocale: Locale): ProductDocu
   );
 
   return {
+    id: product.id,
     text: {
       title: toTexts([product.title]),
       description: toTexts([
@@ -113,13 +139,15 @@ export function toDocument(product: Product, defaultLocale: Locale): ProductDocu
       type === "number" ? { key, value } : [],
     ),
     prices: [...prices].map(([market, entries]) => {
-      const amounts = entries.map(([, { amount }]) => Number(amount));
-      return {
-        market,
-        currency: entries[0]?.[1].currency ?? "",
-        lowest: Math.min(...amounts),
-        highest: Math.max(...amounts),
-      };
+      const range = toRange(entries.map(([, price]) => price));
+      return { market, lowest: Number(range.min), highest: Number(range.max), range };
     }),
+    card: {
+      title: toCardText(product.title),
+      ...(product.handle && { handle: toCardText(product.handle) }),
+      ...(image && {
+        image: { url: image.url, ...(image.alt && { alt: toCardText(image.alt) }) },
+      }),
+    },
   };
 }

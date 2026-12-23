@@ -26,7 +26,9 @@ it("keeps the words of each language apart, and the exact values in the default 
   const colour = { en: "Colour", de: "Farbe" };
   const document = toDocument(
     product({
+      handle: { en: "jacket", de: "jacke" },
       title: { en: "Jacket", de: "Jacke" },
+      images: [{ url: "/1.jpg", alt: { en: "Front", de: "Vorne" } }, { url: "/2.jpg" }],
       description: { en: "<p>Warm<br>and <b>dry</b></p>", de: "a < b" },
       vendor: "Example",
       productType: { en: "Coats", de: "Mäntel" },
@@ -37,14 +39,14 @@ it("keeps the words of each language apart, and the exact values in the default 
           sku: "J-1",
           options: [{ name: colour, value: { en: "Blue", de: "Blau" } }],
           prices: {
-            eu: { amount: "9.00", currency: "EUR" },
+            eu: { amount: "10.00", currency: "EUR", compareAt: "30.00" },
             uk: { amount: "8.00", currency: "GBP" },
           },
         }),
         variant("2", {
           available: true,
           options: [{ name: colour, value: { en: "Red" } }],
-          prices: { eu: { amount: "10.00", currency: "EUR" } },
+          prices: { eu: { amount: "9.00", currency: "EUR", compareAt: "20.00" } },
         }),
       ],
       metafields: {
@@ -78,9 +80,24 @@ it("keeps the words of each language apart, and the exact values in the default 
     metafields: ["care=cold", "care=dry", "code=X1", "warm=true"],
     numbers: [{ key: "sizes", value: [1.5, 2] }],
     prices: [
-      { market: "eu", currency: "EUR", lowest: 9, highest: 10 },
-      { market: "uk", currency: "GBP", lowest: 8, highest: 8 },
+      {
+        market: "eu",
+        lowest: 9,
+        highest: 10,
+        range: { min: "9.00", max: "10.00", currency: "EUR", compareAt: "20.00" },
+      },
+      {
+        market: "uk",
+        lowest: 8,
+        highest: 8,
+        range: { min: "8.00", max: "8.00", currency: "GBP" },
+      },
     ],
+    card: {
+      title: { default: "Jacket", de: "Jacke" },
+      handle: { default: "jacket", de: "jacke" },
+      image: { url: "/1.jpg", alt: { default: "Front", de: "Vorne" } },
+    },
   });
 });
 
@@ -98,9 +115,10 @@ it("does not mix a name and its value", () => {
 });
 
 it("accepts each name of a locale, but gives no field to a name with special characters", () => {
-  const { text } = toDocument(
+  const { text, card } = toDocument(
     product({ title: { en: "Jacket", constructor: "Jacke", "*": "Veste", "a.b": "Giacca" } }),
     "en",
   );
   expect(text.title).toEqual({ default: ["Jacket"], constructor: ["Jacke"] });
+  expect(card).toEqual({ title: { default: "Jacket", constructor: "Jacke" } });
 });

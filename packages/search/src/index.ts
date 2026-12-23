@@ -1,3 +1,12 @@
-export type { SearchEngine, SearchQuery, SearchResult } from "./engine.ts";
+export {
+  MAX_RESULTS,
+  type ProductCard,
+  type SearchEngine,
+  SearchEngineError,
+  type SearchQuery,
+  SearchRefusedError,
+  type SearchResult,
+  SORT_ORDERS,
+} from "./engine.ts";
 export { type IndexerOptions, runIndexer } from "./indexer.ts";
 export { createOpenSearchEngine, type OpenSearchOptions } from "./opensearch.ts";
