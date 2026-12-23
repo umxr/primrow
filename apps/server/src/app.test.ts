@@ -84,23 +84,26 @@ describe("with Shopify", () => {
     return `${content}.${signature.digest("base64url")}`;
   }
 
-  it("gives App Bridge and a frame to the Shopify admin, only with a valid ID token", async () => {
+  it("gives App Bridge and a frame to the Shopify admin, only with an ID token of Shopify", async () => {
     const app = createApp({ checks: {}, adminDir, shopify });
-    const embedded = await app.request(`/?shop=other.myshopify.com&id_token=${idToken()}`);
-    expect(embedded.headers.get("content-security-policy")).toBe(
-      "frame-ancestors https://example.myshopify.com https://admin.shopify.com",
-    );
-    const page = await embedded.text();
-    expect(page).toContain(`<meta name="shopify-api-key" content="client-id" />`);
-    expect(page.match(/<script.*?>/)?.[0]).toBe(
-      `<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js">`,
-    );
+    // A reload of the frame sends an ID token that expired.
+    for (const token of [idToken(), idToken(-60)]) {
+      const embedded = await app.request(`/?shop=other.myshopify.com&id_token=${token}`);
+      expect(embedded.headers.get("content-security-policy")).toBe(
+        "frame-ancestors https://example.myshopify.com https://admin.shopify.com",
+      );
+      const page = await embedded.text();
+      expect(page).toContain(`<meta name="shopify-api-key" content="client-id" />`);
+      expect(page.match(/<script.*?>/)?.[0]).toBe(
+        `<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js">`,
+      );
+    }
 
     const withoutShopify = createApp({ checks: {}, adminDir });
     for (const [server, path] of [
       [app, "/"],
       [app, "/index.html"],
-      [app, `/?id_token=${idToken(-60)}`],
+      [app, `/?id_token=${idToken()}x`],
       [app, `/index.html?id_token=${idToken()}`],
       [withoutShopify, `/?id_token=${idToken()}`],
     ] as const) {

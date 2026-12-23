@@ -275,6 +275,7 @@ it("asks for a new ID token when Shopify refuses it, and permits a small clock d
   expect(verify({ exp: now - 3 })).not.toThrow();
   expect(verify({ nbf: now + 3 })).not.toThrow();
   expect(verify({ nbf: now + 60 })).toThrow(InvalidIdTokenError);
+  expect(verify({ exp: now - 60 })).toThrow(InvalidIdTokenError);
 });
 
 it("ignores a webhook from before the present installation", async () => {
@@ -325,11 +326,90 @@ it("asks Shopify before shop/redact deletes a store that looks installed", async
   await sendWebhook(publicApp, "shop/redact");
 });
 
-it("deletes the data of a closed store when shop/redact arrives", async () => {
+const HOUR = 3_600_000;
+const inHours = (hours: number) => new Date(Date.now() + hours * HOUR);
+
+it("deletes the data of a closed store at shop/redact, but not of a merchant who came back", async () => {
   await server.openApp(idToken(publicApp));
+  for (const status of [402, 403, 404, 423]) {
+    shopify.graphqlFailures = [status];
+    // The uninstall was 24 hours before the last opening of the app.
+    await sendWebhook(publicApp, "shop/redact", inHours(24));
+    expect(await storesOfShop(), `${status}`).toHaveLength(1);
+  }
   shopify.graphqlFailures = [402];
-  await sendWebhook(publicApp, "shop/redact");
+  await sendWebhook(publicApp, "shop/redact", inHours(48));
   expect(await storesOfShop()).toEqual([]);
+});
+
+it("can delete the data after a change of the encryption key", async () => {
+  await server.openApp(idToken(publicApp));
+  const changed = startServer({ encryptionKey: randomBytes(32) });
+  await sendWebhook(publicApp, "shop/redact", inHours(24), {}, changed);
+  expect(await storesOfShop()).toHaveLength(1);
+  await sendWebhook(publicApp, "shop/redact", inHours(48), {}, changed);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("gets new tokens when a merchant comes back before the webhook of the uninstall", async () => {
+  await server.openApp(idToken(publicApp, { nbf: Math.floor(Date.now() / 1000) - 5 }));
+  shopify.uninstall();
+  const uninstalledAt = new Date();
+  // The claims of an ID token have no milliseconds.
+  await sleep(1000);
+  const installation = await server.openApp(idToken(publicApp));
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  await expect(server.graphql(installation, "{ shop { id } }")).resolves.toBeTruthy();
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
+it("opens the app with the stored tokens while Shopify has a problem", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  await sleep(1000);
+  shopify.tokenFailures = [500, 500, 500];
+  await expect(server.openApp(idToken(publicApp))).resolves.toEqual(installation);
+});
+
+it("refreshes an access token that Shopify refuses before it expires", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  shopify.graphqlFailures = [401];
+  await expect(server.graphql(installation, "{ shop { id } }")).resolves.toBeTruthy();
+
+  shopify.graphqlFailures = [401];
+  // An answer without the documented reason, for example from a proxy.
+  shopify.tokenFailures = [401];
+  await expect(server.graphql(installation, "{ shop { id } }")).rejects.toThrow(ShopifyError);
+  await expect(server.graphql(installation, "{ shop { id } }")).resolves.toBeTruthy();
+});
+
+it("continues to operate for other shops when one shop is slow", async () => {
+  const small = new Pool({ connectionString: database.url, max: 2 });
+  pools.push(small);
+  const busy = startServer({ pool: small });
+  const other = await busy.openApp(idToken(publicApp));
+  shop = `slow-${shop}`;
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  vi.stubGlobal("fetch", async (...request: Parameters<typeof shopify.fetch>) => {
+    await slow;
+    return shopify.fetch(...request);
+  });
+  const openings = Array.from({ length: 5 }, () => busy.openApp(idToken(publicApp)));
+  await sleep(100);
+  expect(await busy.accessToken(other)).toBeTruthy();
+  answer();
+  await Promise.all(openings);
+});
+
+it("uses the signed domain of an uninstall, and not the header", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  const payload = { id: 7, myshopify_domain: "other.myshopify.com" };
+  const result = await sendWebhook(publicApp, "app/uninstalled", new Date(), payload);
+  expect(result).toEqual({ topic: "app/uninstalled", shopId: "7" });
+  expect(await server.accessToken(installation)).toBeTruthy();
 });
 
 it("accepts the old and the new secret of an app while the secret changes", async () => {

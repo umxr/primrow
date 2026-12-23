@@ -56,7 +56,7 @@ export function addShopifyRoutes(
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
       const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);
-      log(`Shopify webhook ${topic} for shop ${shopId}`);
+      log(`Shopify webhook ${topic} for shop ${shopId ?? "without an ID"}`);
       return c.body(null, 200);
     } catch (error) {
       if (!(error instanceof InvalidWebhookError)) throw error;
@@ -69,7 +69,8 @@ export function addShopifyRoutes(
 export function addEmbeddedPage(app: OpenAPIHono, shopify: Shopify, adminDir: string) {
   const installationOf = (idToken: string): Installation | undefined => {
     try {
-      return shopify.verifyIdToken(idToken);
+      // A reload of the frame sends the first ID token again. App Bridge then gets a new one.
+      return shopify.verifyIdToken(idToken, { acceptExpired: true });
     } catch {
       return undefined;
     }

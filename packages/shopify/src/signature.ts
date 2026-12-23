@@ -49,7 +49,8 @@ export function parseObject(json: string): Record<string, unknown> | undefined {
 export function verifyIdToken(
   token: string,
   apps: readonly AppRegistration[],
-): { app: AppRegistration; shop: ShopDomain } {
+  { acceptExpired = false } = {},
+): { app: AppRegistration; shop: ShopDomain; issuedAt: Date } {
   const refuse = (reason: string) => new InvalidIdTokenError(`The ID token ${reason}`);
 
   const [, content, header, payload, signature] = COMPACT_JWS.exec(token) ?? [];
@@ -67,17 +68,21 @@ export function verifyIdToken(
 
   const now = Date.now() / 1000;
   const { exp, nbf, dest, iss } = claims;
-  if (typeof exp !== "number" || exp <= now - CLOCK_DIFFERENCE_S) throw refuse("has expired");
+  if (typeof exp !== "number" || (!acceptExpired && exp <= now - CLOCK_DIFFERENCE_S)) {
+    throw refuse("has expired");
+  }
   if (typeof nbf !== "number" || nbf > now + CLOCK_DIFFERENCE_S) throw refuse("is not valid yet");
   const shop = SHOP_ORIGIN.exec(String(dest))?.[1];
   if (!shop || iss !== `${dest}/admin`) throw refuse("is not from a Shopify store");
-  return { app, shop: shop as ShopDomain };
+  return { app, shop: shop as ShopDomain, issuedAt: new Date(nbf * 1000) };
 }
 
 export interface Webhook {
   topic: string;
   clientId: string;
   shop: string;
+  /** Absent when the webhook has only the domain. */
+  shopId: string | undefined;
   triggeredAt: Date;
   payload: Record<string, unknown>;
 }
@@ -95,12 +100,18 @@ export function verifyWebhook(
   const payload = text.startsWith("{") ? parseObject(text) : undefined;
   if (!payload) throw new InvalidWebhookError("The webhook is not a JSON object");
 
+  const topic = headers.get("x-shopify-topic") ?? "";
   const triggeredAt = new Date(headers.get("x-shopify-triggered-at") ?? "");
+  // The payload of an uninstall is the shop itself.
+  const shopId = payload.shop_id ?? (topic === "app/uninstalled" ? payload.id : undefined);
   return {
-    topic: headers.get("x-shopify-topic") ?? "",
+    topic,
     clientId: app.clientId,
-    // Shopify signs the body and not the headers. Each privacy webhook has the domain in the body.
-    shop: String(payload.shop_domain ?? headers.get("x-shopify-shop-domain")),
+    // Shopify signs the body and not the headers. Only app/scopes_update has no domain in the body.
+    shop: String(
+      payload.shop_domain ?? payload.myshopify_domain ?? headers.get("x-shopify-shop-domain"),
+    ),
+    shopId: shopId === undefined ? undefined : String(shopId),
     triggeredAt: Number.isNaN(triggeredAt.getTime()) ? new Date() : triggeredAt,
     payload,
   };

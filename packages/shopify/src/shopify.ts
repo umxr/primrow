@@ -37,15 +37,21 @@ export interface ShopifyOptions {
 }
 
 export interface Shopify {
-  /** Throws an InvalidIdTokenError when Shopify did not make the token for one of our apps. */
-  verifyIdToken(idToken: string): Installation;
+  /**
+   * Throws an InvalidIdTokenError when Shopify did not make the token for one of our apps. An
+   * expired token still tells which shop shows the page, but it must not give access to data.
+   */
+  verifyIdToken(idToken: string, options?: { acceptExpired?: boolean }): Installation;
   /** Makes sure that we have a store and valid tokens. The first time installs the app. */
   openApp(idToken: string): Promise<Installation>;
   /**
    * Does the work of a webhook. Throws an InvalidWebhookError when Shopify did not sign it. After
    * each other error, Shopify must send the webhook again. The result is safe in a log.
    */
-  receiveWebhook(headers: Headers, body: Uint8Array): Promise<{ topic: string; shopId: string }>;
+  receiveWebhook(
+    headers: Headers,
+    body: Uint8Array,
+  ): Promise<{ topic: string; shopId: string | undefined }>;
   /** For background jobs. The token is valid for some more minutes, so do not keep it. */
   accessToken(installation: Installation): Promise<string>;
   /** Gives the `data` of the answer. Throws a ShopifyError when the answer has errors. */
@@ -68,8 +74,18 @@ interface StoredAccess {
 
 type Tokens = Pick<Grant, "accessToken" | "refreshToken">;
 
-/** The answers for a store that is closed, frozen or deleted. A store in use never gives them. */
-const CLOSED_STORE = [402, 403, 404, 423];
+/**
+ * The answers for a store that is closed, frozen or deleted. A store in use can also give them, for
+ * example when our IP address is not on the allowlist.
+ */
+const NO_ANSWER_ABOUT_ACCESS = [402, 403, 404, 423];
+
+/** Shopify sends shop/redact 48 hours after the uninstall. One hour is for late webhooks. */
+const UNINSTALL_BEFORE_REDACT_MS = 47 * 3_600_000;
+
+class UnreadableTokensError extends Error {
+  override name = "UnreadableTokensError";
+}
 
 const isFresh = ({ expiresAt }: StoredAccess) =>
   expiresAt.getTime() > Date.now() + REFRESH_BEFORE_MS;
@@ -94,22 +110,35 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
   const catalog = createCatalog(pool);
   const vault = createVault(encryptionKey);
 
+  /** The last work of each shop in this process. These promises never reject. */
+  const queues = new Map<string, Promise<unknown>>();
+
   /**
    * Only one process at a time changes a shop. Two requests for tokens at the same time make one of
-   * the two results invalid, and the first installation has no row that we can lock.
+   * the two results invalid, and the first installation has no row that we can lock. In this
+   * process, the work waits without a connection, so that one slow shop cannot take them all.
    */
   function withShopLock<T>(shop: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
-    return inTransaction(pool, async (client) => {
-      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [shop]);
-      return work(client);
-    });
+    const result = (queues.get(shop) ?? Promise.resolve()).then(() =>
+      inTransaction(pool, async (client) => {
+        await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [shop]);
+        return work(client);
+      }),
+    );
+    const done = result
+      .catch(() => {})
+      .then(() => {
+        if (queues.get(shop) === done) queues.delete(shop);
+      });
+    queues.set(shop, done);
+    return result;
   }
 
   function decrypt(installation: Installation, { tokens }: StoredAccess): Tokens {
     try {
       return JSON.parse(vault.decrypt(tokens, ownerOf(installation)));
     } catch {
-      throw new Error("The stored tokens do not decrypt. Examine ENCRYPTION_KEY");
+      throw new UnreadableTokensError("The stored tokens do not decrypt. Examine ENCRYPTION_KEY");
     }
   }
 
@@ -183,15 +212,28 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
   }
 
   async function openApp(idToken: string): Promise<Installation> {
-    const { app, shop } = verifyIdToken(idToken, apps);
+    const { app, shop, issuedAt } = verifyIdToken(idToken, apps);
     const installation = { clientId: app.clientId, shop };
-    if (isUsable(installation, await readAccess(pool, installation))) return installation;
+    // After an uninstall and a new installation, the old tokens are dead but look good. Only tokens
+    // that are newer than the ID token are surely from the present installation.
+    const isCurrent = (access: StoredAccess | undefined) =>
+      isUsable(installation, access) && access !== undefined && access.confirmedAt >= issuedAt;
+    if (isCurrent(await readAccess(pool, installation))) return installation;
 
     await withShopLock(shop, async (client) => {
       // A different request can complete the work while this one waits.
-      if (isUsable(installation, await readAccess(client, installation))) return;
+      const stored = await readAccess(client, installation);
+      if (isCurrent(stored)) return;
       const requestedAt = new Date();
-      const grant = await exchangeIdToken(shop, app, idToken);
+      let grant: Grant;
+      try {
+        grant = await exchangeIdToken(shop, app, idToken);
+      } catch (error) {
+        // The merchant can continue to work while Shopify has a problem.
+        const isTransient = error instanceof ShopifyError && error.isTransient;
+        if (isTransient && isUsable(installation, stored)) return;
+        throw error;
+      }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
       await saveGrant(client, installation, grant, requestedAt);
@@ -199,19 +241,22 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     return installation;
   }
 
-  async function validAccess(installation: Installation) {
+  /** `refused` is an access token that Shopify did not accept, although it did not expire. */
+  async function validAccess(installation: Installation, refused?: string) {
     const open = (access: StoredAccess) => ({
       shop: access.shop,
       accessToken: decrypt(installation, access).accessToken,
     });
+    const isGood = (access: StoredAccess) =>
+      isFresh(access) && open(access).accessToken !== refused;
     const stored = await readAccess(pool, installation);
-    if (stored && isFresh(stored)) return open(stored);
+    if (stored && isGood(stored)) return open(stored);
 
     const access = await withShopLock(installation.shop, async (client) => {
       const current = await readAccess(client, installation);
       if (!current) return undefined;
       // A different process can refresh the tokens while this one waits.
-      if (isFresh(current)) return open(current);
+      if (isGood(current)) return open(current);
 
       const app = apps.find(({ clientId }) => clientId === installation.clientId);
       if (!app) throw new Error(`The settings have no app registration ${installation.clientId}`);
@@ -223,12 +268,13 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
         return { shop: current.shop, accessToken: grant.accessToken };
       } catch (error) {
         if (!(error instanceof ShopifyError)) throw error;
-        // With a wrong secret in the settings, the tokens of each merchant are still good.
-        if (error.status === 401 && error.reason !== "invalid_client") {
+        // Only this reason is final. With a wrong secret in the settings, the tokens are still good.
+        if (error.status === 401 && error.reason === "invalid_request") {
           await removeTokens(client, installation);
           return undefined;
         }
-        if (error.isTransient && current.expiresAt > new Date()) return open(current);
+        const isAccepted = !refused && current.expiresAt > new Date();
+        if (error.isTransient && isAccepted) return open(current);
         throw error;
       }
     });
@@ -247,14 +293,8 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     } catch (error) {
       if (!(error instanceof ShopifyError && error.status === 401)) throw error;
     }
-    await withShopLock(shop, async (client) => {
-      const current = await readAccess(client, installation);
-      if (current && decrypt(installation, current).accessToken === accessToken) {
-        await removeTokens(client, installation);
-      }
-    });
-    // This throws a NoAccessError, unless there are new tokens since the request.
-    return graphql(installation, query, variables);
+    const next = await validAccess(installation, accessToken);
+    return requestGraphql<T>(shop, next.accessToken, query, variables);
   }
 
   /**
@@ -295,10 +335,13 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
         // uninstall can get lost. Thus only Shopify knows if the app is installed.
         await graphql(webhook, "{ shop { id } }").catch((error) => {
           if (error instanceof NoAccessError) return;
-          if (!(error instanceof ShopifyError && CLOSED_STORE.includes(error.status ?? 0))) {
-            throw error;
-          }
-          return withShopLock(shop, (client) => removeTokens(client, webhook, triggeredAt));
+          const isUnknown =
+            error instanceof UnreadableTokensError ||
+            (error instanceof ShopifyError && NO_ANSWER_ABOUT_ACCESS.includes(error.status ?? 0));
+          if (!isUnknown) throw error;
+          // A merchant who came back opened the app after the uninstall.
+          const uninstalledAt = new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS);
+          return withShopLock(shop, (client) => removeTokens(client, webhook, uninstalledAt));
         });
         return deleteStoreOf(webhook);
 
@@ -307,16 +350,15 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
   }
 
   return {
-    verifyIdToken(idToken) {
-      const { app, shop } = verifyIdToken(idToken, apps);
+    verifyIdToken(idToken, options) {
+      const { app, shop } = verifyIdToken(idToken, apps, options);
       return { clientId: app.clientId, shop };
     },
     openApp,
     async receiveWebhook(headers, body) {
       const webhook = verifyWebhook(headers, body, apps);
       await processWebhook(webhook);
-      const { topic, shop, payload } = webhook;
-      return { topic, shopId: String(payload.shop_id ?? shop) };
+      return { topic: webhook.topic, shopId: webhook.shopId };
     },
     accessToken: async (installation) => (await validAccess(installation)).accessToken,
     graphql,

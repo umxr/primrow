@@ -29,7 +29,7 @@ The server starts without Shopify. To use Shopify, set these two settings togeth
 
 Keep a copy of `ENCRYPTION_KEY`. With a new key, the server cannot read the stored tokens. Then each merchant must open the app again.
 
-To change the secret of an app, set `clientId:newSecret,clientId:oldSecret`. Remove the old secret after you revoke it in the Dev Dashboard and one hour passed.
+To change the secret of an app, set `clientId:newSecret,clientId:oldSecret`. The server then uses the new secret for each new token. A store gets a new token when its merchant opens the app, so do not revoke the old secret in the Dev Dashboard before that. If you revoke it too early, the merchant must open the app again. One hour after you revoke the old secret, remove it from the setting.
 
 ### Use your own app
 
