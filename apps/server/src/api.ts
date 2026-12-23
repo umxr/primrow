@@ -206,6 +206,10 @@ export function addApi(
       if (!types.includes(caller.type)) {
         return c.json({ error: "A public key cannot use this endpoint" }, 403);
       }
+      // The cache keeps a deleted key for some seconds, and the key must not make a new one then.
+      if (caller.type === "secret" && !types.includes("public") && !(await keys.findOwner(token))) {
+        return c.json({ error: "The key is not valid" }, 401);
+      }
       c.set("caller", caller);
       return next();
     });

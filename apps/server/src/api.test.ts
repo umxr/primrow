@@ -182,6 +182,19 @@ it("refuses a new key that is not valid, and does not repeat the request", async
   expect((await post(`{"type":"secret","name":"Server"}`)).status).toBe(201);
 });
 
+it("refuses a deleted secret key for the keys immediately, although it can search for some seconds", async () => {
+  const valid = { ...owners };
+  const create = vi.fn<Keys["create"]>();
+  const { app, post } = start({ findOwner: async (key) => valid[key], create });
+  const headers = { authorization: `Bearer ${secretKey}` };
+  expect((await app.request("/v1/keys", { headers })).status).toBe(200);
+  delete valid[secretKey];
+  expect((await post(`{"type":"secret","name":"Attack"}`)).status).toBe(401);
+  expect(create).not.toHaveBeenCalled();
+  const search = await app.request("/v1/search?market=uk&locale=en", { headers });
+  expect(search.status, "from the cache").toBe(200);
+});
+
 it("accepts the login of a merchant only for the keys", async () => {
   // Without a platform, no login exists.
   const { app } = start();
