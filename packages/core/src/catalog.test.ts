@@ -22,9 +22,10 @@ afterAll(async () => {
 
 /** A store with the default locale "en" and the market "eu". */
 async function newStore() {
-  const store = catalog.forStore(await catalog.createStore({ defaultLocale: "en" }));
+  const id = await catalog.createStore({ defaultLocale: "en" });
+  const store = catalog.forStore(id);
   await store.saveMarket({ id: "eu", currency: "EUR" });
-  return store;
+  return { ...store, id };
 }
 
 const product = (id: string, changes: Partial<Product> = {}): Product => ({
@@ -78,7 +79,7 @@ it("gives the merchant the same product and collection that was saved", async ()
   const draft = product("draft", { publishedIn: [], variants: [variant("v")] });
   await store.saveProducts([jacket, draft]);
   const collection = { id: "c", title: { en: "C" }, productIds: ["later", "draft", "jacket"] };
-  await store.saveCollection(collection);
+  await store.saveCollections([collection]);
 
   expect(await store.readProductsForMerchant(["draft", "unknown", "jacket"])).toEqual([
     draft,
@@ -91,7 +92,7 @@ it("gives the default locale for a missing translation, and never a third locale
   const store = await newStore();
   await store.saveProducts([jacket]);
   const collection = { id: "c", title: { en: "Coats", fr: "Manteaux" }, productIds: [] };
-  await store.saveCollection(collection);
+  await store.saveCollections([collection]);
   const see = (locale: string) =>
     Promise.all([
       store.readProductForShopper("jacket", { locale, market: "eu" }),
@@ -138,7 +139,7 @@ it("keeps the order of variants and collection items when a save changes it", as
   const variants = ["c", "a", "b"].map((id) => variant(id));
   await store.saveProducts([product("1", { variants }), product("2"), product("10")]);
   const save = (productIds: string[]) =>
-    store.saveCollection({ id: "all", title: { en: "All" }, productIds });
+    store.saveCollections([{ id: "all", title: { en: "All" }, productIds }]);
   await save(["10", "1", "2"]);
   const context = { locale: "en", market: "eu" };
   const variantIds = async () =>
@@ -163,7 +164,7 @@ it("deletes one store with all its data, and no other store", async () => {
     const store = catalog.forStore(id);
     await store.saveMarket({ id: "eu", currency: "EUR" });
     await store.saveProducts([jacket]);
-    await store.saveCollection({ id: "c", title: { en: "C" }, productIds: ["jacket"] });
+    await store.saveCollections([{ id: "c", title: { en: "C" }, productIds: ["jacket"] }]);
   }
   await catalog.deleteStore(ids[0]);
   await catalog.deleteStore(ids[0]);
@@ -193,6 +194,32 @@ it("does not mix two saves of the same products at the same time", async () => {
       expect(seen).toEqual(version?.find(({ id }) => id === seen.id));
     }
   }
+});
+
+it("removes each item without a save since a time, in one store only", async () => {
+  const [store, other] = [await newStore(), await newStore()];
+  const collection = { id: "c", title: { en: "C" }, productIds: ["old", "new"] };
+  for (const each of [store, other]) {
+    await each.saveMarket({ id: "old", currency: "GBP" });
+    await each.saveProducts([product("old"), product("new", { publishedIn: ["eu", "old"] })]);
+    await each.saveCollections([collection]);
+  }
+  const { rows } = await pool.query("select clock_timestamp() as now");
+
+  await inTransaction(pool, async (client) => {
+    const inside = catalog.forStore(store.id, client);
+    await inside.saveMarket({ id: "eu", currency: "EUR" });
+    await inside.saveProducts([product("new", { publishedIn: ["eu", "old"] })]);
+    await inside.removeNotSavedSince(rows[0].now);
+    expect(await inside.listProductIds()).toEqual(["new"]);
+    expect(await store.listProductIds(), "before the commit").toEqual(["new", "old"]);
+  });
+
+  expect(await store.listProductIds()).toEqual(["new"]);
+  expect(await store.readProductsForMerchant(["new"])).toMatchObject([{ publishedIn: ["eu"] }]);
+  expect(await store.readCollectionForMerchant("c")).toBeUndefined();
+  expect(await other.listProductIds()).toEqual(["new", "old"]);
+  expect(await other.readCollectionForMerchant("c")).toEqual(collection);
 });
 
 describe("a save that must fail", () => {

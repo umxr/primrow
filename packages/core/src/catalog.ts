@@ -23,8 +23,11 @@ export interface Catalog {
   createStore(store: { defaultLocale: Locale }, client?: PoolClient): Promise<StoreId>;
   /** Deletes the store and all its data. You can repeat it. */
   deleteStore(storeId: StoreId, client?: PoolClient): Promise<void>;
-  /** The only access to the data of a store, so that no operation can omit the store. */
-  forStore(storeId: StoreId): StoreCatalog;
+  /**
+   * The only access to the data of a store, so that no operation can omit the store. With a client,
+   * all operations are part of the transaction that the caller must open on that client.
+   */
+  forStore(storeId: StoreId, client?: PoolClient): StoreCatalog;
 }
 
 /**
@@ -38,7 +41,13 @@ export interface StoreCatalog {
    * depend on the number of products, so an import must save many products in each call.
    */
   saveProducts(products: readonly Product[]): Promise<void>;
-  saveCollection(collection: Collection): Promise<void>;
+  /** Saves all of the collections or none, also with a fixed number of queries. */
+  saveCollections(collections: readonly Collection[]): Promise<void>;
+  /**
+   * Removes each market, product and collection that had no save since this time. The time must come
+   * from the clock of the database, because each save uses that clock.
+   */
+  removeNotSavedSince(time: Date): Promise<void>;
 
   /** For the merchant: includes drafts, and gives all locales and markets. */
   listProductIds(): Promise<string[]>;
@@ -139,13 +148,29 @@ const SAVE_PRODUCTS = `
     product_type = excluded.product_type,
     tags = excluded.tags,
     images = excluded.images,
-    metafields = excluded.metafields`;
+    metafields = excluded.metafields,
+    saved_at = clock_timestamp()`;
 const ADD_PUBLICATIONS = insert("product_publication", "product_id, market_id");
 const ADD_VARIANTS = insert("variant", "product_id, id, position, sku, available, options");
 const ADD_PRICES = insert(
   "variant_price",
   "product_id, variant_id, market_id, amount, currency, compare_at",
 );
+
+const SAVE_COLLECTIONS = `
+  ${insert("collection", "id, handle, title, description")}
+  order by id
+  on conflict (store_id, id) do update set
+    handle = excluded.handle,
+    title = excluded.title,
+    description = excluded.description,
+    saved_at = clock_timestamp()`;
+/** One collection can have all products of the store, so each ID of a product is in $2 one time. */
+const ADD_COLLECTION_PRODUCTS = `
+  insert into collection_product (store_id, collection_id, product_id, position)
+  select $1, collection.id, item.product_id, item.position
+  from json_to_recordset($2) as collection (id text, "productIds" json)
+  cross join json_array_elements_text("productIds") with ordinality as item (product_id, position)`;
 
 /** Gives the rows of each table, with the column names as keys. */
 function toRows(products: readonly Product[]) {
@@ -187,14 +212,19 @@ export function createCatalog(pool: Pool): Catalog {
     async deleteStore(storeId, client) {
       await (client ?? pool).query("delete from store where id = $1", [storeId]);
     },
-    forStore: (storeId) => storeCatalog(pool, storeId),
+    forStore: (storeId, client) => storeCatalog(pool, storeId, client),
   };
 }
 
-function storeCatalog(pool: Pool, storeId: StoreId): StoreCatalog {
+function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): StoreCatalog {
+  const database = ownClient ?? pool;
+  const inOneTransaction = (work: (client: PoolClient) => Promise<void>) =>
+    ownClient ? work(ownClient) : inTransaction(pool, work);
+
+  /** Also locks the store, so that a save and a deletion of the store cannot wait for each other. */
   async function defaultLocaleOf(client: PoolClient): Promise<Locale> {
     const { rows } = await client.query<{ default_locale: Locale }>(
-      "select default_locale from store where id = $1",
+      "select default_locale from store where id = $1 for key share",
       [storeId],
     );
     if (!rows[0]) throw new Error(`Store ${storeId} does not exist`);
@@ -202,16 +232,15 @@ function storeCatalog(pool: Pool, storeId: StoreId): StoreCatalog {
   }
 
   async function readProducts(ids: readonly string[], market?: string) {
-    const { rows } = await pool.query<{ default_locale: Locale; product: Product }>(READ_PRODUCTS, [
-      storeId,
-      ids,
-      market,
-    ]);
+    const { rows } = await database.query<{ default_locale: Locale; product: Product }>(
+      READ_PRODUCTS,
+      [storeId, ids, market],
+    );
     return rows;
   }
 
   async function readCollection(sql: string, parameters: string[]) {
-    const { rows } = await pool.query<{ default_locale: Locale; collection: Collection }>(sql, [
+    const { rows } = await database.query<{ default_locale: Locale; collection: Collection }>(sql, [
       storeId,
       ...parameters,
     ]);
@@ -220,15 +249,17 @@ function storeCatalog(pool: Pool, storeId: StoreId): StoreCatalog {
 
   return {
     async saveMarket({ id, currency }) {
-      await pool.query(
+      await database.query(
         `insert into market (store_id, id, currency) values ($1, $2, $3)
-         on conflict (store_id, id) do update set currency = excluded.currency`,
+         on conflict (store_id, id) do update set
+           currency = excluded.currency,
+           saved_at = clock_timestamp()`,
         [storeId, id, currency],
       );
     },
 
     async saveProducts(products) {
-      await inTransaction(pool, async (client) => {
+      await inOneTransaction(async (client) => {
         const defaultLocale = await defaultLocaleOf(client);
         for (const product of products) checkProduct(product, defaultLocale);
         const rows = toRows(products);
@@ -250,35 +281,34 @@ function storeCatalog(pool: Pool, storeId: StoreId): StoreCatalog {
       });
     },
 
-    async saveCollection(collection) {
-      const { id, handle, title, description, productIds } = collection;
-      await inTransaction(pool, async (client) => {
-        checkCollection(collection, await defaultLocaleOf(client));
+    async saveCollections(collections) {
+      await inOneTransaction(async (client) => {
+        const defaultLocale = await defaultLocaleOf(client);
+        for (const collection of collections) checkCollection(collection, defaultLocale);
+        const rows = JSON.stringify(collections);
         // As for products, this statement makes a second save of the same collection wait.
+        await client.query(SAVE_COLLECTIONS, [storeId, rows]);
         await client.query(
-          `insert into collection (store_id, id, handle, title, description)
-           values ($1, $2, $3, $4, $5)
-           on conflict (store_id, id) do update set
-             handle = excluded.handle,
-             title = excluded.title,
-             description = excluded.description`,
-          [storeId, id, handle, title, description],
+          "delete from collection_product where store_id = $1 and collection_id = any($2)",
+          [storeId, collections.map(({ id }) => id)],
         );
-        await client.query(
-          "delete from collection_product where store_id = $1 and collection_id = $2",
-          [storeId, id],
-        );
-        await client.query(
-          `insert into collection_product (store_id, collection_id, product_id, position)
-           select $1, $2, product_id, position
-           from unnest($3::text[]) with ordinality as item (product_id, position)`,
-          [storeId, id, productIds],
-        );
+        await client.query(ADD_COLLECTION_PRODUCTS, [storeId, rows]);
+      });
+    },
+
+    async removeNotSavedSince(time) {
+      await inOneTransaction(async (client) => {
+        for (const table of ["product", "collection", "market"]) {
+          await client.query(`delete from ${table} where store_id = $1 and saved_at < $2`, [
+            storeId,
+            time,
+          ]);
+        }
       });
     },
 
     async listProductIds() {
-      const { rows } = await pool.query<{ id: string }>(
+      const { rows } = await database.query<{ id: string }>(
         "select id from product where store_id = $1 order by id",
         [storeId],
       );
