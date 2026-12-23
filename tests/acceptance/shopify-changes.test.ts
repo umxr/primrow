@@ -323,7 +323,14 @@ it("repairs a missed webhook with the regular comparison", { timeout: TEST_MS },
   const merchant = await installShop(
     newStore(numbered(4, "Pen"), [{ id: 1, title: "Office", productIds: [1] }]),
   );
-  const { length } = merchant.shop.operations;
+  // The first look at the fixed prices can start an import, which these changes did not cause.
+  let length: number;
+  do {
+    length = merchant.shop.operations.length;
+    await shopifyDriver.requestComparison(database.url, merchant.domain, "recent");
+    await sleep(2000);
+    await waitForImport(merchant.domain);
+  } while (merchant.shop.operations.length > length);
   merchant.setProduct(1, { title: "Pencil" });
   merchant.setProduct(5, { title: "Eraser" });
   merchant.setCollection(1, { title: "School" });
