@@ -505,6 +505,42 @@ describe("the collections of the products in the search index", () => {
   });
 });
 
+/** PostgreSQL examines an empty table while the index has all changes. Then a save fills the table. */
+describe("when PostgreSQL believes that a full table is empty", () => {
+  const ids = Array.from({ length: 40_000 }, (_, i) => `p${i}`);
+  let store: Awaited<ReturnType<typeof newStore>>;
+  let limited: Pool;
+
+  beforeAll(async () => {
+    store = await newStore();
+    await store.saveProducts(ids.map((id) => product(id)));
+    await store.saveCollections([list("1", ids)]);
+    for (const table of ["product", "product_change", "collection_product"]) {
+      await pool.query(`
+        alter table ${table} set (autovacuum_enabled = off);
+        create table full_${table} as select * from ${table};
+        delete from ${table}`);
+      await pool.query(`vacuum (truncate false, analyze) ${table}`);
+      await pool.query(`insert into ${table} select * from full_${table}`);
+    }
+    limited = new Pool({ connectionString: database.url, statement_timeout: 1500 });
+  }, 60_000);
+
+  afterAll(() => limited?.end());
+
+  it("forgets a change in a short time", async () => {
+    const changes = await store.readChangedProducts();
+    await createCatalog(limited).forStore(store.id).forgetChanges(changes);
+    const [next] = await store.readChangedProducts();
+    expect(next?.revision).toBeGreaterThan(changes.at(-1)?.revision ?? Number.POSITIVE_INFINITY);
+  });
+
+  it("removes a collection in a short time", async () => {
+    await createCatalog(limited).forStore(store.id).removeCollections(["1"]);
+    expect(await store.readCollectionForMerchant("1")).toBeUndefined();
+  });
+});
+
 describe("a save that must fail", () => {
   it("refuses a market of a different store, and changes nothing", async () => {
     const [storeA, storeB] = [await newStore(), await newStore()];

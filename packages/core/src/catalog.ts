@@ -91,7 +91,7 @@ export interface StoreCatalog {
   /** For the search index. Gives the oldest changes that `forgetChanges` did not remove. */
   readChangedProducts(): Promise<ProductState[]>;
   /** Keeps the change of a product that changed again. */
-  forgetChanges(changes: readonly Pick<ProductState, "id" | "revision">[]): Promise<void>;
+  forgetChanges(changes: readonly Pick<ProductState, "revision">[]): Promise<void>;
 
   /** Gives undefined when the product is not published in the market. */
   readProductForShopper(id: string, context: ShopperContext): Promise<ShopperProduct | undefined>;
@@ -251,23 +251,20 @@ const removeProductsWhere = (condition: string) =>
 const REMOVE_OLD_PRODUCTS = removeProductsWhere("saved_at < $2");
 const REMOVE_PRODUCTS = removeProductsWhere("id = any($2)");
 /** For the products whose collections change. A product that comes later gets its own revision. */
-const reviseProductsWhere = (condition: string) =>
-  addChanges(`
-    update product set revision = nextval('product_revision') where store_id = $1 and ${condition}
-    returning id, revision`);
-const REVISE_PRODUCTS = reviseProductsWhere("id = any($2)");
+const REVISE_PRODUCTS = addChanges(`
+  update product set revision = nextval('product_revision') where store_id = $1 and id = any($2)
+  returning id, revision`);
 /**
  * Skips a row that a save has locked, because that row gets a new revision. This statement thus never
- * waits, and it cannot block a save that waits for it.
+ * waits, and it cannot block a save that waits for it. It has no join: after a large save, PostgreSQL
+ * can still believe that the table is empty. A join then compares each change with all rows, and the
+ * index of a large store can need hours.
  */
 const FORGET_CHANGES = `
-  delete from product_change where store_id = $1 and product_id in (
-    select product_id from product_change
-    join unnest($2::text[], $3::bigint[]) as done (id, done_revision)
-      on product_id = id and revision = done_revision
-    where store_id = $1
-    for update of product_change skip locked
-  )`;
+  delete from product_change where ctid = any(array(
+    select ctid from product_change where store_id = $1 and revision = any($2)
+    for update skip locked
+  ))`;
 const ADD_PUBLICATIONS = insert("product_publication", "product_id, market_id");
 const ADD_VARIANTS = insert("variant", "product_id, id, position, sku, available, options");
 const ADD_PRICES = insert(
@@ -294,18 +291,6 @@ const REMOVE_ITEMS = `
   using json_populate_recordset(null::collection_product, $2) as removed
   where item.store_id = $1 and item.collection_id = removed.collection_id
     and item.product_id = removed.product_id`;
-
-/** The first statement needs the items of the collections, and the second one also deletes them. */
-const removeCollectionsWhere = (condition: string) => [
-  reviseProductsWhere(`id in (
-    select product_id from collection_product where store_id = $1 and collection_id in (
-      select id from collection where store_id = $1 and ${condition}
-    )
-  )`),
-  `delete from collection where store_id = $1 and ${condition}`,
-];
-const REMOVE_OLD_COLLECTIONS = removeCollectionsWhere("saved_at < $2");
-const REMOVE_COLLECTIONS = removeCollectionsWhere("id = any($2)");
 
 /** Gives the rows of each table, with the column names as keys. */
 function toRows(products: readonly Product[]) {
@@ -429,6 +414,20 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
   const lockSaves = (client: PoolClient, mode: "shared" | "exclusive") =>
     lockInTransaction(client, "save", storeId, mode);
 
+  /** Reads the products first, because one statement would need a join. See FORGET_CHANGES. */
+  async function removeCollections(client: PoolClient, ids: readonly string[]) {
+    const { rows } = await client.query<{ id: string }>(
+      `select distinct product_id as id from collection_product
+       where store_id = $1 and collection_id = any($2)`,
+      [storeId, ids],
+    );
+    await client.query(REVISE_PRODUCTS, [storeId, rows.map(({ id }) => id)]);
+    await client.query("delete from collection where store_id = $1 and id = any($2)", [
+      storeId,
+      ids,
+    ]);
+  }
+
   async function readProducts(ids: readonly string[], market?: string) {
     const { rows } = await database.query<{ default_locale: Locale; product: Product }>(
       READ_PRODUCTS,
@@ -509,13 +508,19 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
     async removeNotSavedSince(time) {
       await inOneTransaction(async (client) => {
         await waitForSaves(client);
-        for (const sql of [
-          REMOVE_OLD_PRODUCTS,
-          ...REMOVE_OLD_COLLECTIONS,
-          "delete from market where store_id = $1 and saved_at < $2",
-        ]) {
-          await client.query(sql, [storeId, time]);
-        }
+        await client.query(REMOVE_OLD_PRODUCTS, [storeId, time]);
+        const { rows } = await client.query<{ id: string }>(
+          "select id from collection where store_id = $1 and saved_at < $2",
+          [storeId, time],
+        );
+        await removeCollections(
+          client,
+          rows.map(({ id }) => id),
+        );
+        await client.query("delete from market where store_id = $1 and saved_at < $2", [
+          storeId,
+          time,
+        ]);
       });
     },
 
@@ -529,7 +534,7 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
     async removeCollections(ids) {
       await inOneTransaction(async (client) => {
         await waitForSaves(client);
-        for (const sql of REMOVE_COLLECTIONS) await client.query(sql, [storeId, ids]);
+        await removeCollections(client, ids);
       });
     },
 
@@ -553,11 +558,7 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
     readChangedProducts: () => readStates(READ_CHANGED_PRODUCTS),
 
     async forgetChanges(changes) {
-      await database.query(FORGET_CHANGES, [
-        storeId,
-        changes.map(({ id }) => id),
-        changes.map(({ revision }) => revision),
-      ]);
+      await database.query(FORGET_CHANGES, [storeId, changes.map(({ revision }) => revision)]);
     },
 
     async readProductForShopper(id, context) {
