@@ -80,8 +80,8 @@ type Tokens = Pick<Grant, "accessToken" | "refreshToken">;
  */
 const NO_ANSWER_ABOUT_ACCESS = [402, 403, 404, 423];
 
-/** Shopify sends shop/redact 48 hours after the uninstall. One hour is for late webhooks. */
-const UNINSTALL_BEFORE_REDACT_MS = 47 * 3_600_000;
+/** Shopify sends shop/redact this long after the uninstall. */
+const UNINSTALL_BEFORE_REDACT_MS = 48 * 3_600_000;
 
 /** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
 const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];
@@ -170,19 +170,22 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     const tokens: Tokens = { accessToken, refreshToken };
     await client.query(
       `insert into shopify_installation
-         (shop, client_id, tokens, access_expires_at, scopes, confirmed_at)
-       values ($1, $2, $3, $4, $5, $6)
+         (shop, client_id, tokens, access_expires_at, scopes, scopes_at, confirmed_at, opened_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $7)
        on conflict (shop, client_id) do update set
          tokens = excluded.tokens,
          access_expires_at = excluded.access_expires_at,
          scopes = excluded.scopes,
-         confirmed_at = excluded.confirmed_at`,
+         scopes_at = excluded.scopes_at,
+         confirmed_at = excluded.confirmed_at,
+         opened_at = greatest(shopify_installation.opened_at, excluded.opened_at)`,
       [
         installation.shop,
         installation.clientId,
         vault.encrypt(JSON.stringify(tokens), ownerOf(installation)),
         new Date(requestedAt.getTime() + expiresInMs),
         scopes,
+        requestedAt,
         confirmedAt,
       ],
     );
@@ -234,8 +237,14 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       } catch (error) {
         // The merchant can continue to work while Shopify has a problem.
         const isTransient = error instanceof ShopifyError && error.isTransient;
-        if (isTransient && isUsable(installation, stored)) return;
-        throw error;
+        if (!isTransient || !isUsable(installation, stored)) throw error;
+        // The stored tokens can be dead, but the ID token proves that the app is installed.
+        await client.query(
+          `update shopify_installation set opened_at = greatest(opened_at, $3)
+           where shop = $1 and client_id = $2`,
+          [shop, installation.clientId, issuedAt],
+        );
+        return;
       }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
@@ -301,18 +310,20 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
   }
 
   /**
-   * The data goes only when no app registration has access to the shop. The app of the webhook must
-   * know the shop, because the owner of a custom app can sign a webhook for the shop of another.
+   * The data goes only when no app registration has access to the shop, and no merchant opened an
+   * app after the uninstall. The app of the webhook must know the shop, because the owner of a
+   * custom app can sign a webhook for the shop of another.
    */
-  async function deleteStoreOf({ clientId, shop }: Installation) {
+  async function deleteStoreOf({ clientId, shop }: Installation, uninstalledAt: Date) {
     await withShopLock(shop, async (client) => {
       const { rows } = await client.query<{ store_id: StoreId }>(
         `select store_id from shopify_shop
          join shopify_installation on shop = domain
          where domain = $1
          group by store_id
-         having bool_or(client_id = $2) and bool_and(tokens is null)`,
-        [shop, clientId],
+         having bool_or(client_id = $2)
+           and bool_and(tokens is null and coalesce(opened_at <= $3, true))`,
+        [shop, clientId, uninstalledAt],
       );
       if (rows[0]) await catalog.deleteStore(rows[0].store_id, client);
     });
@@ -322,18 +333,26 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     const { topic, clientId, shop, triggeredAt, payload } = webhook;
     switch (topic) {
       case "app/uninstalled":
-        return withShopLock(shop, (client) => removeTokens(client, webhook, triggeredAt));
+        return withShopLock(shop, async (client) => {
+          await removeTokens(client, webhook, triggeredAt);
+          await client.query(
+            `update shopify_installation set opened_at = null
+             where shop = $1 and client_id = $2 and opened_at <= $3`,
+            [shop, clientId, triggeredAt],
+          );
+        });
 
       case "app/scopes_update":
         return withShopLock(shop, async (client) => {
           await client.query(
-            `update shopify_installation set scopes = $3, confirmed_at = $4
-             where shop = $1 and client_id = $2 and confirmed_at <= $4`,
+            `update shopify_installation set scopes = $3, scopes_at = $4
+             where shop = $1 and client_id = $2 and scopes_at <= $4`,
             [shop, clientId, payload.current, triggeredAt],
           );
         });
 
-      case "shop/redact":
+      case "shop/redact": {
+        const uninstalledAt = new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS);
         // The merchant can come back in the 48 hours before this webhook, and the webhook of the
         // uninstall can get lost. Thus only Shopify knows if the app is installed.
         await graphql(webhook, "{ shop { id } }").catch((error) => {
@@ -342,11 +361,11 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
             error instanceof UnreadableTokensError ||
             (error instanceof ShopifyError && NO_ANSWER_ABOUT_ACCESS.includes(error.status ?? 0));
           if (!isUnknown) throw error;
-          // A merchant who came back opened the app after the uninstall.
-          const uninstalledAt = new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS);
+          // Only the tokens of a merchant who came back are newer than the uninstall.
           return withShopLock(shop, (client) => removeTokens(client, webhook, uninstalledAt));
         });
-        return deleteStoreOf(webhook);
+        return deleteStoreOf(webhook, uninstalledAt);
+      }
 
       // customers/data_request and customers/redact need no work: we store no data of customers.
     }
