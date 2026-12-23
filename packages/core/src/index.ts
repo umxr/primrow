@@ -1,4 +1,14 @@
 export { type Catalog, createCatalog, type ProductState, type StoreCatalog } from "./catalog.ts";
+export {
+  type ApiKey,
+  createKeys,
+  hasKeyFormat,
+  KeyLimitError,
+  type KeyOwner,
+  type Keys,
+  type KeyType,
+  UnknownStoreError,
+} from "./keys.ts";
 export { tryLock } from "./lock.ts";
 export { type Migrations, migrate } from "./migrate.ts";
 export type {
