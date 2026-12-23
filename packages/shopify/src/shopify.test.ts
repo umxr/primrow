@@ -169,6 +169,20 @@ async function openWithOldToken(expiresIn = 60): Promise<Installation> {
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000);
 
+it("finds the store of a merchant only while this app is installed", async () => {
+  expect(await server.findStore(idToken(publicApp))).toBeUndefined();
+  await server.openApp(idToken(publicApp));
+  const [store] = await storesOfShop();
+  expect(store).toBeDefined();
+  expect(await server.findStore(idToken(publicApp))).toBe(store);
+  expect(await server.findStore(idToken(customApp)), "a different app").toBeUndefined();
+  for (const token of [`${idToken(publicApp)}x`, idToken(publicApp, { exp: 0 })]) {
+    await expect(server.findStore(token)).rejects.toThrow(InvalidIdTokenError);
+  }
+  await sendWebhook(publicApp, "app/uninstalled", inHours(1));
+  expect(await server.findStore(idToken(publicApp))).toBeUndefined();
+});
+
 it("refreshes a token before it expires, one time for all servers", async () => {
   const installation = await openWithOldToken();
   const tokens = await Promise.all(
