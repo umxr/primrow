@@ -13,7 +13,7 @@ Before you plan or edit, read these two files in full, then follow the playbook 
 
 When pstack and this file disagree, this file wins:
 
-- **Merge:** stop when the pull request is ready. Use Autopilot-stack in place of Autopilot-full and Shipping, because only the owner merges.
+- **Merge:** the owner lets agents merge to `main`. Follow the Shipping playbook, so that an agent that did not write the code verifies it first. If a permission rule blocks the merge, stop and tell the owner.
 - **Questions:** decide reversible technical choices yourself. The owner decides changes to the Decision log and approves the tests in `tests/acceptance/`.
 - **`control-ui` and `control-cli`:** use the `verify` skill of this project. **`/deslop`:** use `/simplify`. The plugin that contains the originals is not installed.
 - **Subagents:** if the agent list has no `pstack:poteto-agent`, use `general-purpose`, and start its brief with "Read `.claude/skills/pstack/agents/poteto-agent.md` and obey it". The plugin loads only in a trusted folder, and cloud sessions never load it.
@@ -35,5 +35,5 @@ When pstack and this file disagree, this file wins:
 - Put only IDs, counts and error messages in logs and analytics. They can go to other companies, and names, emails, addresses or secrets there are a data breach.
 - Speed is the reason that merchants change to Primrow. 95th percentile limits: 50 ms for a search on the server, 150 ms for the shopper, 10 seconds from a product change to the index. The storefront script stays below 20 KB compressed.
 - The repository will become public. Keep the names and details of merchants out of code, tests, commits and pull requests.
-- The owner merges each pull request and releases to production. Stop at a pull request that is ready for review.
+- Only the owner releases to production, because a release changes the stores of merchants. A merge to `main` must not start a release.
 - Write documentation in short sentences with the active voice, because many readers are not native English speakers.
