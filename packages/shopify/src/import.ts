@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Catalog,
   inTransactionOf,
@@ -9,9 +8,12 @@ import {
 import type { Pool, PoolClient } from "pg";
 import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
 import { download, type Group, readGroups, readOperation, startOperation } from "./bulk.ts";
+import { describeError, isAboutData } from "./errors.ts";
+import { queueRegularImports } from "./import-queue.ts";
 import { collectionsQuery, productsQuery, toCollection, toProduct, uniqueById } from "./items.ts";
 import { ImportError, type ImportFailure, type Plan, readPlan } from "./plan.ts";
-import type { Installation, Shopify } from "./shopify.ts";
+import { type RunOptions, repeat } from "./repeat.ts";
+import type { ConnectApi } from "./shopify.ts";
 
 export interface ImportCount {
   imported: number;
@@ -48,7 +50,7 @@ type State =
   | (Counts & { step: "failed"; reason: ImportFailure });
 
 const NOTHING: ImportCount = { imported: 0, skipped: 0 };
-const START: State = { step: "prepare", products: NOTHING, collections: NOTHING };
+export const START: State = { step: "prepare", products: NOTHING, collections: NOTHING };
 const START_OF_FILE = { polls: 0, offset: 0, lines: 0 };
 
 /** The import of one shop while this process has its lock. */
@@ -70,9 +72,7 @@ class ReplacedError extends Error {
 }
 
 const MAX_RUNS = 2;
-const LOOK_FOR_WORK_MS = 500;
-const PAUSE_AFTER_ERROR_MS = 5000;
-const GRAPHQL_TIMEOUT_MS = 30_000;
+const FIRST_POLL_MS = 500;
 const MAX_POLL_MS = 30_000;
 const MAX_GROUPS = 500;
 /** Each line of a variant gives one more row for each market. A search must not wait for a batch. */
@@ -81,32 +81,7 @@ const MAX_ROWS = 20_000;
 const MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR = 10;
 
 /** The wait is always about one sixth of the time that the operation already took. */
-const pollDelay = (polls: number) => Math.min(LOOK_FOR_WORK_MS * 1.2 ** polls, MAX_POLL_MS);
-
-/** The clock runs after the wait for a last batch of the previous run, so that this batch is old. */
-const QUEUE = `
-  insert into shopify_import (shop, client_id, run_id, started_at, attempts, next_attempt_at, state)
-  values ($1, $2, gen_random_uuid(), clock_timestamp(), 0, clock_timestamp(), $3)
-  on conflict (shop) do update set
-    client_id = excluded.client_id,
-    run_id = excluded.run_id,
-    started_at = clock_timestamp(),
-    attempts = 0,
-    next_attempt_at = clock_timestamp(),
-    state = excluded.state`;
-
-/** The messages of PostgreSQL, which have a code, and of JSON.parse can contain data of a merchant. */
-const describeError = (error: unknown): string => {
-  const { code, name, message } = error as Error & { code?: string };
-  return code ?? (error instanceof SyntaxError ? name : message);
-};
-
-/**
- * PostgreSQL refused a value (classes 22 and 23) or its size (54), or the item does not have the
- * shape that we know.
- */
-const isAboutData = (error: unknown) =>
-  error instanceof TypeError || /^(22|23|54)/.test((error as { code?: string }).code ?? "");
+const pollDelay = (polls: number) => Math.min(FIRST_POLL_MS * 1.2 ** polls, MAX_POLL_MS);
 
 /** Gives undefined for an error that can disappear without an action. */
 function failureOf(error: unknown): ImportFailure | undefined {
@@ -116,7 +91,24 @@ function failureOf(error: unknown): ImportFailure | undefined {
   return error.codes.includes("ACCESS_DENIED") ? "access_denied" : "shopify_refused";
 }
 
+const IS_ACTIVE = "shop = $1 and run_id = $2 and next_attempt_at is not null";
+
 /** An import that ended can only start again with a new ID. */
+const replacedError = () => new ReplacedError("The import ended, or a new one replaced it");
+
+/**
+ * Each transaction that changes items of a shop first locks this row, so that the refresh of an
+ * item is complete before or after a batch. All transactions lock in this order: this row, the
+ * store, its items, the changes.
+ */
+async function lockRun({ client, shop, id }: Run) {
+  const { rowCount } = await client.query(
+    `select from shopify_import where ${IS_ACTIVE} for no key update`,
+    [shop, id],
+  );
+  if (rowCount === 0) throw replacedError();
+}
+
 async function update(
   database: Pool | PoolClient,
   { shop, id }: Run,
@@ -124,17 +116,23 @@ async function update(
   ...parameters: unknown[]
 ): Promise<{ attempts: number }> {
   const { rows } = await database.query<{ attempts: number }>(
-    `update shopify_import set ${changes}
-     where shop = $1 and run_id = $2 and next_attempt_at is not null
-     returning attempts`,
+    `update shopify_import set ${changes} where ${IS_ACTIVE} returning attempts`,
     [shop, id, ...parameters],
   );
-  if (!rows[0]) throw new ReplacedError("The import ended, or a new one replaced it");
+  if (!rows[0]) throw replacedError();
   return rows[0];
 }
 
+/** The plan has its own column, because it must stay after the import. */
+const withoutPlan = (state: State) => ({ ...state, plan: undefined });
+
 const saveProgress = (run: Run, state: State) =>
-  update(run.client, run, "state = $3, attempts = 0, next_attempt_at = clock_timestamp()", state);
+  update(
+    run.client,
+    run,
+    "state = $3, attempts = 0, next_attempt_at = clock_timestamp()",
+    withoutPlan(state),
+  );
 
 /** Keeps the number of failures, because a wait is not progress. */
 const waitForOperation = (run: Run, state: FileState) =>
@@ -142,7 +140,7 @@ const waitForOperation = (run: Run, state: FileState) =>
     run.client,
     run,
     "state = $3, next_attempt_at = clock_timestamp() + $4 * interval '1 millisecond'",
-    state,
+    withoutPlan(state),
     pollDelay(state.polls),
   );
 
@@ -153,7 +151,7 @@ const tryLater = (database: Pool | PoolClient, run: Run, state?: State) =>
     run,
     `state = coalesce($3, state), attempts = attempts + 1,
      next_attempt_at = clock_timestamp() + power(2, least(attempts, 8)) * interval '1 second'`,
-    state,
+    state && withoutPlan(state),
   );
 
 const fail = (database: Pool | PoolClient, run: Run, reason: ImportFailure) =>
@@ -170,7 +168,9 @@ async function prepare(run: Run, { products, collections }: State): Promise<Stat
   const plan = await readPlan(run.graphql, run.log);
   const next: State = { step: "products", plan, products, collections, ...START_OF_FILE };
   await inTransactionOf(run.client, async () => {
+    await lockRun(run);
     for (const { id, currency } of plan.markets) await run.store.saveMarket({ id, currency });
+    await update(run.client, run, "plan = $3", plan);
     await saveProgress(run, next);
   });
   return next;
@@ -185,6 +185,19 @@ async function saveItems({ store }: Run, { step, plan }: FileState, groups: Grou
   const collections = groups.flatMap((group) => toCollection(group, plan) ?? []);
   await store.saveCollections(collections);
   return collections.length;
+}
+
+/**
+ * Gives the items that a refresh read after the start of the bulk query. The file can have older
+ * data for them, also when the refresh removed the item.
+ */
+async function findRefreshed({ client, shop }: Run, groups: Group[]): Promise<Set<string>> {
+  const { rows } = await client.query<{ id: string }>(
+    `select item_id as id from shopify_change join shopify_import using (shop)
+     where shop = $1 and item_id = any($2) and read_at >= reads_since`,
+    [shop, groups.map(({ id }) => id)],
+  );
+  return new Set(rows.map(({ id }) => id));
 }
 
 /**
@@ -203,9 +216,11 @@ async function saveBatch(run: Run, state: FileState, groups: Group[]): Promise<F
   });
   try {
     return await inTransactionOf(run.client, async () => {
-      const unique = uniqueById(groups);
-      const imported = await saveItems(run, state, unique);
-      const next = after(imported, unique.length - imported);
+      await lockRun(run);
+      const refreshed = await findRefreshed(run, groups);
+      const groupsToSave = uniqueById(groups).filter(({ id }) => !refreshed.has(id));
+      const saved = await saveItems(run, state, groupsToSave);
+      const next = after(refreshed.size + saved, groupsToSave.length - saved);
       await saveProgress(run, next);
       return next;
     });
@@ -244,6 +259,7 @@ async function importFile(run: Run, state: FileState): Promise<State | undefined
   const { step, plan, operationId, ...counts } = state;
   if (!operationId) {
     const query = step === "products" ? productsQuery(plan) : collectionsQuery(plan);
+    await update(run.client, run, "reads_since = clock_timestamp()");
     const id = await startOperation(run.graphql, query).catch((error) => {
       const isDenied = error instanceof ShopifyError && error.codes.includes("ACCESS_DENIED");
       throw isDenied
@@ -286,9 +302,21 @@ async function importFile(run: Run, state: FileState): Promise<State | undefined
 
 async function finish(run: Run, { products, collections }: State): Promise<undefined> {
   await inTransactionOf(run.client, async () => {
+    await lockRun(run);
+    // The refresh of an item also saves it, so only an item that is not on Shopify is old.
     await run.store.removeNotSavedSince(run.startedAt);
+    await run.client.query(
+      "delete from shopify_change where shop = $1 and due_at is not null and marked_at < $2",
+      [run.shop, run.startedAt],
+    );
     const done: State = { step: "done", products, collections };
-    await update(run.client, run, "state = $3, next_attempt_at = null", done);
+    await update(
+      run.client,
+      run,
+      `state = $3, next_attempt_at = null, compare_since = started_at,
+       next_comparison_at = clock_timestamp() + interval '5 minutes'`,
+      done,
+    );
   });
   const describe = ({ imported, skipped }: ImportCount) => `${imported} (${skipped} skipped)`;
   run.log(`is done: products ${describe(products)}, collections ${describe(collections)}`);
@@ -317,16 +345,13 @@ async function advance(run: Run, first: State): Promise<void> {
 }
 
 export interface Imports {
-  /** Starts a new import, also when one is running. */
-  queue(client: PoolClient, installation: Installation): Promise<void>;
-  /** Starts an import only if the shop has none, or if the last one failed. */
-  queueIfNecessary(installation: Installation): Promise<void>;
   /** Gives undefined for a shop without an import. */
   readStatus(shop: string): Promise<ImportStatus | undefined>;
-  run: Shopify["runImports"];
+  /** Does the imports, and starts the regular ones. */
+  run(options: RunOptions): Promise<void>;
 }
 
-export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["graphql"]): Imports {
+export function createImports(pool: Pool, catalog: Catalog, connectApi: ConnectApi): Imports {
   /** Works until the import ends or must wait. */
   async function work(
     client: PoolClient,
@@ -339,9 +364,10 @@ export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["gr
       clientId: string;
       startedAt: Date;
       state: State;
+      plan: Plan | null;
       storeId: StoreId;
     }>(
-      `select run_id as id, client_id as "clientId", started_at as "startedAt", state,
+      `select run_id as id, client_id as "clientId", started_at as "startedAt", state, plan,
          store_id as "storeId"
        from shopify_import join shopify_shop on domain = shop
        where shop = $1 and next_attempt_at <= clock_timestamp()`,
@@ -349,24 +375,18 @@ export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["gr
     );
     const [job] = rows;
     if (!job) return;
-    const { state, clientId, storeId, ...rest } = job;
+    const { state, plan, clientId, storeId, ...rest } = job;
     const run: Run = {
       ...rest,
       client,
       shop,
       signal,
       store: catalog.forStore(storeId, client),
-      graphql: (query, variables) =>
-        graphql(
-          { clientId, shop },
-          query,
-          variables,
-          AbortSignal.any([signal, AbortSignal.timeout(GRAPHQL_TIMEOUT_MS)]),
-        ),
+      graphql: connectApi({ clientId, shop }, signal),
       log: (message) => log(`The import of store ${storeId} ${message}`),
     };
     try {
-      await advance(run, state);
+      await advance(run, Object.assign(state, plan && { plan }));
     } catch (error) {
       if (signal.aborted || error instanceof ReplacedError) return;
       await stopAfter(run, error);
@@ -387,21 +407,9 @@ export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["gr
   }
 
   return {
-    async queue(client, { shop, clientId }) {
-      await client.query(QUEUE, [shop, clientId, START]);
-    },
-
-    async queueIfNecessary({ shop, clientId }) {
-      await pool.query(`${QUEUE} where shopify_import.state->>'step' = 'failed'`, [
-        shop,
-        clientId,
-        START,
-      ]);
-    },
-
     async readStatus(shop) {
       const { rows } = await pool.query<{ state: State }>(
-        "select state - 'plan' as state from shopify_import where shop = $1",
+        "select state from shopify_import where shop = $1",
         [shop],
       );
       if (!rows[0]) return undefined;
@@ -414,36 +422,26 @@ export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["gr
     },
 
     async run({ signal, log }) {
-      const working = new Map<string, Promise<void>>();
-      async function startWork() {
+      const active = new Set<string>();
+      await repeat({ signal, log }, "imports", async (track) => {
+        await queueRegularImports(pool);
         const { rows } = await pool.query<{ shop: string }>(
           `select shop from shopify_import where next_attempt_at <= clock_timestamp()
            order by next_attempt_at`,
         );
         for (const { shop } of rows) {
-          if (working.size >= MAX_RUNS || signal.aborted) return;
-          if (working.has(shop)) continue;
+          if (active.size >= MAX_RUNS || signal.aborted) return;
+          if (active.has(shop)) continue;
           const lock = await tryLock(pool, "import", shop);
           if (!lock) continue;
-          const done = work(lock.client, shop, signal, log)
-            .catch((error) => log(`An import stopped: ${describeError(error)}`))
-            .finally(lock.release)
-            .finally(() => working.delete(shop));
-          working.set(shop, done);
+          active.add(shop);
+          track(
+            work(lock.client, shop, signal, log)
+              .finally(lock.release)
+              .finally(() => active.delete(shop)),
+          );
         }
-      }
-
-      while (!signal.aborted) {
-        const pause = await startWork().then(
-          () => LOOK_FOR_WORK_MS,
-          (error) => {
-            log(`The server cannot look for imports: ${describeError(error)}`);
-            return PAUSE_AFTER_ERROR_MS;
-          },
-        );
-        await sleep(pause, undefined, { signal }).catch(() => {});
-      }
-      await Promise.all(working.values());
+      });
     },
   };
 }

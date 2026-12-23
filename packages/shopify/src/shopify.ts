@@ -3,13 +3,18 @@ import type { Pool, PoolClient } from "pg";
 import {
   exchangeIdToken,
   type Grant,
+  type Graphql,
   NoAccessError,
   refreshGrant,
   requestGraphql,
   ShopifyError,
 } from "./api.ts";
+import { markChange, runChanges } from "./changes.ts";
+import { runComparisons } from "./compare.ts";
 import { createImports, type ImportStatus } from "./import.ts";
+import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { readLocales } from "./plan.ts";
+import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
   type ShopDomain,
@@ -74,12 +79,17 @@ export interface Shopify {
   /** Gives undefined when the shop never had an import. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
-   * Does the imports of all shops until the signal stops it. Each server process runs it one time.
-   * `log` gets only IDs, counts and error codes.
+   * Keeps the catalogs of all shops equal to Shopify until the signal stops it. Each server process
+   * runs it one time.
    */
-  runImports(options: { signal: AbortSignal; log: (message: string) => void }): Promise<void>;
+  runJobs(options: RunOptions): Promise<void>;
 }
 
+/** Gives the API for the background work of one shop. The signal stops its requests. */
+export type ConnectApi = (installation: Installation, signal: AbortSignal) => Graphql;
+
+/** No person waits for the background work, and Shopify needs some seconds for a large query. */
+const BACKGROUND_TIMEOUT_MS = 30_000;
 /** We get a new access token this long before the present one expires. */
 const REFRESH_BEFORE_MS = 5 * 60_000;
 
@@ -133,7 +143,7 @@ async function readAccess(
 export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const vault = createVault(encryptionKey);
-  const imports = createImports(pool, catalog, graphql);
+  const imports = createImports(pool, catalog, connectApi);
 
   /** The last work of each shop in this process. These promises never reject. */
   const queues = new Map<string, Promise<unknown>>();
@@ -282,7 +292,7 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
       await saveGrant(client, installation, grant, requestedAt);
       const isNewInstallation = !stored;
-      if (isNewInstallation) await imports.queue(client, installation);
+      if (isNewInstallation) await queueImport(client, installation);
       return undefined;
     });
     if (failure) throw failure;
@@ -346,6 +356,13 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     return requestGraphql<T>(shop, next.accessToken, query, variables, signal);
   }
 
+  function connectApi(installation: Installation, signal: AbortSignal): Graphql {
+    return (query, variables) => {
+      const timeout = AbortSignal.timeout(BACKGROUND_TIMEOUT_MS);
+      return graphql(installation, query, variables, AbortSignal.any([signal, timeout]));
+    };
+  }
+
   /**
    * The data goes only when no app registration has access to the shop, and no merchant opened an
    * app after the uninstall. The app of the webhook must know the shop, because the owner of a
@@ -363,7 +380,10 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
            and bool_and(tokens is null and opened_at is null)`,
         [shop, clientId],
       );
-      if (rows[0]) await catalog.deleteStore(rows[0].store_id, client);
+      if (!rows[0]) return;
+      // The work on the items also locks this row before the store.
+      await client.query("select from shopify_import where shop = $1 for update", [shop]);
+      await catalog.deleteStore(rows[0].store_id, client);
     });
   }
 
@@ -402,6 +422,8 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       }
 
       // customers/data_request and customers/redact need no work: we store no data of customers.
+      default:
+        return markChange(pool, webhook);
     }
   }
 
@@ -412,7 +434,7 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     },
     async openApp(idToken) {
       const installation = await connect(idToken);
-      await imports.queueIfNecessary(installation);
+      await queueImportAfterFailure(pool, installation);
       return installation;
     },
     async receiveWebhook(headers, body) {
@@ -423,6 +445,12 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     accessToken: async (installation) => (await validAccess(installation)).accessToken,
     graphql,
     readImport: ({ shop }) => imports.readStatus(shop),
-    runImports: imports.run,
+    async runJobs(options) {
+      await Promise.all([
+        imports.run(options),
+        runChanges(options, pool, catalog, connectApi),
+        runComparisons(options, pool, connectApi),
+      ]);
+    },
   };
 }

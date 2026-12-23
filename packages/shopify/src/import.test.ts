@@ -1,9 +1,14 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createCatalog, migrate, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
-import { type FalseShopify, startFalseShopify } from "../../../tests/acceptance/shopify-server.ts";
+import {
+  type FalseShop,
+  type FalseShopify,
+  startFalseShopify,
+} from "../../../tests/acceptance/shopify-server.ts";
 import { gid, type TestStore } from "../../../tests/acceptance/shopify-store.ts";
 import { createShopify, migrations } from "./index.ts";
 
@@ -21,7 +26,7 @@ function startServer() {
   pool.on("error", () => {});
   const server = createShopify({ pool, apps: [app], encryptionKey });
   const controller = new AbortController();
-  const running = server.runImports({
+  const running = server.runJobs({
     signal: controller.signal,
     log: (message) => {
       log += `${message}\n`;
@@ -147,3 +152,96 @@ it("continues on a different server when the first one loses its connection", as
   expect(await waitForEnd(domain)).toMatchObject({ products: { imported: 2000, skipped: 0 } });
   expect(await catalog.listProductIds()).toHaveLength(2000);
 }, 30_000);
+
+const operationsAfter = (shop: FalseShop, count: number) =>
+  vi.waitUntil(() => shop.operations.length > count, { timeout: 10_000, interval: 20 });
+
+/** As many webhooks for these products. */
+const markProducts = (domain: string, ids: number[]) =>
+  pool.query(
+    `insert into shopify_change (shop, item_id) select $1, unnest($2::text[])
+     on conflict (shop, item_id) do update
+       set revision = default, marked_at = default, due_at = default, attempts = default`,
+    [domain, ids.map((id) => gid("Product", id))],
+  );
+
+const waitingChanges = async (domain: string) =>
+  (await pool.query("select from shopify_change where shop = $1 and due_at is not null", [domain]))
+    .rowCount;
+
+it("counts an item that changed during the import as imported, and not as a problem", async () => {
+  const products = [1, 2, 3].map((id) => ({ id, title: "Old" }));
+  const { domain, shop } = addShop(newStore({ products }));
+  shop.isHeld = true;
+  await openApp(domain);
+  await operationsAfter(shop, 0);
+  // The file has the old products. Now the first one changes, and the others go.
+  shop.store = newStore({ products: [{ id: 1, title: "New" }] });
+  await markProducts(domain, [1, 2, 3]);
+  await vi.waitUntil(async () => (await waitingChanges(domain)) === 0, { timeout: 10_000 });
+  shop.isHeld = false;
+  expect(await waitForEnd(domain)).toMatchObject({
+    state: "done",
+    products: { imported: 3, skipped: 0 },
+  });
+  const catalog = await catalogOf(domain);
+  expect(await catalog.listProductIds()).toEqual([gid("Product", 1)]);
+  expect(await catalog.readProductsForMerchant([gid("Product", 1)])).toMatchObject([
+    { title: { en: "New" } },
+  ]);
+}, 30_000);
+
+it("starts one import when more than 1000 changes wait, and forgets those changes", async () => {
+  const ids = Array.from({ length: 1500 }, (_, index) => index + 1);
+  const { domain, shop } = addShop(newStore({ products: ids.map((id) => ({ id, title: "Old" })) }));
+  await openApp(domain);
+  await waitForEnd(domain);
+  // Without this time, the servers read all changes before they can count them.
+  shop.latency = 300;
+  await markProducts(domain, ids.slice(0, 900));
+  await sleep(1500);
+  expect(shop.operations, "900 changes do not need an import").toHaveLength(2);
+
+  shop.store = newStore({ products: ids.map((id) => ({ id, title: "New" })) });
+  await markProducts(domain, ids);
+  await operationsAfter(shop, 2);
+  await waitForEnd(domain);
+  await vi.waitUntil(async () => (await waitingChanges(domain)) === 0, { timeout: 10_000 });
+  await sleep(1000);
+  expect(shop.operations).toHaveLength(4);
+  const titles = (await (await catalogOf(domain)).readProductsAfter("")).map(
+    ({ product }) => product?.title.en,
+  );
+  expect(new Set(titles)).toEqual(new Set(["New"]));
+}, 40_000);
+
+it("does not start an import again and again when each one fails", async () => {
+  const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
+  await openApp(domain);
+  await waitForEnd(domain);
+  shop.hasBulkAccess = false;
+  shop.latency = 300;
+  await markProducts(
+    domain,
+    Array.from({ length: 1500 }, (_, index) => index + 1),
+  );
+  const run = async () =>
+    (await pool.query("select run_id from shopify_import where shop = $1", [domain])).rows[0]
+      .run_id;
+  const first = await run();
+  await vi.waitUntil(async () => (await run()) !== first, { timeout: 10_000 });
+  expect(await waitForEnd(domain)).toMatchObject({ reason: "bulk_access_denied" });
+  await sleep(1500);
+  expect(await waitingChanges(domain)).toBeGreaterThan(1000);
+  // A new import with this latency is active for longer than the wait.
+  expect(await server.readImport({ clientId: app.clientId, shop: domain })).toMatchObject({
+    state: "failed",
+  });
+
+  // The import of the next day starts in all cases.
+  shop.hasBulkAccess = true;
+  await pool.query("update shopify_import set next_import_at = now() where shop = $1", [domain]);
+  await vi.waitUntil(async () => (await waitForEnd(domain))?.state === "done", {
+    timeout: 20_000,
+  });
+}, 40_000);

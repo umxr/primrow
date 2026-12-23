@@ -20,6 +20,7 @@ const plan: Plan = {
     { id: "uk", country: "GB", currency: "GBP" },
     { id: "eu", country: "FR", currency: "EUR" },
   ],
+  priceLists: [],
   metafields: Object.entries(metafieldTypes).map(([key, type]) => ({
     namespace: "custom",
     key,

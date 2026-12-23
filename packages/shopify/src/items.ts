@@ -52,11 +52,17 @@ type CollectionLine = Translated & {
   isInOnlineStore: boolean;
 };
 
-interface Item {
+export interface Item {
   root: Line;
   /** The lines of its connections. */
   children: Line[];
 }
+
+type ItemType = "Product" | "Collection";
+
+export const toItemId = (type: ItemType, number: number) => `gid://shopify/${type}/${number}`;
+/** All other items are collections. */
+export const isProductId = (id: string) => id.startsWith("gid://shopify/Product/");
 
 /** GraphQL and JSON write a text in the same way. */
 const quote = (text: string) => JSON.stringify(text);
@@ -69,7 +75,13 @@ const translationFields = ({ translations }: Plan) =>
 const inOnlineStore = ({ publicationId }: Plan) =>
   `isInOnlineStore: publishedOnPublication(publicationId: ${quote(publicationId)})`;
 
-export function productsQuery(plan: Plan): string {
+/** The bulk query and the read of one item use the same fields, so that they give the same item. */
+export interface Selection {
+  fields: string;
+  connections: { name: string; filter?: string; fields: string }[];
+}
+
+export function selectProduct(plan: Plan): Selection {
   const translations = translationFields(plan);
   const forEachMarket = (field: (context: string) => string) =>
     plan.markets
@@ -79,32 +91,53 @@ export function productsQuery(plan: Plan): string {
     const field = `metafield(namespace: ${quote(namespace)}, key: ${quote(key)})`;
     return `metafield${i}: ${field} { value ${isTextType(type) ? translations : ""} }`;
   });
-  return `{ products { edges { node {
-    id handle title descriptionHtml vendor productType tags status hasOnlyDefaultVariant
-    ${inOnlineStore(plan)}
-    ${translations}
-    ${forEachMarket((context) => `publishedInContext(${context})`)}
-    ${metafields.join(" ")}
-    options { name ${translations} optionValues { name ${translations} } }
-    media(query: "media_type:IMAGE") { edges { node {
-      ... on MediaImage { id alt image { url } ${translations} }
-    } } }
-    variants { edges { node {
-      id sku availableForSale selectedOptions { name value }
-      ${forEachMarket(
-        (context) =>
-          `contextualPricing(${context}) { price { amount currencyCode } compareAtPrice { amount currencyCode } }`,
-      )}
-    } } }
-  } } } }`;
+  return {
+    fields: `
+      id handle title descriptionHtml vendor productType tags status hasOnlyDefaultVariant
+      ${inOnlineStore(plan)}
+      ${translations}
+      ${forEachMarket((context) => `publishedInContext(${context})`)}
+      ${metafields.join(" ")}
+      options { name ${translations} optionValues { name ${translations} } }`,
+    connections: [
+      {
+        name: "media",
+        filter: 'query: "media_type:IMAGE"',
+        fields: `... on MediaImage { id alt image { url } ${translations} }`,
+      },
+      {
+        name: "variants",
+        fields: `
+          id sku availableForSale selectedOptions { name value }
+          ${forEachMarket(
+            (context) =>
+              `contextualPricing(${context}) { price { amount currencyCode } compareAtPrice { amount currencyCode } }`,
+          )}`,
+      },
+    ],
+  };
 }
 
-export const collectionsQuery = (plan: Plan): string => `{ collections { edges { node {
-  id handle title descriptionHtml
-  ${inOnlineStore(plan)}
-  ${translationFields(plan)}
-  products { edges { node { id } } }
+export const selectCollection = (plan: Plan): Selection => ({
+  fields: `
+    id handle title descriptionHtml
+    ${inOnlineStore(plan)}
+    ${translationFields(plan)}`,
+  connections: [{ name: "products", fields: "id" }],
+});
+
+const bulkQuery = (name: string, { fields, connections }: Selection) => `{ ${name} { edges { node {
+  ${fields}
+  ${connections
+    .map(
+      ({ name, filter, fields }) =>
+        `${name}${filter ? `(${filter})` : ""} { edges { node { ${fields} } } }`,
+    )
+    .join(" ")}
 } } } }`;
+
+export const productsQuery = (plan: Plan) => bulkQuery("products", selectProduct(plan));
+export const collectionsQuery = (plan: Plan) => bulkQuery("collections", selectCollection(plan));
 
 /** Shopify can give an item two times when it changes during the operation. */
 export const uniqueById = <T extends { id: string }>(items: T[]): T[] => [
