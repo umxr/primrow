@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { migrate } from "@primrow/core";
+import { createKeys, migrate } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
 import { Pool, type PoolConfig } from "pg";
@@ -19,6 +19,8 @@ function connect(options: PoolConfig = {}) {
   return pool;
 }
 const database = connect();
+// A search checks its key here. Without an answer in 2 seconds, it continues with the last check.
+const keyDatabase = connect({ max: 4, connectionTimeoutMillis: 1000, query_timeout: 1000 });
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
 // each keep one connection, and for each of them, five saves of its shop can wait for a batch.
 // Ten comparisons can each keep one while Shopify gives a token, and a merchant must not wait then.
@@ -57,6 +59,10 @@ const app = createApp({
     console.error(`${name} is not available:`, error instanceof Error ? error.message : error),
   adminDir: config.ADMIN_DIR,
   shopify,
+  api: {
+    engine: search,
+    keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
+  },
   log,
   // As for a migration, the message of a database error can contain data, but its code cannot.
   onError: (error) =>
@@ -86,7 +92,8 @@ async function stop() {
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
   await Promise.all([new Promise((resolve) => server.close(resolve)), shopifyJobs, indexer]);
-  await Promise.all([database.end(), shopifyDatabase.end(), indexerDatabase.end(), search.close()]);
+  const pools = [database, keyDatabase, shopifyDatabase, indexerDatabase];
+  await Promise.all([...pools.map((pool) => pool.end()), search.close()]);
 }
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

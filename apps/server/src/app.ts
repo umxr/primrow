@@ -2,7 +2,9 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { type Shopify, ShopifyError } from "@primrow/shopify";
 import { HTTPException } from "hono/http-exception";
-import { addEmbeddedPage, addShopifyRoutes } from "./shopify.ts";
+import { type ApiDependencies, addApi } from "./api.ts";
+import { refuseInput } from "./http.ts";
+import { addEmbeddedPage, addShopifyRoutes, merchantLogin } from "./shopify.ts";
 
 /** Resolves when the dependency is available. Rejects when it is not. */
 export type DependencyCheck = () => Promise<void>;
@@ -14,6 +16,7 @@ export interface AppDependencies {
   /** Folder with the built admin application. */
   adminDir?: string | undefined;
   shopify?: Shopify | undefined;
+  api?: Pick<ApiDependencies, "keys" | "engine">;
   log?: (message: string) => void;
   onError?: (error: Error) => void;
 }
@@ -56,13 +59,17 @@ export function createApp({
   checkTimeoutMs = 2000,
   adminDir,
   shopify,
+  api,
   log,
   onError,
 }: AppDependencies) {
-  const app = new OpenAPIHono();
+  const app = new OpenAPIHono({ defaultHook: refuseInput });
 
+  app.notFound((c) => c.json({ error: "This address does not exist" }, 404));
   app.onError((error, c) => {
-    if (error instanceof HTTPException) return error.getResponse();
+    if (error instanceof HTTPException) {
+      return c.json({ error: error.message || "The request is not valid" }, error.status);
+    }
     onError?.(error);
     return error instanceof ShopifyError
       ? c.json({ error: "Shopify did not give the necessary data. Try again later." }, 502)
@@ -94,6 +101,7 @@ export function createApp({
   });
 
   if (shopify) addShopifyRoutes(app, shopify, log);
+  if (api) addApi(app, { ...api, login: shopify && merchantLogin(shopify), log });
 
   app.doc31("/openapi.json", {
     openapi: "3.1.0",
