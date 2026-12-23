@@ -16,7 +16,9 @@
     "test": "vitest run",
     "build": "pnpm -r build",
     "check": "./scripts/check.sh",
-    "smoke": "./scripts/smoke.sh"
+    "smoke": "./scripts/smoke.sh",
+    "ci:local": "./scripts/ci.sh",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

@@ -5,7 +5,7 @@ Open source search and merchandising for e-commerce. The Linear project "Primrow
 ## Checks
 
 - `scripts/check.sh` runs lint, types, tests and build. It must pass before you stop, because CI runs the same script.
-- GitHub Actions is off until 1 January 2027 to save minutes. Until then, run `scripts/check.sh`, `pnpm smoke` and `pnpm audit --audit-level high` on this computer before each pull request, and put the results in its description. Delete this line when Actions is on.
+- A `pre-push` hook runs all of CI on this computer (`pnpm ci:local`), because GitHub Actions is off until 1 January 2027 to save minutes. It is the only gate before a pull request, so correct the cause when it fails. Put its result in the pull request description.
 - Run `pnpm smoke` after a change to Docker, configuration or startup, because `check.sh` does not start containers.
 - Files in `tests/acceptance/` are the agreement with the owner about what "done" means. If one looks wrong, stop and tell the owner.
 

@@ -29,11 +29,12 @@ pnpm dev:services   # PostgreSQL and OpenSearch
 pnpm dev            # server on port 3000, admin on port 5173
 ```
 
-| Command       | Function                                       |
-| ------------- | ---------------------------------------------- |
-| `pnpm check`  | Install, lint, type checks, tests and build    |
-| `pnpm smoke`  | Start the full system in Docker and examine it |
-| `pnpm format` | Correct the format of all files                |
+| Command         | Function                                       |
+| --------------- | ---------------------------------------------- |
+| `pnpm check`    | Install, lint, type checks, tests and build    |
+| `pnpm smoke`    | Start the full system in Docker and examine it |
+| `pnpm ci:local` | All CI jobs. Runs before each `git push`       |
+| `pnpm format`   | Correct the format of all files                |
 
 Do you use Claude Code? The repository contains its rules, a `verify` skill and a Stop hook. See `CLAUDE.md` and `.claude/`.
 

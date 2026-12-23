@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Runs CI on this computer before each push. `pnpm install` turns this hook on.
+set -euo pipefail
+
+# Git gives one line for each branch. A line with only zeros as the local commit deletes a branch.
+needs_ci=false
+while read -r _ local_commit _ _; do
+  if [[ ! "$local_commit" =~ ^0+$ ]]; then needs_ci=true; fi
+done
+if [ "$needs_ci" = false ]; then exit 0; fi
+
+cd "$(git rev-parse --show-toplevel)"
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: commit or stash your changes first. CI must examine the same files that you push."
+  exit 1
+fi
+# Git sets these variables for hooks. They can confuse other tools.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+echo "pre-push: CI runs on this computer..."
+exec ./scripts/ci.sh

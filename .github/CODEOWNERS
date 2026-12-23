@@ -1,6 +1,7 @@
 # Files that decide what passes
 /.github/                   @umxr
 /.claude/                   @umxr
+/.githooks/                 @umxr
 /CLAUDE.md                  @umxr
 /REVIEW.md                  @umxr
 /scripts/                   @umxr
