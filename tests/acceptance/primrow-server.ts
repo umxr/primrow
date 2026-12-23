@@ -21,6 +21,8 @@ export interface PrimrowServer {
   /** The admin page does this when a merchant opens the app. The first time installs it. */
   openApp(shop: string): Promise<Response>;
   readImport(shop: string): Promise<Response>;
+  /** Sends a request to the API as the admin page of this merchant does. */
+  asMerchant(shop: string, path: string, init?: RequestInit): Promise<Response>;
   uninstall(shop: string): Promise<Response>;
   /** Sends a webhook as Shopify does. */
   sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
@@ -134,6 +136,11 @@ export async function createPrimrowServer(
       }),
     readImport: (shop) =>
       fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
+    asMerchant: (shop, path, init = {}) =>
+      fetch(`${url}${path}`, {
+        ...init,
+        headers: { "content-type": "application/json", authorization: `Bearer ${idToken(shop)}` },
+      }),
     uninstall: (shop) => sendWebhook(shop, "app/uninstalled", { shop_domain: shop }),
     sendWebhook,
   };
