@@ -22,6 +22,8 @@ const product = (changes: Partial<Product>): Product => ({
   ...changes,
 });
 
+const wordsIn = (texts: string[] | undefined) => texts?.join(" ").split(/\s+/).filter(Boolean);
+
 it("keeps the words of each language apart, and the exact values in the default language", () => {
   const colour = { en: "Colour", de: "Farbe" };
   const document = toDocument(
@@ -58,8 +60,7 @@ it("keeps the words of each language apart, and the exact values in the default 
     }),
     "en",
   );
-  const words = (text: string[] | undefined) => text?.join(" ").split(/\s+/).filter(Boolean);
-  expect(words(document.text.description.default)).toEqual(["Warm", "and", "dry"]);
+  expect(wordsIn(document.text.description.default)).toEqual(["Warm", "and", "dry"]);
   expect(document).toMatchObject({
     text: {
       title: { default: ["Jacket"], de: ["Jacke"] },
@@ -99,6 +100,20 @@ it("keeps the words of each language apart, and the exact values in the default 
       image: { url: "/1.jpg", alt: { default: "Front", de: "Vorne" } },
     },
   });
+});
+
+it.each([
+  ["<p>Caf&eacute;&nbsp;or&#32;bar</p>", ["Café", "or", "bar"]],
+  ["Fish &amp; chips &#8211; &#x1F41F;", ["Fish", "&", "chips", "–", "🐟"]],
+  // The first text is about a tag, and the second one is about an entity.
+  ["Use &lt;b&gt;bold&lt;/b&gt;<br>here", ["Use", "<b>bold</b>", "here"]],
+  ["Write &amp;lt;", ["Write", "&lt;"]],
+  // A browser also shows these as they are.
+  ["R&D &unknown; &#; & co", ["R&D", "&unknown;", "&#;", "&", "co"]],
+  ["&#0;&#xD800;&#x110000;x", ["\ufffd\ufffd\ufffdx"]],
+])("gives the text that a shopper sees for %s", (html, expected) => {
+  const { text } = toDocument(product({ description: { en: html } }), "en");
+  expect(wordsIn(text.description.default)).toEqual(expected);
 });
 
 it("does not mix a name and its value", () => {

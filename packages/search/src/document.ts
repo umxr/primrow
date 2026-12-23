@@ -1,11 +1,12 @@
 import type { Locale, Localized, LocalizedText, Price, Product, ProductState } from "@primrow/core";
+import { decodeHTML } from "entities";
 import type { PriceRange } from "./engine.ts";
 
 /**
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 3;
+export const DOCUMENT_VERSION = 4;
 
 export const TEXT_FIELDS = [
   "title",
@@ -59,8 +60,11 @@ const pair = (name: string, value: unknown) => `${encodeURIComponent(name)}=${va
 /** The locale of a request becomes a part of a field name, where "*" means all locales. */
 export const isFieldName = (locale: Locale) => /^[\w-]+$/.test(locale);
 
-/** An opening "<" of a tag has no space after it, and "a < b" is not a tag. */
-const withoutTags = (html: string) => html.replace(/<[a-z/!][^<>]*>/gi, " ");
+/**
+ * An opening "<" of a tag has no space after it, and "a < b" is not a tag. The entities come last,
+ * because "&lt;b&gt;" is a text about a tag.
+ */
+const toText = (html: string) => decodeHTML(html.replace(/<[a-z/!][^<>]*>/gi, " "));
 
 const unique = <T>(values: T[]) => [...new Set(values)];
 
@@ -112,7 +116,7 @@ export function toDocument(
       title: toTexts([product.title]),
       description: toTexts([
         Object.fromEntries(
-          Object.entries(product.description).map(([locale, html]) => [locale, withoutTags(html)]),
+          Object.entries(product.description).map(([locale, html]) => [locale, toText(html)]),
         ),
       ]),
       vendor: same(vendor === undefined ? [] : [vendor]),
