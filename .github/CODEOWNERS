@@ -1,0 +1,20 @@
+# Files that decide what passes
+/.github/                   @umxr
+/.claude/                   @umxr
+/.githooks/                 @umxr
+/CLAUDE.md                  @umxr
+/REVIEW.md                  @umxr
+/scripts/                   @umxr
+/tests/acceptance/          @umxr
+/package.json               @umxr
+/pnpm-workspace.yaml        @umxr
+/biome.json                 @umxr
+/vitest.config.ts           @umxr
+tsconfig*.json              @umxr
+
+# Files where a mistake has a high cost
+/Dockerfile                 @umxr
+/compose*.yaml              @umxr
+/pnpm-lock.yaml             @umxr
+/LICENSE                    @umxr
+/apps/server/src/config.ts  @umxr

@@ -15,8 +15,10 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "build": "pnpm -r build",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "smoke": "./scripts/smoke.sh"
+    "check": "./scripts/check.sh",
+    "smoke": "./scripts/smoke.sh",
+    "ci:local": "./scripts/ci.sh",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
