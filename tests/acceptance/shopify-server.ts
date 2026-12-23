@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Entity, execute, executeBulk, Refusal } from "./shopify-graphql.ts";
 import { gid, type TestStore, toRoot } from "./shopify-store.ts";
 
@@ -17,6 +18,12 @@ export interface FalseShop {
   hasBulkAccess: boolean;
   /** Error codes for the next requests that ask for the progress of a bulk operation. */
   refusals: string[];
+  /** The number of the next queries that Shopify refuses because the app sent too many. */
+  throttled: number;
+  /** The time in milliseconds before each answer to a query. */
+  latency: number;
+  /** While it is true, no bulk operation completes. Its file has the data from its start. */
+  isHeld: boolean;
   /** The number of the next bulk operations that fail. */
   failures: number;
   /** The next download that sends this part of its file stops, with a closed or a silent connection. */
@@ -78,6 +85,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       yield text;
     }
     await pipeline(write, createWriteStream(operation.file));
+    while (shop.isHeld) await sleep(20);
     operation.status = isFailure ? "FAILED" : "COMPLETED";
   }
 
@@ -193,7 +201,20 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     }
     const { query, variables = {} } = JSON.parse(text);
     try {
-      const root = { ...toRoot(shop.store), ...toOperations(shop) };
+      if (shop.latency > 0) await sleep(shop.latency);
+      if (shop.throttled > 0) {
+        shop.throttled--;
+        throw new Refusal("Throttled", "THROTTLED");
+      }
+      const store = toRoot(shop.store);
+      const operations = toOperations(shop);
+      const node = ({ id }: { id: string }) =>
+        (id.includes("BulkOperation") ? operations : store).node;
+      const root = {
+        ...store,
+        ...operations,
+        node: (args: { id: string }) => (node(args) as (args: object) => unknown)(args),
+      };
       reply(200, { data: await execute(query, variables, root) });
     } catch (error) {
       const code = error instanceof Refusal ? error.code : "GRAPHQL_PARSE_FAILED";
@@ -218,6 +239,9 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         store,
         hasBulkAccess: true,
         refusals: [],
+        throttled: 0,
+        latency: 0,
+        isHeld: false,
         failures: 0,
         operations: [],
         downloads: [],

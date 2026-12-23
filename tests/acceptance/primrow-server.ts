@@ -22,6 +22,8 @@ export interface PrimrowServer {
   openApp(shop: string): Promise<Response>;
   readImport(shop: string): Promise<Response>;
   uninstall(shop: string): Promise<Response>;
+  /** Sends a webhook as Shopify does. */
+  sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
   url: string;
 }
 
@@ -75,6 +77,22 @@ export async function createPrimrowServer(
     return `${content}.${createHmac("sha256", app.secret).update(content).digest("base64url")}`;
   }
 
+  function sendWebhook(shop: string, topic: string, payload: object) {
+    const body = JSON.stringify(payload);
+    return fetch(`${url}/shopify/webhooks`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-shopify-topic": topic,
+        "x-shopify-shop-domain": shop,
+        "x-shopify-webhook-id": randomBytes(8).toString("hex"),
+        "x-shopify-triggered-at": new Date().toISOString(),
+        "x-shopify-hmac-sha256": createHmac("sha256", app.secret).update(body).digest("base64"),
+      },
+      body,
+    });
+  }
+
   return {
     url,
     get pid() {
@@ -116,20 +134,7 @@ export async function createPrimrowServer(
       }),
     readImport: (shop) =>
       fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
-    uninstall(shop) {
-      const body = JSON.stringify({ shop_domain: shop });
-      return fetch(`${url}/shopify/webhooks`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-shopify-topic": "app/uninstalled",
-          "x-shopify-shop-domain": shop,
-          "x-shopify-webhook-id": randomBytes(8).toString("hex"),
-          "x-shopify-triggered-at": new Date().toISOString(),
-          "x-shopify-hmac-sha256": createHmac("sha256", app.secret).update(body).digest("base64"),
-        },
-        body,
-      });
-    },
+    uninstall: (shop) => sendWebhook(shop, "app/uninstalled", { shop_domain: shop }),
+    sendWebhook,
   };
 }
