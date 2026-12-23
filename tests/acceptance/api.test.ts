@@ -1,4 +1,6 @@
 // UMA-333: a storefront searches with a public key, and only a secret key can change something.
+import { once } from "node:events";
+import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "./opensearch.ts";
@@ -255,6 +257,41 @@ it("lets only the owner of a store change its keys", { timeout: TEST_MS }, async
     .toBe(401);
   expect((await second.read()).status).toBe(200);
   expect(server.log).not.toContain(secret.key);
+});
+
+it("makes no key for a deleted key that sent only a part of its request", {
+  timeout: TEST_MS,
+}, async () => {
+  const shop = await installShop([{ id: 1, title: "Tea" }]);
+  const secret = await shop.createKey("secret", "Stolen");
+  const body = JSON.stringify({ type: "secret", name: "Attack" });
+  const { hostname, port } = new URL(server.url);
+  const socket = connect(Number(port), hostname);
+  let answer = "";
+  socket.on("data", (data) => {
+    answer += data;
+  });
+  await once(socket, "connect");
+  const head = [
+    "POST /v1/keys HTTP/1.1",
+    `Host: ${hostname}`,
+    `Authorization: Bearer ${secret.key}`,
+    "Content-Type: application/json",
+    `Content-Length: ${body.length}`,
+    "Connection: close",
+  ];
+  socket.write(`${head.join("\r\n")}\r\n\r\n${body.slice(0, 5)}`);
+  await sleep(1000);
+  const path = `/v1/keys/${secret.id}`;
+  expect((await server.asMerchant(shop.domain, path, { method: "DELETE" })).status).toBe(204);
+  const end = once(socket, "close");
+  socket.write(body.slice(5));
+  await end;
+  expect(answer).toMatch(/^HTTP\/1\.1 401 /);
+  const { keys } = (await (await server.asMerchant(shop.domain, "/v1/keys")).json()) as {
+    keys: Key[];
+  };
+  expect(keys.map(({ name }) => name)).toEqual(["Storefront"]);
 });
 
 it("limits the requests of each key", { timeout: TEST_MS }, async () => {
