@@ -5,7 +5,7 @@ import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
 import { toDocument } from "./document.ts";
-import type { SearchEngine, SearchQuery } from "./engine.ts";
+import type { CollectionQuery, SearchEngine, SearchQuery } from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
 
 describe("with a false engine", () => {
@@ -83,19 +83,36 @@ describe("with the real engine", () => {
     ...changes,
   });
 
-  async function newStore(products: Product[]) {
+  /** Each collection has the ranks of its products. */
+  async function newStore(
+    products: Product[],
+    collections: Record<string, Record<string, number>> = {},
+  ) {
     const id = randomUUID() as StoreId;
     const index = await engine.createIndex(id);
+    const collectionsOf = (productId: string) =>
+      Object.entries(collections).flatMap(([id, ranks]) => {
+        const rank = ranks[productId];
+        return rank === undefined ? [] : [{ id, rank }];
+      });
     const writes = products.map((each) => ({
       id: each.id,
       revision: 1,
-      document: toDocument(each, "en"),
+      document: toDocument(each, "en", collectionsOf(each.id)),
     }));
     expect(await engine.write(index, writes)).toEqual([]);
     await engine.makeLive(id, index);
     const search = (query: Partial<SearchQuery> = {}) =>
       engine.search(id, { text: "hat", locale: "en", market: "uk", limit: 10, ...query });
-    return { id, index, search };
+    const listCollection = (query: Partial<CollectionQuery> = {}) =>
+      engine.listCollection(id, {
+        collection: "1",
+        locale: "en",
+        market: "uk",
+        limit: 10,
+        ...query,
+      });
+    return { id, index, search, listCollection };
   }
   const pounds = (amount: string) => ({ uk: { amount, currency: "GBP" } });
 
@@ -122,6 +139,44 @@ describe("with the real engine", () => {
     expect((await read("relevance")).toSorted()).toEqual(
       [...same, "cheap", "dear", "free", "none"].toSorted(),
     );
+  });
+
+  it("gives the products of one collection in its own order or by price", async () => {
+    const special = "gid://a/Collection/1*?";
+    const { listCollection } = await newStore(
+      [
+        product("a", pounds("5.00")),
+        product("b", { ...pounds("5.00"), eu: { amount: "1", currency: "EUR" } }),
+        product("c", pounds("20.00")),
+        product("d", {}),
+        product("e", pounds("3.00")),
+        product("hidden", pounds("1.00"), { publishedIn: ["eu"] }),
+        product("other", pounds("1.00")),
+      ],
+      {
+        // The next two ranks need all bits of the largest position.
+        1: { d: -(2 ** 52), b: 2 ** 52 - 1, a: 2 ** 52, e: 0, c: -1, hidden: 5 },
+        2: { a: 1, b: 2, c: 3, d: 4, e: 5, other: 0 },
+        [special]: { c: 1, a: 2 },
+      },
+    );
+    const read = async (query: Partial<CollectionQuery> = {}) => {
+      const ids: string[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const { products, total } = await listCollection({ page, limit: 2, ...query });
+        expect(total).toBe(query.collection ? 2 : 5);
+        ids.push(...products.map(({ id }) => id));
+      }
+      return ids;
+    };
+    expect(await read()).toEqual(["d", "c", "e", "b", "a"]);
+    expect(await read({ sort: "price_asc" })).toEqual(["e", "a", "b", "c", "d"]);
+    expect(await read({ sort: "price_desc" })).toEqual(["c", "a", "b", "e", "d"]);
+    expect(await read({ collection: special })).toEqual(["c", "a"]);
+    expect((await listCollection({ market: "eu" })).total).toBe(6);
+    for (const collection of ["3", "*", "gid://a/Collection/1"]) {
+      expect(await listCollection({ collection }), collection).toEqual({ products: [], total: 0 });
+    }
   });
 
   it("gives the card in the language and the market of the shopper", async () => {
@@ -171,7 +226,7 @@ describe("with the real engine", () => {
   });
 
   it("tells a search that always fails from a search that can operate later", async () => {
-    const { id, index, search } = await newStore([product("1", {})]);
+    const { id, index, search, listCollection } = await newStore([product("1", {})]);
     const text = Array.from({ length: 1500 }, (_, i) => `w${i}`).join(" ");
     await expect(search({ text })).rejects.toMatchObject({ name: "SearchRefusedError" });
 
@@ -195,5 +250,7 @@ describe("with the real engine", () => {
     });
     await engine.makeLive(id, index);
     await expect(search()).rejects.toMatchObject({ name: "SearchEngineError", code: "old_index" });
+    // An empty list would tell the shoppers that the collection has no products.
+    await expect(listCollection()).rejects.toMatchObject({ name: "SearchEngineError" });
   });
 });

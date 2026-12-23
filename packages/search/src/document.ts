@@ -1,11 +1,11 @@
-import type { Locale, Localized, LocalizedText, Price, Product } from "@primrow/core";
+import type { Locale, Localized, LocalizedText, Price, Product, ProductState } from "@primrow/core";
 import type { PriceRange } from "./engine.ts";
 
 /**
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 2;
+export const DOCUMENT_VERSION = 3;
 
 export const TEXT_FIELDS = [
   "title",
@@ -43,6 +43,7 @@ export interface ProductDocument {
   numbers: { key: string; value: number | number[] }[];
   /** The numbers are for a sort order, and the range has the exact amounts for the shopper. */
   prices: { market: string; lowest: number; highest: number; range: PriceRange }[];
+  collections: ProductState["collections"];
 
   /** Only for the answer of a search. The engine cannot search in it. */
   card: {
@@ -72,7 +73,11 @@ function toRange(prices: Price[]): PriceRange {
   return { min, max: highest.amount, currency, ...(compareAt !== undefined && { compareAt }) };
 }
 
-export function toDocument(product: Product, defaultLocale: Locale): ProductDocument {
+export function toDocument(
+  product: Product,
+  defaultLocale: Locale,
+  collections: ProductState["collections"] = [],
+): ProductDocument {
   const { vendor, productType, tags, variants } = product;
   const [image] = product.images;
 
@@ -142,6 +147,7 @@ export function toDocument(product: Product, defaultLocale: Locale): ProductDocu
       const range = toRange(entries.map(([, price]) => price));
       return { market, lowest: Number(range.min), highest: Number(range.max), range };
     }),
+    collections,
     card: {
       title: toCardText(product.title),
       ...(product.handle && { handle: toCardText(product.handle) }),
