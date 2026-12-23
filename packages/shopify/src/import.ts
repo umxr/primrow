@@ -1,5 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Catalog, inTransactionOf, type StoreCatalog, type StoreId } from "@primrow/core";
+import {
+  type Catalog,
+  inTransactionOf,
+  type StoreCatalog,
+  type StoreId,
+  tryLock,
+} from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
 import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
 import { download, type Group, readGroups, readOperation, startOperation } from "./bulk.ts";
@@ -321,34 +327,6 @@ export interface Imports {
 }
 
 export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["graphql"]): Imports {
-  /** Gives undefined when a different process has the lock. A crash also removes the lock. */
-  async function tryLock(shop: string) {
-    const client = await pool.connect();
-    // Without a listener, a lost connection stops the process. The active query also rejects.
-    const ignore = () => {};
-    client.on("error", ignore);
-    const release = async () => {
-      const isLost = await client.query("select pg_advisory_unlock_all()").then(
-        () => false,
-        () => true,
-      );
-      client.off("error", ignore);
-      client.release(isLost);
-    };
-    try {
-      const { rows } = await client.query<{ locked: boolean }>(
-        "select pg_try_advisory_lock(hashtextextended($1, 1)) as locked",
-        [shop],
-      );
-      if (rows[0]?.locked) return { client, release };
-    } catch (error) {
-      await release();
-      throw error;
-    }
-    await release();
-    return undefined;
-  }
-
   /** Works until the import ends or must wait. */
   async function work(
     client: PoolClient,
@@ -445,7 +423,7 @@ export function createImports(pool: Pool, catalog: Catalog, graphql: Shopify["gr
         for (const { shop } of rows) {
           if (working.size >= MAX_RUNS || signal.aborted) return;
           if (working.has(shop)) continue;
-          const lock = await tryLock(shop);
+          const lock = await tryLock(pool, "import", shop);
           if (!lock) continue;
           const done = work(lock.client, shop, signal, log)
             .catch((error) => log(`An import stopped: ${describeError(error)}`))

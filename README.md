@@ -4,7 +4,7 @@
 
 Open source search and merchandising for e-commerce. Shopify comes first, and other platforms come later.
 
-**Status:** early development. There are no search functions yet.
+**Status:** early development. The catalog is in the search index, but there is no search API yet.
 
 ## Start the full system
 
@@ -17,6 +17,8 @@ docker compose up --build
 Open http://localhost:3000. The page shows the status of the database and the search engine.
 
 Before you store real data, set `POSTGRES_PASSWORD` in a `.env` file. See `.env.example`.
+
+The server makes a search index for each store from the data in PostgreSQL, and makes it again when OpenSearch loses it.
 
 ## Connect a Shopify store
 
@@ -31,7 +33,7 @@ Keep a copy of `ENCRYPTION_KEY`. With a new key, the server cannot read the stor
 
 To change the secret of an app, set `clientId:newSecret,clientId:oldSecret`. The server then uses the new secret for each new token. A store gets a new token when its merchant opens the app, so do not revoke the old secret in the Dev Dashboard before that. If you revoke it too early, the merchant must open the app again. One hour after you revoke the old secret, remove it from the setting.
 
-When a merchant installs the app, the server imports the full catalog: products, prices, translations, public metafields and the collections of the Online Store. The page of the app shows the progress. An import continues after a restart of the server. For this, `DATABASE_URL` must connect to PostgreSQL directly or through a pooler in session mode, because an import holds a lock on its connection.
+When a merchant installs the app, the server imports the full catalog: products, prices, translations, public metafields and the collections of the Online Store. The page of the app shows the progress. An import continues after a restart of the server. For this, `DATABASE_URL` must connect to PostgreSQL directly or through a pooler in session mode, because an import and the indexer hold a lock on their connection.
 
 ### Use your own app
 
@@ -83,7 +85,7 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 | `apps/server`      | REST API and background jobs                      |
 | `apps/admin`       | Admin portal                                      |
 | `packages/core`    | Product data model and database migrations        |
-| `packages/search`  | Search engine interface and OpenSearch adapter    |
+| `packages/search`  | Search engine interface, adapter and indexer      |
 | `packages/shopify` | Shopify connector: installation, import, webhooks |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.

@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { migrate } from "@primrow/core";
-import { createOpenSearchEngine } from "@primrow/search";
+import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
 import { Pool, type PoolConfig } from "pg";
 import { createApp } from "./app.ts";
@@ -22,6 +22,8 @@ const database = connect();
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
 // each keep one connection.
 const shopifyDatabase = connect({ max: 7, connectionTimeoutMillis: 10_000 });
+// The indexer keeps connections while it waits for the search engine.
+const indexerDatabase = connect({ max: 5, connectionTimeoutMillis: 10_000 });
 
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)
@@ -64,6 +66,12 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
 
 const stopping = new AbortController();
 const imports = shopify?.runImports({ signal: stopping.signal, log });
+const indexer = runIndexer({
+  pool: indexerDatabase,
+  engine: search,
+  signal: stopping.signal,
+  log,
+});
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;
@@ -71,10 +79,11 @@ const MAX_STOP_MS = 5000;
 async function stop() {
   if (stopping.signal.aborted) return;
   stopping.abort();
-  // An import can wait for a long statement. The next server continues it, as after a crash.
+  // An import can wait for a long statement, and the indexer for the search engine. The next server
+  // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
-  await Promise.all([new Promise((resolve) => server.close(resolve)), imports]);
-  await Promise.all([database.end(), shopifyDatabase.end(), search.close()]);
+  await Promise.all([new Promise((resolve) => server.close(resolve)), imports, indexer]);
+  await Promise.all([database.end(), shopifyDatabase.end(), indexerDatabase.end(), search.close()]);
 }
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);

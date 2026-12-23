@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { type Catalog, createCatalog, migrate, type Product, type Variant } from "./index.ts";
 import { inTransaction } from "./transaction.ts";
@@ -168,6 +168,8 @@ it("deletes one store with all its data, and no other store", async () => {
   }
   await catalog.deleteStore(ids[0]);
   await catalog.deleteStore(ids[0]);
+  expect(await catalog.listDeletedStores()).toEqual([ids[0]]);
+  await catalog.forgetDeletedStore(ids[0]);
 
   expect(await database.dump()).not.toContain(ids[0]);
   expect(await catalog.forStore(ids[1]).readProductsForMerchant(["jacket"])).toEqual([jacket]);
@@ -220,6 +222,86 @@ it("removes each item without a save since a time, in one store only", async () 
   expect(await store.readCollectionForMerchant("c")).toBeUndefined();
   expect(await other.listProductIds()).toEqual(["new", "old"]);
   expect(await other.readCollectionForMerchant("c")).toEqual(collection);
+});
+
+describe("the changes for the search index", () => {
+  it("has the last state of each product that changed, until the index has it", async () => {
+    const [store, other] = [await newStore(), await newStore()];
+    await store.saveProducts([product("a"), product("b")]);
+    await store.saveProducts([product("b", { vendor: "New" })]);
+    const { rows } = await pool.query("select clock_timestamp() as now");
+    await store.saveMarket({ id: "eu", currency: "EUR" });
+    await store.saveProducts([product("c")]);
+    await store.removeNotSavedSince(rows[0].now);
+    await other.saveProducts([product("a")]);
+    // The stores of the other tests changed before these two.
+    expect((await catalog.listChangedStores()).slice(-2)).toEqual([store.id, other.id]);
+
+    const changes = await store.readChangedProducts();
+    const revisions = changes.map(({ revision }) => revision);
+    expect(revisions).toEqual(revisions.toSorted((x, y) => x - y));
+    const expected = { id: "c", defaultLocale: "en", product: product("c") };
+    expect(changes).toMatchObject([
+      expected,
+      { id: "a", product: null },
+      { id: "b", product: null },
+    ]);
+    expect(await store.readProductsAfter("")).toMatchObject([expected]);
+    expect(await store.readProductsAfter("c")).toEqual([]);
+
+    await store.saveProducts([product("a")]);
+    await store.forgetChanges(changes);
+    expect(await store.readChangedProducts()).toMatchObject([{ id: "a", product: { id: "a" } }]);
+    await store.forgetChanges(await store.readChangedProducts());
+    expect(await catalog.listChangedStores()).not.toContain(store.id);
+  });
+
+  it("does not remove a product while a save of the same products is active", async () => {
+    const store = await newStore();
+    await store.saveProducts([product("a"), product("m"), product("z")]);
+    const [before] = await store.readChangedProducts();
+    const { rows } = await pool.query("select clock_timestamp() as now");
+    let removal: Promise<void> | undefined;
+    await inTransaction(pool, async (client) => {
+      const inside = catalog.forStore(store.id, client);
+      await inside.saveMarket({ id: "eu", currency: "EUR" });
+      await inside.saveProducts([product("m")]);
+      removal = store.removeNotSavedSince(rows[0].now);
+      await vi.waitUntil(async () => {
+        const waiting = "select from pg_stat_activity where wait_event_type = 'Lock'";
+        return (await pool.query(waiting)).rowCount;
+      });
+      await inside.saveProducts([product("a"), product("z")]);
+    });
+    await removal;
+    expect(await store.listProductIds()).toEqual(["a", "m", "z"]);
+    for (const { revision } of await store.readChangedProducts()) {
+      expect(revision).toBeGreaterThan(before?.revision ?? 0);
+    }
+  });
+
+  it("does not wait for a save that is active, and keeps its change", async () => {
+    const store = await newStore();
+    await store.saveProducts([product("a"), product("b")]);
+    const changes = await store.readChangedProducts();
+    await inTransaction(pool, async (client) => {
+      await catalog.forStore(store.id, client).saveProducts([product("a")]);
+      await store.forgetChanges(changes);
+    });
+    expect(await store.readChangedProducts()).toMatchObject([{ id: "a" }]);
+  });
+
+  it("gives very large products in small parts", async () => {
+    const store = await newStore();
+    const variants = Array.from({ length: 9000 }, (_, i) => variant(`v${i}`));
+    const ids = ["a", "b", "c", "d"];
+    await store.saveProducts(ids.map((id) => product(id, { variants })));
+    const parts: string[][] = [];
+    for (let after = ""; after !== "d"; after = parts.at(-1)?.at(-1) ?? "d") {
+      parts.push((await store.readProductsAfter(after)).map(({ id }) => id));
+    }
+    expect(parts).toEqual([["a", "b", "c"], ["d"]]);
+  });
 });
 
 describe("a save that must fail", () => {

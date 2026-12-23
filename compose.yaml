@@ -53,6 +53,8 @@ services:
       # The security plugin is off because this service has no public port.
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
+      # Each store has one index, and a second one during a rebuild. The default limit is 1000.
+      cluster.max_shards_per_node: "3000"
       OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-512m} -Xmx${OPENSEARCH_HEAP:-512m}
     volumes:
       - opensearch:/usr/share/opensearch/data

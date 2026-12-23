@@ -20,7 +20,7 @@ function toMetafield(value: TestProduct["metafields"][string]): Metafield {
 }
 
 /** The acceptance tests have no words for tags, images and availability. */
-function toProduct({ variants, metafields, ...product }: TestProduct): Product {
+export function toProduct({ variants, metafields, ...product }: TestProduct): Product {
   return {
     ...product,
     tags: [],

@@ -1,0 +1,300 @@
+import { randomUUID } from "node:crypto";
+import { createCatalog, migrate, type Product, type StoreId } from "@primrow/core";
+import { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
+import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import { DOCUMENT_VERSION, toDocument } from "./document.ts";
+import type { SearchEngine } from "./engine.ts";
+import { createOpenSearchEngine, runIndexer } from "./index.ts";
+
+let database: TestDatabase;
+let openSearch: TestEngine;
+let pool: Pool;
+let engine: SearchEngine;
+let catalog: ReturnType<typeof createCatalog>;
+let log: string[] = [];
+const stops: (() => Promise<void>)[] = [];
+
+beforeAll(async () => {
+  [database, openSearch] = await Promise.all([startPostgres(), startOpenSearch()]);
+  pool = new Pool({ connectionString: database.url });
+  await migrate(pool);
+  catalog = createCatalog(pool);
+  engine = createOpenSearchEngine({ url: openSearch.url, requestTimeoutMs: 10_000 });
+}, 300_000);
+
+afterEach(async () => {
+  await stopIndexers();
+  log = [];
+});
+
+afterAll(async () => {
+  await Promise.all([pool?.end(), engine?.close()]);
+  await Promise.all([database?.stop(), openSearch?.stop()]);
+});
+
+/** Each server process has its own connections. */
+function startIndexer(changes: Partial<SearchEngine> = {}) {
+  const pool = new Pool({ connectionString: database.url, max: 5 });
+  pool.on("error", () => {});
+  const controller = new AbortController();
+  const running = runIndexer({
+    pool,
+    engine: { ...engine, ...changes },
+    signal: controller.signal,
+    log: (message) => log.push(message),
+  });
+  stops.push(async () => {
+    controller.abort();
+    await running;
+    await pool.end();
+  });
+}
+const stopIndexers = () => Promise.all(stops.splice(0).map((stop) => stop()));
+
+const product = (id: string, title: string, changes: Partial<Product> = {}): Product => ({
+  id,
+  title: { en: title },
+  description: { en: "" },
+  tags: [],
+  images: [],
+  publishedIn: ["eu"],
+  variants: [],
+  metafields: {},
+  ...changes,
+});
+
+async function newStore(products: Product[], market = "eu") {
+  const id = await catalog.createStore({ defaultLocale: "en" });
+  const store = catalog.forStore(id);
+  await store.saveMarket({ id: market, currency: "EUR" });
+  await store.saveProducts(products);
+  return { ...store, id };
+}
+
+const find = async (id: StoreId, text: string, { locale = "en", market = "eu" } = {}) =>
+  (await engine.search(id, { text, locale, market, limit: 100 })).ids.sort();
+const liveIndex = async (id: StoreId) => (await engine.readIndexes(id)).get(id)?.live;
+const soon = <T>(read: () => Promise<T>, expected: T) =>
+  expect.poll(() => read().catch(String), { timeout: 15_000, interval: 50 }).toEqual(expected);
+
+it("ignores a write that is older than a change or a deletion", async () => {
+  const id = await catalog.createStore({ defaultLocale: "en" });
+  const index = await engine.createIndex(id);
+  const write = (revision: number, title?: string) =>
+    engine.write(index, [
+      { id: "1", revision, ...(title && { document: toDocument(product("1", title), "en") }) },
+    ]);
+  expect(await write(5, "New")).toEqual([]);
+  expect(await write(4, "Old")).toEqual([]);
+  await engine.makeLive(id, index);
+  expect([await find(id, "new"), await find(id, "old")]).toEqual([["1"], []]);
+
+  const next = await engine.createIndex(id);
+  await engine.write(next, [{ id: "1", revision: 6 }]);
+  await engine.write(next, [
+    { id: "1", revision: 5, document: toDocument(product("1", "New"), "en") },
+  ]);
+  await engine.makeLive(id, next, index);
+  expect(await find(id, "new")).toEqual([]);
+});
+
+it("cannot make a deleted index again, or replace the index of a different server", async () => {
+  const id = await catalog.createStore({ defaultLocale: "en" });
+  const [slow, live] = [await engine.createIndex(id), await engine.createIndex(id)];
+  await engine.makeLive(id, live);
+  await engine.deleteIndexes(id, [slow], live);
+  const late = [{ id: "1", revision: 1, document: toDocument(product("1", "Late"), "en") }];
+  await expect(engine.write(slow, late)).rejects.toThrow("index_not_found");
+  await expect(engine.makeLive(id, slow)).rejects.toThrow("index_not_found");
+
+  const other = await engine.createIndex(id);
+  await expect(engine.makeLive(id, other, slow)).rejects.toThrow();
+  await expect(engine.deleteIndexes(id, [live], slow)).rejects.toThrow();
+  expect((await liveIndex(id))?.name).toBe(live);
+});
+
+it("skips only the product that the engine refuses, and logs no text", async () => {
+  const good = Array.from({ length: 20 }, (_, i) => product(`p${i}`, "Good"));
+  const long = `long${"x".repeat(600)}`;
+  const store = await newStore([...good, product(long, "Secret")]);
+  startIndexer();
+  await soon(async () => (await find(store.id, "good")).length, 20);
+  await store.saveProducts([product(long, "Secret"), product("p1", "Changed")]);
+  await soon(() => find(store.id, "changed"), ["p1"]);
+  await soon(() => catalog.listChangedStores(), []);
+  expect(log.filter((line) => line.includes(long)).length).toBeGreaterThan(1);
+  expect(log.join()).not.toMatch(/good|secret|changed/i);
+});
+
+it("does the work of each store one time when two servers operate", async () => {
+  const stores = await Promise.all([1, 2, 3, 4].map((i) => newStore([product("1", `Hat ${i}`)])));
+  startIndexer();
+  startIndexer();
+  for (const { id } of stores) await soon(() => find(id, "hat"), ["1"]);
+  await Promise.all(stores.map((store) => store.saveProducts([product("2", "Hat")])));
+  for (const { id } of stores) await soon(() => find(id, "hat"), ["1", "2"]);
+  for (const { id } of stores) {
+    expect(log.filter((line) => line.includes(id) && line.includes("is new"))).toHaveLength(1);
+  }
+  expect(log).toHaveLength(stores.length);
+});
+
+it("has each change from the time of the copy in the old and in the new index", async () => {
+  const store = await newStore([product("a", "Red hat"), product("b", "Red cap")]);
+  startIndexer();
+  await soon(() => find(store.id, "red"), ["a", "b"]);
+  await stopIndexers();
+  const before = (await liveIndex(store.id))?.name;
+  await engine.requestRebuild(store.id);
+
+  let isChanged = false;
+  startIndexer({
+    async write(index, writes) {
+      const refused = await engine.write(index, writes);
+      if (index !== before && !isChanged) {
+        isChanged = true;
+        const { rows } = await pool.query("select clock_timestamp() as now");
+        await store.saveMarket({ id: "eu", currency: "EUR" });
+        await store.saveProducts([product("a", "Blue hat")]);
+        await store.removeNotSavedSince(rows[0].now);
+      }
+      return refused;
+    },
+    async makeLive(id, index, previous) {
+      await soon(() => find(id, "blue"), ["a"]);
+      await soon(() => find(id, "red"), []);
+      await engine.makeLive(id, index, previous);
+    },
+  });
+  await vi.waitUntil(async () => (await liveIndex(store.id))?.name !== before, { timeout: 15_000 });
+  expect([await find(store.id, "blue"), await find(store.id, "red")]).toEqual([["a"], []]);
+}, 40_000);
+
+it("deletes the index of a store that disappears during a build, and continues", async () => {
+  const store = await newStore([product("1", "Hat")]);
+  startIndexer({
+    async write(index, writes) {
+      if (index.includes(store.id)) await catalog.deleteStore(store.id);
+      return engine.write(index, writes);
+    },
+  });
+  await vi.waitUntil(async () => !(await catalog.listStores()).includes(store.id));
+  const other = await newStore([product("1", "Hat")]);
+  await soon(() => find(other.id, "hat"), ["1"]);
+  await soon(async () => (await engine.readIndexes(store.id)).size, 0);
+});
+
+it("keeps the index of a store that is in a different database", async () => {
+  const id = randomUUID() as StoreId;
+  const [index, unfinished] = [await engine.createIndex(id), await engine.createIndex(id)];
+  await engine.makeLive(id, index);
+  startIndexer();
+  const [store, deleted] = [await newStore([product("1", "Hat")]), await newStore([])];
+  await soon(() => find(store.id, "hat"), ["1"]);
+  await soon(() => find(deleted.id, "hat"), []);
+  await catalog.deleteStore(deleted.id);
+  await soon(() => catalog.listDeletedStores(), []);
+  expect((await engine.readIndexes(deleted.id)).size).toBe(0);
+  const kept = (await engine.readIndexes(id)).get(id);
+  expect(kept).toMatchObject({ live: { name: index }, others: [unfinished] });
+});
+
+it("does not change the index of a newer server", async () => {
+  const store = await newStore([product("1", "Hat")]);
+  const index = await engine.createIndex(store.id);
+  await engine.makeLive(store.id, index);
+  const version = DOCUMENT_VERSION + 1;
+  await fetch(`${openSearch.url}/${index}/_mapping`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ _meta: { version } }),
+  });
+  startIndexer();
+  const other = await newStore([product("1", "Hat")]);
+  await soon(() => find(other.id, "hat"), ["1"]);
+  await store.saveProducts([product("1", "Cap")]);
+  await other.saveProducts([product("1", "Cap")]);
+  await soon(() => find(other.id, "cap"), ["1"]);
+  expect(await liveIndex(store.id)).toEqual({ name: index, version });
+  expect(await find(store.id, "hat cap")).toEqual([]);
+  expect(await catalog.listChangedStores()).toEqual([store.id]);
+  await catalog.deleteStore(store.id);
+});
+
+it("accepts special characters in the ID of a market and in a request", async () => {
+  const market = "gid://shopify/Market/1.5:*";
+  const store = await newStore(
+    [
+      product("1", "Hat", { title: { en: "Hat", de: "Hut" }, publishedIn: [market] }),
+      // The first text of a field sets the type of the field.
+      product("0", "2026-01-01", { publishedIn: [market] }),
+      product("3", "Hat of the year", { publishedIn: [market] }),
+      product("4", "Hat", { publishedIn: [] }),
+    ],
+    market,
+  );
+  startIndexer();
+  await soon(() => find(store.id, "hat", { market }), ["1", "3"]);
+  expect(await find(store.id, "hat", { market: "*" })).toEqual([]);
+  expect(await find(store.id, "2026", { market })).toEqual(["0"]);
+  expect(await find(store.id, "hut", { market, locale: "de" })).toEqual(["1"]);
+  for (const locale of ["*", "", "d*", "de^9"]) {
+    expect(await find(store.id, "hut", { market, locale }), locale).toEqual([]);
+    expect(await find(store.id, "hat", { market, locale }), locale).toEqual(["1", "3"]);
+  }
+});
+
+it("accepts products with many metafields, languages and markets", async () => {
+  const names = (count: number, name: string) => Array.from({ length: count }, (_, i) => name + i);
+  const texts = (text: string) =>
+    Object.fromEntries(["en", ...names(20, "l")].map((locale) => [locale, `${text} ${locale}`]));
+  const markets = names(50, "market");
+  const store = await newStore([]);
+  for (const id of markets) await store.saveMarket({ id, currency: "EUR" });
+  await store.saveProducts(
+    ["1", "2"].map((id) =>
+      product(id, "", {
+        title: texts("title"),
+        description: texts("description"),
+        productType: texts("type"),
+        publishedIn: markets,
+        variants: [
+          {
+            id: "v",
+            available: true,
+            options: [{ name: texts("name"), value: texts("value") }],
+            prices: Object.fromEntries(markets.map((id) => [id, { amount: "1", currency: "EUR" }])),
+          },
+        ],
+        metafields: Object.fromEntries(
+          // Each product has its own 500 keys.
+          names(500, `p${id}.key`).map((key, i) => [
+            key,
+            i % 2 === 0
+              ? { type: "number", value: i }
+              : { type: "localizedText", value: texts(key) },
+          ]),
+        ),
+      }),
+    ),
+  );
+  startIndexer();
+  await soon(() => find(store.id, "l7 p1.key499", { locale: "l7", market: "market49" }), ["1"]);
+  expect(await find(store.id, "description", { market: "market0" })).toEqual(["1", "2"]);
+  expect(log).toHaveLength(1);
+});
+
+it("writes few messages while the engine is away", async () => {
+  const away = createOpenSearchEngine({ url: "http://127.0.0.1:1" });
+  const store = await newStore([product("1", "Hat")]);
+  startIndexer(away);
+  await vi.waitUntil(() => log.length >= 2, { timeout: 10_000 });
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  expect(log.length).toBeLessThan(4);
+  expect(log[0]).toContain("ConnectionError");
+  await stopIndexers();
+  await away.close();
+  await catalog.deleteStore(store.id);
+});
