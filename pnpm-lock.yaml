@@ -57,6 +57,9 @@ importers:
       '@primrow/search':
         specifier: workspace:*
         version: link:../../packages/search
+      '@primrow/shopify':
+        specifier: workspace:*
+        version: link:../../packages/shopify
       hono:
         specifier: ^5.0.5
         version: 5.0.5

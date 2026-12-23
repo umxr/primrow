@@ -1,7 +1,7 @@
 import { serve } from "@hono/node-server";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { migrate } from "@primrow/core";
 import { createOpenSearchEngine } from "@primrow/search";
+import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
 import { Pool } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
@@ -16,14 +16,20 @@ const database = new Pool({
 database.on("error", (error) => console.error("Database connection lost:", error.message));
 
 // A self-hosted installation has no other moment to change the tables.
-await migrate(database).catch((error) => {
-  // Show the reason only. The details of a database error can contain data. A refused connection
-  // to more than one address has a code and no message.
-  console.error("The database migration failed:", error.message || error.code);
-  process.exit(1);
-});
+await migrate(database)
+  .then(() => migrate(database, shopifyMigrations))
+  .catch((error) => {
+    // Show the reason only. The details of a database error can contain data. A refused connection
+    // to more than one address has a code and no message.
+    console.error("The database migration failed:", error.message || error.code);
+    process.exit(1);
+  });
 
 const search = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
+
+const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
+const shopify =
+  apps && encryptionKey ? createShopify({ pool: database, apps, encryptionKey }) : undefined;
 
 const app = createApp({
   checks: {
@@ -34,11 +40,13 @@ const app = createApp({
   },
   onCheckError: (name, error) =>
     console.error(`${name} is not available:`, error instanceof Error ? error.message : error),
+  adminDir: config.ADMIN_DIR,
+  shopify,
+  log: (message) => console.log(message),
+  // As for a migration, the message of a database error can contain data, but its code cannot.
+  onError: (error) =>
+    console.error("A request failed:", (error as { code?: string }).code ?? error.message),
 });
-
-if (config.ADMIN_DIR) {
-  app.use("/*", serveStatic({ root: config.ADMIN_DIR }));
-}
 
 const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
   console.log(`Primrow listens on port ${port}`),

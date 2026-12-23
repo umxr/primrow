@@ -6,6 +6,7 @@ COPY apps/server/package.json apps/server/
 COPY apps/admin/package.json apps/admin/
 COPY packages/core/package.json packages/core/
 COPY packages/search/package.json packages/search/
+COPY packages/shopify/package.json packages/shopify/
 
 FROM base AS admin
 RUN pnpm install --frozen-lockfile --filter @primrow/admin
@@ -18,6 +19,7 @@ ENV NODE_ENV=production
 RUN pnpm install --frozen-lockfile --prod --filter @primrow/server...
 COPY packages/core packages/core
 COPY packages/search packages/search
+COPY packages/shopify packages/shopify
 COPY apps/server apps/server
 COPY --from=admin /app/apps/admin/dist admin
 ENV ADMIN_DIR=/app/admin PORT=3000

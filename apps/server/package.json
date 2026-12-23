@@ -14,6 +14,7 @@
     "@hono/zod-openapi": "^1.6.5",
     "@primrow/core": "workspace:*",
     "@primrow/search": "workspace:*",
+    "@primrow/shopify": "workspace:*",
     "hono": "^5.0.5",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
