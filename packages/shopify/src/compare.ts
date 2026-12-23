@@ -10,7 +10,7 @@ import { type Plan, readAll, readPlan } from "./plan.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
 
-/** They wait for Shopify most of the time, and keep no connection to the database in this time. */
+/** They wait for Shopify most of the time. Each one keeps a connection only while it gets a token. */
 const MAX_COMPARISONS = 10;
 /** Shopify does not count more. A larger collection waits as long as one with 250,000 products. */
 const MAX_COUNT = 25_000;
