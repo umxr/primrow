@@ -153,7 +153,6 @@ async function sendWebhook(
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "shopify-api-key": app.id,
       "x-shopify-topic": topic,
       "x-shopify-shop-domain": shop,
       "x-shopify-webhook-id": randomBytes(8).toString("hex"),
@@ -229,9 +228,11 @@ it("refuses a webhook that Shopify did not sign, and changes nothing", async () 
   await sendWebhook(publicApp, "app/uninstalled", shop);
   const before = await database.dump();
 
-  for (const secret of ["wrong", customApp.secret]) {
-    expect(await sendWebhook(publicApp, "shop/redact", shop, { secret })).toBe(401);
-  }
+  const { secret } = customApp;
+  expect(await sendWebhook(publicApp, "shop/redact", shop, { secret: "wrong" })).toBe(401);
+  // This is a correct webhook of the custom app, but that app is not on this shop.
+  await sendWebhook(publicApp, "shop/redact", shop, { secret });
+  await sendWebhook(publicApp, "app/uninstalled", shop, { secret });
   expect(await database.dump()).toBe(before);
 });
 
