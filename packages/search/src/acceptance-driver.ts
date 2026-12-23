@@ -30,6 +30,8 @@ export const driver: SearchDriver = {
         });
         return products.map(({ id }) => id);
       },
+      count: async (storeId, query) =>
+        (await engine.search(storeId as StoreId, { ...query, limit: 24 })).total,
       requestRebuild: (storeId) => engine.requestRebuild(storeId as StoreId),
       liveIndex: async (storeId) =>
         (await engine.readIndexes(storeId as StoreId)).get(storeId as StoreId)?.live?.name,

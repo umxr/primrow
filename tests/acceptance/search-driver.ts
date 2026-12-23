@@ -21,6 +21,8 @@ export interface SearchTools {
     storeId: string,
     query: { text: string; locale: string; market: string },
   ): Promise<string[]>;
+  /** The number of products that `search` finds, without the products. It also rejects. */
+  count(storeId: string, query: { text: string; locale: string; market: string }): Promise<number>;
   /** Asks the servers to make the full index of a store again, and does not wait for it. */
   requestRebuild(storeId: string): Promise<void>;
   /** Tells which index the searches use now. It changes with each rebuild. */
