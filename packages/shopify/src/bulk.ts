@@ -88,7 +88,8 @@ export async function* download(
     const isAtEnd = response.status === 416;
     if (isAtEnd) return;
     if (!response.ok || !response.body) {
-      throw new ShopifyError(`Shopify refused a download with ${response.status}`);
+      // For example, the URL is too old. Then only a new import can help.
+      throw new ShopifyError(`Shopify refused a download with ${response.status}`, response.status);
     }
     // A server that ignores the range sends the full file.
     let surplus = response.status === 206 ? 0 : offset;

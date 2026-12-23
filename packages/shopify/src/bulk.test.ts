@@ -87,11 +87,12 @@ it("continues at a position, also when the server ignores the range", async () =
 it("stops a silent download, and keeps the URL out of the error", async () => {
   const silent = await serve((_request, response) => response.write(FIRST));
   const closed = await serve((_request, response) => response.destroy());
-  const refused = await serve((_request, response) => response.writeHead(403).end());
-  for (const url of [silent, closed, refused]) {
+  const busy = await serve((_request, response) => response.writeHead(503).end());
+  const expired = await serve((_request, response) => response.writeHead(403).end());
+  for (const url of [silent, closed, busy, expired]) {
     const error = await collect(download(url, 0, running, 50)).catch((error) => error);
     expect(error).toBeInstanceOf(ShopifyError);
-    expect(error.isTransient).toBe(true);
+    expect(error.isTransient, "a new try can help").toBe(url !== expired);
     expect(error.message).not.toContain("127.0.0.1");
   }
 });
