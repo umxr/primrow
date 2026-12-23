@@ -11,6 +11,7 @@ import {
   migrations,
   NoAccessError,
   ShopifyError,
+  type ShopifyOptions,
 } from "./index.ts";
 
 const publicApp = { clientId: "public-app", secret: "public-secret" };
@@ -21,10 +22,10 @@ const encryptionKey = randomBytes(32);
 let database: TestDatabase;
 const pools: Pool[] = [];
 /** Each server process has its own connections. */
-function startServer(key = encryptionKey) {
+function startServer(options: Partial<ShopifyOptions> = {}) {
   const pool = new Pool({ connectionString: database.url });
   pools.push(pool);
-  return createShopify({ pool, apps: [publicApp, customApp], encryptionKey: key });
+  return createShopify({ pool, apps: [publicApp, customApp], encryptionKey, ...options });
 }
 let pool: Pool;
 let server: ReturnType<typeof startServer>;
@@ -58,12 +59,15 @@ class FakeShopify {
     // Without this time, one server completes its work before the next one starts.
     await sleep(50);
     if (failure === "no answer") throw new TypeError("fetch failed");
-    if (failure) return new Response("{}", { status: failure });
+    if (failure) return new Response("<html></html>", { status: failure });
 
     if (!isTokenRequest) {
       const token = new Headers(init.headers as HeadersInit).get("x-shopify-access-token") ?? "";
       if (!this.#valid.has(token)) return new Response("{}", { status: 401 });
       return Response.json({ data: { shopLocales: [{ locale: "de", primary: true }] } });
+    }
+    if (![publicApp.secret, customApp.secret].includes(parameters.client_secret ?? "")) {
+      return Response.json({ error: "invalid_client" }, { status: 401 });
     }
     if (parameters.refresh_token && !this.#valid.has(parameters.refresh_token)) {
       return Response.json({ error: "invalid_request" }, { status: 401 });
@@ -202,6 +206,13 @@ it("stops when Shopify refuses the tokens, until the merchant opens the app agai
   }
 });
 
+it("keeps the tokens when the settings have a wrong app secret", async () => {
+  const installation = await openWithOldToken();
+  const wrong = startServer({ apps: [{ ...publicApp, secret: "wrong" }] });
+  await expect(wrong.accessToken(installation)).rejects.toThrow("invalid_client");
+  expect(await server.accessToken(installation)).toBeTruthy();
+});
+
 it("does not decrypt tokens of a different installation or a different key", async () => {
   const victim = await server.openApp(idToken(publicApp));
   const other = await server.openApp(idToken(customApp));
@@ -212,7 +223,9 @@ it("does not decrypt tokens of a different installation or a different key", asy
     [shop, victim.clientId, other.clientId],
   );
   await expect(server.accessToken(other)).rejects.toThrow("ENCRYPTION_KEY");
-  await expect(startServer(randomBytes(32)).accessToken(victim)).rejects.toThrow("ENCRYPTION_KEY");
+  await expect(startServer({ encryptionKey: randomBytes(32) }).accessToken(victim)).rejects.toThrow(
+    "ENCRYPTION_KEY",
+  );
 
   // The next opening of the app repairs it.
   await server.openApp(idToken(customApp));
@@ -273,6 +286,14 @@ it("ignores a webhook from before the present installation", async () => {
   await sendWebhook(publicApp, "app/scopes_update", new Date(), { current: ["read_products"] });
   expect(await scopes()).toEqual(["read_products"]);
   await sendWebhook(publicApp, "app/uninstalled", new Date());
+  await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
+});
+
+it("does not ignore an uninstall because of a refresh at almost the same time", async () => {
+  const installation = await openWithOldToken();
+  const uninstalledAt = new Date();
+  await server.accessToken(installation);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
   await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
 });
 

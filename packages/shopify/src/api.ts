@@ -1,5 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { type AppRegistration, InvalidIdTokenError, type ShopDomain } from "./signature.ts";
+import {
+  type AppRegistration,
+  InvalidIdTokenError,
+  parseObject,
+  type ShopDomain,
+} from "./signature.ts";
 
 const API_VERSION = "2026-10";
 const TIMEOUT_MS = 5000;
@@ -10,10 +15,13 @@ export class ShopifyError extends Error {
   override name = "ShopifyError";
   /** The HTTP status. Absent when there was no complete answer. */
   readonly status: number | undefined;
+  /** The error code of a refused token, such as "invalid_client". */
+  readonly reason: string | undefined;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, reason?: string) {
     super(message);
     this.status = status;
+    this.reason = reason;
   }
 
   get isTransient(): boolean {
@@ -45,7 +53,8 @@ async function post(
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const text = await response.text();
-    return { status: response.status, body: response.ok ? JSON.parse(text) : undefined };
+    // A failure can come without JSON, but its status is still an answer.
+    return { status: response.status, body: response.ok ? JSON.parse(text) : parseObject(text) };
   } catch (error) {
     const { name, cause } = error as Error & { cause?: { code?: string } };
     throw new ShopifyError(`Shopify did not answer: ${cause?.code ?? name}`);
@@ -62,8 +71,15 @@ async function requestGrant(
     "/admin/oauth/access_token",
     new URLSearchParams({ client_id: clientId, client_secret: secret, ...parameters }),
   );
-  if (status !== 200) throw new ShopifyError(`Shopify refused a token with ${status}`, status);
-  const { access_token, refresh_token, expires_in, scope } = body as Record<string, unknown>;
+  const { access_token, refresh_token, expires_in, scope, error } = (body ?? {}) as Record<
+    string,
+    unknown
+  >;
+  if (status !== 200) {
+    const reason = /^\w{1,50}$/.exec(typeof error === "string" ? error : "")?.[0];
+    const message = `Shopify refused a token with ${status}: ${reason ?? "no reason"}`;
+    throw new ShopifyError(message, status, reason);
+  }
   if (
     typeof access_token !== "string" ||
     typeof refresh_token !== "string" ||

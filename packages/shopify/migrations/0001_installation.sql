@@ -11,7 +11,7 @@ create table shopify_installation (
   tokens bytea,
   access_expires_at timestamptz,
   scopes text[] not null,
-  -- The last time that Shopify confirmed the installation. A webhook from before it is late.
+  -- When the merchant last gave us access or changed the scopes. A webhook from before it is late.
   confirmed_at timestamptz not null,
   primary key (shop, client_id),
   check ((tokens is null) = (access_expires_at is null))

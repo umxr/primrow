@@ -33,7 +33,7 @@ function isSignature(
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-function parseObject(json: string): Record<string, unknown> | undefined {
+export function parseObject(json: string): Record<string, unknown> | undefined {
   try {
     const value = JSON.parse(json);
     return typeof value === "object" && value !== null && !Array.isArray(value) ? value : undefined;

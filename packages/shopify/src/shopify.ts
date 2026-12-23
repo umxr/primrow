@@ -62,6 +62,7 @@ interface StoredAccess {
   shop: ShopDomain;
   tokens: Buffer;
   expiresAt: Date;
+  confirmedAt: Date;
 }
 
 type Tokens = Pick<Grant, "accessToken" | "refreshToken">;
@@ -77,7 +78,8 @@ async function readAccess(
   { clientId, shop }: Installation,
 ): Promise<StoredAccess | undefined> {
   const { rows } = await database.query<StoredAccess>(
-    `select shop, tokens, access_expires_at as "expiresAt" from shopify_installation
+    `select shop, tokens, access_expires_at as "expiresAt", confirmed_at as "confirmedAt"
+     from shopify_installation
      where shop = $1 and client_id = $2 and tokens is not null`,
     [shop, clientId],
   );
@@ -118,12 +120,16 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     }
   }
 
-  /** `requestedAt` is before the request, so that an uninstall after the answer is never late. */
+  /**
+   * `requestedAt` is before the request, so that an uninstall after the answer is never late. A
+   * refresh keeps `confirmedAt`, because it cannot start a new installation.
+   */
   async function saveGrant(
     client: PoolClient,
     installation: Installation,
     { accessToken, refreshToken, expiresInMs, scopes }: Grant,
     requestedAt: Date,
+    confirmedAt = requestedAt,
   ) {
     const tokens: Tokens = { accessToken, refreshToken };
     await client.query(
@@ -141,12 +147,12 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
         vault.encrypt(JSON.stringify(tokens), ownerOf(installation)),
         new Date(requestedAt.getTime() + expiresInMs),
         scopes,
-        requestedAt,
+        confirmedAt,
       ],
     );
   }
 
-  /** With `uninstalledAt`, does nothing when Shopify confirmed the installation after that time. */
+  /** With `uninstalledAt`, does nothing when the merchant gave access again after that time. */
   async function removeTokens(
     client: PoolClient,
     { clientId, shop }: Installation,
@@ -209,11 +215,12 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       const requestedAt = new Date();
       try {
         const grant = await refreshGrant(current.shop, app, refreshToken);
-        await saveGrant(client, installation, grant, requestedAt);
+        await saveGrant(client, installation, grant, requestedAt, current.confirmedAt);
         return { shop: current.shop, accessToken: grant.accessToken };
       } catch (error) {
         if (!(error instanceof ShopifyError)) throw error;
-        if (error.status === 401) {
+        // With a wrong secret in the settings, the tokens of each merchant are still good.
+        if (error.status === 401 && error.reason !== "invalid_client") {
           await removeTokens(client, installation);
           return undefined;
         }
