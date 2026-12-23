@@ -4,7 +4,7 @@ import { START } from "./import.ts";
 import type { Installation } from "./shopify.ts";
 
 /** To read more changed items than this one by one takes longer than an import. */
-const MANY_CHANGES = 1000;
+export const MANY_CHANGES = 1000;
 
 /**
  * `shops` gives the shop and the client ID of each new import. With a condition on the last import,
@@ -59,8 +59,11 @@ export const queueImportAfterFailure = (pool: Pool, { shop, clientId }: Installa
   pool.query(QUEUE_AFTER_FAILURE, [START, shop, clientId]);
 
 /** Does nothing when this run is active, or is not the last one. */
-export const queueImportAfter = (pool: Pool, runId: string, { shop, clientId }: Installation) =>
-  pool.query(QUEUE_AFTER_RUN, [START, shop, clientId, runId]);
+export const queueImportAfter = (
+  database: Pool | PoolClient,
+  runId: string,
+  { shop, clientId }: Installation,
+) => database.query(QUEUE_AFTER_RUN, [START, shop, clientId, runId]);
 
 /** Starts an import for each shop with access: one time each day, and when too many changes wait. */
 export const queueRegularImports = (pool: Pool) => pool.query(QUEUE_REGULAR, [START]);

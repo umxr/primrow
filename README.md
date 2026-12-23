@@ -43,6 +43,7 @@ After the import, the catalog follows each change on Shopify:
 
 - **Webhooks:** Shopify tells the server which product or collection changed. The server reads that item again and saves it. The change is usually in the search index some seconds later.
 - **Comparison:** each 5 minutes, the server asks Shopify which items changed, and reads the items whose webhook got lost. It also compares the languages, markets, price lists and metafield definitions of the store. Shopify sends no webhook for these, so a difference starts a new import.
+- **Fixed market prices:** Shopify also sends no webhook when a merchant changes a fixed price in a price list. Each comparison reads up to 12,500 of these prices, and the next one continues. In a store with 100,000 fixed prices, a change is thus in the catalog after 45 minutes at most.
 - **Import of each day:** a full import also finds the items that a merchant deleted while the server got no webhooks. After a failed import, the next one starts one hour later. The server also starts an import when more than 1,000 changes wait, because that is faster than to read them one by one.
 
 ### Use your own app

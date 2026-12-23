@@ -65,7 +65,7 @@ class TestShop {
   graphql: Graphql = async <T>(query: string, variables: Record<string, unknown> = {}) => {
     const answer = await execute(query, variables, toRoot(this.store));
     const id = variables.id as string | undefined;
-    if (!id) return answer as T;
+    if (!id || id.includes("PriceList")) return answer as T;
     this.reads.push(id);
     return (await this.answer(answer, id)) as T;
   };

@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import type { Graphql } from "./api.ts";
 import { type FoundItem, markFound } from "./changes.ts";
+import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { type Plan, readAll, readPlan } from "./plan.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
@@ -20,6 +21,7 @@ interface Comparison {
   runId: string;
   storeId: StoreId;
   plan: Plan;
+  pricePosition: PricePosition | null;
   since: Date;
   /** The clock of the database before the first request. */
   startedAt: Date;
@@ -39,7 +41,7 @@ const CLAIM_NEXT = `
   from next join shopify_shop on domain = next.shop
   where import.shop = next.shop
   returning import.shop, next.client_id as "clientId", run_id as "runId", store_id as "storeId", plan,
-    compare_since as since, clock_timestamp() as "startedAt"`;
+    compare_since as since, price_position as "pricePosition", clock_timestamp() as "startedAt"`;
 
 /** The search of Shopify can find a change some time later, so the next comparison looks back. */
 const COMPLETE = `
@@ -74,24 +76,24 @@ async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] |
 
 /**
  * Compares each shop with Shopify every 5 minutes, until the signal stops it. This finds the changes
- * of the settings, for which we get no webhook, and the items whose webhook got lost. It cannot find
- * a deleted item, but the import of each day can.
+ * of the settings and of the fixed prices, for which we get no webhook, and the items whose webhook
+ * got lost. It cannot find a deleted item, but the import of each day can.
  */
 export async function runComparisons(
   { signal, log }: RunOptions,
   pool: Pool,
   connectApi: ConnectApi,
 ): Promise<void> {
-  async function compare({ storeId, runId, plan, since, startedAt, ...installation }: Comparison) {
-    const { shop } = installation;
-    const graphql = connectApi(installation, signal);
+  async function compare({ storeId, plan, since, startedAt, ...comparison }: Comparison) {
+    const { shop, runId } = comparison;
+    const graphql = connectApi(comparison, signal);
     const present = await readPlan(graphql, () => {});
     const hasSamePlan = isDeepStrictEqual(present, plan);
     const found = hasSamePlan ? await findChanged(graphql, since) : undefined;
     if (!found) {
       const reason = hasSamePlan ? "too many items changed" : "the settings of the shop changed";
       log(`Store ${storeId} needs a new import, because ${reason}`);
-      await queueImportAfter(pool, runId, installation);
+      await queueImportAfter(pool, runId, comparison);
       return;
     }
     await inTransaction(pool, async (client) => {
@@ -101,6 +103,7 @@ export async function runComparisons(
       await markFound(client, shop, found);
       await client.query(FORGET_OLD_READS, [shop]);
     });
+    await comparePrices(graphql, pool, { ...comparison, plan });
   }
 
   let active = 0;
