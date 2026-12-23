@@ -2,6 +2,24 @@
 
 Open source search and merchandising for e-commerce. The Linear project "Primrow" (team UMA) contains the tasks and the Decision log. Read the Decision log before a design change, because it gives the reason for each choice and the options that we rejected.
 
+## pstack
+
+The owner chose [pstack](.claude/skills/pstack/README.md) as the way of work for each change in this project.
+
+Before you plan or edit, read these two files in full, then follow the playbook that matches the task. Read them by path, because the `Skill` tool refuses most pstack skills:
+
+1. `.claude/skills/pstack/docs/harness/claude-code.md` changes the Cursor names into Claude Code names.
+2. `.claude/skills/pstack/skills/poteto-mode/SKILL.md` selects the playbook and the other skills.
+
+When pstack and this file disagree, this file wins:
+
+- **Merge:** stop when the pull request is ready. Use Autopilot-stack in place of Autopilot-full and Shipping, because only the owner merges.
+- **Questions:** decide reversible technical choices yourself. The owner decides changes to the Decision log and approves the tests in `tests/acceptance/`.
+- **`control-ui` and `control-cli`:** use the `verify` skill of this project. **`/deslop`:** use `/simplify`. The plugin that contains the originals is not installed.
+- **Subagents:** if the agent list has no `pstack:poteto-agent`, use `general-purpose`, and start its brief with "Read `.claude/skills/pstack/agents/poteto-agent.md` and obey it". The plugin loads only in a trusted folder, and cloud sessions never load it.
+- **Model choices:** they are in `.claude/rules/pstack-models.md`. Change them there, not in `~/.claude/`, because pstack belongs to this project only.
+- **Updates:** use `scripts/update-pstack.sh`. Do not edit the files in `.claude/skills/pstack/`, because an update replaces them.
+
 ## Checks
 
 - `scripts/check.sh` runs lint, types, tests and build. It must pass before you stop, because CI runs the same script.
