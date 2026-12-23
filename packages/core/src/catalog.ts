@@ -64,6 +64,10 @@ export interface StoreCatalog {
    * from the clock of the database, because each save uses that clock.
    */
   removeNotSavedSince(time: Date): Promise<void>;
+  /** Does nothing for an ID that does not exist. */
+  removeProducts(ids: readonly string[]): Promise<void>;
+  /** Does nothing for an ID that does not exist. */
+  removeCollections(ids: readonly string[]): Promise<void>;
 
   /** For the merchant: includes drafts, and gives all locales and markets. */
   listProductIds(): Promise<string[]>;
@@ -219,9 +223,12 @@ const SAVE_PRODUCTS = addChanges(`
     saved_at = clock_timestamp(),
     revision = nextval('product_revision')
   returning id, revision`);
-const REMOVE_PRODUCTS = addChanges(`
-  delete from product where store_id = $1 and saved_at < $2
-  returning id, nextval('product_revision') as revision`);
+const removeProductsWhere = (condition: string) =>
+  addChanges(`
+    delete from product where store_id = $1 and ${condition}
+    returning id, nextval('product_revision') as revision`);
+const REMOVE_OLD_PRODUCTS = removeProductsWhere("saved_at < $2");
+const REMOVE_PRODUCTS = removeProductsWhere("id = any($2)");
 /**
  * Skips a row that a save has locked, because that row gets a new revision. This statement thus never
  * waits, and it cannot block a save that waits for it.
@@ -339,6 +346,13 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
     return rows[0].default_locale;
   }
 
+  /**
+   * No save of the store can be active during a removal, because a new product takes its revision
+   * before it can wait for the removal of the old one. The removal then has the higher revision.
+   */
+  const waitForSaves = (client: PoolClient) =>
+    client.query("select from store where id = $1 for update", [storeId]);
+
   async function readProducts(ids: readonly string[], market?: string) {
     const { rows } = await database.query<{ default_locale: Locale; product: Product }>(
       READ_PRODUCTS,
@@ -410,10 +424,8 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
 
     async removeNotSavedSince(time) {
       await inOneTransaction(async (client) => {
-        // No save of the store can be active, because a new product takes its revision before it can
-        // wait for the removal of the old one. The removal then has the higher revision.
-        await client.query("select from store where id = $1 for update", [storeId]);
-        await client.query(REMOVE_PRODUCTS, [storeId, time]);
+        await waitForSaves(client);
+        await client.query(REMOVE_OLD_PRODUCTS, [storeId, time]);
         for (const table of ["collection", "market"]) {
           await client.query(`delete from ${table} where store_id = $1 and saved_at < $2`, [
             storeId,
@@ -421,6 +433,20 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
           ]);
         }
       });
+    },
+
+    async removeProducts(ids) {
+      await inOneTransaction(async (client) => {
+        await waitForSaves(client);
+        await client.query(REMOVE_PRODUCTS, [storeId, ids]);
+      });
+    },
+
+    async removeCollections(ids) {
+      await database.query("delete from collection where store_id = $1 and id = any($2)", [
+        storeId,
+        ids,
+      ]);
     },
 
     async listProductIds() {
