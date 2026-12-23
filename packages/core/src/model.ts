@@ -12,7 +12,10 @@ export type LocalizedText = Localized<string>;
 /** The amount is a decimal string, such as "19.90", because a floating point number loses money. */
 export type Money = { amount: string; currency: string };
 
-/** `compareAt` is the amount before a reduction, in the same currency. */
+/**
+ * `compareAt` is the amount before a reduction, in the same currency. The core does not compare the
+ * currency with the currency of the market, so the connector must send the correct one.
+ */
 export type Price = Money & { compareAt?: string };
 
 /**

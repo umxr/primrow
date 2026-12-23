@@ -25,7 +25,8 @@ export async function migrate(pool: Pool): Promise<void> {
       );
       if (rowCount === 0) return;
       await client.query(sql).catch((error) => {
-        throw new Error(`${file}: ${error.message}`, { cause: error });
+        // The message of PostgreSQL can contain data of a merchant. Its own log has the full text.
+        throw new Error(`${file}: ${error.code ?? error.message}`, { cause: error });
       });
     });
   }
