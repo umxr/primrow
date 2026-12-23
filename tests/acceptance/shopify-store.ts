@@ -68,7 +68,12 @@ const publicationId = (channel: string) =>
 const toTime = (date = new Date(0)) => date.toISOString().replace(/\.\d+/, "");
 const variantId = (productId: number, index: number) =>
   gid("ProductVariant", `${productId}${index}`);
-const count = (value: number) => ({ count: value, precision: "EXACT" });
+const MAX_COUNT = 25_000;
+/** The documentation of Shopify says that a count stops there, and gives one more for a larger list. */
+const count = (value: number) =>
+  value > MAX_COUNT
+    ? { count: MAX_COUNT + 1, precision: "AT_LEAST" }
+    : { count: value, precision: "EXACT" };
 
 /** Shopify gives a list with one object for each translated text of the locale. */
 const translator =
@@ -109,8 +114,15 @@ function listOf<T extends Listed>(
   return reverse ? found.toReversed() : found;
 }
 
-/** `onPricesRead` gets the size of each page of fixed prices that the app asks for. */
-export function toRoot(store: TestStore, onPricesRead = (_first: number) => {}): Entity {
+/**
+ * `onPricesRead` gets the size of each page of fixed prices that the app asks for, and
+ * `onCollectionRead` gets the ID of the collection for each page of its products.
+ */
+export function toRoot(
+  store: TestStore,
+  onPricesRead = (_first: number) => {},
+  onCollectionRead = (_id: number) => {},
+): Entity {
   const active = store.markets.filter(({ isActive = true }) => isActive);
   const marketOf = ({ context }: Record<string, unknown>) =>
     active.find(({ countries }) => countries.includes((context as { country: string }).country));
@@ -272,12 +284,18 @@ export function toRoot(store: TestStore, onPricesRead = (_first: number) => {}):
       publishedOnPublication: publishedOn(channels ?? ["online_store"]),
       publishedInContext: () => true,
       translations: translator(translations),
-      products: new Connection(
-        productIds.flatMap((productId) => {
-          const product = findProduct(productId);
-          return product ? [toProduct(product)] : [];
-        }),
-      ),
+      products: ({ first, after }: Record<string, unknown>) => {
+        onCollectionRead(id);
+        const start = Number(after ?? 0);
+        const end = start + Number(first ?? Number.POSITIVE_INFINITY);
+        const products = productIds.flatMap((productId) => findProduct(productId) ?? []);
+        // Only the products of the page, because a large collection has many pages.
+        return new Connection(
+          products.map((product, index) =>
+            index >= start && index < end ? toProduct(product) : {},
+          ),
+        );
+      },
     };
   };
 

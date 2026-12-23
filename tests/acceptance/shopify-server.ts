@@ -30,6 +30,8 @@ export interface FalseShop {
   fault?: { after: number; type: "close" | "silence" } | undefined;
   /** The size of each page of fixed prices that the app asked for. */
   pricePages: number[];
+  /** The ID of the collection for each page of its products that the app asked for. */
+  collectionPages: number[];
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -208,7 +210,11 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         shop.throttled--;
         throw new Refusal("Throttled", "THROTTLED");
       }
-      const store = toRoot(shop.store, (first) => shop.pricePages.push(first));
+      const store = toRoot(
+        shop.store,
+        (first) => shop.pricePages.push(first),
+        (id) => shop.collectionPages.push(id),
+      );
       const operations = toOperations(shop);
       const node = ({ id }: { id: string }) =>
         (id.includes("BulkOperation") ? operations : store).node;
@@ -246,6 +252,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         isHeld: false,
         failures: 0,
         pricePages: [],
+        collectionPages: [],
         operations: [],
         downloads: [],
       };
