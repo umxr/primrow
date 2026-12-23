@@ -21,9 +21,17 @@ export interface ListQuery {
 }
 
 export interface SearchQuery extends ListQuery {
-  /** A product must have each word. Without a text, the search finds all products. */
+  /**
+   * A product must have each word. When no product has them, a word can have a typing error. Without
+   * a text, the search finds all products.
+   */
   text?: string | undefined;
   sort?: (typeof SORT_ORDERS)[number];
+}
+
+export interface CompletionQuery extends Omit<ListQuery, "page"> {
+  /** As the text of a search, but the shopper did not complete the last word. */
+  text: string;
 }
 
 export interface CollectionQuery extends ListQuery {
@@ -107,6 +115,8 @@ export interface SearchEngine {
    * when it can operate later, for example because the store has no index yet.
    */
   search(storeId: StoreId, query: SearchQuery): Promise<SearchResult>;
+  /** The best products for a text that a shopper writes now. Has the errors of `search`. */
+  complete(storeId: StoreId, query: CompletionQuery): Promise<ProductCard[]>;
   /**
    * Gives no products for a collection that does not exist. Each error is a SearchEngineError, and
    * the same request can operate later.
@@ -118,8 +128,11 @@ export interface SearchEngine {
   // Only the indexer uses the operations below. It must have the lock of the store.
   /** Without a store, gives the indexes of all stores in one request. */
   readIndexes(storeId?: StoreId): Promise<Map<StoreId, StoreIndexes>>;
-  /** Gives the name of an empty index that no search uses. Rejects when it cannot accept writes. */
-  createIndex(storeId: StoreId): Promise<string>;
+  /**
+   * Gives the name of an empty index that no search uses. Rejects when it cannot accept writes. The
+   * default locale of the store tells which rules the words of its products have.
+   */
+  createIndex(storeId: StoreId, defaultLocale: Locale): Promise<string>;
   /** Rejects when the index does not exist. The indexer must then try all writes again. */
   write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]>;
   /** Changes the searches to this index without an interruption, and deletes the previous one. */

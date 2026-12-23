@@ -60,17 +60,19 @@ it("keeps the words of each language apart, and the exact values in the default 
     }),
     "en",
   );
-  expect(wordsIn(document.text.description.default)).toEqual(["Warm", "and", "dry"]);
+  expect(wordsIn(document.text.description.default)).toEqual([
+    ...["Warm", "and", "dry"],
+    ...["cold", "dry", "X1"],
+  ]);
   expect(document).toMatchObject({
     text: {
       title: { default: ["Jacket"], de: ["Jacke"] },
-      description: { de: ["a < b"] },
-      vendor: { default: ["Example"] },
-      productType: { default: ["Coats"], de: ["Mäntel"] },
-      tags: { default: ["winter"] },
-      skus: { default: ["J-1"] },
-      options: { default: ["Colour", "Blue", "Red"], de: ["Farbe", "Blau"] },
-      metafields: { default: ["cold", "dry", "X1"], de: ["kalt"] },
+      attributes: {
+        default: ["Example", "winter", "Coats", "Colour", "Blue", "Red"],
+        de: ["Mäntel", "Farbe", "Blau"],
+      },
+      skus: { default: ["J-1", "J1"] },
+      description: { de: ["a < b", "kalt"] },
     },
     publishedIn: ["eu"],
     available: true,
@@ -108,6 +110,7 @@ it.each([
   // The first text is about a tag, and the second one is about an entity.
   ["Use &lt;b&gt;bold&lt;/b&gt;<br>here", ["Use", "<b>bold</b>", "here"]],
   ["Write &amp;lt;", ["Write", "&lt;"]],
+  ["Snow&shy;board", ["Snowboard"]],
   // A browser also shows these as they are.
   ["R&D &unknown; &#; & co", ["R&D", "&unknown;", "&#;", "&", "co"]],
   ["&#0;&#xD800;&#x110000;x", ["\ufffd\ufffd\ufffdx"]],

@@ -1,0 +1,179 @@
+import type { API } from "@opensearch-project/opensearch";
+import type { Locale } from "@primrow/core";
+import { TEXT_FIELDS, type TextField } from "./document.ts";
+import { canHaveError, ENGLISH, isEnglish, type SearchWord, withoutHyphens } from "./words.ts";
+
+export type Query = API.Search_RequestBody["query"] & {};
+type TextQuery = Query["multi_match"] & {};
+type Analysis = (API.Indices_Create_RequestBody["settings"] & {})["analysis"] & {};
+type Templates = (API.Indices_Create_RequestBody["mappings"] & {})["dynamic_templates"] & {};
+
+/**
+ * The best field of a word counts. The number of the title is so high that a word in a long title is
+ * worth more than the same word many times in a description.
+ */
+const WEIGHTS: Record<TextField, number> = { title: 8, attributes: 2, skus: 2, description: 1 };
+/** More than all words of a search can get from their fields. */
+const EXACT_WORD = 1000;
+
+/** The stemmer of the engine knows only regular plurals. */
+const IRREGULAR_WORDS = [
+  "men, mens => man",
+  "women, womens => woman",
+  "children, childrens => child",
+  "feet => foot",
+  "teeth => tooth",
+  "mice => mouse",
+  "scarves => scarf",
+  "knives => knife",
+  "shelves => shelf",
+  "leaves => leaf",
+  "loaves => loaf",
+  "halves => half",
+  "calves => calf",
+  "wolves => wolf",
+  "bus, buses => bus",
+  "gas, gases => gas",
+  "lens, lenses => lens",
+  "canvas, canvases => canvas",
+  // These are not the plural of "short", "tight" and "good".
+  "shorts => shorts",
+  "tights => tights",
+  "goods => goods",
+];
+
+/** The longest start of a word in the index. A longer one finds the words with the same start. */
+const MAX_START = 20;
+const ALL_LANGUAGES = ["lowercase_all", "asciifolding"];
+
+export const ANALYSIS: Analysis = {
+  filter: {
+    // For Greek, it also removes the accents. The other letters are the same as without a language.
+    lowercase_all: { type: "lowercase", language: "greek" },
+    possessive: { type: "stemmer", language: "possessive_english" },
+    irregular: { type: "stemmer_override", rules: IRREGULAR_WORDS },
+    // The other English stemmers make one word of "dress" and "dressing", or do not know "boots".
+    plural: { type: "stemmer", language: "plural_english" },
+    // The stemmer makes "hoody" of "hoodies", but does not change "hoodie".
+    singular_ie: { type: "pattern_replace", pattern: "(..)ie$", replacement: "$1y" },
+    starts: { type: "edge_ngram", min_gram: 1, max_gram: MAX_START },
+    longest_start: { type: "truncate", length: MAX_START },
+  },
+  analyzer: {
+    words: { type: "custom", tokenizer: "standard", filter: ALL_LANGUAGES },
+    english: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: ["possessive", ...ALL_LANGUAGES, "irregular", "plural", "singular_ie"],
+    },
+    starts: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "starts"] },
+    start: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "longest_start"] },
+  },
+};
+
+/** A description has almost each start of a word, and would make its index much larger. */
+const START_FIELDS: TextField[] = TEXT_FIELDS.filter((field) => field !== "description");
+const STARTS = {
+  type: "text",
+  analyzer: "starts",
+  search_analyzer: "start",
+  index_options: "docs",
+  norms: false,
+} as const;
+
+/** The engine makes a field for each locale when the first product has it. The first match counts. */
+export function textTemplates(defaultLocale: Locale): Templates {
+  const english = isEnglish(defaultLocale) ? `(default|${ENGLISH})` : ENGLISH;
+  return TEXT_FIELDS.flatMap((field) =>
+    Object.entries({ english, words: ".*" }).map(([analyzer, locale]) => ({
+      [`${field}_${analyzer}`]: {
+        match_mapping_type: "string",
+        match_pattern: "regex",
+        path_match: `(?i)text\\.${field}\\.${locale}`,
+        mapping: {
+          type: "text",
+          analyzer,
+          ...(START_FIELDS.includes(field) && { fields: { starts: STARTS } }),
+        },
+      },
+    })),
+  );
+}
+
+/** The type `cross_fields` gives a word the same importance in each field, so that only the weights count. */
+const find = (query: string, fields: string[]): Query => ({
+  multi_match: { query, type: "cross_fields", operator: "and", fields },
+});
+const findPhrase = (query: string, fields: string[]): Query => ({
+  multi_match: { query, type: "phrase", fields },
+});
+const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
+
+/** The fields that can have a similar word. A similar code is a different product. */
+const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
+/**
+ * The engine refuses a search with more than 1024 parts. Each similar word is one part for each
+ * field. The other parts are for the exact words.
+ */
+const MAX_SIMILAR_PARTS = 700;
+/** The engine itself does not use more similar words than this. */
+const MAX_SIMILAR_WORDS = 50;
+
+/** The forms of a word that can be similar to a word of a product. */
+function formsOf(word: string): TextQuery[] {
+  if (!canHaveError(word)) return [];
+  const joined = withoutHyphens(word);
+  const forms = [...new Set([joined, word])].map((query) => ({ query }));
+  // The rules of English make "dre" of "dres". This analyzer has no such rules.
+  return /(s|ie)$/i.test(word) ? [...forms, { query: joined, analyzer: "standard" }] : forms;
+}
+
+/** Gives one query for each word. A product must have each word in one or more fields. */
+export function wordQueries(
+  words: SearchWord[],
+  locales: Locale[],
+  { isIncomplete = false, withErrors = false } = {},
+): Query[] {
+  const inFields = (fields: readonly TextField[], part = "") =>
+    fields.flatMap((field) =>
+      locales.map((locale) => `text.${field}.${locale}${part}^${WEIGHTS[field]}`),
+    );
+  const [all, starts, similar] = [
+    inFields(TEXT_FIELDS),
+    inFields(START_FIELDS, ".starts"),
+    inFields(SIMILAR_FIELDS),
+  ];
+
+  const findExact = ({ word, isLast }: SearchWord): Query[] => {
+    const joined = withoutHyphens(word);
+    return [
+      find(joined, all),
+      // The parts of a code must be together, because a different code can have the same parts.
+      ...(joined === word ? [] : [findPhrase(word, all)]),
+      ...(isIncomplete && isLast ? [find(joined, starts)] : []),
+    ];
+  };
+  if (!withErrors) return words.map((word) => anyOf(findExact(word)));
+
+  const formCount = words.flatMap(({ word }) => formsOf(word)).length;
+  const share = Math.floor(MAX_SIMILAR_PARTS / (formCount * similar.length));
+  const max_expansions = Math.min(Math.max(share, 1), MAX_SIMILAR_WORDS);
+  return words.map((word) => {
+    const exact = findExact(word);
+    const forms = formsOf(word.word);
+    if (forms.length === 0) return anyOf(exact);
+    // The engine counts a swap of two letters as one error.
+    const errors: Partial<TextQuery> = { operator: "and", fuzziness: "AUTO:4,8", max_expansions };
+    const findSimilar = (form: TextQuery): Query => ({
+      multi_match: { ...form, ...errors, fields: similar },
+    });
+    return {
+      bool: {
+        should: [
+          { constant_score: { filter: anyOf(exact), boost: EXACT_WORD } },
+          anyOf([...exact, ...forms.map(findSimilar)]),
+        ],
+      },
+    };
+  });
+}

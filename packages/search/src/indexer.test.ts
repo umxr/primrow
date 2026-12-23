@@ -66,8 +66,8 @@ const product = (id: string, title: string, changes: Partial<Product> = {}): Pro
   ...changes,
 });
 
-async function newStore(products: Product[], market = "eu") {
-  const id = await catalog.createStore({ defaultLocale: "en" });
+async function newStore(products: Product[], market = "eu", defaultLocale = "en") {
+  const id = await catalog.createStore({ defaultLocale });
   const store = catalog.forStore(id);
   await store.saveMarket({ id: market, currency: "EUR" });
   await store.saveProducts(products);
@@ -84,7 +84,7 @@ const soon = <T>(read: () => Promise<T>, expected: T) =>
 
 it("ignores a write that is older than a change or a deletion", async () => {
   const id = await catalog.createStore({ defaultLocale: "en" });
-  const index = await engine.createIndex(id);
+  const index = await engine.createIndex(id, "en");
   const write = (revision: number, title?: string) =>
     engine.write(index, [
       { id: "1", revision, ...(title && { document: toDocument(product("1", title), "en") }) },
@@ -94,7 +94,7 @@ it("ignores a write that is older than a change or a deletion", async () => {
   await engine.makeLive(id, index);
   expect([await find(id, "new"), await find(id, "old")]).toEqual([["1"], []]);
 
-  const next = await engine.createIndex(id);
+  const next = await engine.createIndex(id, "en");
   await engine.write(next, [{ id: "1", revision: 6 }]);
   await engine.write(next, [
     { id: "1", revision: 5, document: toDocument(product("1", "New"), "en") },
@@ -105,17 +105,35 @@ it("ignores a write that is older than a change or a deletion", async () => {
 
 it("cannot make a deleted index again, or replace the index of a different server", async () => {
   const id = await catalog.createStore({ defaultLocale: "en" });
-  const [slow, live] = [await engine.createIndex(id), await engine.createIndex(id)];
+  const [slow, live] = [await engine.createIndex(id, "en"), await engine.createIndex(id, "en")];
   await engine.makeLive(id, live);
   await engine.deleteIndexes(id, [slow], live);
   const late = [{ id: "1", revision: 1, document: toDocument(product("1", "Late"), "en") }];
   await expect(engine.write(slow, late)).rejects.toThrow("index_not_found");
   await expect(engine.makeLive(id, slow)).rejects.toThrow("index_not_found");
 
-  const other = await engine.createIndex(id);
+  const other = await engine.createIndex(id, "en");
   await expect(engine.makeLive(id, other, slow)).rejects.toThrow();
   await expect(engine.deleteIndexes(id, [live], slow)).rejects.toThrow();
   expect((await liveIndex(id))?.name).toBe(live);
+});
+
+it("gives the words of a store the rules of its default language", async () => {
+  const title = { en: "Party dress", fr: "Robe box" };
+  const products = [product("1", "", { title, description: { en: "", fr: "" } })];
+  const french = await newStore(products, "eu", "fr");
+  const english = await newStore(products);
+  startIndexer();
+  for (const { id } of [french, english])
+    await soon(() => find(id, "robe", { locale: "fr" }), ["1"]);
+  const read = async (id: StoreId) => [
+    await find(id, "boxes", { locale: "fr" }),
+    await find(id, "dresses", { locale: "en" }),
+    await find(id, "dresses", { locale: "fr" }),
+  ];
+  // A shopper who reads French also finds the text of the default language, but no other one.
+  expect(await read(french.id)).toEqual([[], ["1"], []]);
+  expect(await read(english.id)).toEqual([[], ["1"], ["1"]]);
 });
 
 it("skips only the product that the engine refuses, and logs no text", async () => {
@@ -203,8 +221,8 @@ it("leaves no index when a store is deleted while the engine is slow and has a f
   const creations: Promise<string>[] = [];
   let failures = 0;
   startIndexer({
-    createIndex(id) {
-      const creation = arrival.then(() => engine.createIndex(id));
+    createIndex(...store) {
+      const creation = arrival.then(() => engine.createIndex(...store));
       creations.push(creation);
       return creation;
     },
@@ -284,7 +302,10 @@ it("deletes the index of a store that disappears during a build, and continues",
 
 it("keeps the index of a store that is in a different database", async () => {
   const id = randomUUID() as StoreId;
-  const [index, unfinished] = [await engine.createIndex(id), await engine.createIndex(id)];
+  const [index, unfinished] = [
+    await engine.createIndex(id, "en"),
+    await engine.createIndex(id, "en"),
+  ];
   await engine.makeLive(id, index);
   startIndexer();
   const [store, deleted] = [await newStore([product("1", "Hat")]), await newStore([])];
@@ -299,7 +320,7 @@ it("keeps the index of a store that is in a different database", async () => {
 
 it("does not change the index of a newer server", async () => {
   const store = await newStore([product("1", "Hat")]);
-  const index = await engine.createIndex(store.id);
+  const index = await engine.createIndex(store.id, "en");
   await engine.makeLive(store.id, index);
   const version = DOCUMENT_VERSION + 1;
   await fetch(`${openSearch.url}/${index}/_mapping`, {

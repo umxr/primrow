@@ -1,0 +1,60 @@
+import type { Locale } from "@primrow/core";
+
+const HYPHENS = "\\-\\u2010\\u2011";
+const EASTERN = "\\p{sc=Han}\\p{sc=Hiragana}[\\p{scx=Katakana}&&\\p{L}]";
+/** A sign such as "½" or "™" is not a letter, because a product must not need it. */
+const LETTER = `[[\\p{L}\\p{Nd}\\p{Nl}]--[${EASTERN}]]`;
+/** Some languages need the two invisible characters \u200c and \u200d in a word. */
+const PART = `${LETTER}[[\\p{L}\\p{M}\\p{Nd}\\p{Nl}_\\u200c\\u200d]--[${EASTERN}]]*`;
+/** Chinese and Japanese have no spaces, so the engine makes a word of each of their characters. */
+const WORDS = new RegExp(
+  `[\\p{sc=Han}\\p{sc=Hiragana}]|[\\p{scx=Katakana}&&\\p{L}]+|${PART}(?:[${HYPHENS}'’.:·,;]${PART})*`,
+  "gv",
+);
+/** The check before the first letter keeps the time short for a very long word. */
+const WORDS_WITH_HYPHEN = new RegExp(`(?<!${LETTER})${PART}(?:[${HYPHENS}]${PART})+`, "gv");
+
+/** A search for "no show socks" needs its "no", so "no" and "not" are not in this list. */
+const SMALL_WORDS = new Set(
+  (
+    "a an and are as at be but by for from if in into is it its of on or our such that the their " +
+    "then there these they this to was we will with you your"
+  ).split(" "),
+);
+
+/** A regular expression for the engine and for `isEnglish`. */
+export const ENGLISH = "en([_-].*)?";
+const ENGLISH_ONLY = new RegExp(`^${ENGLISH}$`, "i");
+export const isEnglish = (locale: Locale) => ENGLISH_ONLY.test(locale);
+
+const INVISIBLE = /[\p{Cf}--[\u200c\u200d]]/gv;
+/** Gives each letter with an accent one form. Removes characters such as a soft hyphen from words. */
+const clean = (text: string) => text.normalize("NFC").replace(INVISIBLE, "");
+
+const HYPHEN = new RegExp(`[${HYPHENS}]`, "g");
+export const withoutHyphens = (word: string) => word.replace(HYPHEN, "");
+
+/** Also gives "Tshirt" for a text with "T-shirt", because shoppers write such words in both forms. */
+export function toSearchable(text: string): string[] {
+  const cleaned = clean(text);
+  return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
+}
+
+export interface SearchWord {
+  word: string;
+  /** The shopper can continue to write the last word of the text. */
+  isLast: boolean;
+}
+
+/** The words that a product must have. The locale is the language of the shopper. */
+export function wordsOf(text: string, locale: Locale): SearchWord[] {
+  // A text of signs only goes to the engine as it is. It finds nothing, or a product with an emoji.
+  const found = clean(text).match(WORDS) ?? [text];
+  const words = found.map((word, index) => ({ word, isLast: index === found.length - 1 }));
+  if (!isEnglish(locale)) return words;
+  const important = words.filter(({ word }) => !SMALL_WORDS.has(word.toLowerCase()));
+  return important.length > 0 ? important : words;
+}
+
+/** An error in a number or a code gives a different product, and a short word has too many similar ones. */
+export const canHaveError = (word: string) => word.length >= 4 && !/\p{N}/u.test(word);
