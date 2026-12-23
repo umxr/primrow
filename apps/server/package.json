@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
+    "dev:shopify": "SHOPIFY_APPS=\"$SHOPIFY_API_KEY:$SHOPIFY_API_SECRET\" ADMIN_DIR=../admin/dist pnpm dev",
     "start": "node src/main.ts",
     "typecheck": "tsc -p ."
   },
