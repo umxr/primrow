@@ -1,0 +1,133 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+const app = { id: "app-id", secret: "app-secret" };
+
+export interface PrimrowServer {
+  /** The process, to measure its memory. */
+  readonly pid: number | undefined;
+  /** All text that the server wrote. */
+  readonly log: string;
+  start(): Promise<void>;
+  /** Stops the server as a crash does. */
+  crash(): Promise<void>;
+  /** Asks the server to stop, as a new release does, and gives its exit code. */
+  stop(): Promise<number | null>;
+  /** The admin page does this when a merchant opens the app. The first time installs it. */
+  openApp(shop: string): Promise<Response>;
+  readImport(shop: string): Promise<Response>;
+  uninstall(shop: string): Promise<Response>;
+  url: string;
+}
+
+export async function createPrimrowServer(
+  databaseUrl: string,
+  shopifyUrl: string,
+): Promise<PrimrowServer> {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address() as AddressInfo;
+  probe.close();
+  await once(probe, "close");
+
+  const url = `http://127.0.0.1:${port}`;
+  const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+  const env = {
+    PATH: process.env.PATH,
+    PORT: String(port),
+    DATABASE_URL: databaseUrl,
+    OPENSEARCH_URL: "http://127.0.0.1:1",
+    SHOPIFY_APPS: `${app.id}:${app.secret}`,
+    ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+    FAKE_SHOPIFY_URL: shopifyUrl,
+  };
+  let server: ChildProcess | undefined;
+  let log = "";
+
+  async function end(signal: "SIGKILL" | "SIGTERM") {
+    if (!server || server.exitCode !== null || server.signalCode !== null) return null;
+    server.kill(signal);
+    const [code] = await once(server, "exit");
+    return code as number | null;
+  }
+
+  function idToken(shop: string) {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      iss: `https://${shop}/admin`,
+      dest: `https://${shop}`,
+      aud: app.id,
+      sub: "1",
+      nbf: now - 5,
+      iat: now - 5,
+      exp: now + 60,
+    };
+    const content = [{ typ: "JWT", alg: "HS256" }, claims]
+      .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+      .join(".");
+    return `${content}.${createHmac("sha256", app.secret).update(content).digest("base64url")}`;
+  }
+
+  return {
+    url,
+    get pid() {
+      return server?.pid;
+    },
+    get log() {
+      return log;
+    },
+    async start() {
+      const started = spawn(
+        process.execPath,
+        ["--import", file("./shopify-fake.ts"), file("../../apps/server/src/main.ts")],
+        { env },
+      );
+      server = started;
+      for (const stream of [started.stdout, started.stderr]) {
+        stream.on("data", (chunk) => {
+          log += chunk;
+        });
+      }
+      for (let tries = 0; ; tries++) {
+        const isReady = await fetch(`${url}/healthz`).then(
+          ({ ok }) => ok,
+          () => false,
+        );
+        if (isReady) return;
+        if (started.exitCode !== null || tries === 100) {
+          throw new Error(`The server failed: ${log}`);
+        }
+        await sleep(100);
+      }
+    },
+    crash: async () => void (await end("SIGKILL")),
+    stop: () => end("SIGTERM"),
+    openApp: (shop) =>
+      fetch(`${url}/shopify/session`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${idToken(shop)}` },
+      }),
+    readImport: (shop) =>
+      fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
+    uninstall(shop) {
+      const body = JSON.stringify({ shop_domain: shop });
+      return fetch(`${url}/shopify/webhooks`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-shopify-topic": "app/uninstalled",
+          "x-shopify-shop-domain": shop,
+          "x-shopify-webhook-id": randomBytes(8).toString("hex"),
+          "x-shopify-triggered-at": new Date().toISOString(),
+          "x-shopify-hmac-sha256": createHmac("sha256", app.secret).update(body).digest("base64"),
+        },
+        body,
+      });
+    },
+  };
+}
