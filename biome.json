@@ -3,5 +3,64 @@
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": { "includes": ["**", "!pnpm-lock.yaml", "!assets"] },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
-  "linter": { "enabled": true }
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "style": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": ["@opensearch-project/**"],
+                "message": "Use the SearchEngine interface from @primrow/search, so that we can replace the engine."
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["packages/search/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@shopify/**"],
+                    "message": "Put Shopify code in the Shopify connector, so that this package works for other platforms."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/core/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@opensearch-project/**", "@shopify/**"],
+                    "message": "The core data model must not depend on a search engine or on one platform."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
