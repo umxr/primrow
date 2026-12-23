@@ -84,7 +84,9 @@ const LOCK = `
     and price_position is not distinct from $3
   for update`;
 const SAVE_POSITION = "update shopify_import set price_position = $2 where shop = $1";
-const MARK_PRODUCTS = mark("select $1, id from unnest($2::text[]) as changed (id)");
+const MARK_PRODUCTS = mark(
+  "select $1, id, clock_timestamp() from unnest($2::text[]) as changed (id)",
+);
 const FORGET_OTHER_LISTS =
   "delete from shopify_fixed_price where shop = $1 and price_list_id <> all ($2)";
 

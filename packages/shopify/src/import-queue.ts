@@ -32,7 +32,8 @@ const QUEUE = queue(ONE_SHOP);
 const QUEUE_AFTER_FAILURE = queue(ONE_SHOP, "import.state->>'step' = 'failed'");
 const QUEUE_AFTER_RUN = queue(ONE_SHOP, "import.next_attempt_at is null and import.run_id = $4");
 /**
- * Many changes start no import after a failed one, because it can fail again immediately. The order
+ * A large collection that waits for a later time is not a reason for an import. Many changes start no
+ * import after a failed one, because it can fail again immediately. The order
  * makes PostgreSQL use the index. Without it, it can read all changes of all shops for each shop.
  */
 const QUEUE_REGULAR = queue(
@@ -42,7 +43,7 @@ const QUEUE_REGULAR = queue(
      import.next_import_at <= now()
      or import.state->>'step' = 'done' and exists (
        select from shopify_change change
-       where change.shop = import.shop and due_at is not null
+       where change.shop = import.shop and due_at <= now()
        order by marked_at
        offset ${MANY_CHANGES} limit 1
      )

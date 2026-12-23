@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createCatalog, migrate } from "@primrow/core";
+import { createCatalog, inTransaction, migrate } from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -12,8 +12,9 @@ import {
   toRoot,
 } from "../../../tests/acceptance/shopify-store.ts";
 import { type Graphql, refusedQuery, ShopifyError } from "./api.ts";
-import { markChange, runChanges } from "./changes.ts";
+import { markChange, markFound, runChanges } from "./changes.ts";
 import { runComparisons } from "./compare.ts";
+import { queueRegularImports } from "./import-queue.ts";
 import { type Installation, migrations } from "./index.ts";
 import { type Plan, readPlan } from "./plan.ts";
 
@@ -428,4 +429,129 @@ it("compares with the last read, so that only a missed change needs a new one", 
     [1, 2].map((id) => gid("Product", id)),
   );
   expect(log).toEqual([]);
+});
+
+/** Marks collections with these numbers of pages, and gives the seconds before each read. */
+async function markCollections(
+  shop: TestShop,
+  pages: Record<number, number>,
+  changedAt: Date,
+): Promise<Record<string, number>> {
+  const items = Object.entries(pages).map(([id, pages]) => ({
+    id: gid("Collection", id),
+    updatedAt: changedAt.toISOString(),
+    pages,
+  }));
+  await inTransaction(pool, (client) => markFound(client, shop.domain, items));
+  const { rows } = await pool.query<{ id: string; wait: number }>(
+    `select item_id as id, round(extract(epoch from due_at - marked_at))::integer as wait
+     from shopify_change where shop = $1 and due_at is not null`,
+    [shop.domain],
+  );
+  return Object.fromEntries(rows.map(({ id, wait }) => [id.split("/").at(-1), wait]));
+}
+
+it("lets a large collection wait, but not the small ones", async () => {
+  const shop = await new TestShop().install();
+  // 1,002 pages need 1,403 seconds, and the first 300 are free.
+  const waits = await markCollections(shop, { 1: 1000, 2: 1, 3: 1 }, new Date());
+  expect(waits).toEqual({ 1: 1103, 2: 0, 3: 0 });
+  // The large one waits already. The merchant changes it, and then it does not wait.
+  await shop.mark(1, "collections/update");
+  expect(await markCollections(shop, {}, new Date())).toEqual({ 1: 0, 2: 0, 3: 0 });
+});
+
+it("does not wait when a webhook arrives during the comparison", async () => {
+  const shop = await new TestShop().install();
+  const webhook = await pool.connect();
+  await webhook.query("begin");
+  await webhook.query("insert into shopify_change (shop, item_id) values ($1, $2)", [
+    shop.domain,
+    gid("Collection", 1),
+  ]);
+  const waits = markCollections(shop, { 1: 1000 }, new Date());
+  await sleep(300);
+  await webhook.query("commit");
+  webhook.release();
+  expect((await waits)[1]).toBeLessThanOrEqual(0);
+});
+
+it("puts a new collection after those of the same size that wait already", async () => {
+  const shop = await new TestShop().install();
+  const first = new Date();
+  expect(await markCollections(shop, { 1: 200, 2: 200, 3: 200 }, first)).toEqual({
+    1: 0,
+    2: 260,
+    3: 540,
+  });
+  await pool.query(
+    "update shopify_change set due_at = null, updated_at = $3 where shop = $1 and item_id = $2",
+    [shop.domain, gid("Collection", 1), first],
+  );
+  // The catalog has this change of the first one, so it takes no place.
+  expect(await markCollections(shop, { 1: 200, 4: 200 }, first)).toMatchObject({ 4: 0 });
+  await pool.query("delete from shopify_change where item_id = $1", [gid("Collection", 4)]);
+  const waits = await markCollections(shop, { 1: 200, 2: 200, 3: 200 }, new Date());
+  expect(waits).toEqual({ 1: 540, 2: 260, 3: 540 });
+});
+
+it("reads each collection of one page after the next comparison, also when there are many", async () => {
+  const shop = await new TestShop().install();
+  const pages = Object.fromEntries(Array.from({ length: 900 }, (_, index) => [index + 1, 1]));
+  const waits = await markCollections(shop, { ...pages, 1000: 2 }, new Date());
+  expect(Object.keys(waits)).toHaveLength(901);
+  expect(waits[1000]).toBe(963);
+  expect(Object.values(waits).filter((wait) => wait > 0)).toHaveLength(1);
+});
+
+it("does not start an import when many collections wait for a later time", async () => {
+  const shop = await new TestShop().install();
+  const pages = Object.fromEntries(Array.from({ length: 1200 }, (_, index) => [index + 1, 50]));
+  await markCollections(shop, pages, new Date());
+  await pool.query("update shopify_import set next_import_at = now() + interval '1 day'");
+  const isImporting = async () => {
+    await queueRegularImports(pool);
+    const { rows } = await pool.query(
+      "select next_attempt_at from shopify_import where shop = $1",
+      [shop.domain],
+    );
+    return rows[0].next_attempt_at !== null;
+  };
+  expect(await isImporting()).toBe(false);
+  await pool.query("update shopify_change set due_at = now() where shop = $1", [shop.domain]);
+  expect(await isImporting()).toBe(true);
+});
+
+it("counts the pages of a collection, and gives a product no place in the queue", async () => {
+  const shop = await new TestShop().install();
+  const updatedAt = new Date();
+  for (let id = 1; id <= 300; id++) shop.setProduct(id, `Lamp ${id}`, { updatedAt });
+  const all = Array.from({ length: 25_000 }, (_, index) => index + 1);
+  shop.store = {
+    ...shop.store,
+    collections: [
+      { id: 1, title: "Small", productIds: [1], updatedAt },
+      ...[2, 3, 4].map((id) => ({ id, title: "Large", productIds: all, updatedAt })),
+      { id: 5, title: "Largest", productIds: [...all, 1], updatedAt },
+    ],
+  };
+  const stop = new AbortController();
+  const running = runComparisons({ signal: stop.signal, log: () => {} }, pool, () => shop.graphql);
+  stops.push(async () => {
+    stop.abort();
+    await running;
+  });
+  await pool.query("update shopify_import set next_comparison_at = now() where shop = $1", [
+    shop.domain,
+  ]);
+  const readWaits = async () => {
+    const { rows } = await pool.query<{ wait: number }>(
+      `select round(extract(epoch from due_at - marked_at))::integer as wait from shopify_change
+       where shop = $1 and item_id like '%Collection%' order by item_id`,
+      [shop.domain],
+    );
+    return rows.map(({ wait }) => wait);
+  };
+  // 1, 100, 100, 100 and 1,000 pages.
+  await expect.poll(readWaits).toEqual([0, 0, 0, 121, 1521]);
 });

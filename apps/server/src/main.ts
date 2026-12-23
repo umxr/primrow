@@ -21,7 +21,8 @@ function connect(options: PoolConfig = {}) {
 const database = connect();
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
 // each keep one connection, and for each of them, five saves of its shop can wait for a batch.
-const shopifyDatabase = connect({ max: 12, connectionTimeoutMillis: 10_000 });
+// Ten comparisons can each keep one while Shopify gives a token, and a merchant must not wait then.
+const shopifyDatabase = connect({ max: 20, connectionTimeoutMillis: 10_000 });
 // The indexer keeps connections while it waits for the search engine.
 const indexerDatabase = connect({ max: 8, connectionTimeoutMillis: 10_000 });
 

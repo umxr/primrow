@@ -1,8 +1,9 @@
 import { Pool } from "pg";
 import type { ComparisonDriver } from "../../../tests/acceptance/shopify-changes.test.ts";
+import type { TimeDriver } from "../../../tests/acceptance/shopify-collections.test.ts";
 import type { ShopifyDriver } from "../../../tests/acceptance/shopify-import.test.ts";
 
-export const driver: ShopifyDriver & ComparisonDriver = {
+export const driver: ShopifyDriver & ComparisonDriver & TimeDriver = {
   async findStoreId(databaseUrl, shop) {
     const pool = new Pool({ connectionString: databaseUrl });
     try {
@@ -19,6 +20,17 @@ export const driver: ShopifyDriver & ComparisonDriver = {
     const column = type === "recent" ? "next_comparison_at" : "next_import_at";
     try {
       await pool.query(`update shopify_import set ${column} = now() where shop = $1`, [shop]);
+    } finally {
+      await pool.end();
+    }
+  },
+  async passTime(databaseUrl, shop, minutes) {
+    const pool = new Pool({ connectionString: databaseUrl });
+    try {
+      await pool.query(
+        "update shopify_change set due_at = due_at - $2 * interval '1 minute' where shop = $1",
+        [shop, minutes],
+      );
     } finally {
       await pool.end();
     }

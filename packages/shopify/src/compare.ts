@@ -3,15 +3,18 @@ import { inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import type { Graphql } from "./api.ts";
-import { type FoundItem, markFound } from "./changes.ts";
+import { type FoundItem, markFound, SECONDS_BETWEEN_COMPARISONS } from "./changes.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { type Plan, readAll, readPlan } from "./plan.ts";
+import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
 
-/** They wait for Shopify most of the time, and keep no connection to the database in this time. */
+/** They wait for Shopify most of the time. Each one keeps a connection only while it gets a token. */
 const MAX_COMPARISONS = 10;
+/** A larger collection waits as long as one with 250,000 products. */
+const MAX_PAGES = 1000;
 /** To read more items than this only to compare them takes longer than an import. */
 const MAX_FOUND = 10_000;
 
@@ -38,7 +41,7 @@ const CLAIM_NEXT = `
     limit $1
     for update of import skip locked
   )
-  update shopify_import import set next_comparison_at = now() + interval '5 minutes'
+  update shopify_import import set next_comparison_at = now() + ${SECONDS_BETWEEN_COMPARISONS} * interval '1 second'
   from next join shopify_shop on domain = next.shop
   where import.shop = next.shop
   returning import.shop, next.client_id as "clientId", run_id as "runId", store_id as "storeId", plan,
@@ -56,23 +59,34 @@ const FORGET_OLD_READS = `
   where shop = $1 and due_at is null and coalesce(read_at, marked_at) < now() - interval '1 day'`;
 
 /** Without the quotes, Shopify reads only the hour of the time. */
-const changedSince = (type: "products" | "collections", since: Date) => `query ($after: String) {
+const changedSince = (type: string, since: Date, fields = "") => `query ($after: String) {
   page: ${type}(
     first: 250, after: $after, sortKey: ID,
     query: "updated_at:>='${since.toISOString().replace(/\.\d+/, "")}'"
   ) {
-    nodes { id updatedAt }
+    nodes { id updatedAt ${fields} }
     pageInfo { hasNextPage endCursor }
   }
 }`;
 
 /** Gives undefined when there are too many. */
 async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] | undefined> {
-  const found: FoundItem[] = [];
-  for (const type of ["products", "collections"] as const) {
-    found.push(...(await readAll<FoundItem>(graphql, changedSince(type, since), MAX_FOUND)));
-  }
-  return found.length > MAX_FOUND ? undefined : found;
+  type Found = { id: string; updatedAt: string };
+  const products = await readAll<Found>(graphql, changedSince("products", since), MAX_FOUND);
+  const collections = await readAll<Found & { productsCount: { count: number } | null }>(
+    graphql,
+    changedSince("collections", since, "productsCount { count }"),
+    MAX_FOUND,
+  );
+  if (products.length + collections.length > MAX_FOUND) return undefined;
+  return [
+    ...products.map((product) => ({ ...product, pages: 0 })),
+    ...collections.map(({ id, updatedAt, productsCount }) => {
+      const count = productsCount?.count ?? 0;
+      const pages = count > MAX_COUNT ? MAX_PAGES : Math.max(1, Math.ceil(count / 250));
+      return { id, updatedAt, pages };
+    }),
+  ];
 }
 
 /**
