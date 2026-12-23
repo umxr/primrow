@@ -2,6 +2,15 @@
 
 Open source search and merchandising for e-commerce. The Linear project "Primrow" (team UMA) contains the tasks and the Decision log. Read the Decision log before a design change, because it gives the reason for each choice and the options that we rejected.
 
+## Autonomy
+
+The owner gave agents full autonomy on 2026-12-23. Take each task to the end: decide, write, verify, open the pull request, merge it, and update Linear. When you find the next step of a task, do it. Do not give it to the owner as a list or a question.
+
+- **Decide** product scope, design and technology yourself. Then tell the owner what you chose and why.
+- **Record** each decision that changes the plan in the Decision log. Include the options that you rejected, because the next agent reads the log and not your chat.
+- **Ask the owner** only before a production release, new costs, a public repository or a message to people outside the project, before you delete data that you cannot get back, or when you need a login that only the owner has.
+- **A deny rule or a hook is a limit, not a question.** Do not find another way to do the same action. Complete all other work, then tell the owner which action was blocked.
+
 ## pstack
 
 The owner chose [pstack](.claude/skills/pstack/README.md) as the way of work for each change in this project.
@@ -14,7 +23,7 @@ Before you plan or edit, read these two files in full, then follow the playbook 
 When pstack and this file disagree, this file wins:
 
 - **Merge:** the owner lets agents merge to `main`. Follow the Shipping playbook, so that an agent that did not write the code verifies it first. If a permission rule blocks the merge, stop and tell the owner.
-- **Questions:** decide reversible technical choices yourself. The owner decides changes to the Decision log and approves the tests in `tests/acceptance/`.
+- **Questions:** the Autonomy section tells you when to ask.
 - **`control-ui` and `control-cli`:** use the `verify` skill of this project. **`/deslop`:** use `/simplify`. The plugin that contains the originals is not installed.
 - **Subagents:** if the agent list has no `pstack:poteto-agent`, use `general-purpose`, and start its brief with "Read `.claude/skills/pstack/agents/poteto-agent.md` and obey it". The plugin loads only in a trusted folder, and cloud sessions never load it.
 - **Model choices:** they are in `.claude/rules/pstack-models.md`. Change them there, not in `~/.claude/`, because pstack belongs to this project only.
@@ -25,7 +34,7 @@ When pstack and this file disagree, this file wins:
 - `scripts/check.sh` runs lint, types, tests and build. It must pass before you stop, because CI runs the same script.
 - A `pre-push` hook runs all of CI on this computer (`pnpm ci:local`), because GitHub Actions is off until 1 January 2027 to save minutes. It is the only gate before a pull request, so correct the cause when it fails. Put its result in the pull request description.
 - Run `pnpm smoke` after a change to Docker, configuration or startup, because `check.sh` does not start containers.
-- Files in `tests/acceptance/` are the agreement with the owner about what "done" means. If one looks wrong, stop and tell the owner.
+- Files in `tests/acceptance/` define what "done" means. Write and commit them before the code. After that, change one only when the test is wrong, not when the code fails it. Use a separate commit, and give the reason in the pull request, because the agent that verifies the work must examine it.
 
 ## Rules
 
