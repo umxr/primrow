@@ -75,7 +75,9 @@ async function newStore(products: Product[], market = "eu") {
 }
 
 const find = async (id: StoreId, text: string, { locale = "en", market = "eu" } = {}) =>
-  (await engine.search(id, { text, locale, market, limit: 100 })).ids.sort();
+  (await engine.search(id, { text, locale, market, limit: 100 })).products
+    .map(({ id }) => id)
+    .sort();
 const liveIndex = async (id: StoreId) => (await engine.readIndexes(id)).get(id)?.live;
 const soon = <T>(read: () => Promise<T>, expected: T) =>
   expect.poll(() => read().catch(String), { timeout: 15_000, interval: 50 }).toEqual(expected);

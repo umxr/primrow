@@ -2,10 +2,7 @@ import { createCatalog, type Market, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
 import type { SearchDriver } from "../../../tests/acceptance/search-driver.ts";
 import { toProduct } from "../../core/src/acceptance-driver.ts";
-import { createOpenSearchEngine } from "./index.ts";
-
-/** The largest number that the engine gives in one answer. */
-const ALL = 10_000;
+import { createOpenSearchEngine, MAX_RESULTS } from "./index.ts";
 
 export const driver: SearchDriver = {
   async open(urls) {
@@ -26,8 +23,15 @@ export const driver: SearchDriver = {
         await store.removeNotSavedSince(rows[0].now);
       },
       deleteStore: (storeId) => catalog.deleteStore(storeId as StoreId),
-      search: async (storeId, query) =>
-        (await engine.search(storeId as StoreId, { ...query, limit: ALL })).ids,
+      async search(storeId, query) {
+        const { products } = await engine.search(storeId as StoreId, {
+          ...query,
+          limit: MAX_RESULTS,
+        });
+        return products.map(({ id }) => id);
+      },
+      count: async (storeId, query) =>
+        (await engine.search(storeId as StoreId, { ...query, limit: 24 })).total,
       requestRebuild: (storeId) => engine.requestRebuild(storeId as StoreId),
       liveIndex: async (storeId) =>
         (await engine.readIndexes(storeId as StoreId)).get(storeId as StoreId)?.live?.name,

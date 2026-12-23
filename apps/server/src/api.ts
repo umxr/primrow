@@ -1,0 +1,361 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import {
+  type ApiKey,
+  KeyLimitError,
+  type KeyOwner,
+  type Keys,
+  type StoreId,
+  UnknownKeyError,
+  UnknownStoreError,
+} from "@primrow/core";
+import {
+  MAX_RESULTS,
+  type SearchEngine,
+  SearchEngineError,
+  SearchRefusedError,
+  SORT_ORDERS,
+} from "@primrow/search";
+import type { Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
+import { createMiddleware } from "hono/factory";
+import { bearerTokenOf, content, failure } from "./http.ts";
+import { createKeyCache, KeyCheckError } from "./key-cache.ts";
+import { createRateLimiter } from "./rate-limiter.ts";
+
+const RATE = { perSecond: 100, burst: 200 };
+const RETRY_AFTER_S = 5;
+const LOG_AGAIN_MS = 10_000;
+const MAX_KEY_REQUEST_BYTES = 10_000;
+
+/** The login of the platform, for a merchant who has no secret key yet. */
+export interface MerchantLogin {
+  /** The name of the security scheme in the API description. */
+  scheme: string;
+  /** Gives undefined when the token is not valid. */
+  findStore(token: string): Promise<StoreId | undefined>;
+}
+
+export interface ApiDependencies {
+  keys: Keys;
+  engine: Pick<SearchEngine, "search">;
+  login: MerchantLogin | undefined;
+  /** Gets only IDs and error codes. */
+  log?: ((message: string) => void) | undefined;
+}
+
+/** A merchant can do the same as a secret key, but only for the endpoints of the keys. */
+type Caller = Omit<KeyOwner, "type"> & { type: KeyOwner["type"] | "merchant" };
+
+const SearchParameters = z
+  .object({
+    q: z.string().trim().max(200).optional().openapi({
+      description:
+        "The words of the shopper. A product must have each word. Without words, the answer has all products",
+      example: "linen shirt",
+    }),
+    market: z.string().min(1).max(200).openapi({
+      description: "The ID of the market. The answer has only its products and its prices",
+      example: "gid://shopify/Market/1",
+    }),
+    locale: z.string().min(1).max(35).openapi({
+      description: "The language. A text without a translation is in the default language",
+      example: "en",
+    }),
+    sort: z.enum(SORT_ORDERS).default("relevance").openapi({
+      description: "The price is the lowest price of a product. Products without a price are last",
+    }),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(24)
+      .openapi({
+        description: `The products on each page. page * limit can be ${MAX_RESULTS} at most`,
+      }),
+  })
+  .refine(({ page, limit }) => page * limit <= MAX_RESULTS, {
+    path: ["page"],
+    message: `page * limit can be ${MAX_RESULTS} at most`,
+  });
+
+const amount = () => z.string().openapi({ example: "19.90" });
+const SearchResults = z
+  .object({
+    products: z.array(
+      z
+        .object({
+          id: z.string(),
+          handle: z.string().optional(),
+          title: z.string(),
+          vendor: z.string().optional(),
+          image: z.object({ url: z.string(), alt: z.string().optional() }).optional(),
+          available: z
+            .boolean()
+            .openapi({ description: "True when a shopper can buy one or more variants" }),
+          price: z
+            .object({
+              min: amount(),
+              max: amount(),
+              currency: z.string().openapi({ example: "GBP" }),
+              compareAt: amount().optional().openapi({
+                description: "The price before a reduction, of the variant with the lowest price",
+              }),
+            })
+            .optional()
+            .openapi({ description: "Absent when the product has no price in the market" }),
+        })
+        .openapi("Product"),
+    ),
+    total: z.number().int().openapi({ description: "The products on all pages" }),
+    page: z.number().int(),
+  })
+  .openapi("SearchResults");
+
+const KeyType = z.enum(["public", "secret"]).openapi({
+  description: "A public key can only search. A secret key can also change the keys",
+});
+const NewKey = z
+  .object({
+    type: KeyType,
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .refine((name) => !/\p{Cc}/u.test(name), "Use no control characters")
+      .openapi({ description: "Only for you", example: "Storefront" }),
+  })
+  .openapi("NewApiKey");
+const Key = z
+  .object({
+    id: z.string(),
+    type: KeyType,
+    name: z.string(),
+    key: z
+      .string()
+      .optional()
+      .openapi({ description: "Only the answer to a new key contains a secret key" }),
+    createdAt: z.iso.datetime(),
+  })
+  .openapi("ApiKey");
+const toKeyAnswer = <T extends ApiKey>({ createdAt, ...key }: T) => ({
+  ...key,
+  createdAt: createdAt.toISOString(),
+});
+
+const refusals = {
+  401: failure("The key is not valid, or a secret key is in the address"),
+  429: failure("Too many requests with this key. Wait for the seconds in Retry-After"),
+  503: failure("The service is not available now. Wait for the seconds in Retry-After"),
+};
+const notForPublicKeys = failure("A public key cannot use this endpoint");
+
+function unavailable(c: Context) {
+  c.header("Retry-After", String(RETRY_AFTER_S));
+  return c.json({ error: "The service is not available now. Try again later." }, 503);
+}
+
+export function addApi(
+  app: OpenAPIHono,
+  { keys, engine, login, log = () => {} }: ApiDependencies,
+): void {
+  const findOwner = createKeyCache(keys.findOwner);
+  const limitRequests = createRateLimiter(RATE);
+
+  let logAgainAt = 0;
+  /** A failure of the engine or the database stops each request, and one line tells it. */
+  function logFailure(message: string) {
+    if (performance.now() < logAgainAt) return;
+    logAgainAt = performance.now() + LOG_AGAIN_MS;
+    log(message);
+  }
+
+  async function findCaller(token: string, types: Caller["type"][]): Promise<Caller | undefined> {
+    const owner = await findOwner(token);
+    if (owner || !login || !types.includes("merchant")) return owner;
+    const storeId = await login.findStore(token);
+    return storeId && { id: storeId, type: "merchant", storeId };
+  }
+
+  /** The only place that gives a request its store. It also limits the requests of the caller. */
+  const allow = (...types: Caller["type"][]) =>
+    createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
+      const inAddress = c.req.query("key");
+      if (inAddress?.startsWith("sk_")) {
+        const error = "Send a secret key only in the Authorization header. Replace this key";
+        return c.json({ error }, 401);
+      }
+      // Only a page of a storefront needs a key in the address.
+      const token = bearerTokenOf(c) ?? (types.includes("public") ? inAddress : undefined) ?? "";
+      let caller: Caller | undefined;
+      try {
+        caller = await findCaller(token, types);
+      } catch (error) {
+        if (!(error instanceof KeyCheckError)) throw error;
+        logFailure(`The check of an API key failed: ${error.message}`);
+        return unavailable(c);
+      }
+      if (!caller) return c.json({ error: "The key is not valid" }, 401);
+
+      const waitS = limitRequests(caller.id);
+      if (waitS > 0) {
+        c.header("Retry-After", String(Math.ceil(waitS)));
+        return c.json({ error: "Too many requests with this key" }, 429);
+      }
+      if (!types.includes(caller.type)) {
+        return c.json({ error: "A public key cannot use this endpoint" }, 403);
+      }
+      // The cache keeps a deleted key for some seconds, and the key must not make a new one then.
+      if (caller.type === "secret" && !types.includes("public") && !(await keys.findOwner(token))) {
+        return c.json({ error: "The key is not valid" }, 401);
+      }
+      c.set("caller", caller);
+      return next();
+    });
+
+  app.openAPIRegistry.registerComponent("securitySchemes", "publicKey", {
+    type: "apiKey",
+    in: "query",
+    name: "key",
+    description:
+      "A public key (pk_), for a page of a storefront. A secret key here gives status 401",
+  });
+  app.openAPIRegistry.registerComponent("securitySchemes", "apiKey", {
+    type: "http",
+    scheme: "bearer",
+    description: "A public key (pk_) or a secret key (sk_). Keep a secret key on your server",
+  });
+  const keySecurity = [{ apiKey: [] }, ...(login ? [{ [login.scheme]: [] }] : [])];
+
+  // A storefront is on a different origin. The keys have no such header, because no page of a
+  // different site must change them.
+  app.use(
+    "/v1/search",
+    cors({
+      origin: "*",
+      allowMethods: ["GET"],
+      allowHeaders: ["Authorization"],
+      exposeHeaders: ["Retry-After"],
+      maxAge: 86_400,
+    }),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/search",
+      summary: "Search the products of a store",
+      security: [{ publicKey: [] }, { apiKey: [] }],
+      middleware: allow("public", "secret"),
+      request: { query: SearchParameters },
+      responses: {
+        200: { description: "One page of products", content: content(SearchResults) },
+        400: failure("A parameter is not valid"),
+        ...refusals,
+      },
+    }),
+    async (c) => {
+      const { q: text, page, ...query } = c.req.valid("query");
+      const { storeId } = c.var.caller;
+      try {
+        const { products, total } = await engine.search(storeId, { ...query, text, page });
+        return c.json({ products, total, page }, 200);
+      } catch (error) {
+        if (error instanceof SearchRefusedError) {
+          return c.json({ error: "q: The text has too many words" }, 400);
+        }
+        if (!(error instanceof SearchEngineError)) throw error;
+        logFailure(`A search of store ${storeId} failed: ${error.code}`);
+        return unavailable(c);
+      }
+    },
+  );
+
+  app.use(
+    "/v1/keys",
+    bodyLimit({
+      maxSize: MAX_KEY_REQUEST_BYTES,
+      onError: (c) => c.json({ error: "The request is too large" }, 413),
+    }),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/keys",
+      summary: "List the API keys of the store",
+      security: keySecurity,
+      middleware: allow("secret", "merchant"),
+      responses: {
+        200: {
+          description: "All keys. The oldest one is first",
+          content: content(z.object({ keys: z.array(Key) })),
+        },
+        403: notForPublicKeys,
+        ...refusals,
+      },
+    }),
+    async (c) => c.json({ keys: (await keys.list(c.var.caller.storeId)).map(toKeyAnswer) }, 200),
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/keys",
+      summary: "Make a new API key",
+      description: "The server cannot show a secret key again, so save it immediately.",
+      security: keySecurity,
+      middleware: allow("secret", "merchant"),
+      request: { body: { content: content(NewKey), required: true } },
+      responses: {
+        201: { description: "The new key", content: content(Key.required()) },
+        400: failure("The request is not valid"),
+        403: notForPublicKeys,
+        409: failure("The store has too many keys. Delete one first"),
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+        ...refusals,
+      },
+    }),
+    async (c) => {
+      try {
+        const { id, type, storeId } = c.var.caller;
+        const madeBy = type === "merchant" ? undefined : id;
+        const key = await keys.create(storeId, { ...c.req.valid("json"), madeBy });
+        return c.json(toKeyAnswer(key), 201);
+      } catch (error) {
+        if (error instanceof KeyLimitError) return c.json({ error: error.message }, 409);
+        // The key or the store went away after the check.
+        if (error instanceof UnknownKeyError || error instanceof UnknownStoreError) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/v1/keys/{id}",
+      summary: "Delete an API key",
+      description: "The servers refuse the key after some seconds.",
+      security: keySecurity,
+      middleware: allow("secret", "merchant"),
+      request: { params: z.object({ id: z.string() }) },
+      responses: {
+        204: { description: "The key is deleted" },
+        403: notForPublicKeys,
+        404: failure("The store has no key with this ID"),
+        ...refusals,
+      },
+    }),
+    async (c) =>
+      (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
+        ? c.body(null, 204)
+        : c.json({ error: "The store has no key with this ID" }, 404),
+  );
+}

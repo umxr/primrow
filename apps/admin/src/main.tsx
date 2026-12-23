@@ -1,4 +1,4 @@
-import { type ReactNode, StrictMode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 declare global {
@@ -42,12 +42,25 @@ function SystemStatus() {
   );
 }
 
-async function callServer<T>(shopify: AppBridge, method: string, path: string): Promise<T> {
+async function callServer<T>(
+  shopify: AppBridge,
+  method: string,
+  path: string,
+  data?: object,
+): Promise<T> {
   const send = async () =>
-    fetch(path, { method, headers: { authorization: `Bearer ${await shopify.idToken()}` } });
+    fetch(path, {
+      method,
+      headers: {
+        authorization: `Bearer ${await shopify.idToken()}`,
+        ...(data && { "content-type": "application/json" }),
+      },
+      ...(data && { body: JSON.stringify(data) }),
+    });
   let response = await send();
   // App Bridge can give an ID token that expires on the way to the server.
   if (response.status === 401) response = await send();
+  if (response.status === 204) return undefined as T;
   const body = (await response.json()) as T & { error?: string };
   if (!response.ok) throw new Error(body.error ?? "The server gave no answer.");
   return body;
@@ -135,6 +148,135 @@ function CatalogImport({ shopify }: { shopify: AppBridge }) {
   );
 }
 
+interface ApiKey {
+  id: string;
+  type: "public" | "secret";
+  name: string;
+  /** Absent for a secret key, except in the answer that makes it. */
+  key?: string;
+}
+
+/** Outside the component, so that React calls it only when the element appears. */
+const focusOn = (element: HTMLElement | null) => element?.focus();
+
+function ApiKeys({ shopify }: { shopify: AppBridge }) {
+  const [keys, setKeys] = useState<ApiKey[]>([]);
+  const [error, setError] = useState<string>();
+  const [newSecret, setNewSecret] = useState<ApiKey>();
+  /** The key that the merchant wants to delete. The second click deletes it. */
+  const [selectedId, setSelectedId] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    callServer<{ keys: ApiKey[] }>(shopify, "GET", "/v1/keys").then(
+      ({ keys }) => setKeys(keys),
+      (error: Error) => setError(error.message),
+    );
+  }, [shopify]);
+
+  async function run(work: () => Promise<void>) {
+    if (isBusy) return;
+    setIsBusy(true);
+    setError(undefined);
+    await work().catch((error: Error) => setError(error.message));
+    setIsBusy(false);
+  }
+
+  function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    run(async () => {
+      const data = Object.fromEntries(new FormData(form));
+      const created = await callServer<ApiKey>(shopify, "POST", "/v1/keys", data);
+      form.reset();
+      const { key: _, ...withoutKey } = created;
+      const isSecret = created.type === "secret";
+      setKeys((keys) => [...keys, isSecret ? withoutKey : created]);
+      if (isSecret) setNewSecret(created);
+    });
+  }
+
+  function remove({ id }: ApiKey) {
+    if (selectedId !== id) return setSelectedId(id);
+    run(async () => {
+      await callServer(shopify, "DELETE", `/v1/keys/${id}`);
+      setKeys((keys) => keys.filter((key) => key.id !== id));
+      // The button with the focus goes away.
+      heading.current?.focus();
+    });
+  }
+
+  return (
+    <section aria-labelledby="keys">
+      <h2 id="keys" ref={heading} tabIndex={-1}>
+        API keys
+      </h2>
+      {error && <p role="alert">{error}</p>}
+      <ul>
+        {keys.map((key) => (
+          <li key={key.id}>
+            {key.name} ({key.type}) {key.key && <code>{key.key}</code>}{" "}
+            <button type="button" onClick={() => remove(key)}>
+              {selectedId === key.id ? "Confirm: delete" : "Delete"} “{key.name}”
+            </button>
+            {selectedId === key.id && (
+              <>
+                {" "}
+                <button type="button" onClick={() => setSelectedId(undefined)}>
+                  Keep it
+                </button>
+                <span role="status"> All pages and servers with this key lose their access.</span>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {newSecret ? (
+        <>
+          <p role="alert">
+            Save this secret key now, because Primrow cannot show it again. Keep it on your server.
+            A person who has it can change the keys of your store.
+          </p>
+          <label>
+            Secret key “{newSecret.name}”{" "}
+            <input
+              ref={focusOn}
+              readOnly
+              size={40}
+              value={newSecret.key}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </label>{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setNewSecret(undefined);
+              heading.current?.focus();
+            }}
+          >
+            I saved the key
+          </button>
+        </>
+      ) : (
+        <form onSubmit={create}>
+          <label>
+            Name <input name="name" required maxLength={100} />
+          </label>{" "}
+          <label>
+            Type{" "}
+            <select name="type">
+              <option value="public">Public, for the pages of your storefront</option>
+              <option value="secret">Secret, only for your server</option>
+            </select>
+          </label>{" "}
+          <button type="submit">Create key</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function ConnectedStore({ shopify }: { shopify: AppBridge }) {
   const [result, setResult] = useState<{ shop: string } | { error: string }>();
 
@@ -151,6 +293,7 @@ function ConnectedStore({ shopify }: { shopify: AppBridge }) {
     <>
       <p>Connected store: {result.shop}</p>
       <CatalogImport shopify={shopify} />
+      <ApiKeys shopify={shopify} />
     </>
   );
 }

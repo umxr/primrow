@@ -57,6 +57,11 @@ export interface Shopify {
    */
   verifyIdToken(idToken: string, options?: { acceptExpired?: boolean }): Installation;
   /**
+   * Gives the store of the merchant who has this ID token, and undefined when the app is not
+   * installed on the shop. Throws an InvalidIdTokenError as `verifyIdToken` does.
+   */
+  findStore(idToken: string): Promise<StoreId | undefined>;
+  /**
    * Makes sure that we have a store and valid tokens. The first time installs the app and starts
    * the import of the catalog.
    */
@@ -436,6 +441,15 @@ export function createShopify({ pool, webhookPool, apps, encryptionKey }: Shopif
     verifyIdToken(idToken, options) {
       const { app, shop } = verifyIdToken(idToken, apps, options);
       return { clientId: app.clientId, shop };
+    },
+    async findStore(idToken) {
+      const { app, shop } = verifyIdToken(idToken, apps);
+      const { rows } = await pool.query<{ store_id: StoreId }>(
+        `select store_id from shopify_shop join shopify_installation on shop = domain
+         where domain = $1 and client_id = $2 and tokens is not null`,
+        [shop, app.clientId],
+      );
+      return rows[0]?.store_id;
     },
     async openApp(idToken) {
       const installation = await connect(idToken);

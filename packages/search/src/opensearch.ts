@@ -1,11 +1,20 @@
 import { type API, Client, errors } from "@opensearch-project/opensearch";
-import type { StoreId } from "@primrow/core";
-import { DOCUMENT_VERSION, isFieldName, TEXT_FIELDS } from "./document.ts";
+import type { Locale, StoreId } from "@primrow/core";
+import {
+  type ByLocale,
+  DOCUMENT_VERSION,
+  isFieldName,
+  type ProductDocument,
+  TEXT_FIELDS,
+} from "./document.ts";
 import {
   type IndexWrite,
+  type ProductCard,
   type Refusal,
   type SearchEngine,
   SearchEngineError,
+  type SearchQuery,
+  SearchRefusedError,
   type StoreIndexes,
 } from "./engine.ts";
 
@@ -22,6 +31,11 @@ export interface OpenSearchOptions {
 const CHANGE = { requestTimeout: 65_000 };
 /** The indexer can send these requests again at any time. */
 const TRANSFER = { requestTimeout: 20_000 };
+/**
+ * The engine does only some searches at the same time, so more connections do not make it faster. A
+ * sudden crowd of shoppers would open hundreds of them, and the engine refuses some of these.
+ */
+const MAX_CONNECTIONS = 64;
 /** The engine has a limit of 100 MB, and a large request uses much of its memory. */
 const MAX_REQUEST_LENGTH = 10_000_000;
 
@@ -63,6 +77,7 @@ const NEW_INDEX: API.Indices_Create_RequestBody = {
       { text: { path_match: "text.*", match_mapping_type: "string", mapping: { type: "text" } } },
     ],
     properties: {
+      id: { type: "keyword" },
       // The only place that gets new fields: one for each text field and locale.
       text: { type: "object", dynamic: true },
       publishedIn: { type: "keyword" },
@@ -77,7 +92,6 @@ const NEW_INDEX: API.Indices_Create_RequestBody = {
         type: "nested",
         properties: {
           market: { type: "keyword" },
-          currency: { type: "keyword" },
           lowest: { type: "double" },
           highest: { type: "double" },
         },
@@ -85,6 +99,52 @@ const NEW_INDEX: API.Indices_Create_RequestBody = {
     },
   },
 };
+
+/** The engine leaves out an empty list. */
+type CardSource = Pick<ProductDocument, "vendor" | "available" | "card"> &
+  Partial<Pick<ProductDocument, "prices">>;
+/** Without these limits, the engine also sends all descriptions, options and metafields. */
+const cardFields = (locales: Locale[]) => [
+  ...["vendor", "available", "prices.market", "prices.range", "card.image.url"],
+  ...locales.flatMap((locale) =>
+    ["title", "handle", "image.alt"].map((field) => `card.${field}.${locale}`),
+  ),
+];
+
+function toCard(id: string, source: CardSource, { locale, market }: SearchQuery): ProductCard {
+  const { vendor, available, card } = source;
+  /** Ignores inherited names, because a request can contain a locale such as "constructor". */
+  const translate = (texts: ByLocale<string> = {}) =>
+    Object.hasOwn(texts, locale) ? texts[locale] : texts.default;
+  const [title = "", handle, alt] = [card.title, card.handle, card.image?.alt].map(translate);
+  const price = source.prices?.find((price) => price.market === market)?.range;
+  return {
+    id,
+    ...(handle !== undefined && { handle }),
+    title,
+    ...(vendor !== undefined && { vendor }),
+    ...(card.image && { image: { url: card.image.url, ...(alt !== undefined && { alt }) } }),
+    available,
+    ...(price && { price }),
+  };
+}
+
+/** The ID is last in each order, so that two products never have the same place. */
+function sortOf({ sort = "relevance", market }: SearchQuery): API.Search_RequestBody["sort"] & {} {
+  // The type is for an index of an older server, which does not have this field.
+  const byId = { id: { order: "asc", unmapped_type: "keyword" } } as const;
+  if (sort === "relevance") return ["_score", byId];
+  return [
+    {
+      "prices.lowest": {
+        order: sort === "price_asc" ? "asc" : "desc",
+        missing: "_last",
+        nested: { path: "prices", filter: { term: { "prices.market": { value: market } } } },
+      },
+    },
+    byId,
+  ];
+}
 
 /** The engine refuses the content of the request, so the same request always fails. */
 class RefusedError extends SearchEngineError {}
@@ -104,11 +164,15 @@ async function send<T>(request: Promise<{ body: T }>): Promise<T> {
   }
 }
 
-export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine {
+export function createOpenSearchEngine({
+  url,
+  requestTimeoutMs = 2000,
+}: OpenSearchOptions): SearchEngine {
   const client = new Client({
-    node: options.url,
-    requestTimeout: options.requestTimeoutMs ?? 2000,
+    node: url,
+    requestTimeout: requestTimeoutMs,
     maxRetries: 0,
+    agent: { maxSockets: MAX_CONNECTIONS },
   });
 
   /** The engine does all of the actions or none. */
@@ -170,44 +234,57 @@ export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine
 
   return {
     async ping() {
+      // The status "red" can come from one index without a place, and the other stores operate.
       const { body } = await client.cluster.health();
-      if (body.status === "red") {
-        throw new Error("OpenSearch cluster status is red");
-      }
+      if (!body.number_of_data_nodes) throw new Error("OpenSearch has no data node");
     },
 
-    async search(storeId, { text, locale, market, limit }) {
+    async search(storeId, query) {
+      const { text, locale, market, page = 1, limit } = query;
       const locales = isFieldName(locale) ? ["default", locale] : ["default"];
-      const { hits } = await send(
-        client.search({
-          index: aliasOf(storeId),
-          body: {
-            size: limit,
-            _source: false,
-            track_total_hits: true,
-            query: {
-              bool: {
-                filter: [{ term: { publishedIn: { value: market } } }],
-                must: [
-                  {
-                    multi_match: {
-                      query: text,
-                      type: "cross_fields",
-                      operator: "and",
-                      fields: TEXT_FIELDS.flatMap((field) =>
-                        locales.map((locale) => `text.${field}.${locale}`),
-                      ),
+      const request = client.search({
+        index: aliasOf(storeId),
+        body: {
+          from: (page - 1) * limit,
+          size: limit,
+          _source: cardFields(locales),
+          track_total_hits: true,
+          sort: sortOf(query),
+          query: {
+            bool: {
+              filter: [{ term: { publishedIn: { value: market } } }],
+              must: text
+                ? [
+                    {
+                      multi_match: {
+                        query: text,
+                        type: "cross_fields",
+                        operator: "and",
+                        fields: TEXT_FIELDS.flatMap((field) =>
+                          locales.map((locale) => `text.${field}.${locale}`),
+                        ),
+                      },
                     },
-                  },
-                ],
-              },
+                  ]
+                : [],
             },
           },
-        }),
-      );
+        },
+      });
+      // The time limit of the client starts only when the request gets a connection.
+      const timer = setTimeout(() => request.abort(), requestTimeoutMs);
+      const { hits } = await send(request)
+        .catch((error) => {
+          throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
+        })
+        .finally(() => clearTimeout(timer));
       const { total = 0 } = hits;
       return {
-        ids: hits.hits.flatMap(({ _id }) => _id ?? []),
+        products: hits.hits.map(({ _id = "", _source }) => {
+          // The index is from an older server, and the indexer makes a new one now.
+          if (!_source?.card) throw new SearchEngineError("old_index");
+          return toCard(_id, _source as CardSource, query);
+        }),
         total: typeof total === "number" ? total : total.value,
       };
     },

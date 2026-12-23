@@ -109,14 +109,15 @@ it("never gives the data of a different store", { timeout: 60_000 }, async () =>
 const indexesOf = async (store: string) =>
   (await engine.request("GET", "/_cat/indices")).split("\n").filter((line) => line.includes(store));
 
-/** Searches all the time, and gives each wrong result. */
+/** Searches all the time as a shopper does, without a list of all products. Gives each wrong total. */
 function watch(store: string, text: string, expected: number) {
   const wrong: string[] = [];
   let count = 0;
   let isActive = true;
   const done = (async () => {
     while (isActive) {
-      const found = await find(store, text).then(({ length }) => length, String);
+      const query = { text, locale: "en", market: "uk" };
+      const found = await search.count(store, query).catch(String);
       count++;
       if (found !== expected) wrong.push(`search ${count} gave ${found}`);
       await sleep(5);

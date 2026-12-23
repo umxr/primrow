@@ -1,0 +1,34 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRateLimiter } from "./rate-limiter.ts";
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+const countAllowed = (limit: (name: string) => number, name: string, requests: number) =>
+  Array.from({ length: requests }, () => limit(name)).filter((waitS) => waitS === 0).length;
+
+it("accepts a burst, and then only the regular number of requests", () => {
+  const limit = createRateLimiter({ perSecond: 100, burst: 200 });
+  expect(countAllowed(limit, "a", 1000)).toBe(200);
+  vi.advanceTimersByTime(500);
+  expect(countAllowed(limit, "a", 1000)).toBe(50);
+  vi.advanceTimersByTime(60_000);
+  expect(countAllowed(limit, "a", 1000), "a quiet time gives one burst at most").toBe(200);
+});
+
+it("tells the time until the next request can continue", () => {
+  const limit = createRateLimiter({ perSecond: 2, burst: 1 });
+  expect(limit("a")).toBe(0);
+  const waitS = limit("a");
+  expect(waitS).toBeCloseTo(0.5);
+  vi.advanceTimersByTime(waitS * 1000 - 10);
+  expect(limit("a")).toBeGreaterThan(0);
+  vi.advanceTimersByTime(10);
+  expect(limit("a")).toBe(0);
+});
+
+it("counts each name separately", () => {
+  const limit = createRateLimiter({ perSecond: 1, burst: 5 });
+  expect(countAllowed(limit, "busy", 100)).toBe(5);
+  expect(countAllowed(limit, "quiet", 3)).toBe(3);
+});

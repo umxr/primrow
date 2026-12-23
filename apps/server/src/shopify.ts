@@ -10,6 +10,8 @@ import {
 } from "@primrow/shopify";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { MerchantLogin } from "./api.ts";
+import { bearerTokenOf, content, Failure } from "./http.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
@@ -31,14 +33,13 @@ const ImportStatus = z
     collections: ImportCount,
   })
   .openapi("ShopifyImport");
-const Failure = z.object({ error: z.string() }).openapi("Failure");
-const content = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
+const ID_TOKEN = "shopifyIdToken";
 
 const sessionRoute = createRoute({
   method: "post",
   path: "/shopify/session",
   summary: "Connect the Shopify store of the merchant who opened the app",
-  security: [{ shopifyIdToken: [] }],
+  security: [{ [ID_TOKEN]: [] }],
   responses: {
     200: { description: "The store is connected", content: content(Session) },
     401: { description: "The ID token is not valid. Get a new one", content: content(Failure) },
@@ -50,7 +51,7 @@ const importRoute = createRoute({
   method: "get",
   path: "/shopify/import",
   summary: "Tell the progress of the import of the catalog",
-  security: [{ shopifyIdToken: [] }],
+  security: [{ [ID_TOKEN]: [] }],
   responses: {
     200: { description: "The last import of the store", content: content(ImportStatus) },
     401: { description: "The ID token is not valid. Get a new one", content: content(Failure) },
@@ -58,8 +59,16 @@ const importRoute = createRoute({
   },
 });
 
-const idTokenOf = (c: Context) =>
-  /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+const idTokenOf = (c: Context) => bearerTokenOf(c) ?? "";
+
+export const merchantLogin = (shopify: Shopify): MerchantLogin => ({
+  scheme: ID_TOKEN,
+  findStore: (token) =>
+    shopify.findStore(token).catch((error) => {
+      if (error instanceof InvalidIdTokenError) return undefined;
+      throw error;
+    }),
+});
 
 /** The header tells App Bridge to get a new ID token. */
 function refuseIdToken(c: Context, error: unknown) {
@@ -74,7 +83,7 @@ export function addShopifyRoutes(
   shopify: Shopify,
   log: (message: string) => void = () => {},
 ) {
-  app.openAPIRegistry.registerComponent("securitySchemes", "shopifyIdToken", {
+  app.openAPIRegistry.registerComponent("securitySchemes", ID_TOKEN, {
     type: "http",
     scheme: "bearer",
     description: "The result of shopify.idToken() in App Bridge",

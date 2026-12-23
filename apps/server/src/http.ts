@@ -1,0 +1,17 @@
+import { type Hook, z } from "@hono/zod-openapi";
+import type { Context, Env } from "hono";
+
+/** Each error of the server has this shape. */
+export const Failure = z.object({ error: z.string() }).openapi("Failure");
+export const content = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
+export const failure = (description: string) => ({ description, content: content(Failure) });
+
+export const bearerTokenOf = (c: Context) =>
+  /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+
+/** The messages of zod name the field and the rule, and do not repeat the input. */
+export const refuseInput: Hook<unknown, Env, string, unknown> = (result, c) => {
+  if (result.success) return undefined;
+  const problems = result.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`);
+  return c.json({ error: problems.join("; ") }, 400);
+};

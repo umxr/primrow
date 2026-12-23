@@ -4,7 +4,7 @@
 
 Open source search and merchandising for e-commerce. Shopify comes first, and other platforms come later.
 
-**Status:** early development. The catalog is in the search index and follows each change on Shopify, but there is no search API yet.
+**Status:** early development. The catalog is in the search index and follows each change on Shopify, and a storefront can search it with the REST API. Filters and merchandising come later.
 
 ## Start the full system
 
@@ -69,6 +69,48 @@ Did you make your app with an older version of Primrow? Do step 3 again, because
 4. Open the preview link and install the app. The page shows the domain of the connected store and the import of the catalog.
 
 After a change to `apps/admin`, start `shopify app dev` again, because the server uses the built page.
+
+## Search with the API
+
+The page of the app has a section **API keys**. Each key has one of two types:
+
+| Type   | Starts with | Use                                                                                                         |
+| ------ | ----------- | ----------------------------------------------------------------------------------------------------------- |
+| Public | `pk_`       | For the pages of a storefront. All people can read it there, so it can only search                          |
+| Secret | `sk_`       | For your own server. It can search, and make and delete keys. Primrow shows it one time and never in a list |
+
+A page on any domain can search with a public key:
+
+```sh
+curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&locale=en&q=linen%20shirt"
+```
+
+```json
+{
+  "products": [
+    {
+      "id": "gid://shopify/Product/1",
+      "handle": "linen-shirt",
+      "title": "Linen shirt",
+      "vendor": "Example",
+      "image": { "url": "https://cdn.shopify.com/...", "alt": "A white shirt" },
+      "available": true,
+      "price": { "min": "10.50", "max": "12.00", "currency": "GBP", "compareAt": "20.00" }
+    }
+  ],
+  "total": 1,
+  "page": 1
+}
+```
+
+- `market` is the ID of a Shopify market, and `locale` is a language of the store. Both are necessary.
+- `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.
+- Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
+- Each key can do 100 requests each second, and 200 at once after a quiet time. The limit is for each server process.
+- After the status 429 or 503, wait for the seconds in the header `Retry-After`.
+- The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.
+
+`/openapi.json` describes all endpoints, also those for the keys.
 
 ## Develop
 

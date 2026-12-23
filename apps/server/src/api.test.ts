@@ -1,0 +1,205 @@
+import type { KeyOwner, Keys, StoreId } from "@primrow/core";
+import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
+import { expect, it, vi } from "vitest";
+import { createApp } from "./app.ts";
+
+const storeId = "store" as StoreId;
+const publicKey = `pk_${"a".repeat(32)}`;
+const secretKey = `sk_${"b".repeat(32)}`;
+const owners: Record<string, KeyOwner> = {
+  [publicKey]: { id: "1", type: "public", storeId },
+  [secretKey]: { id: "2", type: "secret", storeId },
+};
+
+function start({
+  search = async () => ({ products: [], total: 0 }),
+  ...changes
+}: Partial<Keys> & Partial<Pick<SearchEngine, "search">> = {}) {
+  const log = vi.fn();
+  const onError = vi.fn();
+  const keys: Keys = {
+    findOwner: async (key) => owners[key],
+    list: async () => [],
+    create: async (_, key) => ({ ...key, id: "3", key: "sk_new", createdAt: new Date(0) }),
+    remove: async () => true,
+    ...changes,
+  };
+  const app = createApp({ checks: {}, api: { keys, engine: { search } }, log, onError });
+  const read = (parameters: Record<string, string> = {}, init?: RequestInit) =>
+    app.request(
+      `/v1/search?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,
+      init,
+    );
+  const post = (body: string, headers: Record<string, string> = {}) =>
+    app.request("/v1/keys", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${secretKey}`,
+        ...headers,
+      },
+      body,
+    });
+  return { app, read, post, log, onError };
+}
+const failure = { error: expect.stringMatching(/./) };
+
+it("tells which parameter is wrong, and does not repeat its value", async () => {
+  const { read } = start();
+  for (const [name, value] of [
+    ["q", "secret".repeat(40)],
+    ["market", "secret".repeat(40)],
+    ["locale", "secret".repeat(10)],
+    ["sort", "secret"],
+    ["page", "secret"],
+    ["page", "1.5"],
+    ["page", "-1"],
+    ["page", "417"],
+    ["limit", "101"],
+    ["limit", ""],
+  ] as const) {
+    const response = await read({ [name]: value });
+    expect(response.status, `${name}=${value}`).toBe(400);
+    const { error } = (await response.json()) as { error: string };
+    expect(error).toContain(name);
+    expect(error).not.toContain("secret");
+  }
+  expect((await read({ page: "416" })).status, "the last page of 24 products").toBe(200);
+});
+
+it("sends the full search to the engine, and all products without words", async () => {
+  const search = vi.fn(async () => ({ products: [], total: 0 }));
+  const { read } = start({ search });
+  await read({ q: " linen ", sort: "price_desc", page: "3", limit: "10" });
+  const all = { market: "uk", locale: "en" };
+  expect(search).toHaveBeenLastCalledWith(storeId, {
+    ...all,
+    text: "linen",
+    sort: "price_desc",
+    page: 3,
+    limit: 10,
+  });
+  await read({ q: " " });
+  expect(search).toHaveBeenLastCalledWith(storeId, {
+    ...all,
+    text: "",
+    sort: "relevance",
+    page: 1,
+    limit: 24,
+  });
+});
+
+it("lets a page on a different origin read each answer of the search, and only of the search", async () => {
+  const failures = {
+    200: start(),
+    400: start({ search: () => Promise.reject(new SearchRefusedError("too_many_clauses")) }),
+    500: start({ search: () => Promise.reject(new TypeError("a fault")) }),
+    503: start({ search: () => Promise.reject(new SearchEngineError("ConnectionError")) }),
+  };
+  for (const [status, { read }] of Object.entries(failures)) {
+    const response = await read({ q: "linen" });
+    expect(response.status).toBe(Number(status));
+    expect(response.headers.get("access-control-allow-origin"), status).toBe("*");
+    if (status !== "200") expect(await response.json()).toEqual(failure);
+  }
+
+  const { app } = start();
+  const ask = (path: string, method: string) =>
+    app.request(path, {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://shop.example",
+        "access-control-request-method": method,
+        "access-control-request-headers": "authorization",
+      },
+    });
+  const allowed = await ask("/v1/search", "GET");
+  expect(allowed.status).toBe(204);
+  expect(allowed.headers.get("access-control-allow-origin")).toBe("*");
+  expect(allowed.headers.get("access-control-allow-headers")).toMatch(/authorization/i);
+  for (const path of ["/v1/keys", "/v1/keys/1"]) {
+    const refused = await ask(path, "DELETE");
+    expect(refused.status).toBe(404);
+    expect(refused.headers.get("access-control-allow-origin")).toBeNull();
+  }
+  const list = await app.request("/v1/keys", { headers: { authorization: `Bearer ${secretKey}` } });
+  expect(list.status).toBe(200);
+  expect(list.headers.get("access-control-allow-origin")).toBeNull();
+});
+
+it("asks the client to try again when the engine or the database fails, with one line in the log", async () => {
+  const noEngine = start({ search: () => Promise.reject(new SearchEngineError("no_index")) });
+  const noDatabase = start({ findOwner: () => Promise.reject(new Error("timeout")) });
+  for (const { read, log } of [noEngine, noDatabase]) {
+    for (let i = 0; i < 20; i++) {
+      const response = await read({ q: "linen" });
+      expect(response.status).toBe(503);
+      expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(await response.json()).toEqual(failure);
+    }
+    expect(log).toHaveBeenCalledOnce();
+    expect(log.mock.calls.join()).not.toMatch(/linen|pk_/);
+  }
+  expect(noEngine.log.mock.calls.join()).toContain("no_index");
+});
+
+it("does not use the engine or the database for a request above the limit", async () => {
+  const search = vi.fn(async () => ({ products: [], total: 0 }));
+  const findOwner = vi.fn(async (key: string) => owners[key]);
+  const { read, app } = start({ search, findOwner });
+  const responses = await Promise.all(Array.from({ length: 500 }, () => read()));
+  const refused = responses.filter(({ status }) => status === 429);
+  expect(refused.length).toBeGreaterThan(200);
+  expect(search).toHaveBeenCalledTimes(500 - refused.length);
+  expect(findOwner).toHaveBeenCalledOnce();
+  expect(refused[0]?.headers.get("retry-after")).toBe("1");
+  expect(refused[0]?.headers.get("access-control-expose-headers")).toContain("Retry-After");
+  expect(await refused[0]?.json()).toEqual(failure);
+  const other = await app.request("/v1/keys", {
+    headers: { authorization: `Bearer ${secretKey}` },
+  });
+  expect(other.status, "a different key").toBe(200);
+});
+
+it("refuses a new key that is not valid, and does not repeat the request", async () => {
+  const { post } = start();
+  for (const [status, body, headers] of [
+    [400, "{private"],
+    [400, `{"type":"private","name":"a"}`],
+    [400, `{"type":"public","name":"  "}`],
+    [400, `{"type":"public","name":"private\\u0000"}`],
+    [400, `{"type":"public","name":"${"private".repeat(20)}"}`],
+    [400, `["private"]`],
+    [413, `{"type":"public","name":"${"private".repeat(3000)}"}`],
+    [415, "private", { "content-type": "text/plain" }],
+  ] as const) {
+    const response = await post(body, headers);
+    expect(response.status, body.slice(0, 50)).toBe(status);
+    const answer = await response.json();
+    expect(answer).toEqual(failure);
+    expect(JSON.stringify(answer)).not.toContain("private");
+  }
+  expect((await post(`{"type":"secret","name":"Server"}`)).status).toBe(201);
+});
+
+it("refuses a deleted secret key for the keys immediately, although it can search for some seconds", async () => {
+  const valid = { ...owners };
+  const create = vi.fn<Keys["create"]>();
+  const { app, post } = start({ findOwner: async (key) => valid[key], create });
+  const headers = { authorization: `Bearer ${secretKey}` };
+  expect((await app.request("/v1/keys", { headers })).status).toBe(200);
+  delete valid[secretKey];
+  expect((await post(`{"type":"secret","name":"Attack"}`)).status).toBe(401);
+  expect(create).not.toHaveBeenCalled();
+  const search = await app.request("/v1/search?market=uk&locale=en", { headers });
+  expect(search.status, "from the cache").toBe(200);
+});
+
+it("accepts the login of a merchant only for the keys", async () => {
+  // Without a platform, no login exists.
+  const { app } = start();
+  for (const path of ["/v1/keys", "/v1/search?market=uk&locale=en"]) {
+    const response = await app.request(path, { headers: { authorization: "Bearer a.b.c" } });
+    expect(response.status, path).toBe(401);
+  }
+});
