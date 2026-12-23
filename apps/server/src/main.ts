@@ -20,8 +20,8 @@ function connect(options: PoolConfig = {}) {
 }
 const database = connect();
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
-// each keep one connection.
-const shopifyDatabase = connect({ max: 7, connectionTimeoutMillis: 10_000 });
+// each keep one connection, and for each of them, five saves of its shop can wait for a batch.
+const shopifyDatabase = connect({ max: 12, connectionTimeoutMillis: 10_000 });
 // The indexer keeps connections while it waits for the search engine.
 const indexerDatabase = connect({ max: 5, connectionTimeoutMillis: 10_000 });
 
@@ -39,7 +39,9 @@ const search = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
 
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
-  apps && encryptionKey ? createShopify({ pool: shopifyDatabase, apps, encryptionKey }) : undefined;
+  apps && encryptionKey
+    ? createShopify({ pool: shopifyDatabase, webhookPool: database, apps, encryptionKey })
+    : undefined;
 
 const log = (message: string) => console.log(message);
 
@@ -65,7 +67,7 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
 );
 
 const stopping = new AbortController();
-const imports = shopify?.runImports({ signal: stopping.signal, log });
+const shopifyJobs = shopify?.runJobs({ signal: stopping.signal, log });
 const indexer = runIndexer({
   pool: indexerDatabase,
   engine: search,
@@ -82,7 +84,7 @@ async function stop() {
   // An import can wait for a long statement, and the indexer for the search engine. The next server
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
-  await Promise.all([new Promise((resolve) => server.close(resolve)), imports, indexer]);
+  await Promise.all([new Promise((resolve) => server.close(resolve)), shopifyJobs, indexer]);
   await Promise.all([database.end(), shopifyDatabase.end(), indexerDatabase.end(), search.close()]);
 }
 process.on("SIGTERM", stop);

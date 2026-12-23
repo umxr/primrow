@@ -1,0 +1,121 @@
+import { isDeepStrictEqual } from "node:util";
+import { inTransaction, type StoreId } from "@primrow/core";
+import type { Pool } from "pg";
+import { WITH_ACCESS } from "./access.ts";
+import type { Graphql } from "./api.ts";
+import { type FoundItem, markFound } from "./changes.ts";
+import { queueImportAfter } from "./import-queue.ts";
+import { type Plan, readAll, readPlan } from "./plan.ts";
+import { type RunOptions, repeat } from "./repeat.ts";
+import type { ConnectApi } from "./shopify.ts";
+
+const MAX_COMPARISONS = 4;
+/** To read more items than this only to compare them takes longer than an import. */
+const MAX_FOUND = 10_000;
+
+interface Comparison {
+  shop: string;
+  clientId: string;
+  /** The last import. */
+  runId: string;
+  storeId: StoreId;
+  plan: Plan;
+  since: Date;
+  /** The clock of the database before the first request. */
+  startedAt: Date;
+}
+
+/** The next time is also the time for a new try after a failure or a crash. */
+const CLAIM_NEXT = `
+  with next as (
+    select import.shop, installation.client_id
+    from shopify_import import ${WITH_ACCESS}
+    where next_comparison_at <= now() and next_attempt_at is null and compare_since is not null
+    order by next_comparison_at
+    limit $1
+    for update of import skip locked
+  )
+  update shopify_import import set next_comparison_at = now() + interval '5 minutes'
+  from next join shopify_shop on domain = next.shop
+  where import.shop = next.shop
+  returning import.shop, next.client_id as "clientId", run_id as "runId", store_id as "storeId", plan,
+    compare_since as since, clock_timestamp() as "startedAt"`;
+
+/** The search of Shopify can find a change some time later, so the next comparison looks back. */
+const COMPLETE = `
+  update shopify_import
+  set compare_since = greatest(started_at, $3::timestamptz - interval '5 minutes')
+  where shop = $1 and run_id = $2 and next_attempt_at is null`;
+
+/** An import that is active uses the reads of the last day, and no import is active here. */
+const FORGET_OLD_READS = `
+  delete from shopify_change
+  where shop = $1 and due_at is null and coalesce(read_at, marked_at) < now() - interval '1 day'`;
+
+/** Without the quotes, Shopify reads only the hour of the time. */
+const changedSince = (type: "products" | "collections", since: Date) => `query ($after: String) {
+  page: ${type}(
+    first: 250, after: $after, sortKey: ID,
+    query: "updated_at:>='${since.toISOString().replace(/\.\d+/, "")}'"
+  ) {
+    nodes { id updatedAt }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
+/** Gives undefined when there are too many. */
+async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] | undefined> {
+  const found: FoundItem[] = [];
+  for (const type of ["products", "collections"] as const) {
+    found.push(...(await readAll<FoundItem>(graphql, changedSince(type, since), MAX_FOUND)));
+  }
+  return found.length > MAX_FOUND ? undefined : found;
+}
+
+/**
+ * Compares each shop with Shopify every 5 minutes, until the signal stops it. This finds the changes
+ * of the settings, for which we get no webhook, and the items whose webhook got lost. It cannot find
+ * a deleted item, but the import of each day can.
+ */
+export async function runComparisons(
+  { signal, log }: RunOptions,
+  pool: Pool,
+  connectApi: ConnectApi,
+): Promise<void> {
+  async function compare({ storeId, runId, plan, since, startedAt, ...installation }: Comparison) {
+    const { shop } = installation;
+    const graphql = connectApi(installation, signal);
+    const present = await readPlan(graphql, () => {});
+    const hasSamePlan = isDeepStrictEqual(present, plan);
+    const found = hasSamePlan ? await findChanged(graphql, since) : undefined;
+    if (!found) {
+      const reason = hasSamePlan ? "too many items changed" : "the settings of the shop changed";
+      log(`Store ${storeId} needs a new import, because ${reason}`);
+      await queueImportAfter(pool, runId, installation);
+      return;
+    }
+    await inTransaction(pool, async (client) => {
+      const { rowCount } = await client.query(COMPLETE, [shop, runId, startedAt]);
+      // A new import finds the same changes.
+      if (rowCount === 0) return;
+      await markFound(client, shop, found);
+      await client.query(FORGET_OLD_READS, [shop]);
+    });
+  }
+
+  let active = 0;
+  await repeat({ signal, log }, "comparisons", async (track) => {
+    if (active === MAX_COMPARISONS) return;
+    const { rows } = await pool.query<Comparison>(CLAIM_NEXT, [MAX_COMPARISONS - active]);
+    for (const comparison of rows) {
+      active++;
+      track(
+        compare(comparison)
+          .catch((error) => {
+            if (!signal.aborted) throw error;
+          })
+          .finally(() => active--),
+      );
+    }
+  });
+}

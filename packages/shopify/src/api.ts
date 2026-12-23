@@ -36,6 +36,11 @@ export class ShopifyError extends Error {
     this.codes = codes;
   }
 
+  /** The app sent too many queries. */
+  get isThrottled(): boolean {
+    return this.status === 429 || this.codes.includes("THROTTLED");
+  }
+
   get isTransient(): boolean {
     if (this.codes.length > 0) return this.codes.every((code) => TRANSIENT_CODES.includes(code));
     return this.status === undefined || this.status === 429 || this.status >= 500;
@@ -64,6 +69,15 @@ export interface Grant {
   scopes: string[];
 }
 
+/** PostgreSQL does not accept a zero byte, or one half of a surrogate pair. JSON escapes both. */
+const NEEDS_REPAIR = /\\u(0000|d[89a-f])/i;
+const repair = (_key: string, value: unknown) =>
+  typeof value === "string" ? value.replaceAll("\0", "").toWellFormed() : value;
+
+/** Also removes the characters that the database does not accept. */
+export const parseJson = (text: string) =>
+  NEEDS_REPAIR.test(text) ? JSON.parse(text, repair) : JSON.parse(text);
+
 async function post(
   shop: ShopDomain,
   path: string,
@@ -82,7 +96,7 @@ async function post(
     });
     const text = await response.text();
     // A failure can come without JSON, but its status is still an answer.
-    return { status: response.status, body: response.ok ? JSON.parse(text) : parseObject(text) };
+    return { status: response.status, body: response.ok ? parseJson(text) : parseObject(text) };
   } catch (error) {
     throw new ShopifyError(`Shopify did not answer: ${networkErrorKind(error)}`);
   }

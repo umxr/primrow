@@ -1,4 +1,4 @@
-import { type Graphql, networkErrorKind, refusedQuery, ShopifyError } from "./api.ts";
+import { type Graphql, networkErrorKind, parseJson, refusedQuery, ShopifyError } from "./api.ts";
 
 /** Starts to make a file with the result of the query, and gives the ID of the operation. */
 export async function startOperation(graphql: Graphql, query: string): Promise<string> {
@@ -146,14 +146,6 @@ async function* readLines(chunks: AsyncIterable<Uint8Array>, offset: number) {
   if (rest.length > 0) yield toLine(rest);
 }
 
-/** PostgreSQL does not accept a zero byte, or one half of a surrogate pair. JSON escapes both. */
-const NEEDS_REPAIR = /\\u(0000|d[89a-f])/i;
-const repair = (_key: string, value: unknown) =>
-  typeof value === "string" ? value.replaceAll("\0", "").toWellFormed() : value;
-
-const parseLine = (text: string): Line =>
-  NEEDS_REPAIR.test(text) ? JSON.parse(text, repair) : JSON.parse(text);
-
 /**
  * Gives each item of a JSONL file that starts at this position. An item is complete only when the
  * next one starts or the file ends, so a download that breaks gives no part of an item.
@@ -164,7 +156,7 @@ export async function* readGroups(
 ): AsyncGenerator<Group> {
   let group: Group | undefined;
   for await (const { text, end } of readLines(chunks, offset)) {
-    const line = parseLine(text);
+    const line: Line = parseJson(text);
     if (line.__parentId === undefined) {
       if (group) yield group;
       group = { id: line.id, root: line, children: [], end };

@@ -13,6 +13,11 @@ export interface Plan {
   publicationId: string;
   markets: PlannedMarket[];
   metafields: MetafieldDefinition[];
+  /**
+   * Only for a comparison: Shopify does not tell when the price of a product in a market changes
+   * because of these.
+   */
+  priceLists: object[];
 }
 
 /** Shopify gives prices and publications only for a country, so one country stands for the market. */
@@ -98,18 +103,30 @@ const METAFIELD_DEFINITIONS = `query ($after: String) {
   }
 }`;
 
-async function readAll<T>(graphql: Graphql, query: string): Promise<T[]> {
+const PRICE_LISTS = `query ($after: String) {
+  page: priceLists(first: 50, after: $after) {
+    nodes {
+      id currency fixedPricesCount
+      parent { adjustment { type value } settings { compareAtMode } }
+      catalog { id status }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+
+/** Stops when it has more items than `max`. */
+export async function readAll<T>(graphql: Graphql, query: string, max = Infinity): Promise<T[]> {
   const all: T[] = [];
   let after: string | null = null;
   do {
     const { page }: { page: Page<T> } = await graphql(query, { after });
     all.push(...page.nodes);
     after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
-  } while (after !== null);
+  } while (after !== null && all.length <= max);
   return all;
 }
 
-interface Page<T> {
+export interface Page<T> {
   nodes: T[];
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
 }
@@ -193,6 +210,7 @@ export async function readPlan(graphql: Graphql, log: (message: string) => void)
     publicationId: onlineStore.id,
     markets,
     metafields: usable,
+    priceLists: await readAll<object>(graphql, PRICE_LISTS),
   });
 
   const leftOut = [

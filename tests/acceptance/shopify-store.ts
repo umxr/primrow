@@ -38,6 +38,7 @@ export type TestProduct = {
   variants?: { value: string; price: number; compareAt?: number; translations?: Translations }[];
   metafields?: Record<string, { value: string; translations?: Translations }>;
   translations?: Translations;
+  updatedAt?: Date;
 };
 
 export type TestCollection = {
@@ -46,6 +47,7 @@ export type TestCollection = {
   productIds: number[];
   channels?: ("online_store" | "pos")[];
   translations?: Translations;
+  updatedAt?: Date;
 };
 
 export const gid = (type: string, id: number | string) => `gid://shopify/${type}/${id}`;
@@ -53,6 +55,8 @@ export const gid = (type: string, id: number | string) => `gid://shopify/${type}
 const CHANNELS = ["online_store", "pos"] as const;
 const publicationId = (channel: string) =>
   gid("Publication", CHANNELS.indexOf(channel as "pos") + 1);
+/** Shopify gives a time without milliseconds. */
+const toTime = (date = new Date(0)) => date.toISOString().replace(/\.\d+/, "");
 const count = (value: number) => ({ count: value, precision: "EXACT" });
 
 /** Shopify gives a list with one object for each translated text of the locale. */
@@ -68,6 +72,31 @@ const translator =
           market: null,
           outdated: false,
         }));
+
+type Listed = { id: number; updatedAt?: Date };
+
+/** The only filter and the only order that the false Shopify knows are the time of the last change. */
+function listOf<T extends Listed>(
+  items: T[],
+  { query, sortKey, reverse }: Record<string, unknown>,
+) {
+  let found = items;
+  if (query) {
+    // The real Shopify reads a time without quotes only to its first colon, and gives a warning.
+    const [, operator, time] = /^updated_at:(>=?)'([^']+)'$/.exec(String(query)) ?? [];
+    if (!time) throw new Refusal(`The false Shopify cannot search for ${query}`, "INVALID");
+    found = items.filter(({ updatedAt }) => {
+      const changedAt = toTime(updatedAt);
+      return operator === ">="
+        ? changedAt >= toTime(new Date(time))
+        : changedAt > toTime(new Date(time));
+    });
+  }
+  if (sortKey === "UPDATED_AT") {
+    found = found.toSorted((a, b) => Number(a.updatedAt ?? 0) - Number(b.updatedAt ?? 0));
+  }
+  return reverse ? found.toReversed() : found;
+}
 
 export function toRoot(store: TestStore): Entity {
   const active = store.markets.filter(({ isActive = true }) => isActive);
@@ -125,6 +154,7 @@ export function toRoot(store: TestStore): Entity {
       __typename: "Product",
       id: gid("Product", id),
       title: product.title,
+      updatedAt: toTime(product.updatedAt),
       handle: `product-${id}`,
       descriptionHtml: product.description ?? "",
       description: (product.description ?? "").replaceAll(/<[^>]*>/g, ""),
@@ -210,7 +240,62 @@ export function toRoot(store: TestStore): Entity {
     };
   };
 
+  const toCollection = (collection: TestCollection): Entity => {
+    const { id, title, productIds, channels, translations, updatedAt } = collection;
+    return {
+      __typename: "Collection",
+      id: gid("Collection", id),
+      title,
+      updatedAt: toTime(updatedAt),
+      handle: `collection-${id}`,
+      descriptionHtml: "",
+      description: "",
+      productsCount: count(productIds.length),
+      publishedOnPublication: publishedOn(channels ?? ["online_store"]),
+      publishedInContext: () => true,
+      translations: translator(translations),
+      products: new Connection(
+        productIds.flatMap((productId) => {
+          const product = findProduct(productId);
+          return product ? [toProduct(product)] : [];
+        }),
+      ),
+    };
+  };
+
+  const readNode = (id: unknown): Entity | null => {
+    const [, type, number] = /^gid:\/\/shopify\/(\w+)\/(\d+)$/.exec(String(id)) ?? [];
+    if (!type) throw new Refusal(`Invalid ID ${id}`, "INVALID");
+    const product = type === "Product" && findProduct(Number(number));
+    if (product) return toProduct(product);
+    const collection =
+      type === "Collection" && store.collections.find((each) => each.id === Number(number));
+    return collection ? toCollection(collection) : null;
+  };
+
   return {
+    product: ({ id }: Record<string, unknown>) => readNode(id),
+    collection: ({ id }: Record<string, unknown>) => readNode(id),
+    node: ({ id }: Record<string, unknown>) => readNode(id),
+    nodes: ({ ids }: Record<string, unknown>) => (ids as string[]).map(readNode),
+    priceLists: () =>
+      new Connection(
+        active.map(({ id, currency, rate }) => ({
+          __typename: "PriceList",
+          id: gid("PriceList", id),
+          name: `Prices of market ${id}`,
+          currency,
+          fixedPricesCount: 0,
+          parent: {
+            adjustment: {
+              type: rate < 1 ? "PERCENTAGE_DECREASE" : "PERCENTAGE_INCREASE",
+              value: Math.abs(rate - 1) * 100,
+            },
+            settings: { compareAtMode: "ADJUSTED" },
+          },
+          catalog: { __typename: "MarketCatalog", id: gid("MarketCatalog", id), status: "ACTIVE" },
+        })),
+      ),
     shop: { id: gid("Shop", 1), name: "Example", currencyCode: "GBP" },
     shopLocales: ({ published: filter }: Record<string, unknown>) =>
       store.locales
@@ -246,30 +331,11 @@ export function toRoot(store: TestStore): Entity {
         ? count(store.products.length)
         : { count: Math.min(store.products.length, 10_000), precision: "AT_LEAST" },
     collectionsCount: () => count(store.collections.length),
-    products: () =>
+    products: (args: Record<string, unknown>) =>
       new Connection(function* () {
-        for (const product of store.products) yield toProduct(product);
+        for (const product of listOf(store.products, args)) yield toProduct(product);
       }),
-    collections: () =>
-      new Connection(
-        store.collections.map(({ id, title, productIds, channels, translations }) => ({
-          __typename: "Collection",
-          id: gid("Collection", id),
-          title,
-          handle: `collection-${id}`,
-          descriptionHtml: "",
-          description: "",
-          productsCount: count(productIds.length),
-          publishedOnPublication: publishedOn(channels ?? ["online_store"]),
-          publishedInContext: () => true,
-          translations: translator(translations),
-          products: new Connection(
-            productIds.flatMap((productId) => {
-              const product = findProduct(productId);
-              return product ? [toProduct(product)] : [];
-            }),
-          ),
-        })),
-      ),
+    collections: (args: Record<string, unknown>) =>
+      new Connection(listOf(store.collections, args).map(toCollection)),
   };
 }

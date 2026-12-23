@@ -57,6 +57,7 @@ it("leaves out the last metafields when the query is too large for Shopify", () 
     translations: ["de", "fr", "es", "it", "nl"],
     publicationId: "publication",
     markets: [{ id: "uk", country: "GB", currency: "GBP" }],
+    priceLists: [],
     metafields: Array.from({ length: 1000 }, (_, i) => ({
       namespace: "custom",
       key: `field-${i}`,

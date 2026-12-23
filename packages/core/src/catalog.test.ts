@@ -224,6 +224,29 @@ it("removes each item without a save since a time, in one store only", async () 
   expect(await other.readCollectionForMerchant("c")).toEqual(collection);
 });
 
+it("removes products and collections by ID, in one store only", async () => {
+  const [store, other] = [await newStore(), await newStore()];
+  for (const each of [store, other]) {
+    await each.saveProducts([product("a"), product("b")]);
+    await each.saveCollections(
+      ["a", "b"].map((id) => ({ id, title: { en: id }, productIds: ["a", "b"] })),
+    );
+    await each.forgetChanges(await each.readChangedProducts());
+  }
+  await store.removeProducts(["a", "unknown"]);
+  await store.removeCollections(["a", "unknown"]);
+
+  expect(await store.listProductIds()).toEqual(["b"]);
+  expect(await store.readCollectionForMerchant("a")).toBeUndefined();
+  expect(await store.readCollectionForMerchant("b")).toBeDefined();
+  expect(await store.readChangedProducts(), "the index must remove it too").toMatchObject([
+    { id: "a", product: null },
+  ]);
+  expect(await other.listProductIds()).toEqual(["a", "b"]);
+  expect(await other.readCollectionForMerchant("a")).toBeDefined();
+  expect(await other.readChangedProducts()).toEqual([]);
+});
+
 describe("the changes for the search index", () => {
   it("has the last state of each product that changed, until the index has it", async () => {
     const [store, other] = [await newStore(), await newStore()];
@@ -278,6 +301,26 @@ describe("the changes for the search index", () => {
     for (const { revision } of await store.readChangedProducts()) {
       expect(revision).toBeGreaterThan(before?.revision ?? 0);
     }
+  });
+
+  it("does the removal of a product after a save that is active, as its revision says", async () => {
+    const store = await newStore();
+    await store.saveProducts([product("slow")]);
+    // The save already has its revision when the trigger makes it slow.
+    await pool.query(`
+      create function wait() returns trigger language plpgsql as
+        $$ begin perform pg_sleep(0.3); return new; end $$;
+      create trigger slow before insert on product for each row
+        when (new.id = 'slow') execute function wait()`);
+    const save = store.saveProducts([product("slow")]);
+    await vi.waitUntil(async () => {
+      const sleeping = "select from pg_stat_activity where wait_event = 'PgSleep'";
+      return (await pool.query(sleeping)).rowCount;
+    });
+    await Promise.all([store.removeProducts(["slow"]), save]);
+    await pool.query("drop function wait cascade");
+    expect(await store.listProductIds()).toEqual([]);
+    expect(await store.readChangedProducts()).toMatchObject([{ id: "slow", product: null }]);
   });
 
   it("does not wait for a save that is active, and keeps its change", async () => {

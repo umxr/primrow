@@ -1,7 +1,8 @@
 import { Pool } from "pg";
+import type { ComparisonDriver } from "../../../tests/acceptance/shopify-changes.test.ts";
 import type { ShopifyDriver } from "../../../tests/acceptance/shopify-import.test.ts";
 
-export const driver: ShopifyDriver = {
+export const driver: ShopifyDriver & ComparisonDriver = {
   async findStoreId(databaseUrl, shop) {
     const pool = new Pool({ connectionString: databaseUrl });
     try {
@@ -9,6 +10,15 @@ export const driver: ShopifyDriver = {
         shop,
       ]);
       return rows[0].store_id;
+    } finally {
+      await pool.end();
+    }
+  },
+  async requestComparison(databaseUrl, shop, type) {
+    const pool = new Pool({ connectionString: databaseUrl });
+    const column = type === "recent" ? "next_comparison_at" : "next_import_at";
+    try {
+      await pool.query(`update shopify_import set ${column} = now() where shop = $1`, [shop]);
     } finally {
       await pool.end();
     }

@@ -1,0 +1,425 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { createCatalog, migrate } from "@primrow/core";
+import { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import { execute } from "../../../tests/acceptance/shopify-graphql.ts";
+import {
+  gid,
+  type TestProduct,
+  type TestStore,
+  toRoot,
+} from "../../../tests/acceptance/shopify-store.ts";
+import { type Graphql, refusedQuery, ShopifyError } from "./api.ts";
+import { markChange, runChanges } from "./changes.ts";
+import { runComparisons } from "./compare.ts";
+import { type Installation, migrations } from "./index.ts";
+import { type Plan, readPlan } from "./plan.ts";
+
+const clientId = "app";
+let database: TestDatabase;
+let pool: Pool;
+let log: string[];
+let stops: (() => Promise<void>)[];
+
+beforeAll(async () => {
+  database = await startPostgres();
+  pool = new Pool({ connectionString: database.url });
+  await migrate(pool);
+  await migrate(pool, migrations);
+}, 120_000);
+afterAll(async () => {
+  await pool?.end();
+  await database?.stop();
+});
+beforeEach(() => {
+  log = [];
+  stops = [];
+});
+afterEach(async () => {
+  await Promise.all(stops.map((stop) => stop()));
+  await pool.query("delete from store");
+});
+
+/** Each test decides when and how Shopify answers. */
+class TestShop {
+  readonly domain = `${randomUUID()}.myshopify.com`;
+  readonly context = { locale: "en", market: gid("Market", 1) };
+  store: TestStore = {
+    locales: [{ locale: "en", published: true }],
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: [],
+    collections: [],
+  };
+  plan!: Plan;
+  catalog!: ReturnType<ReturnType<typeof createCatalog>["forStore"]>;
+  /** The ID of each item that a server read, in the order of the requests. */
+  reads: string[] = [];
+  /** The client ID of each app registration that a server used. */
+  users = new Set<string>();
+  /** Changes the answer to a read. It gets the answer that Shopify has at the time of the request. */
+  answer = async (answer: unknown, _id: string): Promise<unknown> => answer;
+
+  graphql: Graphql = async <T>(query: string, variables: Record<string, unknown> = {}) => {
+    const answer = await execute(query, variables, toRoot(this.store));
+    const id = variables.id as string | undefined;
+    if (!id) return answer as T;
+    this.reads.push(id);
+    return (await this.answer(answer, id)) as T;
+  };
+
+  /** Installs the app, as after the first import. */
+  async install() {
+    this.plan = await readPlan(this.graphql, () => {});
+    const catalog = createCatalog(pool);
+    const storeId = await catalog.createStore({ defaultLocale: "en" });
+    this.catalog = catalog.forStore(storeId);
+    for (const { id, currency } of this.plan.markets) {
+      await this.catalog.saveMarket({ id, currency });
+    }
+    await pool.query("insert into shopify_shop (domain, store_id) values ($1, $2)", [
+      this.domain,
+      storeId,
+    ]);
+    await pool.query(
+      `insert into shopify_installation (shop, client_id, tokens, access_expires_at, scopes,
+         scopes_at, confirmed_at)
+       values ($1, $2, '', now(), '{}', now(), now())`,
+      [this.domain, clientId],
+    );
+    await pool.query(
+      `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state, plan,
+         reads_since, compare_since)
+       values ($1, $2, gen_random_uuid(), clock_timestamp(), 0, '{"step": "done"}', $3,
+         clock_timestamp(), clock_timestamp())`,
+      [this.domain, clientId, this.plan],
+    );
+    return this;
+  }
+
+  setProduct(id: number, title: string, changes: Partial<TestProduct> = {}) {
+    const others = this.store.products.filter((product) => product.id !== id);
+    const product = { id, title, updatedAt: new Date(), ...changes };
+    this.store = { ...this.store, products: [...others, product] };
+  }
+
+  mark(id: unknown = 1, topic = "products/update", app = clientId) {
+    return markChange(pool, {
+      topic,
+      clientId: app,
+      shop: this.domain,
+      shopId: undefined,
+      triggeredAt: new Date(),
+      payload: { id },
+    });
+  }
+
+  titleOf = async (id = 1) =>
+    (await this.catalog.readProductForShopper(gid("Product", id), this.context))?.title;
+
+  async changes() {
+    const { rows } = await pool.query<{
+      id: string;
+      isDue: boolean;
+      isClaimed: boolean;
+      attempts: number;
+    }>(
+      `select item_id as id, due_at is not null as "isDue", claimed_until is not null as "isClaimed",
+         attempts
+       from shopify_change where shop = $1 order by item_id`,
+      [this.domain],
+    );
+    return rows;
+  }
+  areAllDone = async () => (await this.changes()).every(({ isDue }) => !isDue);
+}
+
+const waitUntil = (isTrue: () => boolean | Promise<boolean>, timeout = 10_000) =>
+  vi.waitUntil(isTrue, { timeout, interval: 20 });
+
+/** Starts one server process with its own connections. */
+function startServer(shops: TestShop[], run: typeof runComparisons = startChanges) {
+  const pool = new Pool({ connectionString: database.url });
+  const controller = new AbortController();
+  const connectApi = ({ shop, clientId }: Installation, signal: AbortSignal): Graphql => {
+    const { graphql, users } = shops.find(({ domain }) => domain === shop) as TestShop;
+    users.add(clientId);
+    return (query, variables) => {
+      const { promise, reject } = Promise.withResolvers<never>();
+      const stop = () => reject(new ShopifyError("Shopify did not answer: AbortError"));
+      signal.addEventListener("abort", stop, { once: true });
+      return Promise.race([graphql(query, variables), promise]) as Promise<never>;
+    };
+  };
+  const running = run(
+    { signal: controller.signal, log: (message) => log.push(message) },
+    pool,
+    connectApi,
+  );
+  const stop = async () => {
+    controller.abort();
+    await running;
+    if (!pool.ended) await pool.end();
+  };
+  stops.push(stop);
+  return stop;
+}
+const startChanges: typeof runComparisons = (options, pool, connectApi) =>
+  runChanges(options, pool, createCatalog(pool), connectApi);
+
+/** Holds the first read of each item. `release` gives the answer from the time of the request. */
+function holdFirstRead(shop: TestShop) {
+  const { promise, resolve: release } = Promise.withResolvers<void>();
+  const seen = new Set<string>();
+  shop.answer = async (answer, id) => {
+    const isFirst = !seen.has(id);
+    seen.add(id);
+    if (isFirst) await promise;
+    return answer;
+  };
+  return release;
+}
+
+it("reads each item one time when two servers run", async () => {
+  const shop = await new TestShop().install();
+  const ids = Array.from({ length: 60 }, (_, index) => index + 1);
+  for (const id of ids) shop.setProduct(id, `Lamp ${id}`);
+  await Promise.all(ids.flatMap((id) => [shop.mark(id), shop.mark(id)]));
+  shop.answer = async (answer) => {
+    await sleep(20);
+    return answer;
+  };
+  startServer([shop]);
+  startServer([shop]);
+  await waitUntil(shop.areAllDone);
+  expect(await shop.catalog.listProductIds()).toHaveLength(60);
+  expect(shop.reads.toSorted()).toEqual(ids.map((id) => gid("Product", id)).toSorted());
+});
+
+it("reads an item again when a webhook arrives during the read, but not two times at once", async () => {
+  const shop = await new TestShop().install();
+  const release = holdFirstRead(shop);
+  shop.setProduct(1, "Old");
+  await shop.mark();
+  startServer([shop]);
+  await waitUntil(() => shop.reads.length === 1);
+  shop.setProduct(1, "New");
+  await shop.mark();
+  await sleep(1200);
+  expect(shop.reads).toHaveLength(1);
+  release();
+  await waitUntil(shop.areAllDone);
+  expect(shop.reads).toHaveLength(2);
+  expect(await shop.titleOf()).toBe("New");
+});
+
+it("never replaces a newer read with an older one", async () => {
+  const shop = await new TestShop().install();
+  const release = holdFirstRead(shop);
+  shop.setProduct(1, "Old");
+  await shop.mark();
+  startServer([shop]);
+  await waitUntil(() => shop.reads.length === 1);
+  // As after a long pause of the process: a different server can take the item.
+  await pool.query("update shopify_change set claimed_until = null");
+  shop.setProduct(1, "New");
+  startServer([shop]);
+  await waitUntil(async () => (await shop.titleOf()) === "New");
+  release();
+  await sleep(500);
+  expect(await shop.titleOf()).toBe("New");
+  expect(await shop.changes()).toMatchObject([{ isDue: false }]);
+});
+
+it.each([
+  ["a new bulk query started", "reads_since = clock_timestamp()"],
+  ["a new import started, which has no bulk query yet", "started_at = clock_timestamp()"],
+  ["the settings of the shop changed", `plan = jsonb_set(plan, '{priceLists}', '[{}]')`],
+])("does not save a read from before %s, and reads again", async (_, change) => {
+  const shop = await new TestShop().install();
+  const release = holdFirstRead(shop);
+  shop.setProduct(1, "Old");
+  await shop.mark();
+  startServer([shop]);
+  await waitUntil(() => shop.reads.length === 1);
+  await pool.query(`update shopify_import set ${change} where shop = $1`, [shop.domain]);
+  shop.setProduct(1, "New");
+  release();
+  await waitUntil(async () => (await shop.titleOf()) !== undefined);
+  expect(await shop.titleOf()).toBe("New");
+  expect(shop.reads).toHaveLength(2);
+});
+
+it("does not let a shop with many slow items delay a different shop", async () => {
+  const [busy, small] = [await new TestShop().install(), await new TestShop().install()];
+  const release = holdFirstRead(busy);
+  await Promise.all(Array.from({ length: 50 }, (_, index) => busy.mark(index + 1)));
+  startServer([busy, small]);
+  await waitUntil(() => busy.reads.length > 0);
+  small.setProduct(1, "Lamp");
+  await small.mark();
+  await waitUntil(async () => (await small.titleOf()) === "Lamp", 3000);
+  expect(busy.reads).toHaveLength(5);
+  release();
+});
+
+it("gives an item back when the server stops", async () => {
+  const shop = await new TestShop().install();
+  holdFirstRead(shop);
+  await shop.mark();
+  const stop = startServer([shop]);
+  await waitUntil(() => shop.reads.length === 1);
+  await stop();
+  expect(await shop.changes()).toMatchObject([{ isDue: true, isClaimed: false, attempts: 0 }]);
+});
+
+it("keeps an item for a long read, and lets a different server take it after a crash", async () => {
+  const shop = await new TestShop().install();
+  const release = holdFirstRead(shop);
+  shop.setProduct(1, "Lamp");
+  shop.setProduct(2, "Chair");
+  await shop.mark(1);
+  startServer([shop]);
+  await waitUntil(() => shop.reads.length === 1);
+  // A server that crashed had this item.
+  await shop.mark(2);
+  await pool.query(
+    "update shopify_change set claimed_until = now() + interval '5 seconds' where item_id = $1",
+    [gid("Product", 2)],
+  );
+  startServer([shop]);
+  await sleep(2000);
+  expect(shop.reads).toEqual([gid("Product", 1)]);
+  await sleep(4500);
+  expect(shop.reads).toEqual([1, 2].map((id) => gid("Product", id)));
+  release();
+  await waitUntil(shop.areAllDone);
+  expect(shop.reads).toHaveLength(2);
+}, 20_000);
+
+it("tries again after an error, but not without an end", async () => {
+  const shop = await new TestShop().install();
+  shop.setProduct(1, "Lamp");
+  shop.answer = () => Promise.reject(new ShopifyError("Shopify refused a query with 500", 500));
+  await shop.mark();
+  startServer([shop]);
+  let isDue = true;
+  while (isDue) {
+    // The test does not wait for the pauses, which become longer.
+    await pool.query("update shopify_change set due_at = now() where due_at is not null");
+    await sleep(20);
+    isDue = !(await shop.areAllDone());
+  }
+  expect(shop.reads).toHaveLength(12);
+  expect(log).toHaveLength(1);
+  expect(log[0]).toContain(gid("Product", 1));
+
+  shop.answer = async (answer) => answer;
+  await shop.mark();
+  await waitUntil(async () => (await shop.titleOf()) === "Lamp");
+}, 20_000);
+
+it("waits when Shopify gets too many queries, and does not count this as a failure", async () => {
+  const shop = await new TestShop().install();
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    shop.setProduct(id, "Lamp");
+    await shop.mark(id);
+  }
+  let isBusy = true;
+  shop.answer = (answer) =>
+    isBusy ? Promise.reject(refusedQuery(["THROTTLED"])) : Promise.resolve(answer);
+  startServer([shop]);
+  await waitUntil(() => shop.reads.length === 5);
+  await sleep(1000);
+  expect(shop.reads, "the other items must also wait").toHaveLength(5);
+  for (const change of await shop.changes()) {
+    expect(change).toMatchObject({ isDue: true, attempts: 0 });
+  }
+  isBusy = false;
+  await waitUntil(shop.areAllDone);
+  expect(await shop.catalog.listProductIds()).toHaveLength(8);
+});
+
+it("uses an app that has access, also when the app of the last import is gone", async () => {
+  const shop = await new TestShop().install();
+  await pool.query("update shopify_installation set tokens = null, access_expires_at = null");
+  shop.setProduct(1, "Lamp");
+  await shop.mark();
+  startServer([shop]);
+  startServer([shop], runComparisons);
+  await sleep(1200);
+  expect(shop.reads, "no app has access").toEqual([]);
+
+  await pool.query(
+    `insert into shopify_installation (shop, client_id, tokens, access_expires_at, scopes,
+       scopes_at, confirmed_at)
+     values ($1, 'other-app', '', now(), '{}', now(), now())`,
+    [shop.domain],
+  );
+  await waitUntil(async () => (await shop.titleOf()) === "Lamp");
+  shop.setProduct(2, "Chair", { updatedAt: new Date(Date.now() + 1000) });
+  await pool.query("update shopify_import set next_comparison_at = now()");
+  await waitUntil(async () => (await shop.titleOf(2)) === "Chair");
+  expect([...shop.users]).toEqual(["other-app"]);
+});
+
+it("removes a product that the database refuses, and does not read it again and again", async () => {
+  const shop = await new TestShop().install();
+  shop.setProduct(1, "Lamp");
+  await shop.mark();
+  startServer([shop]);
+  await waitUntil(async () => (await shop.titleOf()) === "Lamp");
+  shop.setProduct(1, "Bad", { variants: [{ value: "Red", price: -1 }] });
+  await shop.mark();
+  await waitUntil(shop.areAllDone);
+  expect(await shop.catalog.listProductIds()).toEqual([]);
+  expect(log).toHaveLength(1);
+  expect(log[0]).toContain(gid("Product", 1));
+  expect(log[0]).not.toContain("Bad");
+});
+
+it("ignores a webhook without a usable ID or topic, and from an app that the shop does not have", async () => {
+  const shop = await new TestShop().install();
+  const strange = [0, -1, 1.5, 2 ** 53, "1", "1' or true", null, true, [1], { id: 1 }];
+  for (const id of strange) await shop.mark(id);
+  for (const topic of ["products/publish", "xproducts/update", "orders/create", "collections/"]) {
+    await shop.mark(1, topic);
+  }
+  await shop.mark(1, "products/update", "app-of-a-different-merchant");
+  expect(await shop.changes()).toEqual([]);
+
+  await shop.mark(1, "products/delete");
+  await shop.mark(1, "collections/create");
+  expect((await shop.changes()).map(({ id }) => id)).toEqual([
+    gid("Collection", 1),
+    gid("Product", 1),
+  ]);
+});
+
+it("compares with the last read, so that only a missed change needs a new one", async () => {
+  const shop = await new TestShop().install();
+  for (const id of [1, 2, 3]) shop.setProduct(id, "Old");
+  shop.setProduct(4, "Older than the import", { updatedAt: new Date(Date.now() - 60_000) });
+  await Promise.all([1, 2, 3].map((id) => shop.mark(id)));
+  startServer([shop]);
+  await waitUntil(shop.areAllDone);
+
+  shop.setProduct(2, "New", { updatedAt: new Date(Date.now() + 1000) });
+  await pool.query(
+    "update shopify_change set read_at = now() - interval '2 days' where item_id = $1",
+    [gid("Product", 3)],
+  );
+  shop.store = {
+    ...shop.store,
+    products: shop.store.products.filter(({ id }) => id !== 3),
+  };
+  startServer([shop], runComparisons);
+  await waitUntil(async () => (await shop.titleOf(2)) === "New");
+  expect(shop.reads.toSorted()).toEqual([1, 2, 2, 3].map((id) => gid("Product", id)));
+  expect((await shop.changes()).map(({ id }) => id)).toEqual(
+    [1, 2].map((id) => gid("Product", id)),
+  );
+  expect(log).toEqual([]);
+});

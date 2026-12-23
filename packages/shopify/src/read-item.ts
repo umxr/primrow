@@ -1,0 +1,70 @@
+import { type Graphql, ShopifyError } from "./api.ts";
+import type { Line } from "./bulk.ts";
+import {
+  type Item,
+  isProductId,
+  type Selection,
+  selectCollection,
+  selectProduct,
+} from "./items.ts";
+import type { Page, Plan } from "./plan.ts";
+
+/** Shopify refuses a query that can cost too much, for example for 50 markets and 20 locales. */
+const PAGE_SIZES = [250, 50, 10] as const;
+
+type Answer = { item: (Line & { updatedAt: string }) | null };
+
+const selectPage = ({ name, filter, fields }: Selection["connections"][number]) => `
+  ${name}(${filter ? `${filter}, ` : ""}first: $first, after: $after) {
+    nodes { ${fields} }
+    pageInfo { hasNextPage endCursor }
+  }`;
+
+/**
+ * Reads one product or collection with the fields of the bulk query, and all pages of its lists.
+ * Gives undefined when Shopify does not have it. A change between two pages can give a mix, but
+ * Shopify sends a webhook for that change, and `updatedAt` is from before it.
+ */
+export async function readItem(
+  graphql: Graphql,
+  plan: Plan,
+  id: string,
+): Promise<(Item & { updatedAt: string }) | undefined> {
+  const [type, { fields, connections }] = isProductId(id)
+    ? ["product", selectProduct(plan)]
+    : ["collection", selectCollection(plan)];
+  const sizes = PAGE_SIZES.values();
+  let first = sizes.next().value;
+
+  async function read(selection: string, after: string | null = null) {
+    const query = `query ($id: ID!, $first: Int!, $after: String) {
+      item: ${type}(id: $id) { ${selection} }
+    }`;
+    for (;;) {
+      try {
+        return (await graphql<Answer>(query, { id, first, after })).item;
+      } catch (error) {
+        const isTooLarge =
+          error instanceof ShopifyError && error.codes.includes("MAX_COST_EXCEEDED");
+        const smaller = isTooLarge && sizes.next().value;
+        if (!smaller) throw error;
+        first = smaller;
+      }
+    }
+  }
+
+  const root = await read(`updatedAt ${fields} ${connections.map(selectPage).join("")}`);
+  if (!root) return undefined;
+  const children: Line[] = [];
+  for (const connection of connections) {
+    let page = root[connection.name] as Page<Line>;
+    children.push(...page.nodes);
+    while (page.pageInfo.hasNextPage) {
+      const next = await read(selectPage(connection), page.pageInfo.endCursor);
+      if (!next) return undefined;
+      page = next[connection.name] as Page<Line>;
+      children.push(...page.nodes);
+    }
+  }
+  return { root, children, updatedAt: root.updatedAt };
+}
