@@ -18,12 +18,7 @@ stop_server() {
 
 case "${1:-}" in
   up)
-    if ! docker info >/dev/null 2>&1; then
-      # A cloud machine has Docker, but does not start it.
-      if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then echo "Docker does not operate. Start it."; exit 1; fi
-      (dockerd >/tmp/dockerd.log 2>&1 &)
-      for _ in $(seq 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
-    fi
+    ./scripts/start-docker.sh
     pnpm install --frozen-lockfile --prefer-offline >/dev/null
     mkdir -p "$state"
     stop_server

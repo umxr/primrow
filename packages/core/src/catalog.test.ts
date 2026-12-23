@@ -1,0 +1,215 @@
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import { type Catalog, createCatalog, migrate, type Product, type Variant } from "./index.ts";
+import { inTransaction } from "./transaction.ts";
+
+let database: TestDatabase;
+let pool: Pool;
+let catalog: Catalog;
+
+beforeAll(async () => {
+  database = await startPostgres();
+  pool = new Pool({ connectionString: database.url });
+  await migrate(pool);
+  catalog = createCatalog(pool);
+}, 120_000);
+
+afterAll(async () => {
+  await pool?.end();
+  await database?.stop();
+});
+
+/** A store with the default locale "en" and the market "eu". */
+async function newStore() {
+  const store = catalog.forStore(await catalog.createStore({ defaultLocale: "en" }));
+  await store.saveMarket({ id: "eu", currency: "EUR" });
+  return store;
+}
+
+const product = (id: string, changes: Partial<Product> = {}): Product => ({
+  id,
+  title: { en: id },
+  description: { en: "" },
+  tags: [],
+  images: [],
+  publishedIn: ["eu"],
+  variants: [],
+  metafields: {},
+  ...changes,
+});
+
+const variant = (id: string, amount = "1"): Variant => ({
+  id,
+  available: true,
+  options: [],
+  prices: { eu: { amount, currency: "EUR" } },
+});
+
+const jacket: Product = {
+  id: "jacket",
+  handle: { en: "jacket", de: "jacke" },
+  title: { en: "Jacket", de: "Jacke" },
+  description: { en: "Warm", fr: "Chaud" },
+  vendor: "Example",
+  productType: { en: "Coats", de: "Mäntel" },
+  tags: ["winter", "a, b"],
+  images: [{ url: "https://example.com/1.jpg", alt: { en: "Front" } }, { url: "/2.jpg" }],
+  publishedIn: ["eu"],
+  variants: [
+    {
+      id: "blue",
+      sku: "J-1",
+      available: false,
+      options: [{ name: { en: "Colour", de: "Farbe" }, value: { en: "Blue", fr: "Bleu" } }],
+      prices: { eu: { amount: "19.90", currency: "EUR", compareAt: "25.00" } },
+    },
+  ],
+  metafields: {
+    care: { type: "localizedText", value: { en: "Wash cold", de: "Kalt waschen" } },
+    uses: { type: "localizedText", value: { en: ["hike", "ski"], fr: ["ski"] } },
+    sizes: { type: "number", value: [1.5, 2] },
+    codes: { type: "string", value: ["01", "02"] },
+  },
+};
+
+it("gives the merchant the same product and collection that was saved", async () => {
+  const store = await newStore();
+  const draft = product("draft", { publishedIn: [], variants: [variant("v")] });
+  await store.saveProducts([jacket, draft]);
+  const collection = { id: "c", title: { en: "C" }, productIds: ["later", "draft", "jacket"] };
+  await store.saveCollection(collection);
+
+  expect(await store.readProductsForMerchant(["draft", "unknown", "jacket"])).toEqual([
+    draft,
+    jacket,
+  ]);
+  expect(await store.readCollectionForMerchant("c")).toEqual(collection);
+});
+
+it("gives the default locale for a missing translation, and never a third locale", async () => {
+  const store = await newStore();
+  await store.saveProducts([jacket]);
+  const collection = { id: "c", title: { en: "Coats", fr: "Manteaux" }, productIds: [] };
+  await store.saveCollection(collection);
+  const see = (locale: string) =>
+    Promise.all([
+      store.readProductForShopper("jacket", { locale, market: "eu" }),
+      store.readCollectionForShopper("c", { locale, market: "eu" }),
+    ]);
+
+  const [germanProduct, germanCollection] = await see("de");
+  expect(germanProduct).toEqual({
+    id: "jacket",
+    handle: "jacke",
+    title: "Jacke",
+    description: "Warm",
+    vendor: "Example",
+    productType: "Mäntel",
+    tags: ["winter", "a, b"],
+    images: [{ url: "https://example.com/1.jpg", alt: "Front" }, { url: "/2.jpg" }],
+    variants: [
+      {
+        id: "blue",
+        sku: "J-1",
+        available: false,
+        options: [{ name: "Farbe", value: "Blue" }],
+        price: { amount: "19.90", currency: "EUR", compareAt: "25.00" },
+      },
+    ],
+    metafields: {
+      care: "Kalt waschen",
+      uses: ["hike", "ski"],
+      sizes: [1.5, 2],
+      codes: ["01", "02"],
+    },
+  });
+  expect(germanCollection?.title).toBe("Coats");
+
+  // Each JavaScript object has an inherited "constructor". It is not a translation.
+  for (const locale of ["de-AT", "constructor"]) {
+    const [seen] = await see(locale);
+    expect(seen).toMatchObject({ title: "Jacket", metafields: { care: "Wash cold" } });
+  }
+});
+
+it("keeps the order of variants and collection items when a save changes it", async () => {
+  const store = await newStore();
+  const variants = ["c", "a", "b"].map((id) => variant(id));
+  await store.saveProducts([product("1", { variants }), product("2"), product("10")]);
+  const save = (productIds: string[]) =>
+    store.saveCollection({ id: "all", title: { en: "All" }, productIds });
+  await save(["10", "1", "2"]);
+  const context = { locale: "en", market: "eu" };
+  const variantIds = async () =>
+    (await store.readProductForShopper("1", context))?.variants.map(({ id }) => id);
+  const items = async () => (await store.readCollectionForShopper("all", context))?.productIds;
+
+  expect(await variantIds()).toEqual(["c", "a", "b"]);
+  expect(await items()).toEqual(["10", "1", "2"]);
+
+  await store.saveProducts([product("1", { variants: variants.toReversed() })]);
+  await save(["2", "10", "1"]);
+  expect(await variantIds()).toEqual(["b", "a", "c"]);
+  expect(await items()).toEqual(["2", "10", "1"]);
+});
+
+it("does not mix two saves of the same products at the same time", async () => {
+  const store = await newStore();
+  const ids = Array.from({ length: 20 }, (_, i) => `p${i}`);
+  // Each version has different variants, prices and tags, so that a mix of two versions is visible.
+  const versions = ["1", "2", "3"].map((amount) => {
+    const variants = Array.from({ length: Number(amount) }, (_, i) => variant(`v${i}`, amount));
+    return ids.map((id) => product(id, { tags: [amount], variants }));
+  });
+  const read = () => store.readProductsForMerchant(ids);
+
+  for (let round = 0; round < 10; round++) {
+    const saves = versions.flatMap((version) => [
+      store.saveProducts(version),
+      store.saveProducts(version.toReversed()),
+    ]);
+    const reads = await Promise.all([read(), read(), Promise.all(saves).then(read)]);
+    for (const seen of reads.flat()) {
+      const version = versions[Number(seen.tags[0]) - 1];
+      expect(seen).toEqual(version?.find(({ id }) => id === seen.id));
+    }
+  }
+});
+
+describe("a save that must fail", () => {
+  it("refuses a market of a different store, and changes nothing", async () => {
+    const [storeA, storeB] = [await newStore(), await newStore()];
+    await storeA.saveMarket({ id: "only-a", currency: "GBP" });
+    const before = product("1", { variants: [variant("v")] });
+    await storeB.saveProducts([before]);
+
+    const price = { amount: "1", currency: "GBP" };
+    const priced = { ...variant("v"), prices: { "only-a": price } };
+    for (const wrong of [{ publishedIn: ["only-a"] }, { variants: [priced] }]) {
+      const save = storeB.saveProducts([product("2"), product("1", wrong)]);
+      await expect(save).rejects.toThrow("foreign key");
+    }
+    expect(await storeB.readProductsForMerchant(["1", "2"])).toEqual([before]);
+  });
+
+  it.each([
+    ["a text without the default locale", { title: { de: "Jacke" } }],
+    ["a number that JSON cannot store", { metafields: { n: { type: "number", value: NaN } } }],
+    ["a price that is not a number", { variants: [variant("v", "NaN")] }],
+  ] satisfies [string, Partial<Product>][])("refuses %s", async (_, wrong) => {
+    const store = await newStore();
+    await expect(store.saveProducts([product("1", wrong)])).rejects.toThrow();
+    expect(await store.listProductIds()).toEqual([]);
+  });
+
+  it("rejects when the database closes the connection, and does not stop the process", async () => {
+    const save = inTransaction(pool, async (client) => {
+      const { rows } = await client.query("select pg_backend_pid() as pid");
+      await pool.query("select pg_terminate_backend($1)", [rows[0].pid]);
+      await client.query("select pg_sleep(10)");
+    });
+    await expect(save).rejects.toThrow();
+    expect((await pool.query("select 1 as one")).rows).toEqual([{ one: 1 }]);
+  });
+});
