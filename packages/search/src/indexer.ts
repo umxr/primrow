@@ -134,19 +134,20 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
   }
 
   /**
-   * An engine without space needs 30 seconds to refuse a new index, and the build then starts again.
-   * The shoppers must see each change also in this time.
+   * An engine without space can need 30 seconds to refuse a new index, and the build then starts
+   * again. The shoppers must see each change also in this time. The job keeps the lock of the store
+   * until the engine answers, because nothing finds an index that arrives after a deletion.
    */
   async function createIndex(storeId: StoreId, store: StoreCatalog, live?: string) {
     let isCreating = true;
     const creation = engine.createIndex(storeId).finally(() => {
       isCreating = false;
     });
-    // The first await below can come after a failure.
-    creation.catch(() => {});
-    while (live && isCreating) {
-      await writeChangesTo(live, storeId, store);
-      await Promise.race([creation, sleep(LOOK_FOR_CHANGES_MS)]);
+    const end = creation.catch(() => {});
+    while (live && isCreating && !signal.aborted) {
+      // After a failure, the changes stay in their list, and the next pass writes them.
+      await writeChangesTo(live, storeId, store).catch(() => {});
+      await Promise.race([end, sleep(LOOK_FOR_CHANGES_MS)]);
     }
     return creation;
   }
@@ -188,7 +189,8 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
   }
 
   async function start(storeId: StoreId, work: Work) {
-    const name = `The index of store ${storeId}`;
+    // The changes of a store do not wait for the next try of its build.
+    const name = `The ${work === build ? "new index" : "index"} of store ${storeId}`;
     if (jobs.has(storeId) || retries.waitMs(name) > 0) return;
     const lock = await tryLock(pool, "index", storeId);
     if (!lock) return;

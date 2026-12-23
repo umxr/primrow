@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createCatalog, migrate, type Product, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
-import type { SearchEngine } from "./engine.ts";
+import { type SearchEngine, SearchEngineError } from "./engine.ts";
 import { createOpenSearchEngine, runIndexer } from "./index.ts";
 
 let database: TestDatabase;
@@ -169,6 +170,57 @@ it("shows each change while the engine cannot make a new index", { timeout: 60_0
     .not.toBe(before);
   expect(await find(store.id, "cap")).toEqual(["1"]);
 });
+
+it("shows a change before the next try of a build that failed", async () => {
+  const store = await newStore([product("1", "Hat")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1"]);
+  await stopIndexers();
+  await engine.requestRebuild(store.id);
+  let tries = 0;
+  startIndexer({
+    async createIndex() {
+      tries++;
+      throw new SearchEngineError("index_create_block_exception");
+    },
+  });
+  // The next try comes after 8 seconds.
+  await vi.waitUntil(() => tries === 4, { timeout: 15_000 });
+  await store.saveProducts([product("1", "Cap")]);
+  await soon(() => find(store.id, "cap"), ["1"]);
+  expect(tries).toBe(4);
+}, 40_000);
+
+it("leaves no index when a store is deleted while the engine is slow and has a fault", async () => {
+  const store = await newStore([product("1", "Hat")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1"]);
+  await stopIndexers();
+  await engine.requestRebuild(store.id);
+  const { promise: arrival, resolve: arrive } = Promise.withResolvers<void>();
+  const creations: Promise<string>[] = [];
+  let failures = 0;
+  startIndexer({
+    createIndex(id) {
+      const creation = arrival.then(() => engine.createIndex(id));
+      creations.push(creation);
+      return creation;
+    },
+    async write() {
+      failures++;
+      throw new SearchEngineError("503");
+    },
+  });
+  await store.saveProducts([product("1", "Cap")]);
+  await vi.waitUntil(() => failures > 0, { timeout: 10_000 });
+  await catalog.deleteStore(store.id);
+  // In this time, a job can delete the store if the build releases its lock.
+  await sleep(4000);
+  arrive();
+  await Promise.all(creations);
+  await soon(() => catalog.listDeletedStores(), []);
+  await soon(async () => (await engine.readIndexes(store.id)).size, 0);
+}, 40_000);
 
 it("does the work of each store one time when two servers operate", async () => {
   const stores = await Promise.all([1, 2, 3, 4].map((i) => newStore([product("1", `Hat ${i}`)])));
