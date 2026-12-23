@@ -164,6 +164,13 @@ async function sendWebhook(
   return response.status;
 }
 
+/** All data without the progress of the import, which changes in the background. */
+const readInstallations = async () =>
+  (await database.dump())
+    .split("\n")
+    .filter((line) => !line.startsWith("INSERT INTO public.shopify_import "))
+    .join("\n");
+
 const isStored = async (shop: string) => (await database.dump()).includes(shop);
 
 it("installs each app registration with its own secret", async () => {
@@ -225,17 +232,17 @@ it("refuses an ID token that Shopify did not make for this app", async () => {
 it("refuses a webhook that Shopify did not sign, and changes nothing", async () => {
   const shop = "signed.myshopify.com";
   await openApp(idToken(publicApp, shop));
-  const installed = await database.dump();
+  const installed = await readInstallations();
   await sendWebhook(publicApp, "app/uninstalled", shop, { secret: customApp.secret });
-  expect(await database.dump(), "one app cannot uninstall a different app").toBe(installed);
+  expect(await readInstallations(), "one app cannot uninstall a different app").toBe(installed);
   await sendWebhook(publicApp, "app/uninstalled", shop);
-  const before = await database.dump();
+  const before = await readInstallations();
 
   const { secret } = customApp;
   expect(await sendWebhook(publicApp, "shop/redact", shop, { secret: "wrong" })).toBe(401);
   // This is a correct webhook of the custom app, but that app is not on this shop.
   await sendWebhook(publicApp, "shop/redact", shop, { secret });
-  expect(await database.dump()).toBe(before);
+  expect(await readInstallations()).toBe(before);
 });
 
 it("answers each privacy webhook, and keeps personal data out of the log and the database", async () => {
