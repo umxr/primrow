@@ -80,8 +80,11 @@ type Tokens = Pick<Grant, "accessToken" | "refreshToken">;
  */
 const NO_ANSWER_ABOUT_ACCESS = [402, 403, 404, 423];
 
-/** Shopify sends shop/redact this long after the uninstall. */
-const UNINSTALL_BEFORE_REDACT_MS = 48 * 3_600_000;
+/**
+ * Shopify sends shop/redact 48 hours after the uninstall. One more hour keeps the store of a
+ * merchant who came back immediately, also when Shopify is late.
+ */
+const UNINSTALL_BEFORE_REDACT_MS = 49 * 3_600_000;
 
 /** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
 const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];
@@ -204,6 +207,19 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
     );
   }
 
+  /** An opening from before the uninstall does not prove that the app is installed. */
+  async function forgetOpening(
+    client: PoolClient,
+    { clientId, shop }: Installation,
+    uninstalledAt: Date,
+  ) {
+    await client.query(
+      `update shopify_installation set opened_at = null
+       where shop = $1 and client_id = $2 and opened_at <= $3`,
+      [shop, clientId, uninstalledAt],
+    );
+  }
+
   async function createStoreFor(client: PoolClient, shop: ShopDomain, accessToken: string) {
     const { shopLocales } = await requestGraphql<{
       shopLocales: { locale: string; primary: boolean }[];
@@ -226,30 +242,32 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       isUsable(installation, access) && access !== undefined && access.confirmedAt >= issuedAt;
     if (isCurrent(await readAccess(pool, installation))) return installation;
 
-    await withShopLock(shop, async (client) => {
+    const failure = await withShopLock(shop, async (client) => {
       // A different request can complete the work while this one waits.
       const stored = await readAccess(client, installation);
-      if (isCurrent(stored)) return;
+      if (isCurrent(stored)) return undefined;
       const requestedAt = new Date();
       let grant: Grant;
       try {
         grant = await exchangeIdToken(shop, app, idToken);
       } catch (error) {
-        // The merchant can continue to work while Shopify has a problem.
-        const isTransient = error instanceof ShopifyError && error.isTransient;
-        if (!isTransient || !isUsable(installation, stored)) throw error;
-        // The stored tokens can be dead, but the ID token proves that the app is installed.
+        if (!(error instanceof ShopifyError && error.isTransient)) throw error;
+        // We have no new tokens, but the ID token proves that the app is installed.
         await client.query(
           `update shopify_installation set opened_at = greatest(opened_at, $3)
            where shop = $1 and client_id = $2`,
           [shop, installation.clientId, issuedAt],
         );
-        return;
+        // The merchant can continue to work while Shopify has a problem. An error that we throw
+        // here removes the proof from the database.
+        return isUsable(installation, stored) ? undefined : error;
       }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
       await saveGrant(client, installation, grant, requestedAt);
+      return undefined;
     });
+    if (failure) throw failure;
     return installation;
   }
 
@@ -316,14 +334,15 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
    */
   async function deleteStoreOf({ clientId, shop }: Installation, uninstalledAt: Date) {
     await withShopLock(shop, async (client) => {
+      await forgetOpening(client, { clientId, shop }, uninstalledAt);
       const { rows } = await client.query<{ store_id: StoreId }>(
         `select store_id from shopify_shop
          join shopify_installation on shop = domain
          where domain = $1
          group by store_id
          having bool_or(client_id = $2)
-           and bool_and(tokens is null and coalesce(opened_at <= $3, true))`,
-        [shop, clientId, uninstalledAt],
+           and bool_and(tokens is null and opened_at is null)`,
+        [shop, clientId],
       );
       if (rows[0]) await catalog.deleteStore(rows[0].store_id, client);
     });
@@ -335,11 +354,7 @@ export function createShopify({ pool, apps, encryptionKey }: ShopifyOptions): Sh
       case "app/uninstalled":
         return withShopLock(shop, async (client) => {
           await removeTokens(client, webhook, triggeredAt);
-          await client.query(
-            `update shopify_installation set opened_at = null
-             where shop = $1 and client_id = $2 and opened_at <= $3`,
-            [shop, clientId, triggeredAt],
-          );
+          await forgetOpening(client, webhook, triggeredAt);
         });
 
       case "app/scopes_update":
