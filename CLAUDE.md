@@ -8,7 +8,8 @@ The owner gave agents full autonomy on 2026-12-23. Take each task to the end: de
 
 - **Decide** product scope, design and technology yourself. Then tell the owner what you chose and why.
 - **Record** each decision that changes the plan in the Decision log. Include the options that you rejected, because the next agent reads the log and not your chat.
-- **Ask the owner** only before a production release, new costs, a public repository or a message to people outside the project, before you delete data that you cannot get back, or when you need a login that only the owner has.
+- **Write a post** when a merge gives a merchant or a developer something useful to learn. Obey the rules in the Linear document "Posts for X", and record the post there. Publish it with the X connector, with a picture if the connector permits it. If you do not have the connector, record the draft there and tell the owner. The X credit is small, and a link makes a post 13 times more expensive, so make few posts with much value.
+- **Ask the owner** only before a production release, new costs, a new public repository or a message to people outside the project (posts on X are already approved), before you delete data that you cannot get back, or when you need a login that only the owner has.
 - **A deny rule or a hook is a limit, not a question.** Do not find another way to do the same action. Complete all other work, then tell the owner which action was blocked.
 
 ## pstack
@@ -32,7 +33,7 @@ When pstack and this file disagree, this file wins:
 ## Checks
 
 - `scripts/check.sh` runs lint, types, tests and build. It must pass before you stop, because CI runs the same script.
-- A `pre-push` hook runs all of CI on this computer (`pnpm ci:local`), because GitHub Actions is off until 1 January 2027 to save minutes. It is the only gate before a pull request, so correct the cause when it fails. Put its result in the pull request description.
+- A `pre-push` hook runs all of CI on this computer (`pnpm ci:local`), and GitHub Actions runs the same jobs on each pull request. Correct the cause when one fails, and merge only when both pass. Put the result in the pull request description.
 - Run `pnpm smoke` after a change to Docker, configuration or startup, because `check.sh` starts only PostgreSQL for the tests, not the full system.
 - Files in `tests/acceptance/` define what "done" means. Write and commit them before the code. After that, change one only when the test is wrong, not when the code fails it. Use a separate commit, and give the reason in the pull request, because the agent that verifies the work must examine it.
 
@@ -44,6 +45,6 @@ When pstack and this file disagree, this file wins:
 - Call the Shopify Admin API only from the server, because Shopify accepts only the IP addresses on our allowlist.
 - Put only IDs, counts and error messages in logs and analytics. They can go to other companies, and names, emails, addresses or secrets there are a data breach.
 - Speed is the reason that merchants change to Primrow. 95th percentile limits: 50 ms for a search on the server, 150 ms for the shopper, 10 seconds from a product change to the index. The storefront script stays below 20 KB compressed.
-- The repository will become public. Keep the names and details of merchants out of code, tests, commits and pull requests.
+- We build in public. All people can read the code, commits, pull requests, comments and posts, and a deletion does not remove the copies. Keep out the names and details of merchants, and the content of the Linear project, which is private.
 - Only the owner releases to production, because a release changes the stores of merchants. A merge to `main` must not start a release.
 - Write documentation in short sentences with the active voice, because many readers are not native English speakers.
