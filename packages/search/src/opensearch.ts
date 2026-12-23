@@ -31,6 +31,11 @@ export interface OpenSearchOptions {
 const CHANGE = { requestTimeout: 65_000 };
 /** The indexer can send these requests again at any time. */
 const TRANSFER = { requestTimeout: 20_000 };
+/**
+ * The engine does only some searches at the same time, so more connections do not make it faster. A
+ * sudden crowd of shoppers would open hundreds of them, and the engine refuses some of these.
+ */
+const MAX_CONNECTIONS = 64;
 /** The engine has a limit of 100 MB, and a large request uses much of its memory. */
 const MAX_REQUEST_LENGTH = 10_000_000;
 
@@ -159,11 +164,15 @@ async function send<T>(request: Promise<{ body: T }>): Promise<T> {
   }
 }
 
-export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine {
+export function createOpenSearchEngine({
+  url,
+  requestTimeoutMs = 2000,
+}: OpenSearchOptions): SearchEngine {
   const client = new Client({
-    node: options.url,
-    requestTimeout: options.requestTimeoutMs ?? 2000,
+    node: url,
+    requestTimeout: requestTimeoutMs,
     maxRetries: 0,
+    agent: { maxSockets: MAX_CONNECTIONS },
   });
 
   /** The engine does all of the actions or none. */
@@ -233,39 +242,42 @@ export function createOpenSearchEngine(options: OpenSearchOptions): SearchEngine
     async search(storeId, query) {
       const { text, locale, market, page = 1, limit } = query;
       const locales = isFieldName(locale) ? ["default", locale] : ["default"];
-      const { hits } = await send(
-        client.search({
-          index: aliasOf(storeId),
-          body: {
-            from: (page - 1) * limit,
-            size: limit,
-            _source: cardFields(locales),
-            track_total_hits: true,
-            sort: sortOf(query),
-            query: {
-              bool: {
-                filter: [{ term: { publishedIn: { value: market } } }],
-                must: text
-                  ? [
-                      {
-                        multi_match: {
-                          query: text,
-                          type: "cross_fields",
-                          operator: "and",
-                          fields: TEXT_FIELDS.flatMap((field) =>
-                            locales.map((locale) => `text.${field}.${locale}`),
-                          ),
-                        },
+      const request = client.search({
+        index: aliasOf(storeId),
+        body: {
+          from: (page - 1) * limit,
+          size: limit,
+          _source: cardFields(locales),
+          track_total_hits: true,
+          sort: sortOf(query),
+          query: {
+            bool: {
+              filter: [{ term: { publishedIn: { value: market } } }],
+              must: text
+                ? [
+                    {
+                      multi_match: {
+                        query: text,
+                        type: "cross_fields",
+                        operator: "and",
+                        fields: TEXT_FIELDS.flatMap((field) =>
+                          locales.map((locale) => `text.${field}.${locale}`),
+                        ),
                       },
-                    ]
-                  : [],
-              },
+                    },
+                  ]
+                : [],
             },
           },
-        }),
-      ).catch((error) => {
-        throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
+        },
       });
+      // The time limit of the client starts only when the request gets a connection.
+      const timer = setTimeout(() => request.abort(), requestTimeoutMs);
+      const { hits } = await send(request)
+        .catch((error) => {
+          throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
+        })
+        .finally(() => clearTimeout(timer));
       const { total = 0 } = hits;
       return {
         products: hits.hits.map(({ _id = "", _source }) => {
