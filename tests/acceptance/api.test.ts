@@ -261,7 +261,12 @@ it("limits the requests of each key", { timeout: TEST_MS }, async () => {
   const busy = await installShop([{ id: 1, title: "Tea" }]);
   const quiet = await installShop([{ id: 1, title: "Tea" }]);
   await sleep(3000);
-  const responses = await Promise.all(Array.from({ length: 1000 }, () => busy.read({ q: "tea" })));
+  const responses: Response[] = [];
+  // Not all at the same moment, because macOS resets new connections when more than 128 wait.
+  for (let wave = 0; wave < 10; wave++) {
+    const requests = Array.from({ length: 100 }, () => busy.read({ q: "tea" }));
+    responses.push(...(await Promise.all(requests)));
+  }
   const refused = responses.filter(({ status }) => status === 429);
   expect(new Set(responses.map(({ status }) => status))).toEqual(new Set([200, 429]));
   expect(refused.length).toBeGreaterThan(100);
