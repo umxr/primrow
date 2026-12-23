@@ -33,11 +33,12 @@ When pstack and this file disagree, this file wins:
 
 - `scripts/check.sh` runs lint, types, tests and build. It must pass before you stop, because CI runs the same script.
 - A `pre-push` hook runs all of CI on this computer (`pnpm ci:local`), because GitHub Actions is off until 1 January 2027 to save minutes. It is the only gate before a pull request, so correct the cause when it fails. Put its result in the pull request description.
-- Run `pnpm smoke` after a change to Docker, configuration or startup, because `check.sh` does not start containers.
+- Run `pnpm smoke` after a change to Docker, configuration or startup, because `check.sh` starts only PostgreSQL for the tests, not the full system.
 - Files in `tests/acceptance/` define what "done" means. Write and commit them before the code. After that, change one only when the test is wrong, not when the code fails it. Use a separate commit, and give the reason in the pull request, because the agent that verifies the work must examine it.
 
 ## Rules
 
+- Stop a process only by the ID that you saved when you started it. `pkill` and `killall` select by name, and one wrong option stopped the open apps of the owner.
 - Use `.ts` import paths and only erasable syntax, because Node runs the TypeScript files without a build step.
 - Keep Shopify code in the Shopify connector and engine code in `packages/search`, because we will add other platforms and must be able to replace the engine. Lint examines the imports. You must examine names and data shapes, such as a Shopify ID format in a core type.
 - Call the Shopify Admin API only from the server, because Shopify accepts only the IP addresses on our allowlist.
