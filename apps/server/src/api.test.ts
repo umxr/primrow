@@ -253,6 +253,38 @@ it("refuses a deleted secret key for the keys immediately, although it can searc
   expect(search.status, "from the cache").toBe(200);
 });
 
+it("asks the client to try again when the database cannot read or change the keys", async () => {
+  const fail = () => Promise.reject(Object.assign(new Error("private"), { code: "ECONNREFUSED" }));
+  let isDown = false;
+  const { app, post, log, onError } = start({
+    list: fail,
+    create: fail,
+    remove: fail,
+    findOwner: (key) => (isDown ? fail() : Promise.resolve(owners[key])),
+  });
+  const headers = { authorization: `Bearer ${secretKey}` };
+  for (isDown of [false, true]) {
+    for (const response of [
+      await app.request("/v1/keys", { headers }),
+      await post(`{"type":"public","name":"a"}`),
+      await app.request("/v1/keys/1", { method: "DELETE", headers }),
+    ]) {
+      expect(response.status).toBe(503);
+      expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(await response.json()).toEqual(failure);
+    }
+  }
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/ECONNREFUSED$/)]]);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("accepts a key in the address only for the products", async () => {
+  const { app } = start();
+  for (const key of [publicKey, secretKey, "a.b.c"]) {
+    expect((await app.request(`/v1/keys?key=${key}`)).status).toBe(401);
+  }
+});
+
 it("accepts the login of a merchant only for the keys", async () => {
   // Without a platform, no login exists.
   const { app } = start();

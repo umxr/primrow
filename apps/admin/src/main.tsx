@@ -201,7 +201,8 @@ function ApiKeys({ shopify }: { shopify: AppBridge }) {
     if (selectedId !== id) return setSelectedId(id);
     run(async () => {
       await callServer(shopify, "DELETE", `/v1/keys/${id}`);
-      setKeys((keys) => keys.filter((key) => key.id !== id));
+      // A person who had the key can have made more keys, and the merchant must see them.
+      setKeys((await callServer<{ keys: ApiKey[] }>(shopify, "GET", "/v1/keys")).keys);
       // The button with the focus goes away.
       heading.current?.focus();
     });

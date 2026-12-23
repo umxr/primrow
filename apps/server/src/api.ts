@@ -22,7 +22,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { bearerTokenOf, content, failure } from "./http.ts";
-import { createKeyCache, KeyCheckError } from "./key-cache.ts";
+import { createKeyCache } from "./key-cache.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
@@ -198,6 +198,12 @@ export function addApi(
     log(message);
   }
 
+  function databaseFailed(c: Context, error: unknown) {
+    const { code, message } = error as Error & { code?: string };
+    logFailure(`The database gave no API key: ${code ?? message}`);
+    return unavailable(c);
+  }
+
   async function findCaller(token: string, types: Caller["type"][]): Promise<Caller | undefined> {
     const owner = await findOwner(token);
     if (owner || !login || !types.includes("merchant")) return owner;
@@ -219,9 +225,7 @@ export function addApi(
       try {
         caller = await findCaller(token, types);
       } catch (error) {
-        if (!(error instanceof KeyCheckError)) throw error;
-        logFailure(`The check of an API key failed: ${error.message}`);
-        return unavailable(c);
+        return databaseFailed(c, error);
       }
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
 
@@ -233,9 +237,11 @@ export function addApi(
       if (!types.includes(caller.type)) {
         return c.json({ error: "A public key cannot use this endpoint" }, 403);
       }
-      // The cache keeps a deleted key for some seconds, and the key must not make a new one then.
-      if (caller.type === "secret" && !types.includes("public") && !(await keys.findOwner(token))) {
-        return c.json({ error: "The key is not valid" }, 401);
+      // The cache keeps a deleted key for some seconds. The key can then only search.
+      if (caller.type === "secret" && !types.includes("public")) {
+        const owner = await keys.findOwner(token).catch((error: Error) => error);
+        if (owner instanceof Error) return databaseFailed(c, owner);
+        if (!owner) return c.json({ error: "The key is not valid" }, 401);
       }
       c.set("caller", caller);
       return next();
@@ -351,7 +357,13 @@ export function addApi(
         ...refusals,
       },
     }),
-    async (c) => c.json({ keys: (await keys.list(c.var.caller.storeId)).map(toKeyAnswer) }, 200),
+    async (c) => {
+      try {
+        return c.json({ keys: (await keys.list(c.var.caller.storeId)).map(toKeyAnswer) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
   );
 
   app.openapi(
@@ -385,7 +397,7 @@ export function addApi(
         if (error instanceof UnknownKeyError || error instanceof UnknownStoreError) {
           return c.json({ error: "The key is not valid" }, 401);
         }
-        throw error;
+        return databaseFailed(c, error);
       }
     },
   );
@@ -406,9 +418,14 @@ export function addApi(
         ...refusals,
       },
     }),
-    async (c) =>
-      (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
-        ? c.body(null, 204)
-        : c.json({ error: "The store has no key with this ID" }, 404),
+    async (c) => {
+      try {
+        return (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
+          ? c.body(null, 204)
+          : c.json({ error: "The store has no key with this ID" }, 404);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
   );
 }
