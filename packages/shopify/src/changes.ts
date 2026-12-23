@@ -22,19 +22,22 @@ const MAX_ATTEMPTS = 12;
 
 /**
  * A page of 250 products of a collection costs 14 points, and the smallest plan of Shopify gives 100
- * points each second. The queue uses 10 % of them, and the first pages of each comparison are free.
+ * points each second. The queue uses 10 % of them. The first pages of each comparison and the
+ * collections of one page are free.
  */
 const SECONDS_FOR_PAGE = 1.4;
 export const SECONDS_BETWEEN_COMPARISONS = 5 * 60;
 
 /**
  * `items` gives the shop, the ID and the time of the next read. A new mark of an item that has a row
- * makes it equal to a new row, but keeps the last read.
+ * makes it equal to a new row, but keeps the last read. A webhook can arrive while a comparison adds
+ * a wait for the same item, and then the item does not wait.
  */
 export const mark = (items: string) => `
   insert into shopify_change (shop, item_id, due_at) ${items}
   on conflict (shop, item_id) do update set
-    revision = default, marked_at = default, due_at = excluded.due_at, attempts = default`;
+    revision = default, marked_at = default, due_at = least(shopify_change.due_at, excluded.due_at),
+    attempts = default`;
 
 /** The app must know the shop, because the owner of an app can sign a webhook for any shop. */
 const MARK_ONE = mark(
@@ -45,14 +48,16 @@ const MARK_ONE = mark(
  * Marks each item with a change that the catalog does not have, if it does not wait already. On
  * Shopify, a change of one product also changes the time of each collection that contains it. In a
  * busy shop, each comparison thus finds all large collections. They wait in a queue for each shop:
- * the small ones are first, and a new one comes after those of the same size that wait already.
+ * the smallest is first, and a new one comes after those of the same size that wait already.
  */
 const MARK_FOUND = mark(`
   select $1, id, clock_timestamp() + greatest(0, seconds) * interval '1 second'
   from (
     select id, due_at,
-      sum(pages) over (order by pages, due_at is null, id) * ${SECONDS_FOR_PAGE}
-        - ${SECONDS_BETWEEN_COMPARISONS} as seconds
+      case when pages > 1 then
+        sum(pages) over (order by pages, due_at is null, id) * ${SECONDS_FOR_PAGE}
+          - ${SECONDS_BETWEEN_COMPARISONS}
+      end as seconds
     from unnest($2::text[], $3::timestamptz[], $4::integer[]) as found (id, changed_at, pages)
     left join shopify_change on shop = $1 and item_id = id
     where due_at is not null or updated_at is distinct from changed_at

@@ -125,3 +125,21 @@ it("asks again only for the refused page, and stops after some time", async () =
   await expect(numberOf(busy, plan, "ProductVariant")).rejects.toThrow("THROTTLED");
   expect(queries).toBe(1);
 });
+
+it("refuses a collection when Shopify does not give all of its products", async () => {
+  const productIds = Array.from({ length: 25_100 }, (_, index) => index + 1);
+  const large = graphqlOf({
+    ...store,
+    products: productIds.map((id) => ({ id, title: "Hat" })),
+    collections: [{ id: 1, title: "All", productIds }],
+  });
+  const id = gid("Collection", 1);
+  expect((await readItem(large, plan, id))?.children).toHaveLength(25_100);
+  const limited: Graphql = async <T>(query: string, variables: Record<string, unknown> = {}) => {
+    const answer = await large<{ item: { products: { pageInfo: object } } }>(query, variables);
+    const isLast = Number(variables.after) >= 24_750;
+    if (isLast) answer.item.products.pageInfo = { hasNextPage: false, endCursor: null };
+    return answer as T;
+  };
+  await expect(readItem(limited, plan, id)).rejects.toThrow("only 25000 products");
+});

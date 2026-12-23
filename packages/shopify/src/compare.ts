@@ -7,13 +7,13 @@ import { type FoundItem, markFound, SECONDS_BETWEEN_COMPARISONS } from "./change
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { type Plan, readAll, readPlan } from "./plan.ts";
+import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
 
 /** They wait for Shopify most of the time. Each one keeps a connection only while it gets a token. */
 const MAX_COMPARISONS = 10;
-/** Shopify does not count more. A larger collection waits as long as one with 250,000 products. */
-const MAX_COUNT = 25_000;
+/** A larger collection waits as long as one with 250,000 products. */
 const MAX_PAGES = 1000;
 /** To read more items than this only to compare them takes longer than an import. */
 const MAX_FOUND = 10_000;
@@ -73,7 +73,7 @@ const changedSince = (type: string, since: Date, fields = "") => `query ($after:
 async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] | undefined> {
   type Found = { id: string; updatedAt: string };
   const products = await readAll<Found>(graphql, changedSince("products", since), MAX_FOUND);
-  const collections = await readAll<Found & { productsCount: { count: number } }>(
+  const collections = await readAll<Found & { productsCount: { count: number } | null }>(
     graphql,
     changedSince("collections", since, "productsCount { count }"),
     MAX_FOUND,
@@ -81,11 +81,11 @@ async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] |
   if (products.length + collections.length > MAX_FOUND) return undefined;
   return [
     ...products.map((product) => ({ ...product, pages: 0 })),
-    ...collections.map(({ id, updatedAt, productsCount: { count } }) => ({
-      id,
-      updatedAt,
-      pages: count > MAX_COUNT ? MAX_PAGES : Math.max(1, Math.ceil(count / 250)),
-    })),
+    ...collections.map(({ id, updatedAt, productsCount }) => {
+      const count = productsCount?.count ?? 0;
+      const pages = count > MAX_COUNT ? MAX_PAGES : Math.max(1, Math.ceil(count / 250));
+      return { id, updatedAt, pages };
+    }),
   ];
 }
 

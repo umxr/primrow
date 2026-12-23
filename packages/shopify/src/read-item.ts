@@ -18,7 +18,12 @@ export const PAUSE_WHEN_THROTTLED_MS = 2000;
 /** For one page. */
 const MAX_PAUSES = 10;
 
-type Answer = { item: (Line & { updatedAt: string }) | null };
+/** Shopify gives one more than this for each longer list. */
+export const MAX_COUNT = 25_000;
+
+type Answer = {
+  item: (Line & { updatedAt: string; productsCount?: { count: number } | null }) | null;
+};
 
 const selectPage = ({ name, filter, fields }: Selection["connections"][number]) => `
   ${name}(${filter ? `${filter}, ` : ""}first: $first, after: $after) {
@@ -36,9 +41,9 @@ export async function readItem(
   plan: Plan,
   id: string,
 ): Promise<(Item & { updatedAt: string }) | undefined> {
-  const [type, { fields, connections }] = isProductId(id)
-    ? ["product", selectProduct(plan)]
-    : ["collection", selectCollection(plan)];
+  const [type, ownFields, { fields, connections }] = isProductId(id)
+    ? ["product", "updatedAt", selectProduct(plan)]
+    : ["collection", "updatedAt productsCount { count }", selectCollection(plan)];
   const sizes = PAGE_SIZES.values();
   let first = sizes.next().value;
 
@@ -66,7 +71,7 @@ export async function readItem(
     }
   }
 
-  const root = await read(`updatedAt ${fields} ${connections.map(selectPage).join("")}`);
+  const root = await read(`${ownFields} ${fields} ${connections.map(selectPage).join("")}`);
   if (!root) return undefined;
   const children: Line[] = [];
   for (const connection of connections) {
@@ -78,6 +83,11 @@ export async function readItem(
       page = next[connection.name] as Page<Line>;
       children.push(...page.nodes);
     }
+  }
+  // Shopify has a limit for the length of a list, and does not say what happens there. A short list
+  // must not replace the complete one of the import.
+  if ((root.productsCount?.count ?? 0) > MAX_COUNT && children.length <= MAX_COUNT) {
+    throw new ShopifyError(`Shopify gave only ${children.length} products of the collection`, 200);
   }
   return { root, children, updatedAt: root.updatedAt };
 }
