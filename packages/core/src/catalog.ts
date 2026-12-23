@@ -23,11 +23,27 @@ export interface Catalog {
   createStore(store: { defaultLocale: Locale }, client?: PoolClient): Promise<StoreId>;
   /** Deletes the store and all its data. You can repeat it. */
   deleteStore(storeId: StoreId, client?: PoolClient): Promise<void>;
+  listStores(): Promise<StoreId[]>;
+  /** For the search index. The stores that `forgetDeletedStore` did not remove from this list. */
+  listDeletedStores(): Promise<StoreId[]>;
+  forgetDeletedStore(storeId: StoreId): Promise<void>;
+  /** The stores that have changed products. The store that waits for the longest time is first. */
+  listChangedStores(): Promise<StoreId[]>;
   /**
    * The only access to the data of a store, so that no operation can omit the store. With a client,
-   * all operations are part of the transaction that the caller must open on that client.
+   * all operations use its connection, and the caller must open a transaction for a save or a removal.
    */
   forStore(storeId: StoreId, client?: PoolClient): StoreCatalog;
+}
+
+/** What the search index needs to know about one product. */
+export interface ProductState {
+  id: string;
+  /** A later save or removal of the product has a higher number. */
+  revision: number;
+  defaultLocale: Locale;
+  /** Null when the store removed the product. */
+  product: Product | null;
 }
 
 /**
@@ -56,6 +72,16 @@ export interface StoreCatalog {
   /** For the merchant. The product IDs include drafts and products that do not exist yet. */
   readCollectionForMerchant(id: string): Promise<Collection | undefined>;
 
+  /**
+   * For the search index. Gives the next products after this ID, in the order of the IDs, and an
+   * empty list after the last one.
+   */
+  readProductsAfter(id: string): Promise<ProductState[]>;
+  /** For the search index. Gives the oldest changes that `forgetChanges` did not remove. */
+  readChangedProducts(): Promise<ProductState[]>;
+  /** Keeps the change of a product that changed again. */
+  forgetChanges(changes: readonly Pick<ProductState, "id" | "revision">[]): Promise<void>;
+
   /** Gives undefined when the product is not published in the market. */
   readProductForShopper(id: string, context: ShopperContext): Promise<ShopperProduct | undefined>;
   /** Gives only the products that are published in the market. */
@@ -66,8 +92,8 @@ export interface StoreCatalog {
 }
 
 /** Each read is one statement, so that it cannot mix the data from before and after a save. */
-const READ_PRODUCTS = `
-  select store.default_locale, json_strip_nulls(json_build_object(
+const productJson = (onlyPrices = "") => `
+  json_strip_nulls(json_build_object(
     'id', product.id,
     'handle', product.handle,
     'title', product.title,
@@ -96,17 +122,49 @@ const READ_PRODUCTS = `
           )), '{}')
           from variant_price price
           where price.store_id = variant.store_id and price.product_id = variant.product_id
-            and price.variant_id = variant.id and ($3::text is null or price.market_id = $3)
+            and price.variant_id = variant.id ${onlyPrices}
         )
       ) order by variant.position), '[]')
       from variant
       where variant.store_id = product.store_id and variant.product_id = product.id
     )
-  )) as product
+  ))`;
+
+const READ_PRODUCTS = `
+  select store.default_locale,
+    ${productJson("and ($3::text is null or price.market_id = $3)")} as product
   from unnest($2::text[]) with ordinality as wanted (id, position)
   join product on product.store_id = $1 and product.id = wanted.id
   join store on store.id = product.store_id
   order by wanted.position`;
+
+const MAX_STATES = 500;
+/** Some products have thousands of variants in many markets, and 500 of them do not fit in memory. */
+const MAX_PRICES = 20_000;
+
+/** Gives at least one product, if there is one. */
+const readStates = (candidates: string) => `
+  with candidate as (${candidates} limit ${MAX_STATES}),
+  wanted as (
+    select *, sum((
+      select count(*) from variant_price price
+      where price.store_id = $1 and price.product_id = candidate.id
+    )) over (order by position rows between unbounded preceding and 1 preceding) as prices_before
+    from candidate
+  )
+  select wanted.id, wanted.revision::float8 as revision, store.default_locale as "defaultLocale",
+    case when product.id is not null then ${productJson()} end as product
+  from wanted
+  join store on store.id = $1
+  left join product on product.store_id = $1 and product.id = wanted.id
+  where coalesce(prices_before, 0) < ${MAX_PRICES}
+  order by position`;
+const READ_PRODUCTS_AFTER = readStates(`
+  select id, revision, id as position from product
+  where store_id = $1 and id > $2 order by id`);
+const READ_CHANGED_PRODUCTS = readStates(`
+  select product_id as id, revision, revision as position from product_change
+  where store_id = $1 order by revision`);
 
 const readCollection = (onlyPublished: string) => `
   select store.default_locale, json_strip_nulls(json_build_object(
@@ -133,8 +191,17 @@ const insert = (table: string, columns: string) => `
   insert into ${table} (store_id, ${columns})
   select $1, ${columns} from json_populate_recordset(null::${table}, $2)`;
 
-/** Two saves that lock their rows in the same order cannot wait for each other. */
-const SAVE_PRODUCTS = `
+/** Remembers the products of the statement `changed`, which gives an ID and a revision. */
+const addChanges = (changed: string) => `
+  with changed as (${changed})
+  insert into product_change (store_id, product_id, revision) select $1, id, revision from changed
+  on conflict (store_id, product_id) do update set revision = excluded.revision`;
+
+/**
+ * Two saves that lock their rows in the same order cannot wait for each other. The update takes its
+ * revision after it has the lock of the row, so that the last save has the highest revision.
+ */
+const SAVE_PRODUCTS = addChanges(`
   ${insert(
     "product",
     "id, handle, title, description, vendor, product_type, tags, images, metafields",
@@ -149,7 +216,24 @@ const SAVE_PRODUCTS = `
     tags = excluded.tags,
     images = excluded.images,
     metafields = excluded.metafields,
-    saved_at = clock_timestamp()`;
+    saved_at = clock_timestamp(),
+    revision = nextval('product_revision')
+  returning id, revision`);
+const REMOVE_PRODUCTS = addChanges(`
+  delete from product where store_id = $1 and saved_at < $2
+  returning id, nextval('product_revision') as revision`);
+/**
+ * Skips a row that a save has locked, because that row gets a new revision. This statement thus never
+ * waits, and it cannot block a save that waits for it.
+ */
+const FORGET_CHANGES = `
+  delete from product_change where store_id = $1 and product_id in (
+    select product_id from product_change
+    join unnest($2::text[], $3::bigint[]) as done (id, done_revision)
+      on product_id = id and revision = done_revision
+    where store_id = $1
+    for update of product_change skip locked
+  )`;
 const ADD_PUBLICATIONS = insert("product_publication", "product_id, market_id");
 const ADD_VARIANTS = insert("variant", "product_id, id, position, sku, available, options");
 const ADD_PRICES = insert(
@@ -210,7 +294,31 @@ export function createCatalog(pool: Pool): Catalog {
       return id;
     },
     async deleteStore(storeId, client) {
-      await (client ?? pool).query("delete from store where id = $1", [storeId]);
+      await (client ?? pool).query(
+        `with deleted as (delete from store where id = $1 returning id)
+         insert into deleted_store select id from deleted`,
+        [storeId],
+      );
+    },
+    async listStores() {
+      const { rows } = await pool.query<{ id: StoreId }>("select id from store");
+      return rows.map(({ id }) => id);
+    },
+    async listDeletedStores() {
+      const { rows } = await pool.query<{ id: StoreId }>("select id from deleted_store");
+      return rows.map(({ id }) => id);
+    },
+    async forgetDeletedStore(storeId) {
+      await pool.query("delete from deleted_store where id = $1", [storeId]);
+    },
+    async listChangedStores() {
+      const { rows } = await pool.query<{ id: StoreId }>(
+        `select id from store cross join lateral (
+           select revision from product_change where store_id = store.id order by revision limit 1
+         ) oldest
+         order by revision`,
+      );
+      return rows.map(({ id }) => id);
     },
     forStore: (storeId, client) => storeCatalog(pool, storeId, client),
   };
@@ -237,6 +345,10 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       [storeId, ids, market],
     );
     return rows;
+  }
+
+  async function readStates(sql: string, ...parameters: string[]) {
+    return (await database.query<ProductState>(sql, [storeId, ...parameters])).rows;
   }
 
   async function readCollection(sql: string, parameters: string[]) {
@@ -298,7 +410,11 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
 
     async removeNotSavedSince(time) {
       await inOneTransaction(async (client) => {
-        for (const table of ["product", "collection", "market"]) {
+        // No save of the store can be active, because a new product takes its revision before it can
+        // wait for the removal of the old one. The removal then has the higher revision.
+        await client.query("select from store where id = $1 for update", [storeId]);
+        await client.query(REMOVE_PRODUCTS, [storeId, time]);
+        for (const table of ["collection", "market"]) {
           await client.query(`delete from ${table} where store_id = $1 and saved_at < $2`, [
             storeId,
             time,
@@ -321,6 +437,17 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
 
     async readCollectionForMerchant(id) {
       return (await readCollection(READ_COLLECTION_FOR_MERCHANT, [id]))?.collection;
+    },
+
+    readProductsAfter: (id) => readStates(READ_PRODUCTS_AFTER, id),
+    readChangedProducts: () => readStates(READ_CHANGED_PRODUCTS),
+
+    async forgetChanges(changes) {
+      await database.query(FORGET_CHANGES, [
+        storeId,
+        changes.map(({ id }) => id),
+        changes.map(({ revision }) => revision),
+      ]);
     },
 
     async readProductForShopper(id, context) {

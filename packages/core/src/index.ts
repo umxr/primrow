@@ -1,4 +1,5 @@
-export { type Catalog, createCatalog, type StoreCatalog } from "./catalog.ts";
+export { type Catalog, createCatalog, type ProductState, type StoreCatalog } from "./catalog.ts";
+export { tryLock } from "./lock.ts";
 export { type Migrations, migrate } from "./migrate.ts";
 export type {
   Collection,
