@@ -82,6 +82,8 @@ it("refuses a wrong name of the parameter for the counts", async () => {
       expect(((await response.json()) as { error: string }).error).toMatch(/count/i);
     }
   }
+  const response = await read({ q: "linen", country: "GB" });
+  expect(response.status, "a storefront can send its other parameters too").toBe(200);
 });
 
 it("sends the full search to the engine, and all products without words", async () => {
