@@ -79,10 +79,42 @@ it("keeps the words of each language apart, and the exact values in the default 
     vendor: "Example",
     productType: "Coats",
     tags: ["winter"],
-    options: ["Colour=Blue", "Colour=Red"],
-    metafields: ["care=cold", "care=dry", "code=X1", "warm=true"],
+    metafields: { care: ["cold", "dry"], code: ["X1"], warm: ["true"] },
     numbers: { sizes: [1.5, 2] },
-    lowest: { eu: 9, uk: 8 },
+    every: {
+      options: ["Colour=Blue", "Colour=Red"],
+      prices: { eu: [10, 9], uk: [8] },
+      lowest: { eu: 9, uk: 8 },
+      // The second variant has no price in "uk".
+      highest: { eu: 10 },
+    },
+    buyable: {
+      options: ["Colour=Red"],
+      prices: { eu: [9] },
+      lowest: { eu: 9 },
+      highest: { eu: 9 },
+    },
+    choices: [
+      {
+        option: "Colour=Blue",
+        every: { options: ["Colour=Blue"], prices: { eu: [10], uk: [8] } },
+        buyable: { options: [], prices: {} },
+      },
+      {
+        option: "Colour=Red",
+        every: { options: ["Colour=Red"], prices: { eu: [9] } },
+        buyable: { options: ["Colour=Red"], prices: { eu: [9] } },
+      },
+    ],
+    manyChoices: false,
+    labels: {
+      // "care" has two values and one German text, so nothing tells which value it is.
+      de: [
+        '["type","Coats","Mäntel"]',
+        '["option","Colour","Farbe"]',
+        '["option.Colour","Blue","Blau"]',
+      ],
+    },
     prices: [
       {
         market: "eu",
@@ -121,16 +153,20 @@ it.each([
 });
 
 it("does not mix a name and its value", () => {
-  const { metafields } = toDocument(
+  const { every } = toDocument(
     product({
-      metafields: {
-        "a=b": { type: "string", value: "c" },
-        a: { type: "string", value: "b=c" },
-      },
+      variants: [
+        variant("1", {
+          options: [
+            { name: { en: "a=b" }, value: { en: "c" } },
+            { name: { en: "a" }, value: { en: "b=c" } },
+          ],
+        }),
+      ],
     }),
     "en",
   );
-  expect(new Set(metafields).size).toBe(2);
+  expect(new Set(every.options).size).toBe(2);
 });
 
 it("accepts each name of a locale, but gives no field to a name with special characters", () => {

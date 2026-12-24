@@ -11,10 +11,13 @@ import {
 } from "@primrow/core";
 import {
   COLLECTION_SORT_ORDERS,
+  type InTurn,
+  MAX_COUNTED_VALUES,
   MAX_RESULTS,
   type SearchEngine,
   SearchEngineError,
   SearchRefusedError,
+  type SearchResult,
   SORT_ORDERS,
 } from "@primrow/search";
 import type { Context } from "hono";
@@ -22,7 +25,13 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { clientOf } from "./client-address.ts";
-import { FILTER_RULES, filterParameters, readFilters, refuseFilters } from "./filters.ts";
+import {
+  FILTER_RULES,
+  filterParameters,
+  type NamedCount,
+  readFilters,
+  refuseFilters,
+} from "./filters.ts";
 import { bearerTokenOf, content, failure } from "./http.ts";
 import { createKeyCache } from "./key-cache.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
@@ -161,6 +170,41 @@ const SearchResults = z
     products: Products,
     total: z.number().int().openapi({ description: "The products on all pages" }),
     page: z.number().int(),
+    filters: z
+      .array(
+        z
+          .object({
+            filter: z.string().openapi({
+              description: "The name of the parameter that selects a value",
+              example: "filter.option.Color",
+            }),
+            label: z.string().optional().openapi({
+              description: "The name of an option, in the language of the shopper",
+            }),
+            values: z
+              .array(
+                z.object({
+                  value: z.string().openapi({ description: "For the address", example: "Red" }),
+                  label: z.string().openapi({ description: "For the shopper", example: "Rouge" }),
+                  count: z.number().int().openapi({
+                    description:
+                      "The products that the shopper gets with this value and with all other filters",
+                  }),
+                }),
+              )
+              .optional()
+              .openapi({
+                description: `The value with the most products is first. ${MAX_COUNTED_VALUES} values at most, and each selected value`,
+              }),
+            min: z.number().optional().openapi({
+              description: "The lowest price or number. Absent when no product has one",
+            }),
+            max: z.number().optional(),
+          })
+          .openapi("FilterValues"),
+      )
+      .optional()
+      .openapi({ description: "Only when the request has `count`, and in the same order" }),
   })
   .openapi("SearchResults");
 const Completions = z.object({ products: Products }).openapi("Completions");
@@ -313,10 +357,13 @@ export function addApi(
   }
 
   /** Gives the products, or the reason that there are none. */
-  async function answer<T extends object>(c: Context, caller: Caller, find: () => Promise<T>) {
-    const { storeId, shopper: client } = caller;
+  async function answer<T extends object>(
+    c: Context,
+    { storeId, shopper: client }: Caller,
+    find: (inTurn: InTurn) => Promise<T>,
+  ) {
     try {
-      return c.json(await turns.take({ storeId, client }, find), 200);
+      return c.json(await find((search) => turns.take({ storeId, client }, search)), 200);
     } catch (error) {
       if (error instanceof NoTurnError) {
         c.header("Retry-After", String(RETRY_TURN_AFTER_S));
@@ -331,6 +378,15 @@ export function addApi(
       logFailure(`A search of store ${storeId} failed: ${error.code}`);
       return unavailable(c);
     }
+  }
+  /** Puts the names of the address next to the counts. */
+  function toPage({ counts, ...result }: SearchResult, named: NamedCount[], page: number) {
+    const filters = counts?.map(({ range, ...count }, index) => ({
+      filter: named[index]?.filter ?? "",
+      ...count,
+      ...range,
+    }));
+    return { ...result, page, ...(filters && { filters }) };
   }
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow("public", "secret");
@@ -354,11 +410,13 @@ export function addApi(
     }),
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
-      const { caller, filters } = c.var;
-      return answer(c, caller, async () => ({
-        ...(await engine.search(caller.storeId, { ...query, text, filters })),
-        page: query.page,
-      }));
+      const { caller, filters, counts: named } = c.var;
+      const counts = named.map(({ one }) => one);
+      return answer(c, caller, async (inTurn) => {
+        const all = { ...query, text, filters, counts };
+        const found = await engine.search(caller.storeId, all, inTurn);
+        return toPage(found, named, query.page);
+      });
     },
   );
 
@@ -378,8 +436,8 @@ export function addApi(
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
       const { caller } = c.var;
-      return answer(c, caller, async () => ({
-        products: await engine.complete(caller.storeId, { ...query, text }),
+      return answer(c, caller, async (inTurn) => ({
+        products: await engine.complete(caller.storeId, { ...query, text }, inTurn),
       }));
     },
   );
@@ -399,11 +457,13 @@ export function addApi(
     (c) => {
       const { id: collection } = c.req.valid("param");
       const query = c.req.valid("query");
-      const { caller, filters } = c.var;
-      return answer(c, caller, async () => ({
-        ...(await engine.listCollection(caller.storeId, { ...query, collection, filters })),
-        page: query.page,
-      }));
+      const { caller, filters, counts: named } = c.var;
+      const counts = named.map(({ one }) => one);
+      return answer(c, caller, async (inTurn) => {
+        const all = { ...query, collection, filters, counts };
+        const found = await engine.listCollection(caller.storeId, all, inTurn);
+        return toPage(found, named, query.page);
+      });
     },
   );
 

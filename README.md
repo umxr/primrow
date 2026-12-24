@@ -123,7 +123,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - `/v1/collections/{id}/products` lists a collection. It has the same parameters, but no `q`, and `sort` is `collection` (the order of the merchant), `price_asc` or `price_desc`. Encode the ID, for example `gid%3A%2F%2Fshopify%2FCollection%2F1`.
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
 - Each shopper address can do 100 requests each second with a public key, and 200 at once after a quiet time. This needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, and with a secret key, the limit is for the key. Each server process has its own limit.
-- The search engine is shared. One shopper can do 2 to 4 searches at the same time, and one store 6 or more. The numbers follow the processors of the engine. A secret key has only the limit of the store. More searches wait for 1 second at most. Then the status is 429, or 503 when other clients are the reason.
+- The search engine is shared. One shopper can do 2 to 4 searches at the same time, and one store 6 or more. The numbers follow the processors of the engine. A secret key has only the limit of the store. A request with `count` needs more than one search. More searches wait for 1 second at most. Then the status is 429, or 503 when other clients are the reason.
 - After an update of Primrow, searches can give 503 until the new index of the store is ready.
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
 - The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.
@@ -144,6 +144,32 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - A value is the exact text in the default language of the store, also when `locale` is a different language. Thus one address operates in each language.
 - A request can have 10 filters and 50 values. A filter that does not exist gives the status 400.
 - `sort` by price uses the lowest price of the product, not the price of the variant that the filters found.
+
+### Values and counts for the filters
+
+`count` asks for the values of a filter, with the number of products. Repeat it for each filter, 10 at most: `count=option.Color&count=price`. The names are `vendor`, `type`, `tag`, `available`, `price`, `option.<name>`, `metafield.<key>` and `number.<key>`. The answer then also has `filters`, in the same order:
+
+```json
+{
+  "filters": [
+    {
+      "filter": "filter.option.Color",
+      "label": "Couleur",
+      "values": [
+        { "value": "Red", "label": "Rouge", "count": 12 },
+        { "value": "Blue", "label": "Bleu", "count": 7 }
+      ]
+    },
+    { "filter": "filter.price", "min": 5, "max": 80 }
+  ]
+}
+```
+
+- Show `label` to the shopper, and send `value` with the parameter in `filter`. The label is in the language of `locale`.
+- `count` is the number of products that the shopper gets with this value and with all other filters. The selected values of the same filter do not change it. Thus the shopper sees that Blue has 7 products, also after a click on Red.
+- The value with the most products is first. A filter gives 100 values at most, and also each selected value.
+- `price` and `number.<key>` give the lowest and the highest number. They are absent when no product has one.
+- Ask only for the filters that you show, because each count makes the search slower.
 
 `/openapi.json` describes all endpoints, also those for the keys.
 

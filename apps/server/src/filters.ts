@@ -1,8 +1,9 @@
-import type { Filter, Range } from "@primrow/search";
+import type { Countable, Filter, Range } from "@primrow/search";
 import { createMiddleware } from "hono/factory";
 
 const MAX_FILTERS = 10;
 const MAX_VALUES = 50;
+const MAX_COUNTS = 10;
 
 /** The message names the parameter, and does not repeat its value. */
 class FilterError extends Error {
@@ -82,25 +83,49 @@ function toFilters(parameters: Record<string, string[]>): Filter[] {
   return filters;
 }
 
+/** A filter that the answer counts, and its name in the address. */
+export interface NamedCount {
+  filter: string;
+  one: Countable;
+}
+
+function toCounts(names: string[] = []): NamedCount[] {
+  const counts = [...new Set(names)].map((name): NamedCount => {
+    const [, text] = /^(vendor|type|tag)$/.exec(name) ?? [];
+    const [, by, pairName] = /^(option|metafield|number)\.(.+)$/s.exec(name) ?? [];
+    const filter = `filter.${name}`;
+    if (text) return { filter, one: { by: TEXTS[text as keyof typeof TEXTS] } };
+    if (name === "price" || name === "available") return { filter, one: { by: name } };
+    if (pairName) return { filter, one: { by: by as "option", name: pairName } };
+    throw new FilterError("count", "This filter does not exist");
+  });
+  if (counts.length > MAX_COUNTS) {
+    throw new FilterError("count", `A request can count ${MAX_COUNTS} filters at most`);
+  }
+  return counts;
+}
+
 /**
  * Reads the filters of the address. It refuses each name that starts with "filter" and that it does
  * not know, because a typing error must not show all products.
  */
-export const readFilters = createMiddleware<{ Variables: { filters: Filter[] } }>(
-  async (c, next) => {
-    try {
-      c.set("filters", toFilters(c.req.queries() as Record<string, string[]>));
-    } catch (error) {
-      if (error instanceof FilterError) return c.json({ error: error.message }, 400);
-      throw error;
-    }
-    return next();
-  },
-);
+export const readFilters = createMiddleware<{
+  Variables: { filters: Filter[]; counts: NamedCount[] };
+}>(async (c, next) => {
+  try {
+    const parameters = c.req.queries() as Record<string, string[]>;
+    c.set("filters", toFilters(parameters));
+    c.set("counts", toCounts(parameters.count));
+  } catch (error) {
+    if (error instanceof FilterError) return c.json({ error: error.message }, 400);
+    throw error;
+  }
+  return next();
+});
 
 /** For an endpoint without filters. */
 export const refuseFilters = createMiddleware<object>(async (c, next) => {
-  const name = Object.keys(c.req.queries()).find(isFilter);
+  const name = Object.keys(c.req.queries()).find((name) => isFilter(name) || name === "count");
   return name ? c.json({ error: `${name}: This endpoint has no filters` }, 400) : next();
 });
 
@@ -116,6 +141,14 @@ const inAddress = <T>(name: string, description: string, schema: T) => ({
 });
 /** The description of all filters for the API. */
 export const filterParameters = [
+  {
+    ...inAddress(
+      "count",
+      `The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. ${MAX_COUNTS} at most`,
+      { ...texts, maxItems: MAX_COUNTS },
+    ),
+    example: ["vendor", "option.Color", "price"],
+  },
   inAddress("filter.vendor", "One of these vendors", texts),
   inAddress("filter.type", "One of these product types", texts),
   inAddress("filter.tag", "One of these tags", texts),

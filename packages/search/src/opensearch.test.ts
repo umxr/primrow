@@ -4,10 +4,11 @@ import type { AddressInfo } from "node:net";
 import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
-import { DOCUMENT_VERSION, toDocument } from "./document.ts";
+import { DOCUMENT_VERSION, MAX_CHOICES, toDocument } from "./document.ts";
 import type {
   CollectionQuery,
   CompletionQuery,
+  Countable,
   Filter,
   Range,
   SearchEngine,
@@ -80,6 +81,33 @@ describe("with a false engine", () => {
     await expect(search).rejects.toMatchObject({ name: "SearchEngineError" });
     expect(performance.now() - start).toBeLessThan(800);
     expect(requests).toBe(2);
+  });
+
+  it("starts each of its searches in a turn, and fails when one of them gets no turn", async () => {
+    let requests = 0;
+    const engine = await startEngine((_request, response) => {
+      requests++;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ hits: { total: { value: 0 }, hits: [] } }));
+    });
+    const query: SearchQuery = {
+      ...{ text: "shrit", locale: "en", market: "uk", limit: 1 },
+      filters: [{ by: "option", name: "Color", values: ["Red"] }],
+      counts: [{ by: "option", name: "Color" }, { by: "vendor" }],
+    };
+    let turns = 0;
+    const search = (last = Number.POSITIVE_INFINITY) =>
+      engine.search(randomUUID() as StoreId, query, (start) =>
+        ++turns > last ? Promise.reject(new Error("no turn")) : start(),
+      );
+    await search();
+    // The products, two counts and the texts of the option. Then the search without the filter.
+    expect(turns).toBeGreaterThan(4);
+    expect(requests).toBe(turns);
+    for (let last = turns - 1; last >= 0; last--) {
+      turns = 0;
+      await expect(search(last), `${last} turns`).rejects.toThrow("no turn");
+    }
   });
 });
 
@@ -221,7 +249,7 @@ describe("with the real engine", () => {
     expect(products.map(({ id }) => id)).toEqual(["a", "b"]);
   });
 
-  it("finds the same products as a simple calculation for each group of filters", async () => {
+  it("finds the same products and counts as a simple calculation for each group of filters", async () => {
     // The same numbers in each run.
     let seed = 1;
     const random = (count: number) => {
@@ -234,7 +262,7 @@ describe("with the real engine", () => {
     const colors = ["Red", "Blue", "red", "Red=M"];
     const sizes = ["S", "M", "L"];
     const products = Array.from({ length: 250 }, (_, index) => {
-      const variants = Array.from({ length: random(6) }, (_, variant) => ({
+      const variants: Product["variants"] = Array.from({ length: random(6) }, (_, variant) => ({
         id: `${variant}`,
         available: random(3) > 0,
         options: [
@@ -247,6 +275,14 @@ describe("with the real engine", () => {
             .map((market) => [market, { amount: `${random(10)}.${random(10)}0`, currency: "EUR" }]),
         ),
       }));
+      // Some products have too many option values for `choices`.
+      for (let code = 0; index % 10 === 0 && code <= MAX_CHOICES; code++) {
+        const prices = Object.fromEntries(
+          markets.map((market) => [market, { amount: "5.00", currency: "EUR" }]),
+        );
+        const options = [{ name: { en: "Code" }, value: { en: `${code}` } }];
+        variants.push({ id: `code ${code}`, available: false, options, prices });
+      }
       return product(
         String(index).padStart(3, "0"),
         {},
@@ -310,27 +346,81 @@ describe("with the real engine", () => {
       }
     };
 
-    let found = 0;
-    for (let round = 0; round < 300; round++) {
-      const market = pick(markets);
-      const filters = makers.filter(() => random(5) < 2).map((make) => make());
+    const findAll = (filters: Filter[], market: string) => {
       const variantFilters = filters.filter(({ by }) =>
         ["option", "price", "available"].includes(by),
       );
       const others = filters.filter((filter) => !variantFilters.includes(filter));
-      const expected = products
-        .filter(
-          (each) =>
-            others.every((filter) => matches(filter, market, each)) &&
-            (variantFilters.length === 0 ||
-              each.variants.some((variant) =>
-                variantFilters.every((filter) => matches(filter, market, each, variant)),
-              )),
-        )
-        .map(({ id }) => id);
-      const result = await search({ text: undefined, market, limit: 250, filters });
+      return products.flatMap((shown) => {
+        if (!others.every((filter) => matches(filter, market, shown))) return [];
+        const variants = shown.variants.filter((variant) =>
+          variantFilters.every((filter) => matches(filter, market, shown, variant)),
+        );
+        return variantFilters.length === 0 || variants.length > 0 ? [{ shown, variants }] : [];
+      });
+    };
+
+    const values = {
+      "option Color": colors,
+      "option Size": sizes,
+      vendor: ["A", "B"],
+      tag: ["x", "y", "z"],
+      available: ["true"],
+    };
+    const counts: Countable[] = [
+      { by: "option", name: "Color" },
+      { by: "option", name: "Size" },
+      { by: "vendor" },
+      { by: "tag" },
+      { by: "available" },
+      { by: "price" },
+      { by: "number", name: "w.min" },
+    ];
+    const nameOf = (one: Countable | Filter) => ("name" in one ? `${one.by} ${one.name}` : one.by);
+    function countAll(one: Countable, filters: Filter[], market: string) {
+      const own = filters.find((filter) => nameOf(filter) === nameOf(one));
+      const others = filters.filter((filter) => filter !== own);
+      if (one.by === "price" || one.by === "number") {
+        const numbers = findAll(others, market).flatMap(({ shown, variants }) =>
+          one.by === "price"
+            ? variants.flatMap(({ prices: { [market]: price } }) =>
+                price ? [Number(price.amount)] : [],
+              )
+            : (shown.metafields["w.min"] as { value: number[] }).value,
+        );
+        const range = { min: Math.min(...numbers), max: Math.max(...numbers) };
+        return numbers.length > 0 ? { range } : {};
+      }
+      const selected: readonly string[] = own && "values" in own ? own.values : own ? ["true"] : [];
+      const list = values[nameOf(one) as keyof typeof values]
+        .map((value) => {
+          const filter = one.by === "available" ? one : { ...one, values: [value] };
+          const count = findAll([...others, filter as Filter], market).length;
+          return { value, label: value, count };
+        })
+        .filter(({ value, count }) => count > 0 || selected.includes(value))
+        .toSorted((a, b) => b.count - a.count || (a.value < b.value ? -1 : 1));
+      return { ...(one.by === "option" && { label: one.name }), values: list };
+    }
+
+    let found = 0;
+    for (let round = 0; round < 300; round++) {
+      const market = pick(markets);
+      const filters = makers.filter(() => random(5) < 2).map((make) => make());
+      const context = JSON.stringify({ market, filters });
+      const result = await search({ text: undefined, market, limit: 250, filters, counts });
       const ids = result.products.map(({ id }) => id).toSorted();
-      expect(ids, JSON.stringify({ market, filters })).toEqual(expected);
+      expect(ids, context).toEqual(findAll(filters, market).map(({ shown }) => shown.id));
+      for (const [index, one] of counts.entries()) {
+        const expected = countAll(one, filters, market);
+        const counted = result.counts?.[index];
+        // The order of selected values without products does not matter.
+        const sorted = counted?.values?.toSorted(
+          (a, b) => b.count - a.count || (a.value < b.value ? -1 : 1),
+        );
+        const sortedCount = { ...counted, ...(sorted && { values: sorted }) };
+        expect(sortedCount, `${nameOf(one)} ${context}`).toEqual(expected);
+      }
       if (filters.length > 0) found += ids.length;
     }
     expect(found, "the filters find products").toBeGreaterThan(1000);
@@ -344,7 +434,10 @@ describe("with the real engine", () => {
     const variants = Array.from({ length: 2048 }, (_, index) => ({
       id: `${index}`,
       available: true,
-      options: [{ name: { en: "Size" }, value: { en: `${index}` } }],
+      options: ["Size", "Length", "Width"].map((name) => ({
+        name: { en: name },
+        value: { en: `${index}` },
+      })),
       prices,
     }));
     const collections = Object.fromEntries(
