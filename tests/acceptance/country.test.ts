@@ -1,11 +1,12 @@
 // UMA-336: a storefront knows the country of a shopper, but not the ID of a market.
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Parameters, type Results, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
-import { gid, type TestStore } from "./shopify-store.ts";
+import { gid, type TestMarket, type TestStore } from "./shopify-store.ts";
 
 const STORE: TestStore = {
   locales: [{ locale: "en", published: true }],
@@ -24,7 +25,13 @@ const STORE: TestStore = {
   ],
   collections: [{ id: 1, title: "All", productIds: [1, 2] }],
 };
+const [EUROPE, GERMANY, BRITAIN] = STORE.markets as [TestMarket, TestMarket, TestMarket];
 const COLLECTION = `collections/${encodeURIComponent(gid("Collection", 1))}/products`;
+
+interface ComparisonDriver {
+  /** Starts the regular comparison with Shopify now. */
+  requestComparison(databaseUrl: string, shop: string, type: "recent" | "full"): Promise<void>;
+}
 
 let database: TestDatabase;
 let engine: TestEngine;
@@ -123,4 +130,104 @@ it("needs one of the two parameters, and refuses a wrong country", async () => {
       expect(await response.json()).toEqual({ error: expect.stringMatching(/./) });
     }
   }
+});
+
+const TEST_MS = 60_000;
+/** The server reads the markets of a store again after some seconds. */
+const waitForServer = () => sleep(6000);
+const waitUntil = (message: string, isTrue: () => Promise<boolean>) =>
+  expect.poll(isTrue, { message, timeout: 30_000, interval: 50 }).toBe(true);
+
+/** Gives a store with these markets, and the tools to change them. */
+async function installMarkets(name: string, markets: TestMarket[], backupRegion = "GB") {
+  const domain = `${name}.myshopify.com`;
+  const products = STORE.products.map((product) => ({ ...product, notIn: [] }));
+  const store = { ...STORE, products, markets, backupRegion };
+  const one = await installShop(server, shopify, domain, store);
+  const readState = async () =>
+    ((await (await server.readImport(domain)).json()) as { state: string }).state;
+  /** Gives the number of products and the first price, as "2 for 20 EUR". */
+  const find = async (country: string) => {
+    const results = await inCountry(country, "search", {}, one);
+    const price = priceOf(results);
+    return `${results.total} for ${price?.min} ${price?.currency}`;
+  };
+  await waitUntil("the import is done", async () => (await readState()) === "done");
+  await waitUntil(
+    "the index is ready",
+    async () => (await inCountry("FR", "search", {}, one)).total === 2,
+  );
+
+  const { source } = one;
+  /** Starts the comparison with Shopify. An import with the new markets follows. */
+  async function setMarkets(next: TestMarket[]) {
+    source.store = { ...source.store, markets: next };
+    const file = new URL("../../packages/shopify/src/acceptance-driver.ts", import.meta.url);
+    const { driver } = (await import(file.href)) as { driver: ComparisonDriver };
+    await driver.requestComparison(database.url, domain, "recent");
+  }
+  /** Shopify has started to make the file of the products, but does not give it. */
+  async function setMarketsAndHold(next: TestMarket[]) {
+    const { length } = source.operations;
+    source.isHeld = true;
+    await setMarkets(next);
+    await waitUntil("an import starts", async () => source.operations.length > length);
+  }
+  return { source, find, readState, setMarkets, setMarketsAndHold };
+}
+
+it("moves the shoppers to a new market only when it has its products", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installMarkets("new-market", [EUROPE, BRITAIN], "DE");
+  expect(await store.find("DE")).toBe("2 for 20 EUR");
+
+  await store.setMarketsAndHold([EUROPE, GERMANY, BRITAIN]);
+  await waitForServer();
+  // Germany is also the backup region, so the shoppers in the United States are in its market.
+  for (const country of ["DE", "US", "FR"]) {
+    expect(await store.find(country), country).toBe("2 for 20 EUR");
+  }
+  store.source.isHeld = false;
+  const answers = new Set<string>();
+  await waitUntil("Germany has its own prices", async () => {
+    const answer = await store.find("DE");
+    answers.add(answer);
+    return answer === "2 for 30 EUR";
+  });
+  expect(answers, "no shopper gets a part of the products").toEqual(
+    new Set(["2 for 20 EUR", "2 for 30 EUR"]),
+  );
+  expect(await store.find("US")).toBe("2 for 30 EUR");
+  expect(await store.find("FR")).toBe("2 for 20 EUR");
+
+  // The other market already has its products.
+  await store.setMarketsAndHold([EUROPE, BRITAIN]);
+  for (const country of ["DE", "US"]) {
+    await waitUntil(country, async () => (await store.find(country)) === "2 for 20 EUR");
+  }
+  store.source.isHeld = false;
+});
+
+it("keeps the shoppers in their market when the import of a new one fails", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installMarkets("failed-import", [EUROPE, BRITAIN]);
+  store.source.hasBulkAccess = false;
+  await store.setMarkets([EUROPE, GERMANY, BRITAIN]);
+  await waitUntil("the import fails", async () => (await store.readState()) === "failed");
+  await waitForServer();
+  expect(await store.find("DE")).toBe("2 for 20 EUR");
+});
+
+it("has the prices of a market also when a smaller market has some of its countries", {
+  timeout: TEST_MS,
+}, async () => {
+  const world = { id: 5, countries: ["FR", "US", "CA"], currency: "USD", rate: 5 };
+  const eurozone = { ...EUROPE, countries: ["DE", "FR"] };
+  const { find } = await installMarkets("overlap", [eurozone, GERMANY, world], "US");
+  expect(await find("FR")).toBe("2 for 20 EUR");
+  expect(await find("DE")).toBe("2 for 30 EUR");
+  expect(await find("CA")).toBe("2 for 50 USD");
+  expect(await find("JP")).toBe("2 for 50 USD");
 });
