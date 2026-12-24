@@ -311,10 +311,11 @@ describe("the text of a rule", () => {
   });
 
   it("also operates when no product has the words", async () => {
-    // Without the rule, "blet" is a typing error of "belt".
-    await saveDraft([{ queries: ["blet"], pin: [product(7)] }]);
-    expect(idsOf(await withDraft("search", { q: "blet" }))).toEqual([7]);
+    // A pinned product never removes the products that the shopper gets without the rule.
+    await saveDraft([{ queries: ["blet", "couch"], pin: [product(7)] }]);
     expect(idsOf(await shop.get("search", { q: "blet" }))).toEqual([5]);
+    expect(idsOf(await withDraft("search", { q: "blet" }))).toEqual([7, 5]);
+    expect(idsOf(await withDraft("search", { q: "couch" }))).toEqual([7]);
     // The rule for the correct word is not for the word with an error.
     await saveDraft([{ queries: ["belt"], hide: [products(5)] }]);
     expect(idsOf(await withDraft("search", { q: "blet" }))).toEqual([5]);
