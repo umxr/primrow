@@ -31,6 +31,12 @@ const INVISIBLE = /[\p{Cf}--[\u200c\u200d]]/gv;
 /** Gives each letter with an accent one form. Removes characters such as a soft hyphen from words. */
 const clean = (text: string) => text.normalize("NFC").replace(INVISIBLE, "");
 
+/** The engine makes two words of "linen,shirt", but one of "1,000". */
+const BETWEEN_WORDS = /(?<!\p{Nd})[,;]|[,;](?!\p{Nd})/gu;
+/** Gives undefined for a text of signs only. */
+const splitWords = (cleaned: string) =>
+  cleaned.replace(BETWEEN_WORDS, " ").match(WORDS) ?? undefined;
+
 const HYPHEN = new RegExp(`[${HYPHENS}]`, "g");
 export const withoutHyphens = (word: string) => word.replace(HYPHEN, "");
 
@@ -42,16 +48,27 @@ export function toSearchable(text: string): string[] {
 
 /** The accents of Latin and Greek letters. Other marks are different letters, for example in Hindi. */
 const ACCENTS = /[\u0300-\u036f]/g;
+/** Small letters that the engine also reads as these ones, and that have no accent to remove. */
+const PLAIN_LETTERS = new Map(
+  Object.entries({ ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ð: "d", þ: "th", ł: "l", ı: "i" }),
+);
+const SPECIAL_LETTERS = new RegExp(`[${[...PLAIN_LETTERS.keys()].join("")}]`, "g");
+const plainLetters = (word: string) =>
+  word
+    .toLowerCase()
+    .replace(SPECIAL_LETTERS, (letter) => PLAIN_LETTERS.get(letter) ?? letter)
+    .normalize("NFD")
+    .replace(ACCENTS, "")
+    .normalize("NFC");
 
 /**
  * Two texts with the same key are the same text for a rule of the merchant. Capital letters, accents,
  * spaces, signs and hyphens make no difference.
  */
 export function textKey(text: string): string {
-  const cleaned = clean(text);
-  const words = cleaned.match(WORDS) ?? [cleaned.trim()];
-  const key = words.map(withoutHyphens).join(" ").toLowerCase();
-  return key.normalize("NFD").replace(ACCENTS, "").normalize("NFC");
+  const cleaned = clean(text).replaceAll("’", "'");
+  const words = splitWords(cleaned) ?? [cleaned.trim()];
+  return plainLetters(words.map(withoutHyphens).join(" "));
 }
 
 export interface SearchWord {
@@ -70,7 +87,7 @@ interface TextWords {
 /** The locale is the language of the shopper. */
 export function wordsOf(text: string, locale: Locale): TextWords {
   // A text of signs only goes to the engine as it is. It finds nothing, or a product with an emoji.
-  const found = clean(text).match(WORDS) ?? [text];
+  const found = splitWords(clean(text)) ?? [text];
   const words = found.map((word, index) => ({ word, isLast: index === found.length - 1 }));
   const isSmall = ({ word }: SearchWord) => SMALL_WORDS.has(word.toLowerCase());
   if (!isEnglish(locale) || words.every(isSmall)) return { needed: words, small: [] };

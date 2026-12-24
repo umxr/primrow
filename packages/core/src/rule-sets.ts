@@ -67,11 +67,12 @@ export interface RuleSets {
   /** Gives undefined for a version that the merchant did not publish. */
   readVersion(storeId: StoreId, version: number): Promise<(PublishedVersion & RuleSet) | undefined>;
   /**
-   * For the searches of the shoppers. The content is absent when the published version is the known
-   * one. The version is 0 when the merchant published nothing.
+   * For the searches. The content is absent when the version is the known one. The version is 0 when
+   * the merchant saved or published nothing.
    */
-  readPublished(
+  readNewer(
     storeId: StoreId,
+    state: "draft" | "published",
     known?: number,
   ): Promise<{ version: number; content?: RuleSet | undefined }>;
 }
@@ -157,12 +158,12 @@ export function createRuleSets(pool: Pool): RuleSets {
       return { ...published, ...content };
     },
 
-    async readPublished(storeId, known) {
+    async readNewer(storeId, state, known) {
       const { rows } = await pool.query<{ version: number; content: RuleSet | null }>(
         `select version, case when version is distinct from $2 then content end as content
-         from rule_version where store_id = $1 and published_at is not null
+         from rule_version where store_id = $1 and (published_at is not null or $3)
          order by version desc limit 1`,
-        [storeId, known],
+        [storeId, known, state === "draft"],
       );
       if (!rows[0]) return { version: 0, ...(known !== 0 && { content: { rules: [] } }) };
       const { version, content } = rows[0];

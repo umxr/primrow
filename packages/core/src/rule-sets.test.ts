@@ -35,22 +35,24 @@ it("keeps each text of a rule", async () => {
   const content = named(`Blau \u0000 🧦 "\\ \ud800`);
   await sets.publish(store, (await sets.saveDraft(store, content)).version);
   expect(await sets.readDraft(store)).toEqual({ version: 1, published: true, ...content });
-  expect(await sets.readPublished(store)).toEqual({ version: 1, content });
+  expect(await sets.readNewer(store, "published")).toEqual({ version: 1, content });
 });
 
-it("sends the content of the published version only when it is new", async () => {
+it("sends the content only when it is new", async () => {
   const store = await newStore();
   const empty = { version: 0, content: { rules: [] } };
-  expect(await sets.readPublished(store)).toEqual(empty);
-  expect(await sets.readPublished(store, 0)).toEqual({ version: 0 });
+  expect(await sets.readNewer(store, "published")).toEqual(empty);
+  expect(await sets.readNewer(store, "published", 0)).toEqual({ version: 0 });
   await sets.publish(store, (await sets.saveDraft(store, named("a"))).version);
   await sets.saveDraft(store, named("b"));
-  expect(await sets.readPublished(store, 0)).toEqual({ version: 1, content: named("a") });
-  expect(await sets.readPublished(store, 1)).toEqual({ version: 1 });
+  expect(await sets.readNewer(store, "published", 0)).toEqual({ version: 1, content: named("a") });
+  expect(await sets.readNewer(store, "published", 1)).toEqual({ version: 1 });
+  expect(await sets.readNewer(store, "draft", 1)).toEqual({ version: 2, content: named("b") });
+  expect(await sets.readNewer(store, "draft", 2)).toEqual({ version: 2 });
   // A backup of the database can bring an old version back.
-  expect(await sets.readPublished(store, 7)).toEqual({ version: 1, content: named("a") });
+  expect(await sets.readNewer(store, "published", 7)).toEqual({ version: 1, content: named("a") });
   await createCatalog(pool).deleteStore(store);
-  expect(await sets.readPublished(store, 1)).toEqual(empty);
+  expect(await sets.readNewer(store, "published", 1)).toEqual(empty);
 });
 
 it("keeps one draft and the last published versions", { timeout: 60_000 }, async () => {

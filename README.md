@@ -218,9 +218,9 @@ curl -X PUT http://localhost:3000/v1/rules/draft \
 - **Conflict:** for a product with more than one action, the first of these wins: hide, pin, bury, boost. The order of the rules is only important for pinned products: those of the first rule are first.
 - **Pin:** in a search, a pinned product does not need the words of the shopper. It always needs the market and the filters of the shopper. In a collection, it must be a product of the collection.
 - **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
-- **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. Write "shirt" and "shirts" if the rule is for both.
+- **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. "T-shirt" is equal to "tshirt", and not to "t shirt". Write "shirt" and "shirts" if the rule is for both.
 - **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
-- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values. A search text or a collection can be in 5 rules.
+- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. A search text or a collection can be in 5 rules.
 
 Shoppers do not see a draft. Do these steps to give it to them:
 

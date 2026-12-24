@@ -15,7 +15,7 @@ function start() {
   const rows = new Map([[key, owner]]);
   const answer = async (key: string): Promise<KeyOwner | undefined> => rows.get(key);
   const query = vi.fn(answer);
-  return { rows, query, answer, find: createCheckedCache(query, { isPossible: hasKeyFormat }) };
+  return { rows, query, answer, find: createCheckedCache(query, hasKeyFormat) };
 }
 
 it("asks the database one time for many requests with the same key", async () => {
@@ -106,17 +106,12 @@ it("does not make the shoppers wait again and again for a database that is slow 
   expect(await find(key)).toBeUndefined();
 });
 
-it("gives the query the known value, and forgets the oldest one when it has too many", async () => {
+it("gives the query the known value", async () => {
   const query = vi.fn(async (key: string, known?: object) => known ?? { key });
-  const find = createCheckedCache(query, { maxKnown: 2 });
+  const find = createCheckedCache(query);
   const first = await find("a");
   expect(query).toHaveBeenLastCalledWith("a", undefined);
   vi.advanceTimersByTime(6000);
   expect(await find("a")).toBe(first);
   expect(query).toHaveBeenLastCalledWith("a", first);
-
-  await find("b");
-  await find("c");
-  expect(await find("a")).not.toBe(first);
-  expect(query).toHaveBeenLastCalledWith("a", undefined);
 });
