@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { createKeys, migrate } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
@@ -5,6 +6,7 @@ import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify
 import { Pool, type PoolConfig } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
+import { createTurns, limitsFor } from "./turns.ts";
 
 const config = loadConfig(process.env);
 
@@ -48,6 +50,11 @@ const shopify =
 
 const log = (message: string) => console.log(message);
 
+/** A search that waits longer is too late for the shopper. */
+const MAX_WAIT_MS = 1000;
+/** Correct for a small engine, until the engine tells its number. */
+const turns = createTurns(limitsFor(4), MAX_WAIT_MS);
+
 const app = createApp({
   checks: {
     database: async () => {
@@ -62,6 +69,8 @@ const app = createApp({
   api: {
     engine: search,
     keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
+    turns,
+    trustedProxies: config.TRUSTED_PROXIES,
   },
   log,
   // As for a migration, the message of a database error can contain data, but its code cannot.
@@ -81,6 +90,16 @@ const indexer = runIndexer({
   signal: stopping.signal,
   log,
 });
+
+/** The engine can start after the server, and can get more processors later. */
+async function followEngine(signal: AbortSignal) {
+  while (!signal.aborted) {
+    const processors = await search.countProcessors().catch(() => 0);
+    if (processors) turns.changeLimits(limitsFor(processors));
+    await sleep(processors ? 60_000 : 2000, undefined, { signal, ref: false }).catch(() => {});
+  }
+}
+void followEngine(stopping.signal);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;

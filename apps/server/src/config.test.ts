@@ -30,6 +30,12 @@ describe("loadConfig", () => {
     });
   });
 
+  it("knows the number of proxies only when the owner tells it", () => {
+    const read = (TRUSTED_PROXIES: string) => loadConfig({ ...valid, TRUSTED_PROXIES });
+    expect(["", "0", "2"].map((text) => read(text).TRUSTED_PROXIES)).toEqual([undefined, 0, 2]);
+    expect(() => read("yes")).toThrow("TRUSTED_PROXIES");
+  });
+
   it("starts without Shopify, also when Docker Compose gives empty settings", () => {
     const config = loadConfig({ ...valid, SHOPIFY_APPS: "", ENCRYPTION_KEY: "" });
     expect([config.SHOPIFY_APPS, config.ENCRYPTION_KEY]).toEqual([undefined, undefined]);

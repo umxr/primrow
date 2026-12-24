@@ -4,7 +4,7 @@
 
 Open source search and merchandising for e-commerce. Shopify comes first, and other platforms come later.
 
-**Status:** early development. The catalog is in the search index and follows each change on Shopify, and a storefront can search it with the REST API. Filters and merchandising come later.
+**Status:** early development. The catalog is in the search index and follows each change on Shopify, and a storefront can search it with the REST API. Merchandising comes later.
 
 ## Start the full system
 
@@ -23,6 +23,16 @@ The server makes a search index for each store from the data in PostgreSQL, and 
 ```sh
 docker compose exec opensearch curl -X DELETE 'http://127.0.0.1:9200/primrow-*'
 ```
+
+### Tell the server about your proxy
+
+All shoppers of a storefront use the same public key. Only their addresses tell the server who sends many searches. A proxy, such as a load balancer or a CDN, hides these addresses, so set `TRUSTED_PROXIES` to the number of proxies in front of the server:
+
+- `0`: shoppers connect directly to the server.
+- `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
+- Not set: all shoppers of a store are one client. One of them can then make the others of the same store wait, but not the shoppers of other stores.
+
+A number that is too low makes all shoppers one client with a small limit. The server does not keep the addresses and does not write them to its log.
 
 ## Connect a Shopify store
 
@@ -113,6 +123,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - `/v1/collections/{id}/products` lists a collection. It has the same parameters, but no `q`, and `sort` is `collection` (the order of the merchant), `price_asc` or `price_desc`. Encode the ID, for example `gid%3A%2F%2Fshopify%2FCollection%2F1`.
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
 - Each key can do 100 requests each second, and 200 at once after a quiet time. The limit is for each server process.
+- The search engine is shared. One shopper can do 2 to 4 searches at the same time, and one store 6 or more. The numbers follow the processors of the engine, and [the setting for your proxy](#tell-the-server-about-your-proxy) finds the shopper. A secret key has only the limit of the store. More searches wait for 1 second at most. Then the status is 429, or 503 when other clients are the reason.
 - After an update of Primrow, searches can give 503 until the new index of the store is ready.
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
 - The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.

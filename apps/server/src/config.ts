@@ -37,6 +37,8 @@ const schema = z
     /** Absent on a server that does not use Shopify. */
     SHOPIFY_APPS: optional(shopifyApps),
     ENCRYPTION_KEY: optional(encryptionKey),
+    /** The number of proxies in front of the server. Absent when the owner did not tell it. */
+    TRUSTED_PROXIES: optional(z.coerce.number().int().min(0).max(10)),
   })
   .superRefine(({ SHOPIFY_APPS, ENCRYPTION_KEY }, context) => {
     if (!SHOPIFY_APPS === !ENCRYPTION_KEY) return;
