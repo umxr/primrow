@@ -1006,6 +1006,7 @@ describe("with the real engine", () => {
     }
     expect(await complete("AB-12-3")).toEqual(["One"]);
     expect(await complete("ABCDE")).toEqual(["Two"]);
+    expect((await complete("t-sh")).toSorted()).toEqual(["T shirt", "Tshirt"]);
     expect((await find("t-shirt")).toSorted()).toEqual(["T shirt", "Tshirt"]);
   });
 
