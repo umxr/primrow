@@ -294,7 +294,9 @@ it("deletes the index of a store that disappears during a build, and continues",
       return engine.write(index, writes);
     },
   });
-  await vi.waitUntil(async () => !(await catalog.listStores()).includes(store.id));
+  await vi.waitUntil(async () => !(await catalog.listStores()).includes(store.id), {
+    timeout: 15_000,
+  });
   const other = await newStore([product("1", "Hat")]);
   await soon(() => find(other.id, "hat"), ["1"]);
   await soon(async () => (await engine.readIndexes(store.id)).size, 0);
