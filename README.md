@@ -82,6 +82,8 @@ After a change to `apps/admin`, start `shopify app dev` again, because the serve
 
 ## Search with the API
 
+Do you use JavaScript or TypeScript? [`@primrow/sdk`](packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository.
+
 The page of the app has a section **API keys**. Each key has one of two types:
 
 | Type   | Starts with | Use                                                                                                         |
@@ -115,7 +117,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 
 - `country` is the country of the shopper with two letters (ISO 3166-1), and `locale` is a language of the store. Both are necessary. The answer has the products and the prices of the market of this country.
 - As on Shopify, the most specific market wins: "Germany" and not "Europe". A country without a market gets the market of the backup region, which the merchant selects in the Shopify admin.
-- A new market gets its shoppers when all its products are in the index. Until then, they stay in the market that they had. If you replace a market by a new one, its shoppers see fewer products until the index has all products in the new market.
+- A new market gets its shoppers when all its products are in the index. Until then, they stay in the market that they had. If you replace a market by a new one, its shoppers see fewer products until the index has all products in the new market. They see none if the engine accepts no writes at that time.
 - If you know the ID of the market, for example from `localization.market.id` in a Liquid theme, send `market` and not `country`.
 - Format the amounts of a price for the shopper. They are numbers as text, and `9.5` can arrive for 9.50.
 - `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.
@@ -303,9 +305,12 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 | `packages/core`    | Product data model and database migrations       |
 | `packages/search`  | Search engine interface, adapter and indexer     |
 | `packages/shopify` | Shopify connector: installation, import, changes |
+| `packages/sdk`     | TypeScript SDK for a storefront                  |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 
+After a change of the API, run `pnpm --filter @primrow/sdk types`. It writes the types of the SDK from `/openapi.json`, and a test fails when they are old.
+
 ## Licence
 
-[AGPL-3.0](LICENSE). The SDK, storefront components and theme extension will use the MIT licence.
+[AGPL-3.0](LICENSE). The SDK in `packages/sdk` has the [MIT licence](packages/sdk/LICENSE). The storefront components and the theme extension will also use it.
