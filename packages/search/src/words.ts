@@ -33,9 +33,11 @@ const clean = (text: string) => text.normalize("NFC").replace(INVISIBLE, "");
 
 /** The engine makes two words of "linen,shirt", but one of "1,000". */
 const BETWEEN_WORDS = /(?<!\p{Nd})[,;]|[,;](?!\p{Nd})/gu;
+/** Each telephone writes a different one. The engine makes two words of "men‘s". */
+const APOSTROPHES = /[‘’＇]/g;
 /** Gives undefined for a text of signs only. */
 const splitWords = (cleaned: string) =>
-  cleaned.replace(BETWEEN_WORDS, " ").match(WORDS) ?? undefined;
+  cleaned.replace(APOSTROPHES, "'").replace(BETWEEN_WORDS, " ").match(WORDS) ?? undefined;
 
 const HYPHEN = new RegExp(`[${HYPHENS}]`, "g");
 export const withoutHyphens = (word: string) => word.replace(HYPHEN, "");
@@ -96,7 +98,7 @@ function singularOf(word: string): string {
 }
 
 /** The accents of Latin and Greek letters. Other marks are different letters, for example in Hindi. */
-const ACCENTS = /[\u0300-\u036f]/g;
+const ACCENTS = /([\p{sc=Latin}\p{sc=Greek}])[\u0300-\u036f]+/gu;
 /** Small letters that the engine also reads as these ones, and that have no accent to remove. */
 const PLAIN_LETTERS = new Map(
   Object.entries({ ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ð: "d", þ: "th", ł: "l", ı: "i" }),
@@ -107,13 +109,13 @@ const plainLetters = (word: string) =>
     .toLowerCase()
     .replace(SPECIAL_LETTERS, (letter) => PLAIN_LETTERS.get(letter) ?? letter)
     .normalize("NFD")
-    .replace(ACCENTS, "")
+    .replace(ACCENTS, "$1")
     .normalize("NFC");
 
 /** Two words with the same key are the same word for the engine. */
 export const keysOf = (words: string[], locale: Locale): string[] =>
   words.map((word) => {
-    const key = plainLetters(withoutHyphens(word).replaceAll("’", "'"));
+    const key = plainLetters(withoutHyphens(word));
     return isEnglish(locale) ? singularOf(key) : key;
   });
 

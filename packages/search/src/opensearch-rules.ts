@@ -1,5 +1,5 @@
 import type { ListRules } from "./engine.ts";
-import { allOf, isInIds, toTargetQuery } from "./opensearch-filters.ts";
+import { allOf, isInIds, targetQueries } from "./opensearch-filters.ts";
 import type { Query } from "./opensearch-words.ts";
 
 /** What the products of a list have, before the rules of the merchant change the list. */
@@ -36,7 +36,7 @@ export function matchingQueries(
   return [
     ...list,
     ...(isPinned ? [anyOf([allOf(words), isInIds(pin)])] : words),
-    ...(hide.length > 0 ? [{ bool: { must_not: hide.map(toTargetQuery) } }] : []),
+    ...(hide.length > 0 ? [{ bool: { must_not: targetQueries(hide) } }] : []),
   ];
 }
 
@@ -60,7 +60,7 @@ export function leveledQueries({ list, words = [], small = [] }: Matches, rules:
     function_score: {
       query: byWords,
       functions: levels.map(({ targets, weight }) => ({
-        filter: anyOf(targets.map(toTargetQuery)),
+        filter: anyOf(targetQueries(targets)),
         weight,
       })),
       // A product that the merchant buries and boosts is buried.
