@@ -174,13 +174,18 @@ function readOptions(answer: Answer): Counts {
   return counts;
 }
 
+/** An option can have more values than `ALL_VALUES`. The answer then has only some of them. */
+const isFull = (answer: Answer) =>
+  partsOf(answer).some(({ values }) => readBuckets(values).size >= ALL_VALUES.size);
+
 /** The nested documents of the engine have a different order, and a selected value is never absent. */
 function toValues(counts: Counts, selected: string[]): FilterCounts {
   const sorted = [...counts]
     .filter(([, count]) => count > 0)
     .sort(([a, countOfA], [b, countOfB]) => countOfB - countOfA || (a < b ? -1 : 1));
   const top = sorted.slice(0, MAX_COUNTED_VALUES).map(([value]) => value);
-  const values = [...top, ...selected.filter((value) => !top.includes(value))];
+  // A shopper can select one value two times.
+  const values = [...new Set([...top, ...selected])];
   return {
     values: values.map((value) => ({ value, label: value, count: counts.get(value) ?? 0 })),
   };
@@ -197,6 +202,8 @@ function readRange(answer: Answer): FilterCounts {
 /** One search of the engine, and what its answer tells. */
 export interface CountSearch {
   body: Body;
+  /** One more search, when the first answer does not have all values. */
+  more?(answers: Answers): Body | undefined;
   /** The key is the place of the filter in `counts`. */
   read(answers: Answers): [number, FilterCounts][];
 }
@@ -226,11 +233,6 @@ export function countSearches({ list, filters, market, counts }: CountQuery): Co
     if (names.length > 0) {
       aggs.options = optionCounts(variant, market, startsWith(names.map((name) => pair(name, ""))));
     }
-    if (own?.by === "option") {
-      // An option can have more values than `ALL_VALUES`.
-      const include = own.values.map((value) => pair(own.name, value));
-      aggs["selected options"] = optionCounts(variant, market, { include });
-    }
     for (const { one, place } of counted) {
       const field = valueField(one);
       if (field) aggs[place] = terms(field, TOP_VALUES);
@@ -243,8 +245,14 @@ export function countSearches({ list, filters, market, counts }: CountQuery): Co
         aggs[place] = inFound(anyVariantQueries({ ...variant, available: true }, market), {});
       }
     }
+    const query = allOf([...list, ...product, ...anyVariantQueries(variant, market)]);
     return {
-      body: countBody(allOf([...list, ...product, ...anyVariantQueries(variant, market)]), aggs),
+      body: countBody(query, aggs),
+      more({ options }) {
+        if (own?.by !== "option" || !options || !isFull(options)) return undefined;
+        const include = own.values.map((value) => pair(own.name, value));
+        return countBody(query, { "selected options": optionCounts(variant, market, { include }) });
+      },
       read(answers) {
         const options = [answers.options, answers["selected options"]].flatMap((answer) =>
           answer ? [...readOptions(answer)] : [],

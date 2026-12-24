@@ -262,7 +262,10 @@ describe("with the real engine", () => {
     expect(products.map(({ id }) => id)).toEqual(["a", "b"]);
   });
 
-  it("finds the same products and counts as a simple calculation for each group of filters", async () => {
+  // The computers of GitHub need about 20 seconds for the 300 rounds.
+  it("finds the same products and counts as a simple calculation for each group of filters", {
+    timeout: 60_000,
+  }, async () => {
     // The same numbers in each run.
     let seed = 1;
     const random = (count: number) => {

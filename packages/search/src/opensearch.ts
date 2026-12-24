@@ -322,9 +322,11 @@ export function createOpenSearchEngine({
     });
     const [answers, texts] = await Promise.all([
       Promise.all(
-        searches.map(async ({ body, read }) => {
+        searches.map(async ({ body, more, read }) => {
           const { aggregations = {} } = await find(shopper, body);
-          return read(aggregations as Answers);
+          const next = more?.(aggregations as Answers);
+          const { aggregations: others = {} } = next ? await find(shopper, next) : {};
+          return read({ ...aggregations, ...others } as Answers);
         }),
       ),
       Promise.all(counts.map((one) => readLabels(shopper, one, locale))),

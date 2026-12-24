@@ -197,6 +197,20 @@ it("stores no choices when they are too many for one document", () => {
   expect(choicesOf(10, 7)).toBe(10);
   expect(choicesOf(MAX_CHOICES + 1, 1), "many values").toBe(0);
   expect(choicesOf(10, 1000), "each value has 100 prices in each market").toBe(0);
+
+  const withNames = (letters: number) => {
+    const variants = Array.from({ length: 2048 }, (_, index) =>
+      variant(`${index}`, {
+        options: [1, 13, 166].map((step) => ({
+          name: { en: `${step} `.padEnd(letters, "x") },
+          value: { en: `${Math.floor(index / step) % 166} `.padEnd(letters, "x") },
+        })),
+      }),
+    );
+    return toDocument(product({ variants }), "en").choices.length;
+  };
+  expect(withNames(8)).toBeGreaterThan(300);
+  expect(withNames(200), "long names and values").toBe(0);
 });
 
 it("limits the texts in other languages of one product", () => {
