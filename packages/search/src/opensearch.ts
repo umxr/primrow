@@ -380,7 +380,8 @@ export function createOpenSearchEngine({
           ? [
               // Fails when a different server already replaced the previous index.
               { remove: { index: previous, alias, must_exist: true } },
-              { remove: { index: previous, alias: `${alias}-v*`, must_exist: false } },
+              // An index of a different version does not have this name.
+              { remove: { index: previous, alias: searchAliasOf(storeId), must_exist: false } },
             ]
           : []),
       ]);
