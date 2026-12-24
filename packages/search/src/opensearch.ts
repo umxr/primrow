@@ -15,6 +15,7 @@ import {
   type IndexWrite,
   type InTurn,
   type ListQuery,
+  type ListRules,
   type ProductCard,
   type Refusal,
   type SearchEngine,
@@ -31,6 +32,7 @@ import {
   labelSearch,
 } from "./opensearch-counts.ts";
 import { expandGroups, filterQueries, keyOf } from "./opensearch-filters.ts";
+import { hasLevels, leveledQueries, type Matches, matchingQueries } from "./opensearch-rules.ts";
 import { ANALYSIS, type Query, textTemplates, wordQueries } from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
 
@@ -195,14 +197,25 @@ function toCard(id: string, source: CardSource, { locale, market }: ShopperConte
 
 type SortOrder = Exclude<API.Search_RequestBody["sort"], unknown[] | undefined>;
 
-const byPrice = (sort: "price_asc" | "price_desc", market: string): SortOrder => ({
-  [`every.lowest.${toField(market)}`]: {
-    order: sort === "price_asc" ? "asc" : "desc",
-    missing: "_last",
-    // No product has a price in a market without this field.
-    unmapped_type: "double",
+interface Order {
+  sort: SortOrder;
+  /** Products have levels only in the usual order of a list. The shopper selected the other ones. */
+  isUsual: boolean;
+}
+const BY_WORDS: Order = { sort: "_score", isUsual: true };
+const byPrice = (sort: "price_asc" | "price_desc", market: string): Order => ({
+  sort: {
+    [`every.lowest.${toField(market)}`]: {
+      order: sort === "price_asc" ? "asc" : "desc",
+      missing: "_last",
+      // No product has a price in a market without this field.
+      unmapped_type: "double",
+    },
   },
+  isUsual: false,
 });
+
+const NO_RULES: ListRules = { hide: [], pin: [], bury: [], boost: [] };
 
 /** The engine refuses the content of the request, so the same request always fails. */
 class RefusedError extends SearchEngineError {}
@@ -322,11 +335,11 @@ export function createOpenSearchEngine({
   /** Counts the products that match all of these queries. */
   async function count(
     shopper: Shopper,
-    { locale, market, filters = [], counts = [], groups = [] }: ListQuery,
-    must: Query[],
+    { locale, market, filters = [], counts = [], groups = [], rules = NO_RULES }: ListQuery,
+    matches: Matches,
   ): Promise<Pick<SearchResult, "counts">> {
     if (counts.length === 0) return {};
-    const list = [isPublished(market), ...must];
+    const list = [isPublished(market), ...matchingQueries(matches, rules)];
     const [counted, texts] = await Promise.all([
       countFilters({ list, filters, market, counts, groups }, async (body) => {
         const { aggregations = {} } = await find(shopper, body);
@@ -345,23 +358,36 @@ export function createOpenSearchEngine({
   /** Gives one page of the products that match all of these queries, without the counts. */
   async function list(
     shopper: Shopper,
-    { locale, market, filters = [], groups = [], page = 1, limit }: ListQuery,
-    { must, should = [] }: { must: Query[]; should?: Query[] },
-    order: SortOrder,
+    { locale, market, filters = [], groups = [], rules = NO_RULES, page = 1, limit }: ListQuery,
+    matches: Matches,
+    { sort, isUsual }: Order,
     { withTotal = true } = {},
   ): Promise<SearchResult> {
+    const isLeveled = isUsual && hasLevels(rules);
+    const {
+      filter,
+      minimum_should_match = 0,
+      ...queries
+    } = isLeveled
+      ? leveledQueries(matches, rules)
+      : { filter: [], must: matchingQueries(matches, rules), should: matches.small ?? [] };
+    const orders = new Set<SortOrder>([...(isLeveled ? ["_score"] : []), sort]);
     const body: API.Search_RequestBody = {
       from: (page - 1) * limit,
       size: limit,
       _source: cardFields(localesOf(locale)),
       track_total_hits: withTotal,
       // The ID is last, so that two products never have the same place.
-      sort: [order, { id: "asc" }],
+      sort: [...orders, { id: "asc" }],
       query: {
         bool: {
-          filter: [isPublished(market), ...filterQueries(expandGroups(filters, groups), market)],
-          must,
-          should,
+          ...queries,
+          minimum_should_match,
+          filter: [
+            isPublished(market),
+            ...filterQueries(expandGroups(filters, groups), market),
+            ...filter,
+          ],
         },
       },
     };
@@ -379,12 +405,12 @@ export function createOpenSearchEngine({
   async function listAndCount(
     shopper: Shopper,
     query: ListQuery,
-    must: Query[],
-    order: SortOrder,
+    matches: Matches,
+    order: Order,
   ): Promise<SearchResult> {
     const [page, counted] = await Promise.all([
-      list(shopper, query, { must }, order),
-      count(shopper, query, must),
+      list(shopper, query, matches, order),
+      count(shopper, query, matches),
     ]);
     return { ...page, ...counted };
   }
@@ -394,37 +420,40 @@ export function createOpenSearchEngine({
     shopper: Shopper,
     text: string,
     query: ListQuery,
-    order: SortOrder,
+    order: Order,
     { isIncomplete = false } = {},
   ): Promise<SearchResult> {
     const { needed, small } = wordsOf(text, query.locale);
     const locales = localesOf(query.locale);
-    const should = wordQueries(
+    const smallWords = wordQueries(
       small.map((word) => ({ word, isLast: false })),
       locales,
     );
-    const wordsWith = (withErrors: boolean) =>
-      wordQueries(needed, locales, { isIncomplete, withErrors });
-    const findWith = (withErrors: boolean) => {
-      const queries = { must: wordsWith(withErrors), should };
-      return list(shopper, query, queries, order, { withTotal: !isIncomplete });
-    };
+    const matchesWith = (withErrors: boolean): Matches => ({
+      words: wordQueries(needed, locales, { isIncomplete, withErrors }),
+      small: smallWords,
+    });
+    const findWith = (withErrors: boolean) =>
+      list(shopper, query, matchesWith(withErrors), order, { withTotal: !isIncomplete });
     // The counts come last, so that only the correct words need them.
     const withCounts = async (result: SearchResult, withErrors: boolean) => ({
       ...result,
-      ...(await count(shopper, query, wordsWith(withErrors))),
+      ...(await count(shopper, query, matchesWith(withErrors))),
     });
     const exact = await findWith(false).catch((error) => {
       throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
     });
-    const isFound = exact.total > 0 || exact.products.length > 0;
+    const { filters = [], rules } = query;
+    // A pinned product tells nothing about the words, because it does not need them.
+    const isFound = Math.max(exact.total, exact.products.length) > (rules?.pin.length ?? 0);
     if (isFound || !needed.some(({ word }) => canHaveError(word))) return withCounts(exact, false);
-    if (query.filters?.length) {
-      // Only the filters can be the reason that there is no product. The words are then correct.
-      const one = { ...query, filters: [], page: 1, limit: 1 };
+    if (filters.length > 0 || rules) {
+      // The filters or the rules can be the reason that there is no product. The words are then
+      // correct.
+      const one = { ...query, filters: [], rules: undefined, page: 1, limit: 1 };
       const options = { withTotal: false };
-      const unfiltered = await list(shopper, one, { must: wordsWith(false) }, order, options);
-      if (unfiltered.products.length > 0) return withCounts(exact, false);
+      const all = await list(shopper, one, matchesWith(false), order, options);
+      if (all.products.length > 0) return withCounts(exact, false);
     }
     const similar = await findWith(true).catch((error) => {
       // The engine knows the text, but a long text has too many similar words.
@@ -497,26 +526,27 @@ export function createOpenSearchEngine({
 
     async search(storeId, { text, sort = "relevance", ...query }, inTurn) {
       const shopper = shopperOf(storeId, inTurn);
-      const order = sort === "relevance" ? "_score" : byPrice(sort, query.market);
+      const order = sort === "relevance" ? BY_WORDS : byPrice(sort, query.market);
       return text
         ? findWords(shopper, text, query, order)
-        : listAndCount(shopper, query, [], order);
+        : listAndCount(shopper, query, {}, order);
     },
 
     async complete(storeId, { text, ...query }, inTurn) {
       const shopper = shopperOf(storeId, inTurn);
       const options = { isIncomplete: true };
-      return (await findWords(shopper, text, query, "_score", options)).products;
+      return (await findWords(shopper, text, query, BY_WORDS, options)).products;
     },
 
     listCollection(storeId, { collection, sort = "collection", ...query }, inTurn) {
       const isIn: Query = { term: { "collections.id": { value: collection } } };
-      const byRank: SortOrder = {
+      const rank: SortOrder = {
         "collections.rank": { order: "asc", nested: { path: "collections", filter: isIn } },
       };
-      const order = sort === "collection" ? byRank : byPrice(sort, query.market);
-      const must = [{ nested: { path: "collections", query: isIn } }];
-      return listAndCount(shopperOf(storeId, inTurn), query, must, order);
+      const order =
+        sort === "collection" ? { sort: rank, isUsual: true } : byPrice(sort, query.market);
+      const matches = { list: [{ nested: { path: "collections", query: isIn } }] };
+      return listAndCount(shopperOf(storeId, inTurn), query, matches, order);
     },
 
     async requestRebuild(storeId) {

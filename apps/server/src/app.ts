@@ -16,7 +16,10 @@ export interface AppDependencies {
   /** Folder with the built admin application. */
   adminDir?: string | undefined;
   shopify?: Shopify | undefined;
-  api?: Pick<ApiDependencies, "keys" | "storeFilters" | "engine" | "turns" | "trustedProxies">;
+  api?: Pick<
+    ApiDependencies,
+    "keys" | "storeFilters" | "ruleSets" | "engine" | "turns" | "trustedProxies"
+  >;
   log?: (message: string) => void;
   onError?: (error: Error) => void;
 }

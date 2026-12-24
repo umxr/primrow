@@ -105,3 +105,13 @@ it("does not make the shoppers wait again and again for a database that is slow 
   }
   expect(await find(key)).toBeUndefined();
 });
+
+it("gives the query the known value", async () => {
+  const query = vi.fn(async (key: string, known?: object) => known ?? { key });
+  const find = createCheckedCache(query);
+  const first = await find("a");
+  expect(query).toHaveBeenLastCalledWith("a", undefined);
+  vi.advanceTimersByTime(6000);
+  expect(await find("a")).toBe(first);
+  expect(query).toHaveBeenLastCalledWith("a", first);
+});

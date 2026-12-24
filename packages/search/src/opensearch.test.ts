@@ -11,6 +11,7 @@ import type {
   Countable,
   Filter,
   FilterGroups,
+  ListRules,
   Range,
   SearchEngine,
   SearchQuery,
@@ -254,6 +255,88 @@ describe("with the real engine", () => {
     expect((await listCollection({ market: "eu" })).total).toBe(6);
     for (const collection of ["3", "*", "gid://a/Collection/1"]) {
       expect(await listCollection({ collection }), collection).toEqual({ products: [], total: 0 });
+    }
+  });
+
+  const rulesWith = (rules: Partial<ListRules>): ListRules => ({
+    ...{ hide: [], pin: [], bury: [], boost: [] },
+    ...rules,
+  });
+
+  it("keeps the order of almost equal products in each level of the rules", async () => {
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % below;
+    };
+    const vocabulary = "linen shirt cotton red wool coat scarf long short soft warm silk".split(
+      " ",
+    );
+    const text = (length: number) =>
+      Array.from({ length }, () => vocabulary[random(vocabulary.length)]).join(" ");
+    const products = Array.from({ length: 1500 }, (_, index) =>
+      product(
+        `${index}`,
+        {},
+        {
+          title: { en: text(1 + random(9)) },
+          description: { en: text(random(120)) },
+          vendor: `${random(4)}`,
+        },
+      ),
+    );
+    const { find } = await newStore(products);
+    const vendorOf = new Map(products.map(({ id, vendor }) => [id, vendor]));
+    const byVendor = (value: string) => [{ by: "vendor" as const, values: [value] }];
+    for (const words of ["shirt", "linen shirt", "the red wool coat", "shrit", "the linne shirt"]) {
+      const usual = await find(words, "en", { limit: 2000 });
+      const pin = [usual.at(-1), usual[10], usual[0]] as string[];
+      const rest = (vendor: string) =>
+        usual.filter((id) => vendorOf.get(id) === vendor && !pin.includes(id));
+      const normal = usual.filter(
+        (id) => ["2", "3"].includes(vendorOf.get(id) as string) && !pin.includes(id),
+      );
+      const rules = rulesWith({ pin, boost: byVendor("0"), bury: byVendor("1") });
+      const found = await find(words, "en", { limit: 2000, rules });
+      expect(usual.length).toBeGreaterThan(200);
+      expect(found, words).toEqual([...pin, ...rest("0"), ...normal, ...rest("1")]);
+    }
+  });
+
+  it("does not look for typing errors when the merchant hides the only product", async () => {
+    const { find, complete } = await newStore([named("Belt"), named("Bell"), named("Hat")]);
+    const hide = rulesWith({ hide: [{ by: "id", values: ["Belt"] }] });
+    expect(await find("belt", "en", { rules: hide })).toEqual([]);
+    expect(await complete("belt", { rules: hide })).toEqual([]);
+    const pin = rulesWith({ pin: ["Hat"] });
+    expect(await find("belt", "en", { rules: pin })).toEqual(["Hat", "Belt"]);
+    expect(await complete("bel", { rules: pin })).toEqual(["Hat", "Bell", "Belt"]);
+    expect((await find("bekt", "en", { rules: pin })).slice(0, 2)).toEqual(["Hat", "Belt"]);
+  });
+
+  it("accepts the largest rules together with a long text", async () => {
+    const { find } = await newStore([named("Hat"), named("Coat")]);
+    const many = (length: number) => Array.from({ length }, (_, index) => `Product ${index}`);
+    // 5 rules can have 250 parts together, and each metafield is a different field of the engine.
+    const targets = many(84).map((name) => ({ by: "metafield" as const, name, values: many(10) }));
+    const pin = [...many(249), "Coat"];
+    const rules = rulesWith({ pin, hide: targets, boost: targets, bury: targets });
+    const longWords = Array.from({ length: 18 }, (_, index) => `jackett${index % 10}xy`);
+    for (const text of [
+      "hat",
+      "a b c d e f ".repeat(16).trim(),
+      longWords.join(" "),
+      "jacket ".repeat(28),
+    ]) {
+      expect(await find(text, "en", { rules }), text).toEqual(
+        text === "hat" ? ["Coat", "Hat"] : ["Coat"],
+      );
+    }
+    // Without a product, the engine also looks for typing errors.
+    const missing = rulesWith({ ...rules, pin: many(250) });
+    for (const locale of ["en", "fr"]) {
+      expect(await find("jackett trouserr sweaterr", locale, { rules: missing })).toEqual([]);
+      expect(await find("coatt", locale, { rules: missing })).toEqual(["Coat"]);
     }
   });
 

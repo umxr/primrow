@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canHaveError, isEnglish, toSearchable, wordsOf } from "./words.ts";
+import { canHaveError, isEnglish, textKey, toSearchable, wordsOf } from "./words.ts";
 
 const read = (text: string, locale = "en") => wordsOf(text, locale).needed.map(({ word }) => word);
 
@@ -8,6 +8,7 @@ describe("the words of a search", () => {
     ["linen shirt", ["linen", "shirt"]],
     ["  “T-shirts”, black/white! ", ["T-shirts", "black", "white"]],
     ["men’s WX-48213-", ["men’s", "WX-48213"]],
+    ["linen,shirt;red size:9", ["linen", "shirt", "red", "size:9"]],
     ["1,000 ml 3.5mm", ["1,000", "ml", "3.5mm"]],
     // A product must not need a sign that the shopper can leave out.
     ["Shoes™ & ½ socks 🧦", ["Shoes", "socks"]],
@@ -74,4 +75,40 @@ it("accepts no error in a number, a code, or a short or very long word", () => {
   const long = "a".repeat(30);
   const words = ["boat", "t-shrit", long, `${long}a`, "red", "48213", "WX-48213", "iphone15"];
   expect(words.filter(canHaveError)).toEqual(["boat", "t-shrit", long]);
+});
+
+describe("the key of a text", () => {
+  it.each([
+    [
+      "linen shirt",
+      ["  LINEN   Shirt! ", "linen, shirt", "linen,shirt", "linén\u00ad shirt", "linen/shirt"],
+    ],
+    ["tshirt", ["T-Shirt", "t\u2011shirt", "TSHIRT"]],
+    ["ete", ["Été", "e\u0301te"]],
+    ["men's shirt", ["Men’s shirt"]],
+    ["smorrebrod strasse", ["Smørrebrød STRAẞE", "smørrebrød straße"]],
+    ["кофе", ["КОФЕ"]],
+    ["🧦", [" 🧦 "]],
+  ])("%s", (text, same) => {
+    for (const each of same) expect(textKey(each), each).toBe(textKey(text));
+  });
+
+  it("is different for a different word", () => {
+    const texts = [
+      "shirt",
+      "shirts",
+      "red shirt",
+      "shirt red",
+      "1,000",
+      "1 000",
+      "",
+      "🧦",
+      "★",
+      "की",
+      "का",
+      "ガ",
+      "カ",
+    ];
+    expect(new Set(texts.map(textKey)).size).toBe(texts.length);
+  });
 });

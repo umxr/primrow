@@ -1,5 +1,5 @@
 import { pair, toField } from "./document.ts";
-import type { Countable, Filter, FilterGroups, Range } from "./engine.ts";
+import type { Countable, Filter, FilterGroups, Range, RuleTarget } from "./engine.ts";
 import type { Query } from "./opensearch-words.ts";
 
 const FIELDS = { vendor: "vendor", productType: "productType", tag: "tags" } as const;
@@ -43,6 +43,22 @@ function toProductQuery(filter: ProductFilter): Query {
       return inRange(`numbers.${toField(filter.name)}`, filter);
     default:
       return isOneOf(FIELDS[filter.by], filter.values);
+  }
+}
+
+export const isInIds = (ids: string[]) => isOneOf("id", ids);
+
+/** One variant with the option is sufficient. */
+export function toTargetQuery(target: RuleTarget): Query {
+  switch (target.by) {
+    case "id":
+      return isInIds(target.values);
+    case "available":
+      return { term: { available: { value: target.value } } };
+    case "option":
+      return isOneOf("every.options", pairsOf(target));
+    default:
+      return toProductQuery(target);
   }
 }
 

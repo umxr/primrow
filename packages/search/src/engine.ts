@@ -56,6 +56,28 @@ export interface FilterGroups {
 /** A filter has the values with the most products only. */
 export const MAX_COUNTED_VALUES = 100;
 
+/** The products that a rule of the merchant selects. */
+export type RuleTarget =
+  | { by: "id"; values: string[] }
+  | { by: "available"; value: boolean }
+  | Extract<Filter, { values: string[] }>;
+
+/**
+ * What the merchant changes in one list. Pinned products are first, then boosted, then normal, then
+ * buried. In each level, the products keep their usual order. For a product with more than one
+ * action, the first of these wins: hide, pin, bury, boost.
+ */
+export interface ListRules {
+  hide: RuleTarget[];
+  /**
+   * The IDs, in the order of the list. A pinned product does not need the words of a search, but it
+   * needs the collection, the market and the filters.
+   */
+  pin: string[];
+  bury: RuleTarget[];
+  boost: RuleTarget[];
+}
+
 /** What each list of products needs. */
 export interface ListQuery {
   locale: Locale;
@@ -70,6 +92,8 @@ export interface ListQuery {
    * and a product with two values of a group counts one time.
    */
   groups?: FilterGroups[];
+  /** An order by price has the products of the rules, but not their levels. */
+  rules?: ListRules | undefined;
   /** The first page is 1. */
   page?: number;
   limit: number;
@@ -78,7 +102,7 @@ export interface ListQuery {
 export interface SearchQuery extends ListQuery {
   /**
    * A product must have each word. When no product has them, a word can have a typing error. The
-   * filters do not count for this. Without a text, the search finds all products.
+   * filters and the rules do not count for this. Without a text, the search finds all products.
    */
   text?: string | undefined;
   sort?: (typeof SORT_ORDERS)[number];

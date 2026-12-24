@@ -7,10 +7,12 @@ export {
   type FilterGroups,
   type InTurn,
   type ListQuery,
+  type ListRules,
   MAX_COUNTED_VALUES,
   MAX_RESULTS,
   type ProductCard,
   type Range,
+  type RuleTarget,
   type SearchEngine,
   SearchEngineError,
   type SearchQuery,
@@ -20,3 +22,4 @@ export {
 } from "./engine.ts";
 export { type IndexerOptions, runIndexer } from "./indexer.ts";
 export { createOpenSearchEngine, type OpenSearchOptions } from "./opensearch.ts";
+export { textKey } from "./words.ts";
