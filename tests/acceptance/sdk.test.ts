@@ -98,9 +98,7 @@ it("gives the same answers as the API", async () => {
   const market = gid("Market", 1);
   const filters = { "filter.option.Color": ["Red", "Blue"], "filter.price.max": 25 };
   const inAddress = { ...filters, "filter.price.max": "25" };
-  expect(
-    await primrow.search({ q: "linen", ...filters, count: ["option.Color", "price"] }),
-  ).toEqual(
+  expect(await primrow.search({ q: "linen", filters, count: ["option.Color", "price"] })).toEqual(
     await shop.get("search", {
       q: "linen",
       market,
@@ -119,7 +117,12 @@ it("gives the same answers as the API", async () => {
   const collection = gid("Collection", 1);
   expect(numbersOf(await primrow.collection(collection))).toEqual([3, 1, 2]);
   expect(
-    numbersOf(await primrow.collection(collection, { "filter.available": true, page: 1 })),
+    numbersOf(
+      await primrow.collection(collection, {
+        filters: { "filter.available": true },
+        page: 1,
+      }),
+    ),
   ).toEqual([3, 1, 2]);
 });
 
@@ -130,7 +133,7 @@ it("selects the values that the answer counts", async () => {
   const red = color?.values?.find(({ label }) => label === "Red");
   if (!color || !red) throw new Error("No count of the colors");
   // The name in the answer is the name of the parameter.
-  const { total } = await primrow.search({ [color.filter]: red.value });
+  const { total } = await primrow.search({ filters: { [color.filter]: red.value } });
   expect(total).toBe(red.count);
 });
 
