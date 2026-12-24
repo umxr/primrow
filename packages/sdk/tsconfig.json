@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["src"],
+  // It imports the server, which needs the newer TypeScript of the other packages.
+  "exclude": ["src/schema.test.ts"]
+}

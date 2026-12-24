@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect } from "vitest";
 import type { PrimrowServer } from "./primrow-server.ts";
-import type { FalseShopify } from "./shopify-server.ts";
+import type { FalseShop, FalseShopify } from "./shopify-server.ts";
 import { gid, type TestStore } from "./shopify-store.ts";
 
 export type Parameters = Record<string, string | string[]>;
@@ -14,6 +14,8 @@ export type Results = {
 /** A store with the app, and its two API keys. */
 export interface Shop {
   domain: string;
+  /** The store on the false Shopify. */
+  source: FalseShop;
   publicKey: string;
   secretKey: string;
   /** Searches as a shopper. With a key, it searches as the server of the merchant. */
@@ -42,7 +44,7 @@ export async function installShop(
   domain: string,
   store: TestStore,
 ): Promise<Shop> {
-  shopify.addShop(domain, store);
+  const source = shopify.addShop(domain, store);
   expect((await server.openApp(domain)).status).toBe(200);
   const makeKey = async (type: string) => {
     const body = JSON.stringify({ type, name: "Test" });
@@ -64,6 +66,7 @@ export async function installShop(
   };
   return {
     domain,
+    source,
     publicKey,
     secretKey,
     search,

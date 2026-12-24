@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { lockInTransaction } from "./lock.ts";
+import { readMarkets } from "./markets.ts";
 import type {
   Collection,
   Locale,
@@ -57,7 +58,16 @@ export interface ProductState {
 export interface StoreCatalog {
   /** Gives undefined when the store does not exist. */
   readDefaultLocale(): Promise<Locale | undefined>;
-  saveMarket(market: Market): Promise<void>;
+  /**
+   * Replaces the list of markets. The shoppers from a country without a market get the market of the
+   * `fallback` country. A market that is not in the list stays until `removeNotSavedSince`.
+   */
+  saveMarkets(markets: readonly Market[], fallback?: string): Promise<void>;
+  /**
+   * Tells that `saveProducts` saved all products after `saveMarkets`. Only then, and when the search
+   * index also has the products, do the shoppers go to a new market.
+   */
+  completeMarkets(): Promise<void>;
   /**
    * Saves all of the products or none. The markets must exist. The number of queries does not
    * depend on the number of products, so an import must save many products in each call.
@@ -218,11 +228,20 @@ const insert = (table: string, columns: string) => `
   insert into ${table} (store_id, ${columns})
   select $1, ${columns} from json_populate_recordset(null::${table}, $2)`;
 
+const SAVE_MARKETS = `${insert("market", "id, currency, countries")}
+  on conflict (store_id, id) do update set
+    currency = excluded.currency,
+    countries = excluded.countries,
+    saved_at = clock_timestamp()`;
+
 /** Remembers the products of the statement `changed`, which gives an ID and a revision. */
 const addChanges = (changed: string) => `
   with changed as (${changed})
-  insert into product_change (store_id, product_id, revision) select $1, id, revision from changed
-  on conflict (store_id, product_id) do update set revision = excluded.revision`;
+  insert into product_change (store_id, product_id, revision, waiting_since)
+  select $1, id, revision, revision from changed
+  on conflict (store_id, product_id) do update set
+    revision = excluded.revision,
+    waiting_since = coalesce(product_change.waiting_since, product_change.revision)`;
 
 /**
  * Two saves that lock their rows in the same order cannot wait for each other. The update takes its
@@ -459,13 +478,30 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       return rows[0]?.locale;
     },
 
-    async saveMarket({ id, currency }) {
+    async saveMarkets(markets, fallback) {
+      await inOneTransaction(async (client) => {
+        const { byCountry, fallback: others } = await readMarkets(client, storeId);
+        const old = { byCountry: Object.fromEntries(byCountry), fallback: others };
+        await client.query(
+          "update store set fallback_country = $2, old_markets = $3 where id = $1",
+          [storeId, fallback, JSON.stringify(old)],
+        );
+        const rows = markets.map((market) => ({ countries: [], ...market }));
+        await client.query(SAVE_MARKETS, [storeId, JSON.stringify(rows)]);
+        await client.query(
+          `update market set countries = null, complete_at = null
+           where store_id = $1 and id <> all($2)`,
+          [storeId, markets.map(({ id }) => id)],
+        );
+      });
+    },
+
+    async completeMarkets() {
       await database.query(
-        `insert into market (store_id, id, currency) values ($1, $2, $3)
-         on conflict (store_id, id) do update set
-           currency = excluded.currency,
-           saved_at = clock_timestamp()`,
-        [storeId, id, currency],
+        `update market set complete_at =
+           coalesce((select max(revision) from product_change where store_id = $1), 0)
+         where store_id = $1 and complete_at is null and countries is not null`,
+        [storeId],
       );
     },
 
