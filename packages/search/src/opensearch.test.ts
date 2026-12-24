@@ -109,6 +109,19 @@ describe("with a false engine", () => {
       await expect(search(last), `${last} turns`).rejects.toThrow("no turn");
     }
   });
+
+  it("does not wait for the texts that a different shopper asks for", async () => {
+    const engine = await engineWithResponse(200, { hits: { total: { value: 0 }, hits: [] } });
+    const query: SearchQuery = {
+      ...{ locale: "fr", market: "uk", limit: 1 },
+      counts: [{ by: "productType" }],
+    };
+    const store = randomUUID() as StoreId;
+    let waiting = 0;
+    void engine.search(store, query, () => new Promise(() => waiting++));
+    expect(waiting, "this shopper gets no turn").toBe(3);
+    expect(await engine.search(store, query)).toMatchObject({ counts: [{ values: [] }] });
+  });
 });
 
 describe("with the real engine", () => {
@@ -450,6 +463,27 @@ describe("with the real engine", () => {
       { by: "price", max: 10 },
     ];
     expect((await search({ market: "gid://shop/Market/49", filters })).total).toBe(1);
+  });
+
+  it("counts a selected value also when the option has too many values", async () => {
+    const products = Array.from({ length: 6 }, (_, index) => {
+      const variants = Array.from({ length: 2000 }, (_, variant) => ({
+        id: `${variant}`,
+        available: true,
+        options: [{ name: { en: "Serial" }, value: { en: `${10_000 + index * 2000 + variant}` } }],
+        prices: {},
+      }));
+      return product(`${index}`, {}, { variants });
+    });
+    const { search } = await newStore(products);
+    const one = { by: "option", name: "Serial" } as const;
+    const filters: Filter[] = [{ ...one, values: ["10000", "21999"] }];
+    const { total, counts } = await search({ filters, counts: [one] });
+    expect(total).toBe(2);
+    expect(counts?.[0]?.values).toHaveLength(101);
+    for (const value of ["10000", "21999"]) {
+      expect(counts?.[0]?.values).toContainEqual({ value, label: value, count: 1 });
+    }
   });
 
   it("gives the card in the language and the market of the shopper", async () => {

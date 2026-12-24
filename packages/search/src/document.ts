@@ -44,6 +44,13 @@ export const SCOPES = ["every", "buyable"] as const;
  */
 export const MAX_CHOICES = 500;
 const MAX_CHOICE_PRICES = 20_000;
+/**
+ * The labels of one product, in letters. With 20 languages, the labels of a large product were six
+ * times larger than the rest of its document. A value without a label shows its default text.
+ */
+const MAX_LABELS_LENGTH = 500_000;
+/** The index ignores a longer value. */
+export const MAX_EXACT_LENGTH = 1024;
 
 export interface ProductDocument {
   /** Gives products with the same price one fixed order, so that no product is on two pages. */
@@ -227,29 +234,34 @@ export function toDocument(
 
   const choices = toChoices(variantValues);
 
-  /** Gives each text that is different from the text in the default locale. */
-  function toLabels(filter: string, text: Localized<string | string[]>): LocalizedText[] {
+  const labels = new Map<Locale, Set<string>>();
+  let labelsLength = 0;
+  /** Adds each text that is different from the text in the default locale. */
+  function addLabels(filter: string, text: Localized<string | string[]>) {
     const values = [inDefaultLocale(text)].flat();
-    return Object.entries(text).flatMap(([locale, translated]) => {
+    for (const [locale, translated] of Object.entries(text)) {
       const texts = [translated].flat();
       // Without the same number of texts, nothing tells which text belongs to which value.
-      if (locale === defaultLocale || texts.length !== values.length) return [];
-      return values.flatMap((value, index) => {
-        const own = texts[index] ?? value;
-        return own === value ? [] : [{ [locale]: label(filter, value, own) }];
-      });
-    });
+      if (locale === defaultLocale || !isFieldName(locale) || texts.length !== values.length) {
+        continue;
+      }
+      const own = labels.get(locale) ?? new Set();
+      labels.set(locale, own);
+      for (const [index, value] of values.entries()) {
+        const one = label(filter, value, texts[index] ?? value);
+        if (texts[index] === value || own.has(one) || one.length > MAX_EXACT_LENGTH) continue;
+        if (labelsLength + one.length > MAX_LABELS_LENGTH) return;
+        labelsLength += one.length;
+        own.add(one);
+      }
+    }
   }
-  const labels = [
-    ...(productType ? toLabels("type", productType) : []),
-    ...options.flatMap(({ name, value }) => [
-      ...toLabels("option", name),
-      ...toLabels(`option.${inDefaultLocale(name)}`, value),
-    ]),
-    ...metafields.flatMap(([key, { type, value }]) =>
-      type === "localizedText" ? toLabels(`metafield.${key}`, value) : [],
-    ),
-  ];
+  if (productType) addLabels("type", productType);
+  for (const { name } of options) addLabels("option", name);
+  for (const { name, value } of options) addLabels(`option.${inDefaultLocale(name)}`, value);
+  for (const [key, { type, value }] of metafields) {
+    if (type === "localizedText") addLabels(`metafield.${key}`, value);
+  }
 
   return {
     id: product.id,
@@ -294,7 +306,7 @@ export function toDocument(
     choices: choices ?? [],
     manyChoices: !choices,
     variants: variantValues,
-    labels: byLocale(labels, unique),
+    labels: Object.fromEntries([...labels].map(([locale, own]) => [locale, [...own]])),
     prices,
     card: {
       title: toCardText(product.title),

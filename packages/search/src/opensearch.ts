@@ -4,6 +4,7 @@ import {
   type ByLocale,
   DOCUMENT_VERSION,
   isFieldName,
+  MAX_EXACT_LENGTH,
   type ProductDocument,
   SCOPES,
   toField,
@@ -79,7 +80,7 @@ const searchAliasOf = (storeId: StoreId) => `${aliasOf(storeId)}-v${DOCUMENT_VER
  */
 const writeAliasOf = (index: string) => `${index}-write`;
 
-const EXACT = { type: "keyword", ignore_above: 1024 } as const;
+const EXACT = { type: "keyword", ignore_above: MAX_EXACT_LENGTH } as const;
 const BY_NAME = { type: "object", dynamic: true } as const;
 const VARIANT_VALUES = { properties: { options: EXACT, prices: BY_NAME } };
 const LIMITED_VALUES = {
@@ -110,9 +111,8 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     // collections, and the engine refuses the product.
     mapping: {
       nested_objects: { limit: 15_000 },
-      // The engine refuses a product that needs one more field. A merchant can have hundreds of
-      // number metafields.
-      total_fields: { limit: 3_000 },
+      // The engine refuses a product that needs one more field. Each metafield has its own field.
+      total_fields: { limit: 5_000 },
     },
   },
   mappings: {
@@ -271,23 +271,21 @@ export function createOpenSearchEngine({
       return send(request).finally(() => clearTimeout(timer));
     });
 
-  const labels = new Map<string, { labels: Promise<Labels>; until: number }>();
-  /** Gives the texts of the values of a filter in a language. */
-  function readLabels(shopper: Shopper, one: Countable, locale: Locale) {
+  const labels = new Map<string, { labels: Labels; until: number }>();
+  /**
+   * Gives the texts of the values of a filter in a language. A shopper never waits for the search of
+   * a different shopper, because that one can wait long for its turn.
+   */
+  async function readLabels(shopper: Shopper, one: Countable, locale: Locale) {
     const search = isFieldName(locale) ? labelSearch(one, locale) : undefined;
     if (!search) return undefined;
     const key = JSON.stringify([shopper.storeId, locale, labelledName(one)]);
-    const read = () =>
-      find(shopper, search.body).then(({ aggregations = {} }) =>
-        search.read(aggregations as Answers),
-      );
     const known = labels.get(key);
-    // The search of a different shopper can fail because that shopper gets no turn.
-    if (known && known.until > performance.now()) return known.labels.catch(read);
-    const found = read();
+    if (known && known.until > performance.now()) return known.labels;
+    const { aggregations = {} } = await find(shopper, search.body);
+    const found = search.read(aggregations as Answers);
     labels.delete(key);
     labels.set(key, { labels: found, until: performance.now() + LABELS_MS });
-    found.catch(() => labels.delete(key));
     if (labels.size > MAX_LABELS) labels.delete(labels.keys().next().value as string);
     return found;
   }
@@ -307,29 +305,22 @@ export function createOpenSearchEngine({
     };
   }
 
-  /** Gives one page of the products that match all of these queries. */
-  async function list(
+  const isPublished = (market: string): Query => ({ term: { publishedIn: { value: market } } });
+
+  /** Counts the products that match all of these queries. */
+  async function count(
     shopper: Shopper,
-    { locale, market, filters = [], counts = [], page = 1, limit }: ListQuery,
-    { must, should = [] }: { must: Query[]; should?: Query[] },
-    order: SortOrder,
-    { withTotal = true } = {},
-  ): Promise<SearchResult> {
-    const isPublished: Query = { term: { publishedIn: { value: market } } };
-    const body: API.Search_RequestBody = {
-      from: (page - 1) * limit,
-      size: limit,
-      _source: cardFields(localesOf(locale)),
-      track_total_hits: withTotal,
-      // The ID is last, so that two products never have the same place.
-      sort: [order, { id: "asc" }],
-      query: {
-        bool: { filter: [isPublished, ...filterQueries(filters, market)], must, should },
-      },
-    };
-    const searches = countSearches({ list: [isPublished, ...must], filters, market, counts });
-    const [{ hits }, answers, texts] = await Promise.all([
-      find(shopper, body),
+    { locale, market, filters = [], counts = [] }: ListQuery,
+    must: Query[],
+  ): Promise<Pick<SearchResult, "counts">> {
+    if (counts.length === 0) return {};
+    const searches = countSearches({
+      list: [isPublished(market), ...must],
+      filters,
+      market,
+      counts,
+    });
+    const [answers, texts] = await Promise.all([
       Promise.all(
         searches.map(async ({ body, read }) => {
           const { aggregations = {} } = await find(shopper, body);
@@ -338,17 +329,53 @@ export function createOpenSearchEngine({
       ),
       Promise.all(counts.map((one) => readLabels(shopper, one, locale))),
     ]);
-    const { total = 0 } = hits;
     const counted = new Map(answers.flat());
     return {
-      ...(counts.length > 0 && {
-        counts: counts.map((one, place) => translate(one, counted.get(place) ?? {}, texts[place])),
-      }),
+      counts: counts.map((one, place) => translate(one, counted.get(place) ?? {}, texts[place])),
+    };
+  }
+
+  /** Gives one page of the products that match all of these queries, without the counts. */
+  async function list(
+    shopper: Shopper,
+    { locale, market, filters = [], page = 1, limit }: ListQuery,
+    { must, should = [] }: { must: Query[]; should?: Query[] },
+    order: SortOrder,
+    { withTotal = true } = {},
+  ): Promise<SearchResult> {
+    const body: API.Search_RequestBody = {
+      from: (page - 1) * limit,
+      size: limit,
+      _source: cardFields(localesOf(locale)),
+      track_total_hits: withTotal,
+      // The ID is last, so that two products never have the same place.
+      sort: [order, { id: "asc" }],
+      query: {
+        bool: { filter: [isPublished(market), ...filterQueries(filters, market)], must, should },
+      },
+    };
+    const { hits } = await find(shopper, body);
+    const { total = 0 } = hits;
+    return {
       products: hits.hits.map(({ _id = "", _source }) =>
         toCard(_id, _source as CardSource, { locale, market }),
       ),
       total: typeof total === "number" ? total : total.value,
     };
+  }
+
+  /** Gives the page and the counts at the same time. */
+  async function listAndCount(
+    shopper: Shopper,
+    query: ListQuery,
+    must: Query[],
+    order: SortOrder,
+  ): Promise<SearchResult> {
+    const [page, counted] = await Promise.all([
+      list(shopper, query, { must }, order),
+      count(shopper, query, must),
+    ]);
+    return { ...page, ...counted };
   }
 
   /** Accepts typing errors only when no product has the exact words. */
@@ -371,23 +398,29 @@ export function createOpenSearchEngine({
       const queries = { must: wordsWith(withErrors), should };
       return list(shopper, query, queries, order, { withTotal: !isIncomplete });
     };
+    // The counts come last, so that only the correct words need them.
+    const withCounts = async (result: SearchResult, withErrors: boolean) => ({
+      ...result,
+      ...(await count(shopper, query, wordsWith(withErrors))),
+    });
     const exact = await findWith(false).catch((error) => {
       throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
     });
     const isFound = exact.total > 0 || exact.products.length > 0;
-    if (isFound || !needed.some(({ word }) => canHaveError(word))) return exact;
+    if (isFound || !needed.some(({ word }) => canHaveError(word))) return withCounts(exact, false);
     if (query.filters?.length) {
       // Only the filters can be the reason that there is no product. The words are then correct.
-      const one = { ...query, filters: [], counts: [], page: 1, limit: 1 };
+      const one = { ...query, filters: [], page: 1, limit: 1 };
       const options = { withTotal: false };
       const unfiltered = await list(shopper, one, { must: wordsWith(false) }, order, options);
-      if (unfiltered.products.length > 0) return exact;
+      if (unfiltered.products.length > 0) return withCounts(exact, false);
     }
-    return findWith(true).catch((error) => {
+    const similar = await findWith(true).catch((error) => {
       // The engine knows the text, but a long text has too many similar words.
-      if (error instanceof RefusedError) return exact;
+      if (error instanceof RefusedError) return undefined;
       throw error;
     });
+    return similar ? withCounts(similar, true) : withCounts(exact, false);
   }
 
   async function write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]> {
@@ -456,7 +489,7 @@ export function createOpenSearchEngine({
       const order = sort === "relevance" ? "_score" : byPrice(sort, query.market);
       return text
         ? findWords(shopper, text, query, order)
-        : list(shopper, query, { must: [] }, order);
+        : listAndCount(shopper, query, [], order);
     },
 
     async complete(storeId, { text, ...query }, inTurn) {
@@ -472,7 +505,7 @@ export function createOpenSearchEngine({
       };
       const order = sort === "collection" ? byRank : byPrice(sort, query.market);
       const must = [{ nested: { path: "collections", query: isIn } }];
-      return list(shopperOf(storeId, inTurn), query, { must }, order);
+      return listAndCount(shopperOf(storeId, inTurn), query, must, order);
     },
 
     async requestRebuild(storeId) {

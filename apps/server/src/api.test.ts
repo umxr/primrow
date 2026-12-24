@@ -73,6 +73,17 @@ it("tells which parameter is wrong, and does not repeat its value", async () => 
   expect((await read({ page: "416" })).status, "the last page of 24 products").toBe(200);
 });
 
+it("refuses a wrong name of the parameter for the counts", async () => {
+  const { read } = start();
+  for (const name of ["Count", "count[]", "counts"]) {
+    for (const path of ["/v1/search", "/v1/autocomplete"]) {
+      const response = await read({ q: "linen", [name]: "vendor" }, path);
+      expect(response.status, `${path} ${name}`).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toMatch(/count/i);
+    }
+  }
+});
+
 it("sends the full search to the engine, and all products without words", async () => {
   const search = vi.fn(async () => ({ products: [], total: 0 }));
   const { read } = start({ search });

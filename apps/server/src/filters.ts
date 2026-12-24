@@ -13,6 +13,7 @@ class FilterError extends Error {
 }
 
 const isFilter = (name: string) => /^filter/i.test(name);
+const isCount = (name: string) => /^count/i.test(name);
 const TEXTS = { vendor: "vendor", type: "productType", tag: "tag" } as const;
 type RangeFilter = Extract<Filter, Range>;
 
@@ -114,6 +115,9 @@ export const readFilters = createMiddleware<{
 }>(async (c, next) => {
   try {
     const parameters = c.req.queries() as Record<string, string[]>;
+    if (Object.keys(parameters).some((name) => isCount(name) && name !== "count")) {
+      throw new FilterError("count", "Write the name of this parameter without other characters");
+    }
     c.set("filters", toFilters(parameters));
     c.set("counts", toCounts(parameters.count));
   } catch (error) {
@@ -125,7 +129,7 @@ export const readFilters = createMiddleware<{
 
 /** For an endpoint without filters. */
 export const refuseFilters = createMiddleware<object>(async (c, next) => {
-  const name = Object.keys(c.req.queries()).find((name) => isFilter(name) || name === "count");
+  const name = Object.keys(c.req.queries()).find((name) => isFilter(name) || isCount(name));
   return name ? c.json({ error: `${name}: This endpoint has no filters` }, 400) : next();
 });
 

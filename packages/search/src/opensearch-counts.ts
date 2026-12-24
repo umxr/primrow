@@ -82,9 +82,16 @@ const inParts = (
     second: inFound(second.products, { count: second.count }),
   });
 
-/** Counts the option values of the variants that match all of the filters. */
-function optionCounts(filters: VariantFilters, market: string, names: string[]): Aggregation {
-  const all = { ...ALL_VALUES, ...startsWith(names.map((name) => pair(name, ""))) };
+/**
+ * Counts the option values of the variants that match all of the filters. `only` tells which values
+ * the engine counts.
+ */
+function optionCounts(
+  filters: VariantFilters,
+  market: string,
+  only: { include: string | string[] } | undefined,
+): Aggregation {
+  const all = { ...ALL_VALUES, ...only };
   const scope = scopeOf(filters);
   const count = countOf(filters);
   const { price, ...others } = filters;
@@ -112,7 +119,7 @@ function optionCounts(filters: VariantFilters, market: string, names: string[]):
     inRange(`${scope}.${limit}.${toField(market)}`, price),
   );
   return inParts(
-    { products: isInside, count: optionCounts(others, market, names) },
+    { products: isInside, count: optionCounts(others, market, only) },
     { products: [{ bool: { must_not: [allOf(isInside)] } }], count: unsplit() },
   );
 }
@@ -216,7 +223,14 @@ export function countSearches({ list, filters, market, counts }: CountQuery): Co
     const names = counted.flatMap(({ one }) => (one.by === "option" ? [one.name] : []));
     const values = own && "values" in own ? own.values : [];
     const aggs: Aggregations = {};
-    if (names.length > 0) aggs.options = optionCounts(variant, market, names);
+    if (names.length > 0) {
+      aggs.options = optionCounts(variant, market, startsWith(names.map((name) => pair(name, ""))));
+    }
+    if (own?.by === "option") {
+      // An option can have more values than `ALL_VALUES`.
+      const include = own.values.map((value) => pair(own.name, value));
+      aggs["selected options"] = optionCounts(variant, market, { include });
+    }
     for (const { one, place } of counted) {
       const field = valueField(one);
       if (field) aggs[place] = terms(field, TOP_VALUES);
@@ -232,7 +246,9 @@ export function countSearches({ list, filters, market, counts }: CountQuery): Co
     return {
       body: countBody(allOf([...list, ...product, ...anyVariantQueries(variant, market)]), aggs),
       read(answers) {
-        const options = names.length > 0 ? readOptions(answers.options ?? {}) : new Map();
+        const options = [answers.options, answers["selected options"]].flatMap((answer) =>
+          answer ? [...readOptions(answer)] : [],
+        );
         return counted.map(({ one, place }) => {
           const answer = answers[place] ?? {};
           if (one.by === "price" || one.by === "number") return [place, readRange(answer)];
@@ -244,7 +260,7 @@ export function countSearches({ list, filters, market, counts }: CountQuery): Co
           }
           if (one.by === "option") {
             const start = pair(one.name, "");
-            const found = [...options].filter(([option]) => option.startsWith(start));
+            const found = options.filter(([option]) => option.startsWith(start));
             const counts = found.map(([option, count]) => [option.slice(start.length), count]);
             return [place, toValues(new Map(counts as [string, number][]), values)];
           }
