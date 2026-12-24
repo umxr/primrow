@@ -11,6 +11,7 @@ it.each([
   ["no header", 1, undefined, socket],
   ["a text that is not an address", 1, "unknown", socket],
   ["a port", 1, "1.1.1.1:5678", "1.1.1.1"],
+  ["a port after an IPv6 address", 1, "[2001:db8:1:2::3]:5678", "2001:db8:1:2"],
   ["an IPv4 address in an IPv6 form", 1, "::ffff:1.1.1.1", "1.1.1.1"],
   ["an IPv6 address", 1, "2001:0DB8:1:2:3:4:5:6", "2001:db8:1:2"],
   ["a short IPv6 address", 1, "2001:db8::1", "2001:db8:0:0"],

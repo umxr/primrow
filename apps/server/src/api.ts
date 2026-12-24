@@ -55,7 +55,11 @@ export interface ApiDependencies {
 }
 
 /** A merchant can do the same as a secret key, but only for the endpoints of the keys. */
-type Caller = Omit<KeyOwner, "type"> & { type: KeyOwner["type"] | "merchant" };
+type Caller = Omit<KeyOwner, "type"> & {
+  type: KeyOwner["type"] | "merchant";
+  /** One of the many shoppers who use the same public key. Absent when the server cannot know it. */
+  shopper?: string | undefined;
+};
 
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
@@ -235,6 +239,13 @@ export function addApi(
     return storeId && { id: storeId, type: "merchant", storeId };
   }
 
+  /** The server of a merchant has one address and searches for many shoppers. */
+  function shopperOf(c: Context, { type }: Caller) {
+    if (type !== "public" || trustedProxies === undefined) return undefined;
+    const socket = getConnInfo(c).remote.address;
+    return clientOf({ socket, forwardedFor: c.req.header("x-forwarded-for") }, trustedProxies);
+  }
+
   /** The only place that gives a request its store. It also limits the requests of the caller. */
   const allow = (...types: Caller["type"][]) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
@@ -253,10 +264,11 @@ export function addApi(
       }
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
 
-      const waitS = limitRequests(caller.id);
+      const shopper = shopperOf(c, caller);
+      const waitS = limitRequests(shopper === undefined ? caller.id : `${caller.id} ${shopper}`);
       if (waitS > 0) {
         c.header("Retry-After", String(Math.ceil(waitS)));
-        return c.json({ error: "Too many requests with this key" }, 429);
+        return c.json({ error: "Too many requests" }, 429);
       }
       if (!types.includes(caller.type)) {
         return c.json({ error: "A public key cannot use this endpoint" }, 403);
@@ -267,7 +279,7 @@ export function addApi(
         if (owner instanceof Error) return databaseFailed(c, owner);
         if (!owner) return c.json({ error: "The key is not valid" }, 401);
       }
-      c.set("caller", caller);
+      c.set("caller", { ...caller, shopper });
       return next();
     });
 
@@ -300,21 +312,11 @@ export function addApi(
     );
   }
 
-  /**
-   * All shoppers use the same public key, so only the address tells who sent many searches. The
-   * server of a merchant has one address and searches for many shoppers.
-   */
-  function shopperOf(c: Context, { type }: Caller) {
-    if (type === "secret" || trustedProxies === undefined) return undefined;
-    const socket = getConnInfo(c).remote.address;
-    return clientOf({ socket, forwardedFor: c.req.header("x-forwarded-for") }, trustedProxies);
-  }
-
   /** Gives the products, or the reason that there are none. */
   async function answer<T extends object>(c: Context, caller: Caller, find: () => Promise<T>) {
-    const { storeId } = caller;
+    const { storeId, shopper: client } = caller;
     try {
-      return c.json(await turns.take({ storeId, client: shopperOf(c, caller) }, find), 200);
+      return c.json(await turns.take({ storeId, client }, find), 200);
     } catch (error) {
       if (error instanceof NoTurnError) {
         c.header("Retry-After", String(RETRY_TURN_AFTER_S));

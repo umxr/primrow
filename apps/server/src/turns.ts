@@ -20,7 +20,8 @@ interface ClientLine extends Line {
   waiting: (() => void)[];
 }
 interface StoreLine extends Line {
-  clients: Map<string, ClientLine>;
+  /** The name is undefined for many shoppers together. */
+  clients: Map<string | undefined, ClientLine>;
 }
 
 /** The task did not start in time. */
@@ -37,7 +38,9 @@ export class NoTurnError extends Error {
  * The limits for an engine with this number of processors. More searches at the same time do not
  * make the engine faster, but each one becomes slower. One store cannot take the last places.
  */
-export function limitsFor(processors: number): TurnLimits {
+export function limitsFor(engineProcessors: number): TurnLimits {
+  // The client of the engine opens 64 connections. One store must leave some of them free.
+  const processors = Math.min(44, engineProcessors);
   const share = Math.ceil(processors / 3);
   const perStore = Math.max(6, processors);
   return {
@@ -48,8 +51,8 @@ export function limitsFor(processors: number): TurnLimits {
 }
 
 /** The line with the fewest tasks. The first one had its last turn before the others. */
-function shortest<T extends Line>(lines: Map<string, T>, canStart: (line: T) => boolean) {
-  let best: [string, T] | undefined;
+function shortest<K, T extends Line>(lines: Map<K, T>, canStart: (line: T) => boolean) {
+  let best: [K, T] | undefined;
   for (const [name, line] of lines) {
     if ((!best || line.running < best[1].running) && canStart(line)) best = [name, line];
   }
@@ -57,7 +60,7 @@ function shortest<T extends Line>(lines: Map<string, T>, canStart: (line: T) => 
 }
 
 /** Puts the line behind the others. */
-function toEnd<T>(lines: Map<string, T>, name: string, line: T) {
+function toEnd<K, T>(lines: Map<K, T>, name: K, line: T) {
   lines.delete(name);
   lines.set(name, line);
 }
@@ -81,7 +84,7 @@ export function createTurns(limits: TurnLimits, maxWaitMs: number) {
     while (running < limits.total) {
       const [storeId, store] = shortest(stores, (store) => !!nextClient(store)) ?? [];
       const [name, client] = (store && nextClient(store)) ?? [];
-      if (storeId === undefined || !store || name === undefined || !client) return;
+      if (storeId === undefined || !store || !client) return;
       for (const line of [store, client]) line.running++;
       running++;
       toEnd(stores, storeId, store);
@@ -97,17 +100,17 @@ export function createTurns(limits: TurnLimits, maxWaitMs: number) {
     },
 
     async take<T>({ storeId, client: name }: TurnOwner, task: () => Promise<T>): Promise<T> {
-      const store = stores.get(storeId) ?? { running: 0, clients: new Map<string, ClientLine>() };
+      const store: StoreLine = stores.get(storeId) ?? { running: 0, clients: new Map() };
       stores.set(storeId, store);
-      const client = store.clients.get(name ?? "") ?? {
+      const client = store.clients.get(name) ?? {
         running: 0,
         limit: name === undefined ? "perStore" : "perClient",
         waiting: [],
       };
-      store.clients.set(name ?? "", client);
+      store.clients.set(name, client);
       /** The server can get requests from millions of addresses. */
       const forget = () => {
-        if (client.running + client.waiting.length === 0) store.clients.delete(name ?? "");
+        if (client.running + client.waiting.length === 0) store.clients.delete(name);
         if (store.clients.size === 0) stores.delete(storeId);
       };
 

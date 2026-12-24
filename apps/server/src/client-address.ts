@@ -29,6 +29,7 @@ export function clientOf(
   const address = ((trustedProxies > 0 && forwarded) || socket)
     // Some proxies add the port, and it is different for each connection.
     .replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, "$1")
+    .replace(/^\[(.*)\](:\d+)?$/, "$1")
     .replace(/^::ffff:(?=\d+\.)/i, "");
   if (isIPv4(address)) return address;
   return isIPv6(address) ? networkOf(address.replace(/%.*$/, "")) : socket;

@@ -93,8 +93,13 @@ const indexer = runIndexer({
 
 /** The engine can start after the server, and can get more processors later. */
 async function followEngine(signal: AbortSignal) {
+  let isLogged = false;
   while (!signal.aborted) {
-    const processors = await search.countProcessors().catch(() => 0);
+    const processors = await search.countProcessors().catch((error: Error) => {
+      if (!isLogged) log(`The engine did not tell its number of processors: ${error.message}`);
+      isLogged = true;
+      return 0;
+    });
     if (processors) turns.changeLimits(limitsFor(processors));
     await sleep(processors ? 60_000 : 2000, undefined, { signal, ref: false }).catch(() => {});
   }

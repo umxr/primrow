@@ -40,6 +40,14 @@ it("uses the limit of the store for many shoppers together", () => {
   expect(running).toEqual(["a..1", "a..2", "a..3"]);
 });
 
+it("does not mix a client without a name with many shoppers together", () => {
+  const { turns } = start({ total: 9, perStore: 9, perClient: 1 });
+  const task = vi.fn(() => new Promise(() => {}));
+  for (const client of ["", "", undefined, undefined])
+    void turns.take({ storeId: "a", client }, task);
+  expect(task).toHaveBeenCalledTimes(3);
+});
+
 it("gives a free place to the store, and then to the client, with the fewest tasks", async () => {
   const { running, add, end } = start({ total: 3, perStore: 3, perClient: 3 });
   for (const name of [...names("a.x", 9), ...names("a.y", 1), ...names("b.x", 9)]) add(name);
@@ -96,6 +104,7 @@ it.each([
   [4, { total: 8, perStore: 6, perClient: 2 }],
   [12, { total: 16, perStore: 12, perClient: 4 }],
   [32, { total: 43, perStore: 32, perClient: 4 }],
+  [96, { total: 59, perStore: 44, perClient: 4 }],
 ])("knows the limits for %i processors", (processors, limits) => {
   expect(limitsFor(processors)).toEqual(limits);
 });
