@@ -297,7 +297,7 @@ it("operates with the largest rules that a merchant can save", { timeout: 60_000
       (name: string) => ({ products: [name] }),
       // Each metafield is a different field of the engine.
       (name: string) => ({ filter: `metafield.${name}`, values: many(9, name) }),
-    ]) {
+    ] as ((name: string) => object)[]) {
       const rules = many(5, action).map((rule) => ({
         queries: ["shirt"],
         collections: [collection],
