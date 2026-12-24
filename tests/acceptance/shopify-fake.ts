@@ -6,7 +6,9 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
-  if (!url.hostname.endsWith(".myshopify.com")) return realFetch(request);
+  // A copy of a request loses the signal that stops it, so each call also gets the original one.
+  const own = init?.signal ? { signal: init.signal } : {};
+  if (!url.hostname.endsWith(".myshopify.com")) return realFetch(request, own);
   request.headers.set("x-test-shop", url.hostname);
-  return realFetch(new Request(`${shopify}${url.pathname}${url.search}`, request));
+  return realFetch(new Request(`${shopify}${url.pathname}${url.search}`, request), own);
 };
