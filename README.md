@@ -30,9 +30,9 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 
 - `0`: shoppers connect directly to the server.
 - `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
-- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store, but not the shoppers of other stores.
+- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
 
-A number that is too low makes all shoppers one client with a small limit. The server does not keep the addresses and does not write them to its log.
+A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the requests of the last 2 seconds. A new request removes the older addresses. It does not write them to its log.
 
 ## Connect a Shopify store
 

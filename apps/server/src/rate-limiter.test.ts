@@ -32,3 +32,14 @@ it("counts each name separately", () => {
   expect(countAllowed(limit, "busy", 100)).toBe(5);
   expect(countAllowed(limit, "quiet", 3)).toBe(3);
 });
+
+it("forgets a name after a quiet time", () => {
+  const limit = createRateLimiter({ perSecond: 100, burst: 200 });
+  for (let name = 0; name < 50; name++) limit(`old ${name}`);
+  vi.advanceTimersByTime(1000);
+  limit("new");
+  expect(limit.countNames()).toBe(51);
+  vi.advanceTimersByTime(1000);
+  limit("new");
+  expect(limit.countNames()).toBe(1);
+});
