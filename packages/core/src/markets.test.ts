@@ -78,6 +78,18 @@ it("gives a country to a new market when the index has its products", async () =
   expect(await read(), "a later change of a product").toEqual(after);
 });
 
+it("knows the changes that waited before the update of the database", async () => {
+  const { catalog, start, importAll, read } = await newStore();
+  await importAll(EUROPE);
+  await start({ ...EUROPE, germany: ["DE"] });
+  const product = { ...HAT, publishedIn: ["europe", "germany"] };
+  await catalog.saveProducts([product]);
+  await pool.query("update product_change set waiting_since = null");
+  await catalog.completeMarkets();
+  await catalog.saveProducts([product]);
+  expect(await read()).toEqual({ DE: "europe", FR: "europe" });
+});
+
 it("keeps the old fallback until the market of the new one is complete", async () => {
   const { catalog, start, importAll, read } = await newStore();
   await importAll(EUROPE, "FR");
