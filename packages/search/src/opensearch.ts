@@ -1,6 +1,12 @@
 import { type API, Client, errors } from "@opensearch-project/opensearch";
 import type { Locale, ShopperContext, StoreId } from "@primrow/core";
-import { type ByLocale, DOCUMENT_VERSION, isFieldName, type ProductDocument } from "./document.ts";
+import {
+  type ByLocale,
+  DOCUMENT_VERSION,
+  isFieldName,
+  type ProductDocument,
+  toField,
+} from "./document.ts";
 import {
   type IndexWrite,
   type ListQuery,
@@ -73,7 +79,12 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     gc_deletes: "1h",
     // A product can have 2,048 variants. With the default of 10,000, they take the place of its
     // collections, and the engine refuses the product.
-    mapping: { nested_objects: { limit: 15_000 } },
+    mapping: {
+      nested_objects: { limit: 15_000 },
+      // The engine refuses a product that needs one more field. A merchant can have hundreds of
+      // number metafields.
+      total_fields: { limit: 3_000 },
+    },
   },
   mappings: {
     _meta: { version: DOCUMENT_VERSION },
@@ -83,14 +94,15 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     date_detection: false,
     dynamic_templates: [
       ...textTemplates(defaultLocale),
-      { prices: { path_match: "variants.prices.*", mapping: { type: "double" } } },
+      ...["numbers.*", "lowest.*", "variants.prices.*"].map((path) => ({
+        [path]: { path_match: path, mapping: { type: "double" as const } },
+      })),
     ],
     // Only the filters need the variants, and an answer is slow when it must read past them.
     _source: { excludes: ["variants"] },
     properties: {
       id: { type: "keyword" },
-      // It gets new fields: one for each text field and locale. The prices of the variants get one
-      // for each market.
+      // Only the dynamic objects get new fields. This one gets a field for each text field and locale.
       text: { type: "object", dynamic: true },
       publishedIn: { type: "keyword" },
       available: { type: "boolean" },
@@ -99,15 +111,8 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
       tags: EXACT,
       options: EXACT,
       metafields: EXACT,
-      numbers: { type: "nested", properties: { key: EXACT, value: { type: "double" } } },
-      prices: {
-        type: "nested",
-        properties: {
-          market: { type: "keyword" },
-          lowest: { type: "double" },
-          highest: { type: "double" },
-        },
-      },
+      numbers: { type: "object", dynamic: true },
+      lowest: { type: "object", dynamic: true },
       collections: {
         type: "nested",
         properties: { id: { type: "keyword" }, rank: { type: "long" } },
@@ -158,10 +163,11 @@ function toCard(id: string, source: CardSource, { locale, market }: ShopperConte
 type SortOrder = Exclude<API.Search_RequestBody["sort"], unknown[] | undefined>;
 
 const byPrice = (sort: "price_asc" | "price_desc", market: string): SortOrder => ({
-  "prices.lowest": {
+  [`lowest.${toField(market)}`]: {
     order: sort === "price_asc" ? "asc" : "desc",
     missing: "_last",
-    nested: { path: "prices", filter: { term: { "prices.market": { value: market } } } },
+    // No product has a price in a market without this field.
+    unmapped_type: "double",
   },
 });
 

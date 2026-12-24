@@ -215,6 +215,12 @@ describe("with the real engine", () => {
     }
   });
 
+  it("sorts by price when no product has a price in the market", async () => {
+    const { search } = await newStore([named("b"), named("a")]);
+    const { products } = await search({ text: undefined, sort: "price_desc" });
+    expect(products.map(({ id }) => id)).toEqual(["a", "b"]);
+  });
+
   it("finds the same products as a simple calculation for each group of filters", async () => {
     // The same numbers in each run.
     let seed = 1;
@@ -249,7 +255,11 @@ describe("with the real engine", () => {
           publishedIn: markets,
           vendor: pick(["A", "B"]),
           tags: ["x", "y", "z"].filter(() => random(2)),
-          metafields: { "w.min": { type: "number", value: [random(9), random(9)] } },
+          metafields: {
+            // The dot must not put one field into the other one.
+            w: { type: "number", value: 100 },
+            "w.min": { type: "number", value: [random(9), random(9)] },
+          },
         },
       );
     });

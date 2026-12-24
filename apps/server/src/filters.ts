@@ -11,7 +11,7 @@ class FilterError extends Error {
   }
 }
 
-const isFilter = (name: string) => name.startsWith("filter");
+const isFilter = (name: string) => /^filter/i.test(name);
 const TEXTS = { vendor: "vendor", type: "productType", tag: "tag" } as const;
 type RangeFilter = Extract<Filter, Range>;
 
@@ -106,6 +106,7 @@ export const refuseFilters = createMiddleware<object>(async (c, next) => {
 
 const texts = { type: "array" as const, items: { type: "string" as const } };
 const number = { type: "number" as const };
+const price = { ...number, minimum: 0 };
 const yes = { type: "boolean" as const, enum: [true] };
 const inAddress = <T>(name: string, description: string, schema: T) => ({
   name,
@@ -119,18 +120,22 @@ export const filterParameters = [
   inAddress("filter.type", "One of these product types", texts),
   inAddress("filter.tag", "One of these tags", texts),
   inAddress("filter.available", "Only products that a shopper can buy", yes),
-  inAddress("filter.price.min", "The lowest price, in the market", number),
-  inAddress("filter.price.max", "The highest price, in the market", number),
+  inAddress("filter.price.min", "The lowest price, in the market", price),
+  inAddress("filter.price.max", "The highest price, in the market", price),
   {
     ...inAddress(
       "filters",
       "The filters with a name of the merchant: filter.option.<name>, filter.metafield.<key>, filter.number.<key>.min and filter.number.<key>.max",
-      { type: "object" as const, additionalProperties: texts },
+      {
+        type: "object" as const,
+        patternProperties: { "^filter\\.number\\.": number },
+        additionalProperties: texts,
+      },
     ),
     // Each property is a parameter with its own name, and "filters" is not in the address.
     style: "form" as const,
     explode: true,
-    example: { "filter.option.Color": ["Red", "Blue"], "filter.number.custom.weight.max": ["200"] },
+    example: { "filter.option.Color": ["Red", "Blue"], "filter.number.custom.weight.max": 200 },
   },
 ];
 

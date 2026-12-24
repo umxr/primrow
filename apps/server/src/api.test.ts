@@ -164,6 +164,7 @@ it("gives the engine one filter for each name, and one for the two limits of a r
     `filter.price.min=${"9".repeat(400)}`,
     "filter.price.max=1&filter.price.min=2",
     "filters.vendor=A",
+    "FILTER.VENDOR=A",
     "filter.available=true&filter.available=false",
   ]) {
     const response = await readFilters(wrong);
