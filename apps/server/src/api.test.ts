@@ -456,21 +456,30 @@ it("gives the engine the filters and the groups of the store, also while the dat
   expect((await read({ "filter.option.Color": "Blue" })).status).toBe(200);
 });
 
-it("limits the groups of a store, because each one needs a search", async () => {
+it("limits the groups of a store, and refuses a broken character", async () => {
   const { app } = start();
-  const save = (perFilter: number) =>
+  const save = (filters: object[]) =>
     app.request("/v1/filters", {
       method: "PUT",
       headers: { "content-type": "application/json", authorization: `Bearer ${secretKey}` },
-      body: JSON.stringify({
-        filters: ["vendor", "type", "tag", "option.Color"].map((name) => ({
-          name,
-          groups: Array.from({ length: perFilter }, (_, i) => ({ value: `${i}`, values: ["x"] })),
-        })),
-      }),
+      body: JSON.stringify({ filters }),
     });
-  expect((await save(25)).status).toBe(200);
-  const refused = await save(26);
+  const withGroups = (perFilter: number) =>
+    ["vendor", "type", "tag", "option.Color"].map((name) => ({
+      name,
+      groups: Array.from({ length: perFilter }, (_, i) => ({ value: `${i}`, values: ["x"] })),
+    }));
+  expect((await save(withGroups(25))).status).toBe(200);
+  const refused = await save(withGroups(26));
   expect(refused.status).toBe(400);
   expect(await refused.json()).toEqual({ error: "filters: A store can have 100 groups at most" });
+
+  expect((await save([{ name: "option.\u{1f600}" }])).status).toBe(200);
+  for (const filter of [
+    { name: "option.\ud800" },
+    { name: "vendor", groups: [{ value: "\ud800", values: ["x"] }] },
+    { name: "vendor", groups: [{ value: "x", values: ["\ud800"] }] },
+  ]) {
+    expect((await save([filter])).status, JSON.stringify(filter)).toBe(400);
+  }
 });

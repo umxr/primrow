@@ -239,7 +239,14 @@ const NewKey = z
   })
   .openapi("NewApiKey");
 const isUnique = (names: string[]) => new Set(names).size === names.length;
-const filterText = z.string().min(1).max(1000);
+/** Half of a character cannot be in an address, and the engine cannot find it. */
+const wellFormed = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((text) => text.isWellFormed(), "The text has a broken character");
+const filterText = wellFormed(1000);
 const Group = z
   .strictObject({
     value: filterText.openapi({
@@ -262,9 +269,7 @@ const Group = z
   .openapi("FilterGroup");
 const OneStoreFilter = z
   .strictObject({
-    name: z
-      .string()
-      .max(300)
+    name: wellFormed(300)
       .refine((name) => toCountable(name) !== undefined, "This filter does not exist")
       .openapi({
         description:

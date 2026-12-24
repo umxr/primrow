@@ -190,6 +190,7 @@ curl -X PUT http://localhost:3000/v1/filters \
 - The groups operate in each search and collection. `filter.option.Color=Blue` finds products with Navy, Sky or Blue. The counts have Blue and not its values, and a product with Navy and Sky counts one time.
 - A group always contains the products whose value is its name.
 - A price, a number and `available` cannot have groups.
+- A filter gives the 100 values with the most products, and a group is one of these values. Thus a group with few products can be absent.
 - A request replaces all filters. `GET /v1/filters` reads them. A change is visible in less than 10 seconds and needs no new index.
 - A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups.
 
