@@ -197,6 +197,11 @@ const SearchResults = z
     products: Products,
     total: z.number().int().openapi({ description: "The products on all pages" }),
     page: z.number().int(),
+    redirect: z.string().optional().openapi({
+      description:
+        "Only in a search. The page that the merchant wants to show for this text, and not the products",
+      example: "/pages/delivery",
+    }),
     filters: z
       .array(
         z
@@ -534,7 +539,7 @@ export function addApi(
       query: Required<Pick<ListQuery, "filters" | "counts" | "groups">>,
       rules: ActiveRules | undefined,
       inTurn: InTurn,
-    ) => Promise<SearchResult>,
+    ) => Promise<SearchResult & { redirect?: string }>,
   ) {
     const { caller, filters, counts: names } = c.var;
     return answer(c, c.var.caller, wanted, async (rules, inTurn) => {
@@ -577,10 +582,12 @@ export function addApi(
     }),
     (c) => {
       const { q: text, rules: wanted, ...query } = c.req.valid("query");
-      return answerPage(c, { ...query, rules: wanted }, (parts, active, inTurn) => {
+      return answerPage(c, { ...query, rules: wanted }, async (parts, active, inTurn) => {
         const rules = text ? active?.forText(text, query.locale) : undefined;
+        const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
         const all = { ...query, text, ...parts, rules, synonyms: active?.synonyms };
-        return engine.search(c.var.caller.storeId, all, inTurn);
+        const result = await engine.search(c.var.caller.storeId, all, inTurn);
+        return { ...result, ...(redirect && { redirect }) };
       });
     },
   );

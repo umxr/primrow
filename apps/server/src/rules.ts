@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import type { Rule, RuleProducts, RuleSet, SynonymTexts } from "@primrow/core";
+import type { Redirect, Rule, RuleProducts, RuleSet, SynonymTexts } from "@primrow/core";
 import {
   createSynonyms,
   hasWord,
@@ -71,18 +71,18 @@ const actions = (description: string) =>
 const sizeOf = (target: RuleProducts) =>
   "products" in target ? target.products.length : target.values.length;
 
+const queriesSchema = z
+  .array(wellFormed(200).refine((text) => text.trim() !== "", "The text is empty"))
+  .max(MAX_LISTS);
+
 const OneRule = z
   .strictObject({
     name: wellFormed(200).optional().openapi({ description: "Only for you", example: "Summer" }),
-    queries: z
-      .array(wellFormed(200).refine((text) => text.trim() !== "", "The text is empty"))
-      .max(MAX_LISTS)
-      .optional()
-      .openapi({
-        description:
-          "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does",
-        example: ["shirt", "linen shirt"],
-      }),
+    queries: queriesSchema.optional().openapi({
+      description:
+        "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does",
+      example: ["shirt", "linen shirt"],
+    }),
     collections: z
       .array(wellFormed(200))
       .max(MAX_LISTS)
@@ -135,7 +135,7 @@ const ofText = (text: string, language: string) =>
 const ofCollection = (id: string) => `collection ${id}`;
 
 /** One rule can have two texts that are equal for a shopper. */
-const listsOf = ({ queries = [], collections = [] }: Rule) =>
+const listsOf = ({ queries = [], collections = [] }: Pick<Rule, "queries" | "collections">) =>
   new Set([
     ...queries.flatMap((text) => LANGUAGES.map((language) => ofText(text, language))),
     ...collections.map(ofCollection),
@@ -193,6 +193,30 @@ function hasFewSynonyms(all: SynonymTexts[]) {
   return [...synonymsOf.values()].every(({ size }) => size <= MAX_SYNONYMS);
 }
 
+const STOREFRONT = "https://storefront.invalid";
+
+/**
+ * True for a page of the storefront, or for a secure page of a different site. A browser ignores
+ * some characters in an address, so that a script or a different site can look like a page.
+ */
+function isPage(address: string) {
+  if (/[\s\\\p{C}]/u.test(address) || !/^(\/(?!\/)|https:\/\/)/i.test(address)) return false;
+  if (!URL.canParse(address, STOREFRONT)) return false;
+  const { origin, protocol, username, password, pathname } = new URL(address, STOREFRONT);
+  if (protocol !== "https:" || username || password) return false;
+  // A storefront that uses only the path must not go to a different site: "/.//example.com".
+  return !address.startsWith("/") || (origin === STOREFRONT && !pathname.startsWith("//"));
+}
+
+const OneRedirect = z
+  .strictObject({
+    queries: queriesSchema.min(1).openapi({ example: ["delivery", "shipping costs"] }),
+    url: wellFormed(2000)
+      .refine(isPage, 'The address must start with "/" or "https://", and have no spaces')
+      .openapi({ example: "/pages/delivery" }),
+  })
+  .openapi("Redirect");
+
 export const ruleSetShape = {
   rules: z
     .array(OneRule)
@@ -214,6 +238,19 @@ export const ruleSetShape = {
       description:
         "Texts that mean the same, for all languages. A synonym of a synonym does not count",
     }),
+  redirects: z
+    .array(OneRedirect)
+    .max(MAX_RULES)
+    .refine(
+      (redirects) =>
+        isInFew(
+          redirects.flatMap((redirect) => [...listsOf(redirect)]),
+          1,
+        ),
+      "A search text has two pages",
+    )
+    .optional()
+    .openapi({ description: "The pages that the storefront shows for some search texts" }),
 };
 
 export const RULES_DESCRIPTION =
@@ -225,6 +262,8 @@ export interface ActiveRules {
   /** Gives undefined for a list without a rule. */
   forText(text: string, locale: string): ListRules | undefined;
   forCollection(id: string): ListRules | undefined;
+  /** The address of a page for this text. */
+  redirectFor(text: string, locale: string): string | undefined;
   /** Absent when the store has none. */
   synonyms?: Synonyms;
 }
@@ -235,7 +274,15 @@ const toTargets = (all: RuleProducts[] = []) =>
     return target ? [target] : [];
   });
 
-export function activate(version: number, { rules, synonyms = [] }: RuleSet): ActiveRules {
+export function activate(
+  version: number,
+  { rules, synonyms = [], redirects = [] }: RuleSet,
+): ActiveRules {
+  const pages = new Map(
+    redirects.flatMap((redirect: Redirect) =>
+      [...listsOf(redirect)].map((list) => [list, redirect.url] as const),
+    ),
+  );
   // The lists of a rule share its content, because a rule can have many lists and many products.
   const lists = new Map<string, ListRules[]>();
   for (const rule of rules) {
@@ -266,6 +313,7 @@ export function activate(version: number, { rules, synonyms = [] }: RuleSet): Ac
     version,
     forText: (text, locale) => find(ofText(text, locale)),
     forCollection: (id) => find(ofCollection(id)),
+    redirectFor: (text, locale) => pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && { synonyms: createSynonyms(synonyms.map(toDirections)) }),
   };
 }
