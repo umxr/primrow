@@ -35,6 +35,8 @@ export type TestProduct = {
   tags?: string[];
   images?: number;
   option?: { name: string; translations?: Translations };
+  /** The name of an option that has the `second` value of each variant. */
+  secondOption?: string;
   variants?: TestVariant[];
   metafields?: Record<string, { value: string; translations?: Translations }>;
   translations?: Translations;
@@ -43,6 +45,8 @@ export type TestProduct = {
 
 export type TestVariant = {
   value: string;
+  second?: string;
+  isSoldOut?: boolean;
   price: number;
   compareAt?: number;
   /** The prices that a merchant set for a market, by the ID of the market and in its currency. */
@@ -166,6 +170,7 @@ export function toRoot(
       channels = ["online_store"],
       notIn = [],
       option,
+      secondOption,
       variants = [{ value: "Default Title", price: 10 }],
       metafields = {},
     } = product;
@@ -173,6 +178,12 @@ export function toRoot(
       id: gid("ProductOptionValue", `${id}${variants.findIndex((v) => v.value === value)}`),
       name: value,
       translations: translator(translations),
+    });
+    const seconds = [...new Set(variants.flatMap(({ second }) => second ?? []))];
+    const secondValue = (value: string) => ({
+      id: gid("ProductOptionValue", `${id}00${seconds.indexOf(value)}`),
+      name: value,
+      translations: translator(),
     });
     return {
       __typename: "Product",
@@ -204,6 +215,17 @@ export function toRoot(
           translations: translator(option?.translations),
           optionValues: variants.map(optionValue),
         },
+        ...(secondOption
+          ? [
+              {
+                id: gid("ProductOption", `${id}00`),
+                name: secondOption,
+                position: 2,
+                translations: translator(),
+                optionValues: seconds.map(secondValue),
+              },
+            ]
+          : []),
       ],
       media: new Connection(
         Array.from({ length: product.images ?? 0 }, (_, index) => ({
@@ -240,13 +262,22 @@ export function toRoot(
           id: variantId(id, index),
           position: index + 1,
           sku: `SKU-${id}-${index}`,
-          availableForSale: true,
+          availableForSale: !variant.isSoldOut,
           selectedOptions: [
             {
               name: option?.name ?? "Title",
               value: variant.value,
               optionValue: optionValue(variant),
             },
+            ...(secondOption && variant.second
+              ? [
+                  {
+                    name: secondOption,
+                    value: variant.second,
+                    optionValue: secondValue(variant.second),
+                  },
+                ]
+              : []),
           ],
           contextualPricing: (args: Record<string, unknown>) => {
             const {

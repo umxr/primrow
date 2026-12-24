@@ -108,6 +108,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.
 - A product must have each word of `q`. When no product has them, Primrow accepts typing errors: 1 in a word from 4 letters, 2 from 8 letters, and none in a word with a digit or with more than 30 letters. In a long text, this is only for the first words.
 - Accents and case do not count. In English, the plural does not count, and small words such as "for" are not necessary: "shirts for men" finds "Man shirt". A product with the small word comes first: "vitamin a" gives Vitamin A before Vitamin C.
+- Filters select products in a search and in a collection. The next section explains them.
 - `/v1/autocomplete` gives the best products while a shopper writes, because the last word of `q` can be incomplete. It needs `q`, `market` and `locale`. `limit` is 20 at most, and 5 without it. The answer has only `products`.
 - `/v1/collections/{id}/products` lists a collection. It has the same parameters, but no `q`, and `sort` is `collection` (the order of the merchant), `price_asc` or `price_desc`. Encode the ID, for example `gid%3A%2F%2Fshopify%2FCollection%2F1`.
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
@@ -115,6 +116,23 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - After an update of Primrow, searches can give 503 until the new index of the store is ready.
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
 - The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.
+
+### Filters
+
+| Parameter                                            | A product must have                                                 |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| `filter.vendor`, `filter.type`, `filter.tag`         | This vendor, product type or tag                                    |
+| `filter.option.<name>`                               | This value of an option: `filter.option.Color=Red`                  |
+| `filter.price.min`, `filter.price.max`               | A price in this range, in the market of the shopper                 |
+| `filter.available=true`                              | A variant that a shopper can buy                                    |
+| `filter.metafield.<key>`                             | This value in a metafield: `filter.metafield.custom.material=Linen` |
+| `filter.number.<key>.min`, `filter.number.<key>.max` | A number in this range in a metafield                               |
+
+- Repeat a filter to accept more than one value: `filter.option.Color=Red&filter.option.Color=Blue`. A product must match all different filters.
+- One variant must match all filters for options, price and availability. With `Color=Red` and `Size=M`, a product with a red S and a blue M is not in the answer.
+- A value is the exact text in the default language of the store, also when `locale` is a different language. Thus one address operates in each language.
+- A request can have 10 filters and 50 values. A filter that does not exist gives the status 400.
+- `sort` by price uses the lowest price of the product, not the price of the variant that the filters found.
 
 `/openapi.json` describes all endpoints, also those for the keys.
 

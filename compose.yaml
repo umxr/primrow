@@ -59,7 +59,9 @@ services:
       search.insights.top_queries.latency.enabled: "false"
       search.insights.top_queries.cpu.enabled: "false"
       search.insights.top_queries.memory.enabled: "false"
-      OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-512m} -Xmx${OPENSEARCH_HEAP:-512m}
+      # A filter needs some objects of 0.5 MB or more in a large index. With the default regions of
+      # 1 MB, the engine then refuses searches, although it has free memory.
+      OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-512m} -Xmx${OPENSEARCH_HEAP:-512m} -XX:G1HeapRegionSize=4m
     volumes:
       - opensearch:/usr/share/opensearch/data
     healthcheck:

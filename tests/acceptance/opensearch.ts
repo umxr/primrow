@@ -26,7 +26,7 @@ export async function startOpenSearch(): Promise<TestEngine> {
       "--env",
       `search.insights.top_queries.${name}.enabled=false`,
     ]),
-    ...["--env", "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"],
+    ...["--env", "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m -XX:G1HeapRegionSize=4m"],
     "opensearchproject/opensearch:3.10.1",
   );
   const stop = async () => void (await docker("rm", "--force", "--volumes", id));

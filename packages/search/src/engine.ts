@@ -10,11 +10,31 @@ export const COLLECTION_SORT_ORDERS = ["collection", ...PRICE_ORDERS] as const;
 /** The engine gives only the first products of a list, so `page * limit` has this maximum. */
 export const MAX_RESULTS = 10_000;
 
+/**
+ * One condition for the products of a list. One of the values must be equal to the text of the
+ * product in the default locale of the store, so that a filter finds the same products in each
+ * language. The limits of a range are in the range.
+ *
+ * The filters "option", "price" and "available" are about variants: one variant must have them all.
+ */
+export type Filter =
+  | { by: "vendor" | "productType" | "tag"; values: string[] }
+  | { by: "option" | "metafield"; name: string; values: string[] }
+  /** One number of the metafield must be in the range. */
+  | ({ by: "number"; name: string } & Range)
+  /** In the currency of the market. A variant without a price in the market is never in the range. */
+  | ({ by: "price" } & Range)
+  | { by: "available" };
+
+export type Range = { min?: number; max?: number };
+
 /** What each list of products needs. */
 export interface ListQuery {
   locale: Locale;
   /** Only the products that are published in this market. */
   market: string;
+  /** A product must have all of them. */
+  filters?: Filter[];
   /** The first page is 1. */
   page?: number;
   limit: number;
@@ -22,14 +42,14 @@ export interface ListQuery {
 
 export interface SearchQuery extends ListQuery {
   /**
-   * A product must have each word. When no product has them, a word can have a typing error. Without
-   * a text, the search finds all products.
+   * A product must have each word. When no product has them, a word can have a typing error. The
+   * filters do not count for this. Without a text, the search finds all products.
    */
   text?: string | undefined;
   sort?: (typeof SORT_ORDERS)[number];
 }
 
-export interface CompletionQuery extends Omit<ListQuery, "page"> {
+export interface CompletionQuery extends Omit<ListQuery, "page" | "filters"> {
   /** As the text of a search, but the shopper did not complete the last word. */
   text: string;
 }

@@ -81,20 +81,21 @@ it("keeps the words of each language apart, and the exact values in the default 
     tags: ["winter"],
     options: ["Colour=Blue", "Colour=Red"],
     metafields: ["care=cold", "care=dry", "code=X1", "warm=true"],
-    numbers: [{ key: "sizes", value: [1.5, 2] }],
+    numbers: { sizes: [1.5, 2] },
+    lowest: { eu: 9, uk: 8 },
     prices: [
       {
         market: "eu",
-        lowest: 9,
-        highest: 10,
         range: { min: "9.00", max: "10.00", currency: "EUR", compareAt: "20.00" },
       },
       {
         market: "uk",
-        lowest: 8,
-        highest: 8,
         range: { min: "8.00", max: "8.00", currency: "GBP" },
       },
+    ],
+    variants: [
+      { options: ["Colour=Blue"], available: false, prices: { eu: 10, uk: 8 } },
+      { options: ["Colour=Red"], available: true, prices: { eu: 9 } },
     ],
     card: {
       title: { default: "Jacket", de: "Jacke" },

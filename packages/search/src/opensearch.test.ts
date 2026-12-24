@@ -5,7 +5,14 @@ import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
-import type { CollectionQuery, CompletionQuery, SearchEngine, SearchQuery } from "./engine.ts";
+import type {
+  CollectionQuery,
+  CompletionQuery,
+  Filter,
+  Range,
+  SearchEngine,
+  SearchQuery,
+} from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
 
 describe("with a false engine", () => {
@@ -206,6 +213,150 @@ describe("with the real engine", () => {
     for (const collection of ["3", "*", "gid://a/Collection/1"]) {
       expect(await listCollection({ collection }), collection).toEqual({ products: [], total: 0 });
     }
+  });
+
+  it("sorts by price when no product has a price in the market", async () => {
+    const { search } = await newStore([named("b"), named("a")]);
+    const { products } = await search({ text: undefined, sort: "price_desc" });
+    expect(products.map(({ id }) => id)).toEqual(["a", "b"]);
+  });
+
+  it("finds the same products as a simple calculation for each group of filters", async () => {
+    // The same numbers in each run.
+    let seed = 1;
+    const random = (count: number) => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+      return (seed >>> 16) % count;
+    };
+    const pick = <T>(values: readonly T[]) => values[random(values.length)] as T;
+    // In a field name, a dot makes a field in a field, and a star means all fields.
+    const markets = ["m.1", "m.2", "m*", "gid://shop/Market/1"];
+    const colors = ["Red", "Blue", "red", "Red=M"];
+    const sizes = ["S", "M", "L"];
+    const products = Array.from({ length: 250 }, (_, index) => {
+      const variants = Array.from({ length: random(6) }, (_, variant) => ({
+        id: `${variant}`,
+        available: random(3) > 0,
+        options: [
+          { name: { en: "Color", fr: "Couleur" }, value: { en: pick(colors), fr: "X" } },
+          ...(random(5) ? [{ name: { en: "Size" }, value: { en: pick(sizes) } }] : []),
+        ],
+        prices: Object.fromEntries(
+          markets
+            .filter(() => random(4))
+            .map((market) => [market, { amount: `${random(10)}.${random(10)}0`, currency: "EUR" }]),
+        ),
+      }));
+      return product(
+        String(index).padStart(3, "0"),
+        {},
+        {
+          variants,
+          publishedIn: markets,
+          vendor: pick(["A", "B"]),
+          tags: ["x", "y", "z"].filter(() => random(2)),
+          metafields: {
+            // The dot must not put one field into the other one.
+            w: { type: "number", value: 100 },
+            "w.min": { type: "number", value: [random(9), random(9)] },
+          },
+        },
+      );
+    });
+    const { search } = await newStore(products);
+
+    const range = () => {
+      const [min, max] = [random(10), random(10)].toSorted((a, b) => a - b) as [number, number];
+      return pick([{ min }, { max }, { min, max }]);
+    };
+    const makers: (() => Filter)[] = [
+      () => ({ by: "option", name: "Color", values: [pick(colors), pick(colors)] }),
+      () => ({ by: "option", name: "Size", values: [pick(sizes)] }),
+      () => ({ by: "price", ...range() }),
+      () => ({ by: "available" }),
+      () => ({ by: "vendor", values: ["A"] }),
+      () => ({ by: "tag", values: [pick(["x", "y"]), "z"] }),
+      () => ({ by: "number", name: "w.min", ...range() }),
+    ];
+    const isIn = (value: number, { min = 0, max = 99 }: Range) => value >= min && value <= max;
+    type Shown = (typeof products)[number];
+    const matches = (
+      filter: Filter,
+      market: string,
+      shown: Shown,
+      variant?: Product["variants"][0],
+    ) => {
+      switch (filter.by) {
+        case "vendor":
+          return filter.values.includes(shown.vendor ?? "");
+        case "tag":
+          return shown.tags.some((tag) => filter.values.includes(tag));
+        case "number": {
+          const { value } = shown.metafields[filter.name] as { value: number[] };
+          return value.some((each) => isIn(each, filter));
+        }
+        case "option":
+          return variant?.options.some(
+            ({ name, value }) => name.en === filter.name && filter.values.includes(value.en ?? ""),
+          );
+        case "available":
+          return variant?.available;
+        case "price": {
+          const price = variant?.prices[market];
+          return price && isIn(Number(price.amount), filter);
+        }
+        default:
+          throw new Error(`No product has ${filter.by}`);
+      }
+    };
+
+    let found = 0;
+    for (let round = 0; round < 300; round++) {
+      const market = pick(markets);
+      const filters = makers.filter(() => random(5) < 2).map((make) => make());
+      const variantFilters = filters.filter(({ by }) =>
+        ["option", "price", "available"].includes(by),
+      );
+      const others = filters.filter((filter) => !variantFilters.includes(filter));
+      const expected = products
+        .filter(
+          (each) =>
+            others.every((filter) => matches(filter, market, each)) &&
+            (variantFilters.length === 0 ||
+              each.variants.some((variant) =>
+                variantFilters.every((filter) => matches(filter, market, each, variant)),
+              )),
+        )
+        .map(({ id }) => id);
+      const result = await search({ text: undefined, market, limit: 250, filters });
+      const ids = result.products.map(({ id }) => id).toSorted();
+      expect(ids, JSON.stringify({ market, filters })).toEqual(expected);
+      if (filters.length > 0) found += ids.length;
+    }
+    expect(found, "the filters find products").toBeGreaterThan(1000);
+  });
+
+  it("accepts the largest product of a shop, in many markets and collections", async () => {
+    const markets = Array.from({ length: 50 }, (_, index) => `gid://shop/Market/${index}`);
+    const prices = Object.fromEntries(
+      markets.map((market) => [market, { amount: "10.00", currency: "EUR" }]),
+    );
+    const variants = Array.from({ length: 2048 }, (_, index) => ({
+      id: `${index}`,
+      available: true,
+      options: [{ name: { en: "Size" }, value: { en: `${index}` } }],
+      prices,
+    }));
+    const collections = Object.fromEntries(
+      Array.from({ length: 9900 }, (_, index) => [`${index}`, { large: 1 }]),
+    );
+    const large = product("large", {}, { variants, publishedIn: markets });
+    const { search } = await newStore([large], collections);
+    const filters: Filter[] = [
+      { by: "option", name: "Size", values: ["2047"] },
+      { by: "price", max: 10 },
+    ];
+    expect((await search({ market: "gid://shop/Market/49", filters })).total).toBe(1);
   });
 
   it("gives the card in the language and the market of the shopper", async () => {

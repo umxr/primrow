@@ -1,6 +1,12 @@
 import { type API, Client, errors } from "@opensearch-project/opensearch";
 import type { Locale, ShopperContext, StoreId } from "@primrow/core";
-import { type ByLocale, DOCUMENT_VERSION, isFieldName, type ProductDocument } from "./document.ts";
+import {
+  type ByLocale,
+  DOCUMENT_VERSION,
+  isFieldName,
+  type ProductDocument,
+  toField,
+} from "./document.ts";
 import {
   type IndexWrite,
   type ListQuery,
@@ -12,6 +18,7 @@ import {
   type SearchResult,
   type StoreIndexes,
 } from "./engine.ts";
+import { filterQueries } from "./opensearch-filters.ts";
 import { ANALYSIS, type Query, textTemplates, wordQueries } from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
 
@@ -70,6 +77,14 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     refresh_interval: "1s",
     // How long a deletion can refuse an older write.
     gc_deletes: "1h",
+    // A product can have 2,048 variants. With the default of 10,000, they take the place of its
+    // collections, and the engine refuses the product.
+    mapping: {
+      nested_objects: { limit: 15_000 },
+      // The engine refuses a product that needs one more field. A merchant can have hundreds of
+      // number metafields.
+      total_fields: { limit: 3_000 },
+    },
   },
   mappings: {
     _meta: { version: DOCUMENT_VERSION },
@@ -77,10 +92,17 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     dynamic: false,
     // Without this, a title such as "2026-01-01" makes a date field, which refuses other titles.
     date_detection: false,
-    dynamic_templates: textTemplates(defaultLocale),
+    dynamic_templates: [
+      ...textTemplates(defaultLocale),
+      ...["numbers.*", "lowest.*", "variants.prices.*"].map((path) => ({
+        [path]: { path_match: path, mapping: { type: "double" as const } },
+      })),
+    ],
+    // Only the filters need the variants, and an answer is slow when it must read past them.
+    _source: { excludes: ["variants"] },
     properties: {
       id: { type: "keyword" },
-      // The only place that gets new fields: one for each text field and locale.
+      // Only the dynamic objects get new fields. This one gets a field for each text field and locale.
       text: { type: "object", dynamic: true },
       publishedIn: { type: "keyword" },
       available: { type: "boolean" },
@@ -89,18 +111,19 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
       tags: EXACT,
       options: EXACT,
       metafields: EXACT,
-      numbers: { type: "nested", properties: { key: EXACT, value: { type: "double" } } },
-      prices: {
-        type: "nested",
-        properties: {
-          market: { type: "keyword" },
-          lowest: { type: "double" },
-          highest: { type: "double" },
-        },
-      },
+      numbers: { type: "object", dynamic: true },
+      lowest: { type: "object", dynamic: true },
       collections: {
         type: "nested",
         properties: { id: { type: "keyword" }, rank: { type: "long" } },
+      },
+      variants: {
+        type: "nested",
+        properties: {
+          options: EXACT,
+          available: { type: "boolean" },
+          prices: { type: "object", dynamic: true },
+        },
       },
     },
   },
@@ -140,10 +163,11 @@ function toCard(id: string, source: CardSource, { locale, market }: ShopperConte
 type SortOrder = Exclude<API.Search_RequestBody["sort"], unknown[] | undefined>;
 
 const byPrice = (sort: "price_asc" | "price_desc", market: string): SortOrder => ({
-  "prices.lowest": {
+  [`lowest.${toField(market)}`]: {
     order: sort === "price_asc" ? "asc" : "desc",
     missing: "_last",
-    nested: { path: "prices", filter: { term: { "prices.market": { value: market } } } },
+    // No product has a price in a market without this field.
+    unmapped_type: "double",
   },
 });
 
@@ -195,7 +219,7 @@ export function createOpenSearchEngine({
   /** Gives one page of the products that match all of these queries. */
   async function list(
     storeId: StoreId,
-    { locale, market, page = 1, limit }: ListQuery,
+    { locale, market, filters = [], page = 1, limit }: ListQuery,
     { must, should = [] }: { must: Query[]; should?: Query[] },
     order: SortOrder,
     { until = deadline(), withTotal = true } = {},
@@ -209,7 +233,16 @@ export function createOpenSearchEngine({
         track_total_hits: withTotal,
         // The ID is last, so that two products never have the same place.
         sort: [order, { id: "asc" }],
-        query: { bool: { filter: [{ term: { publishedIn: { value: market } } }], must, should } },
+        query: {
+          bool: {
+            filter: [
+              { term: { publishedIn: { value: market } } },
+              ...filterQueries(filters, market),
+            ],
+            must,
+            should,
+          },
+        },
       },
     });
     // The time limit of the client starts only when the request gets a connection.
@@ -240,15 +273,24 @@ export function createOpenSearchEngine({
     );
     // Both searches together have the time of one request.
     const until = deadline();
+    const wordsWith = (withErrors: boolean) =>
+      wordQueries(needed, locales, { isIncomplete, withErrors });
     const find = (withErrors: boolean) => {
-      const must = wordQueries(needed, locales, { isIncomplete, withErrors });
-      return list(storeId, query, { must, should }, order, { until, withTotal: !isIncomplete });
+      const queries = { must: wordsWith(withErrors), should };
+      return list(storeId, query, queries, order, { until, withTotal: !isIncomplete });
     };
     const exact = await find(false).catch((error) => {
       throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
     });
     const isFound = exact.total > 0 || exact.products.length > 0;
     if (isFound || !needed.some(({ word }) => canHaveError(word))) return exact;
+    if (query.filters?.length) {
+      // Only the filters can be the reason that there is no product. The words are then correct.
+      const one = { ...query, filters: [], page: 1, limit: 1 };
+      const options = { until, withTotal: false };
+      const unfiltered = await list(storeId, one, { must: wordsWith(false) }, order, options);
+      if (unfiltered.products.length > 0) return exact;
+    }
     return find(true).catch((error) => {
       // The engine knows the text, but a long text has too many similar words.
       if (error instanceof RefusedError) return exact;

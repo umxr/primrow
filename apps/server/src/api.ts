@@ -20,6 +20,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
+import { FILTER_RULES, filterParameters, readFilters, refuseFilters } from "./filters.ts";
 import { bearerTokenOf, content, failure } from "./http.ts";
 import { createKeyCache } from "./key-cache.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
@@ -302,10 +303,8 @@ export function addApi(
       return unavailable(c);
     }
   }
-  const forStorefronts = {
-    security: [{ publicKey: [] }, { apiKey: [] }],
-    middleware: allow("public", "secret"),
-  };
+  const security = [{ publicKey: [] }, { apiKey: [] }];
+  const allowShoppers = allow("public", "secret");
   const failures = { 400: failure("A parameter is not valid"), ...refusals };
   const onePage = {
     200: { description: "One page of products", content: content(SearchResults) },
@@ -317,15 +316,19 @@ export function addApi(
       method: "get",
       path: "/v1/search",
       summary: "Search the products of a store",
+      description: FILTER_RULES,
+      security,
+      middleware: [allowShoppers, readFilters] as const,
+      parameters: filterParameters,
       request: { query: SearchParameters },
-      ...forStorefronts,
       responses: onePage,
     }),
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
-      const { storeId } = c.var.caller;
+      const { caller, filters } = c.var;
+      const { storeId } = caller;
       return answer(c, storeId, async () => ({
-        ...(await engine.search(storeId, { ...query, text })),
+        ...(await engine.search(storeId, { ...query, text, filters })),
         page: query.page,
       }));
     },
@@ -336,8 +339,9 @@ export function addApi(
       method: "get",
       path: "/v1/autocomplete",
       summary: "Find products while the shopper writes",
+      security,
+      middleware: [allowShoppers, refuseFilters] as const,
       request: { query: CompletionParameters },
-      ...forStorefronts,
       responses: {
         200: { description: "The best products", content: content(Completions) },
         ...failures,
@@ -357,17 +361,20 @@ export function addApi(
       method: "get",
       path: "/v1/collections/{id}/products",
       summary: "List the products of a collection",
-      description: "The list is empty when the collection does not exist.",
+      description: `The list is empty when the collection does not exist. ${FILTER_RULES}`,
+      security,
+      middleware: [allowShoppers, readFilters] as const,
+      parameters: filterParameters,
       request: { params: CollectionId, query: CollectionParameters },
-      ...forStorefronts,
       responses: onePage,
     }),
     (c) => {
       const { id: collection } = c.req.valid("param");
       const query = c.req.valid("query");
-      const { storeId } = c.var.caller;
+      const { caller, filters } = c.var;
+      const { storeId } = caller;
       return answer(c, storeId, async () => ({
-        ...(await engine.listCollection(storeId, { ...query, collection })),
+        ...(await engine.listCollection(storeId, { ...query, collection, filters })),
         page: query.page,
       }));
     },
