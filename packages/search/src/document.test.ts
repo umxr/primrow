@@ -96,6 +96,10 @@ it("keeps the words of each language apart, and the exact values in the default 
         range: { min: "8.00", max: "8.00", currency: "GBP" },
       },
     ],
+    variants: [
+      { options: ["Colour=Blue"], available: false, prices: { eu: 10, uk: 8 } },
+      { options: ["Colour=Red"], available: true, prices: { eu: 9 } },
+    ],
     card: {
       title: { default: "Jacket", de: "Jacke" },
       handle: { default: "jacket", de: "jacke" },

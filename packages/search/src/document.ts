@@ -7,7 +7,7 @@ import { toSearchable } from "./words.ts";
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 4;
+export const DOCUMENT_VERSION = 5;
 
 /** Each word has the same importance in one field. Fewer fields make each search faster. */
 export const TEXT_FIELDS = [
@@ -47,6 +47,11 @@ export interface ProductDocument {
   /** The numbers are for a sort order, and the range has the exact amounts for the shopper. */
   prices: { market: string; lowest: number; highest: number; range: PriceRange }[];
   collections: ProductState["collections"];
+  /**
+   * For two or more filters that must be true for the same variant. The key of a price is the
+   * `marketField`, because one document for each variant and market is too many for the engine.
+   */
+  variants: { options: string[]; available: boolean; prices: Record<string, number> }[];
 
   /** Only for the answer of a search. The engine cannot search in it. */
   card: {
@@ -57,7 +62,11 @@ export interface ProductDocument {
 }
 
 /** One value for a name and its value. The name has no "=", so that two pairs are never equal. */
-const pair = (name: string, value: unknown) => `${encodeURIComponent(name)}=${value}`;
+export const pair = (name: string, value: unknown) => `${encodeURIComponent(name)}=${value}`;
+
+/** The name of a market in a field name, where "." makes a field in a field and "*" means all. */
+export const marketField = (market: string) =>
+  encodeURIComponent(market).replaceAll(".", "%2E").replaceAll("*", "%2A");
 
 /** The locale of a request becomes a part of a field name, where "*" means all locales. */
 export const isFieldName = (locale: Locale) => /^[\w-]+$/.test(locale);
@@ -106,6 +115,8 @@ export function toDocument(
   const inDefaultLocale = <T>(value: Localized<T>) => value[defaultLocale] as T;
 
   const options = variants.flatMap(({ options }) => options);
+  const toPair = ({ name, value }: (typeof options)[number]) =>
+    pair(inDefaultLocale(name), inDefaultLocale(value));
   const metafields = Object.entries(product.metafields);
   const prices = Map.groupBy(
     variants.flatMap(({ prices }) => Object.entries(prices)),
@@ -137,9 +148,7 @@ export function toDocument(
     ...(vendor !== undefined && { vendor }),
     ...(productType && { productType: inDefaultLocale(productType) }),
     tags,
-    options: unique(
-      options.map(({ name, value }) => pair(inDefaultLocale(name), inDefaultLocale(value))),
-    ),
+    options: unique(options.map(toPair)),
     metafields: metafields.flatMap(([key, { type, value }]) => {
       if (type === "number") return [];
       const values = type === "localizedText" ? inDefaultLocale<string | string[]>(value) : value;
@@ -153,6 +162,13 @@ export function toDocument(
       return { market, lowest: Number(range.min), highest: Number(range.max), range };
     }),
     collections,
+    variants: variants.map(({ options, available, prices }) => ({
+      options: options.map(toPair),
+      available,
+      prices: Object.fromEntries(
+        Object.entries(prices).map(([market, { amount }]) => [marketField(market), Number(amount)]),
+      ),
+    })),
     card: {
       title: toCardText(product.title),
       ...(product.handle && { handle: toCardText(product.handle) }),

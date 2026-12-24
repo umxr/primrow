@@ -74,7 +74,7 @@ it("sends the full search to the engine, and all products without words", async 
   const search = vi.fn(async () => ({ products: [], total: 0 }));
   const { read } = start({ search });
   await read({ q: " linen ", sort: "price_desc", page: "3", limit: "10" });
-  const all = { market: "uk", locale: "en" };
+  const all = { market: "uk", locale: "en", filters: [] };
   expect(search).toHaveBeenLastCalledWith(storeId, {
     ...all,
     text: "linen",
@@ -130,6 +130,49 @@ it("lets a page on a different origin read each answer of the search, and only o
   expect(list.headers.get("access-control-allow-origin")).toBeNull();
 });
 
+it("gives the engine one filter for each name, and one for the two limits of a range", async () => {
+  const search = vi.fn(noProducts);
+  const { app } = start({ search });
+  const readFilters = (address: string) =>
+    app.request(`/v1/search?key=${publicKey}&market=uk&locale=en&${address}`);
+
+  const names = [
+    "filter.type=Coats&filter.vendor=A%2CB&filter.vendor=%20C",
+    "filter.option.a.b%26c=1&filter.option.__proto__=2&filter.metafield.x.min=3",
+    "filter.price.max=9.90&filter.number.x.min.max=-1.5&filter.price.min=0&filter.available=true",
+  ];
+  expect((await readFilters(names.join("&"))).status).toBe(200);
+  expect(search).toHaveBeenLastCalledWith(
+    storeId,
+    expect.objectContaining({
+      filters: [
+        { by: "productType", values: ["Coats"] },
+        { by: "vendor", values: ["A,B", " C"] },
+        { by: "option", name: "a.b&c", values: ["1"] },
+        { by: "option", name: "__proto__", values: ["2"] },
+        { by: "metafield", name: "x.min", values: ["3"] },
+        { by: "price", min: 0, max: 9.9 },
+        { by: "number", name: "x.min", max: -1.5 },
+        { by: "available" },
+      ],
+    }),
+  );
+
+  search.mockClear();
+  for (const wrong of [
+    "filter.price.min=1e3",
+    `filter.price.min=${"9".repeat(400)}`,
+    "filter.price.max=1&filter.price.min=2",
+    "filters.vendor=A",
+    "filter.available=true&filter.available=false",
+  ]) {
+    const response = await readFilters(wrong);
+    expect(response.status, wrong).toBe(400);
+    expect(((await response.json()) as { error: string }).error).not.toContain("999");
+  }
+  expect(search).not.toHaveBeenCalled();
+});
+
 it("lists a collection with the same rules as a search", async () => {
   const listCollection = vi.fn(noProducts);
   const { app, read } = start({ listCollection });
@@ -138,7 +181,7 @@ it("lists a collection with the same rules as a search", async () => {
   const response = await read({}, path(id));
   expect(await response.json()).toEqual({ products: [], total: 0, page: 1 });
   expect(response.headers.get("access-control-allow-origin")).toBe("*");
-  const all = { collection: id, market: "uk", locale: "en" };
+  const all = { collection: id, market: "uk", locale: "en", filters: [] };
   expect(listCollection).toHaveBeenLastCalledWith(storeId, {
     ...all,
     sort: "collection",
