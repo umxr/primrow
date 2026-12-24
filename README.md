@@ -92,7 +92,7 @@ The page of the app has a section **API keys**. Each key has one of two types:
 A page on any domain can search with a public key:
 
 ```sh
-curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&locale=en&q=linen%20shirt"
+curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20shirt"
 ```
 
 ```json
@@ -113,13 +113,15 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 }
 ```
 
-- `market` is the ID of a Shopify market, and `locale` is a language of the store. Both are necessary.
+- `country` is the country of the shopper with two letters (ISO 3166-1), and `locale` is a language of the store. Both are necessary. The answer has the products and the prices of the market of this country.
+- As on Shopify, the most specific market wins: "Germany" and not "Europe". A country without a market gets the market of the backup region, which the merchant selects in the Shopify admin.
+- If you know the ID of the market, for example from `localization.market.id` in a Liquid theme, send `market` and not `country`.
 - Format the amounts of a price for the shopper. They are numbers as text, and `9.5` can arrive for 9.50.
 - `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.
 - A product must have each word of `q`. When no product has them, Primrow accepts typing errors: 1 in a word from 4 letters, 2 from 8 letters, and none in a word with a digit or with more than 30 letters. In a long text, this is only for the first words.
 - Accents and case do not count. In English, the plural does not count, and small words such as "for" are not necessary: "shirts for men" finds "Man shirt". A product with the small word comes first: "vitamin a" gives Vitamin A before Vitamin C.
 - Filters select products in a search and in a collection. The next section explains them.
-- `/v1/autocomplete` gives the best products while a shopper writes, because the last word of `q` can be incomplete. It needs `q`, `market` and `locale`. `limit` is 20 at most, and 5 without it. The answer has only `products`.
+- `/v1/autocomplete` gives the best products while a shopper writes, because the last word of `q` can be incomplete. It needs `q`, `locale`, and `country` or `market`. `limit` is 20 at most, and 5 without it. The answer has only `products`.
 - `/v1/collections/{id}/products` lists a collection. It has the same parameters, but no `q`, and `sort` is `collection` (the order of the merchant), `price_asc` or `price_desc`. Encode the ID, for example `gid%3A%2F%2Fshopify%2FCollection%2F1`.
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
 - Each shopper address can do 100 requests each second with a public key, and 200 at once after a quiet time. This needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, and with a secret key, the limit is for the key. Each server process has its own limit.

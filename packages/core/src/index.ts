@@ -11,6 +11,7 @@ export {
   UnknownStoreError,
 } from "./keys.ts";
 export { tryLock } from "./lock.ts";
+export { createMarkets, type Markets, type StoreMarkets } from "./markets.ts";
 export { type Migrations, migrate } from "./migrate.ts";
 export type {
   Collection,

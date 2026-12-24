@@ -459,13 +459,16 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       return rows[0]?.locale;
     },
 
-    async saveMarket({ id, currency }) {
+    async saveMarket({ id, currency, countries = [], isFallback = false }) {
       await database.query(
-        `insert into market (store_id, id, currency) values ($1, $2, $3)
+        `insert into market (store_id, id, currency, countries, is_fallback)
+         values ($1, $2, $3, $4, $5)
          on conflict (store_id, id) do update set
            currency = excluded.currency,
+           countries = excluded.countries,
+           is_fallback = excluded.is_fallback,
            saved_at = clock_timestamp()`,
-        [storeId, id, currency],
+        [storeId, id, currency, countries, isFallback],
       );
     },
 
