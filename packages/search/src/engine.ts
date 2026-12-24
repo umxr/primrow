@@ -57,7 +57,6 @@ export interface FilterGroups {
 /** A filter has the values with the most products only. */
 export const MAX_COUNTED_VALUES = 100;
 
-/** What each list of products needs. */
 /** The products that a rule of the merchant selects. */
 export type RuleTarget =
   | { by: "id"; values: string[] }
@@ -80,6 +79,7 @@ export interface ListRules {
   boost: RuleTarget[];
 }
 
+/** What each list of products needs. */
 export interface ListQuery {
   locale: Locale;
   /** Only the products that are published in this market. */

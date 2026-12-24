@@ -76,7 +76,7 @@ const app = createApp({
     },
     ruleSets: {
       ...createRuleSets(database),
-      readPublished: createRuleSets(keyDatabase).readPublished,
+      readNewer: createRuleSets(keyDatabase).readNewer,
     },
     turns,
     trustedProxies: config.TRUSTED_PROXIES,
