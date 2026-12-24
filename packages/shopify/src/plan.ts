@@ -51,7 +51,7 @@ export const IMPORT_FAILURES = [
   "no_access",
   /** The shop has no Online Store, so we cannot know what its shoppers can see. */
   "no_online_store",
-  /** The file does not have all lines, or the database refused each product. */
+  /** The file does not have all lines, or the database refused too many items. */
   "unusable_file",
   "shopify_refused",
   "unexpected_error",
