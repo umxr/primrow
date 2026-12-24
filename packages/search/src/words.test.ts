@@ -7,7 +7,7 @@ describe("the words of a search", () => {
   it.each([
     ["linen shirt", ["linen", "shirt"]],
     ["  “T-shirts”, black/white! ", ["T-shirts", "black", "white"]],
-    ["men’s WX-48213-", ["men’s", "WX-48213"]],
+    ["men’s WX-48213-", ["men's", "WX-48213"]],
     ["linen,shirt;red size:9", ["linen", "shirt", "red", "size:9"]],
     ["1,000 ml 3.5mm", ["1,000", "ml", "3.5mm"]],
     // A product must not need a sign that the shopper can leave out.
@@ -85,12 +85,12 @@ describe("the key of a text", () => {
     ],
     ["tshirt", ["T-Shirt", "t\u2011shirt", "TSHIRT"]],
     ["ete", ["Été", "e\u0301te"]],
-    ["men's shirt", ["Men’s shirt"]],
+    ["men's shirt", ["Men’s shirt", "men‘s shirt", "men＇s shirt"]],
     ["smorrebrod strasse", ["Smørrebrød STRAẞE", "smørrebrød straße"]],
     ["кофе", ["КОФЕ"]],
     ["🧦", [" 🧦 "]],
   ])("%s", (text, same) => {
-    for (const each of same) expect(textKey(each), each).toBe(textKey(text));
+    for (const each of same) expect(textKey(each, "fr"), each).toBe(textKey(text, "fr"));
   });
 
   it("is different for a different word", () => {
@@ -106,9 +106,26 @@ describe("the key of a text", () => {
       "★",
       "की",
       "का",
+      "мой",
+      "мои",
       "ガ",
       "カ",
     ];
-    expect(new Set(texts.map(textKey)).size).toBe(texts.length);
+    expect(new Set(texts.map((text) => textKey(text, "fr"))).size).toBe(texts.length);
+  });
+
+  it("is equal for the singular and the plural of an English word", () => {
+    const pairs =
+      "shirt/shirts dress/dresses box/boxes watch/watches battery/batteries hoodie/hoodies " +
+      "shoe/shoes potato/potatoes axe/axes bikini/bikinis cache/caches house/houses blouse/blouses " +
+      "scarf/scarves woman/women lens/lenses toy/toys bra/bras man’s/men's t-shirt/tshirts";
+    for (const pair of pairs.split(" ")) {
+      const [one = "", many = ""] = pair.split("/");
+      expect(textKey(many, "en-GB"), pair).toBe(textKey(one, "en"));
+    }
+    for (const pair of ["short/shorts", "good/goods", "dress/dressing", "bus/bu"]) {
+      const [one = "", other = ""] = pair.split("/");
+      expect(textKey(other, "en"), pair).not.toBe(textKey(one, "en"));
+    }
   });
 });

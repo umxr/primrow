@@ -1,6 +1,14 @@
 import { z } from "@hono/zod-openapi";
-import type { Rule, RuleProducts, RuleSet } from "@primrow/core";
-import { type ListRules, type RuleTarget, textKey } from "@primrow/search";
+import type { Rule, RuleProducts, RuleSet, SynonymTexts } from "@primrow/core";
+import {
+  createSynonyms,
+  hasWord,
+  isEnglish,
+  type ListRules,
+  type RuleTarget,
+  type Synonyms,
+  textKey,
+} from "@primrow/search";
 import { toCountable } from "./filters.ts";
 import { isUnique, wellFormed } from "./http.ts";
 
@@ -13,6 +21,10 @@ const MAX_PINNED = 50;
 const MAX_SELECTED = 500;
 /** The engine refuses a search with more than 1,024 parts, and each of these is one part. */
 const MAX_TARGETS = 50;
+
+/** Of one text. Each of them makes a search larger. */
+const MAX_SYNONYMS = 10;
+const MAX_SYNONYM_WORDS = 5;
 
 const productId = wellFormed(200).openapi({
   description: "The ID of a product",
@@ -68,8 +80,8 @@ const OneRule = z
       .optional()
       .openapi({
         description:
-          "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs and hyphens make no difference. A different word does",
-        example: ["shirt", "shirts"],
+          "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does",
+        example: ["shirt", "linen shirt"],
       }),
     collections: z
       .array(wellFormed(200))
@@ -116,18 +128,69 @@ const OneRule = z
   )
   .openapi("Rule");
 
-/** One rule can have two texts that are equal for a shopper. */
-const listsOf = ({ queries = [], collections = [] }: Rule) =>
-  new Set([...queries.map(ofText), ...collections.map(ofCollection)]);
-const ofText = (text: string) => `text ${textKey(text)}`;
+/** Only English has a plural here, and all other languages have the same key. */
+const LANGUAGES = ["en", ""];
+const ofText = (text: string, language: string) =>
+  `${isEnglish(language) ? "en" : ""} ${textKey(text, language)}`;
 const ofCollection = (id: string) => `collection ${id}`;
 
-function hasFewRulesPerList(rules: Rule[]) {
+/** One rule can have two texts that are equal for a shopper. */
+const listsOf = ({ queries = [], collections = [] }: Rule) =>
+  new Set([
+    ...queries.flatMap((text) => LANGUAGES.map((language) => ofText(text, language))),
+    ...collections.map(ofCollection),
+  ]);
+
+/** Finds a text or a collection in too many entries. */
+function isInFew(lists: Iterable<string>, max: number) {
   const counts = new Map<string, number>();
-  for (const list of rules.flatMap((rule) => [...listsOf(rule)])) {
-    counts.set(list, (counts.get(list) ?? 0) + 1);
+  for (const list of lists) counts.set(list, (counts.get(list) ?? 0) + 1);
+  return [...counts.values()].every((count) => count <= max);
+}
+
+const synonymText = wellFormed(100)
+  .refine(hasWord, "The text has no word")
+  .refine((text) => textKey(text, "").split(" ").length <= MAX_SYNONYM_WORDS, {
+    message: `The text can have ${MAX_SYNONYM_WORDS} words at most. Each Chinese or Japanese character is a word, but not in Katakana`,
+  });
+const synonymTexts = (min: number) =>
+  z
+    .array(synonymText)
+    .min(min)
+    .max(MAX_SYNONYMS + 1);
+const OneSynonym = z
+  .union([
+    z.strictObject({
+      words: synonymTexts(2).openapi({
+        description: "A search for one of these texts also finds the products of the others",
+        example: ["sofa", "couch"],
+      }),
+    }),
+    z.strictObject({
+      from: synonymTexts(1).openapi({ example: ["laptop"] }),
+      to: synonymTexts(1).openapi({
+        description: 'A search for a text in "from" also finds the products of these texts',
+        example: ["notebook"],
+      }),
+    }),
+  ])
+  .openapi("Synonym");
+
+const toDirections = (one: SynonymTexts) =>
+  "words" in one ? { from: one.words, to: one.words } : one;
+
+function hasFewSynonyms(all: SynonymTexts[]) {
+  const synonymsOf = new Map<string, Set<string>>();
+  for (const { from, to } of all.map(toDirections)) {
+    // A key needs some time, and each text is in many pairs.
+    const others = to.map((text) => textKey(text, "en"));
+    for (const own of from.map((text) => textKey(text, "en"))) {
+      const synonyms = synonymsOf.get(own) ?? new Set();
+      synonymsOf.set(own, synonyms);
+      for (const other of others) if (other !== own) synonyms.add(other);
+    }
   }
-  return [...counts.values()].every((count) => count <= MAX_RULES_OF_LIST);
+  return [...synonymsOf.values()].every(({ size }) => size <= MAX_SYNONYMS);
 }
 
 export const ruleSetShape = {
@@ -135,9 +198,22 @@ export const ruleSetShape = {
     .array(OneRule)
     .max(MAX_RULES)
     .refine(
-      hasFewRulesPerList,
+      (rules) =>
+        isInFew(
+          rules.flatMap((rule) => [...listsOf(rule)]),
+          MAX_RULES_OF_LIST,
+        ),
       `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at most`,
     ),
+  synonyms: z
+    .array(OneSynonym)
+    .max(MAX_RULES)
+    .refine(hasFewSynonyms, `A text can have ${MAX_SYNONYMS} synonyms at most`)
+    .optional()
+    .openapi({
+      description:
+        "Texts that mean the same, for all languages. A synonym of a synonym does not count",
+    }),
 };
 
 export const RULES_DESCRIPTION =
@@ -147,8 +223,10 @@ export const RULES_DESCRIPTION =
 export interface ActiveRules {
   version: number;
   /** Gives undefined for a list without a rule. */
-  forText(text: string): ListRules | undefined;
+  forText(text: string, locale: string): ListRules | undefined;
   forCollection(id: string): ListRules | undefined;
+  /** Absent when the store has none. */
+  synonyms?: Synonyms;
 }
 
 const toTargets = (all: RuleProducts[] = []) =>
@@ -157,7 +235,7 @@ const toTargets = (all: RuleProducts[] = []) =>
     return target ? [target] : [];
   });
 
-export function activate(version: number, { rules }: RuleSet): ActiveRules {
+export function activate(version: number, { rules, synonyms = [] }: RuleSet): ActiveRules {
   // The lists of a rule share its content, because a rule can have many lists and many products.
   const lists = new Map<string, ListRules[]>();
   for (const rule of rules) {
@@ -186,7 +264,8 @@ export function activate(version: number, { rules }: RuleSet): ActiveRules {
   };
   return {
     version,
-    forText: (text) => find(ofText(text)),
+    forText: (text, locale) => find(ofText(text, locale)),
     forCollection: (id) => find(ofCollection(id)),
+    ...(synonyms.length > 0 && { synonyms: createSynonyms(synonyms.map(toDirections)) }),
   };
 }

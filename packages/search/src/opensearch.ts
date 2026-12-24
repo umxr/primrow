@@ -20,6 +20,7 @@ import {
   type Refusal,
   type SearchEngine,
   SearchEngineError,
+  type SearchQuery,
   SearchRefusedError,
   type SearchResult,
   type StoreIndexes,
@@ -33,7 +34,13 @@ import {
 } from "./opensearch-counts.ts";
 import { expandGroups, filterQueries, keyOf } from "./opensearch-filters.ts";
 import { hasLevels, leveledQueries, type Matches, matchingQueries } from "./opensearch-rules.ts";
-import { ANALYSIS, type Query, textTemplates, wordQueries } from "./opensearch-words.ts";
+import {
+  ANALYSIS,
+  phraseQueries,
+  type Query,
+  textTemplates,
+  wordQueries,
+} from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
 
 export interface OpenSearchOptions {
@@ -196,6 +203,8 @@ function toCard(id: string, source: CardSource, { locale, market }: ShopperConte
 }
 
 type SortOrder = Exclude<API.Search_RequestBody["sort"], unknown[] | undefined>;
+
+type WordsQuery = ListQuery & Pick<SearchQuery, "synonyms">;
 
 interface Order {
   sort: SortOrder;
@@ -415,11 +424,28 @@ export function createOpenSearchEngine({
     return { ...page, ...counted };
   }
 
-  /** Accepts typing errors only when no product has the exact words. */
+  /** The words of the shopper are more important than the synonyms, if the engine refuses both. */
   async function findWords(
     shopper: Shopper,
     text: string,
-    query: ListQuery,
+    query: WordsQuery,
+    order: Order,
+    options?: { isIncomplete: boolean },
+  ): Promise<SearchResult> {
+    try {
+      return await findExactOrSimilar(shopper, text, query, order, options);
+    } catch (error) {
+      if (!(error instanceof RefusedError)) throw error;
+      if (!query.synonyms) throw new SearchRefusedError(error.code);
+      return findWords(shopper, text, { ...query, synonyms: undefined }, order, options);
+    }
+  }
+
+  /** Accepts typing errors only when no product has the exact words. */
+  async function findExactOrSimilar(
+    shopper: Shopper,
+    text: string,
+    { synonyms, ...query }: WordsQuery,
     order: Order,
     { isIncomplete = false } = {},
   ): Promise<SearchResult> {
@@ -430,7 +456,7 @@ export function createOpenSearchEngine({
       locales,
     );
     const matchesWith = (withErrors: boolean): Matches => ({
-      words: wordQueries(needed, locales, { isIncomplete, withErrors }),
+      words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
       small: smallWords,
     });
     const findWith = (withErrors: boolean) =>
@@ -440,9 +466,7 @@ export function createOpenSearchEngine({
       ...result,
       ...(await count(shopper, query, matchesWith(withErrors))),
     });
-    const exact = await findWith(false).catch((error) => {
-      throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
-    });
+    const exact = await findWith(false);
     const { filters = [], rules } = query;
     // A pinned product tells nothing about the words, because it does not need them.
     const isFound = Math.max(exact.total, exact.products.length) > (rules?.pin.length ?? 0);
@@ -457,7 +481,7 @@ export function createOpenSearchEngine({
     }
     const similar = await findWith(true).catch((error) => {
       // The engine knows the text, but a long text has too many similar words.
-      if (error instanceof RefusedError) return undefined;
+      if (error instanceof RefusedError && !synonyms) return undefined;
       throw error;
     });
     return similar ? withCounts(similar, true) : withCounts(exact, false);

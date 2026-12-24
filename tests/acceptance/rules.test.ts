@@ -287,21 +287,34 @@ describe("a conflict", () => {
 it("operates with the largest rules that a merchant can save", { timeout: 60_000 }, async () => {
   const many = (length: number, name: string) =>
     Array.from({ length }, (_, index) => `${name}-${index}`);
-  for (const action of ["hide", "boost", "bury"] as const) {
-    const rules = many(5, action).map((rule) => ({
-      queries: ["shirt"],
-      collections: [collection],
-      pin: many(50, `pin-${rule}`),
+  const last = { products: [product(1)] };
+  for (const [action, order] of [
+    ["hide", [3, 2, 6, 4]],
+    ["boost", [1, 3, 2, 6, 4]],
+    ["bury", [3, 2, 6, 4, 1]],
+  ] as const) {
+    for (const toPart of [
+      (name: string) => ({ products: [name] }),
       // Each metafield is a different field of the engine.
-      [action]: many(50, rule).map((name) => ({
-        filter: `metafield.${name}`,
-        values: many(10, name),
-      })),
-    }));
-    expect(await orderWith(rules, "search", { q: "shirt" }), action).toEqual(SHIRTS);
-    expect(idsOf(await withDraft(COLLECTION)), action).toEqual(IN_COLLECTION);
-    const completed = await withDraft("autocomplete", { q: "shirt" });
-    expect(completed.products, action).not.toEqual([]);
+      (name: string) => ({ filter: `metafield.${name}`, values: many(9, name) }),
+    ]) {
+      const rules = many(5, action).map((rule) => ({
+        queries: ["shirt"],
+        collections: [collection],
+        pin: many(50, `pin-${rule}`),
+        [action]: [...many(49, rule).map(toPart), last],
+      }));
+      expect(await orderWith(rules, "search", { q: "shirt" }), action).toEqual(order);
+      const moved = (usual: number[]) => {
+        const others = usual.filter((id) => id !== 1);
+        return { hide: others, boost: [1, ...others], bury: [...others, 1] }[action];
+      };
+      expect(idsOf(await withDraft(COLLECTION)), action).toEqual(moved(IN_COLLECTION));
+      const completed = idsOf(await withDraft("autocomplete", { q: "shirt" }));
+      expect(completed, action).toEqual(
+        moved(idsOf(await shop.get("autocomplete", { q: "shirt" }))),
+      );
+    }
   }
 });
 
@@ -322,6 +335,7 @@ describe("the text of a rule", () => {
       // A telephone writes the second sign.
       ["men's shirt", 6],
       ["men’s shirt", 6],
+      ["men‘s shirt", 6],
       ["smorrebrod", 6],
       ["shirt", undefined],
       ["linen", undefined],

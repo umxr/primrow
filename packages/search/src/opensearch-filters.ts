@@ -49,7 +49,7 @@ function toProductQuery(filter: ProductFilter): Query {
 export const isInIds = (ids: string[]) => isOneOf("id", ids);
 
 /** One variant with the option is sufficient. */
-export function toTargetQuery(target: RuleTarget): Query {
+function toTargetQuery(target: RuleTarget): Query {
   switch (target.by) {
     case "id":
       return isInIds(target.values);
@@ -64,6 +64,21 @@ export function toTargetQuery(target: RuleTarget): Query {
 
 export const keyOf = (one: Countable | Filter) =>
   "name" in one ? `${one.by} ${one.name}` : one.by;
+
+/** Makes one query for all values of a filter, because a search with many queries is slow. */
+export function targetQueries(targets: RuleTarget[]): Query[] {
+  const byFilter = Map.groupBy(targets, (target) => {
+    if (target.by === "available") return `available ${target.value}`;
+    return target.by === "id" ? "id" : keyOf(target);
+  });
+  return [...byFilter.values()].flatMap((same) => {
+    const [first] = same;
+    if (!first) return [];
+    if (first.by === "available") return toTargetQuery(first);
+    const values = same.flatMap((target) => ("values" in target ? target.values : []));
+    return toTargetQuery({ ...first, values: [...new Set(values)] });
+  });
+}
 
 /** A group also has the products whose value is its name. */
 export const valuesOf = ({ value, values }: FilterGroups["groups"][number]) => [value, ...values];

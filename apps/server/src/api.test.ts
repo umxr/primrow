@@ -507,7 +507,8 @@ it("gives the engine the rules of the text or the collection, also while the dat
     if (round === 2) readRules.mockRejectedValue(new Error("no database"));
     for (const [q, rules] of [
       ["SHIRT", merged],
-      ["shirts", undefined],
+      ["shirts", merged],
+      ["red shirt", undefined],
       ["", undefined],
     ] as const) {
       expect((await read({ q })).status).toBe(200);

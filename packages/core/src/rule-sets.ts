@@ -24,9 +24,13 @@ export interface Rule {
   bury?: RuleProducts[] | undefined;
 }
 
+/** Texts that mean the same, or texts that a search for `from` also finds. */
+export type SynonymTexts = { words: string[] } | { from: string[]; to: string[] };
+
 /** All that a merchant publishes together. */
 export interface RuleSet {
   rules: Rule[];
+  synonyms?: SynonymTexts[] | undefined;
 }
 
 /** The last version that the merchant saved. It is 0 when the merchant saved nothing. */

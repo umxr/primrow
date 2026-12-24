@@ -1,6 +1,8 @@
 import type { Locale } from "@primrow/core";
 
 const HYPHENS = "\\-\\u2010\\u2011";
+/** One word can have these signs between its parts, such as "t-shirt", "men's" or "16:9". */
+const SIGNS = `[${HYPHENS}'’.:·,;]`;
 const EASTERN = "\\p{sc=Han}\\p{sc=Hiragana}[\\p{scx=Katakana}&&\\p{L}]";
 /** A sign such as "½" or "™" is not a letter, because a product must not need it. */
 const LETTER = `[[\\p{L}\\p{Nd}\\p{Nl}]--[${EASTERN}]]`;
@@ -8,7 +10,7 @@ const LETTER = `[[\\p{L}\\p{Nd}\\p{Nl}]--[${EASTERN}]]`;
 const PART = `${LETTER}[[\\p{L}\\p{M}\\p{Nd}\\p{Nl}_\\u200c\\u200d]--[${EASTERN}]]*`;
 /** Chinese and Japanese have no spaces, so the engine makes a word of each of their characters. */
 const WORDS = new RegExp(
-  `[\\p{sc=Han}\\p{sc=Hiragana}]|[\\p{scx=Katakana}&&\\p{L}]+|${PART}(?:[${HYPHENS}'’.:·,;]${PART})*`,
+  `[\\p{sc=Han}\\p{sc=Hiragana}]|[\\p{scx=Katakana}&&\\p{L}]+|${PART}(?:${SIGNS}${PART})*`,
   "gv",
 );
 /** The check before the first letter keeps the time short for a very long word. */
@@ -33,9 +35,15 @@ const clean = (text: string) => text.normalize("NFC").replace(INVISIBLE, "");
 
 /** The engine makes two words of "linen,shirt", but one of "1,000". */
 const BETWEEN_WORDS = /(?<!\p{Nd})[,;]|[,;](?!\p{Nd})/gu;
+/** Each telephone writes a different one. The engine makes two words of "men‘s". */
+const APOSTROPHES = /[‘’＇]/g;
 /** Gives undefined for a text of signs only. */
 const splitWords = (cleaned: string) =>
-  cleaned.replace(BETWEEN_WORDS, " ").match(WORDS) ?? undefined;
+  cleaned.replace(APOSTROPHES, "'").replace(BETWEEN_WORDS, " ").match(WORDS) ?? undefined;
+
+const ALL_SIGNS = new RegExp(SIGNS, "gv");
+/** The engine makes this number of words at most. For example, "No.5" is two words. */
+export const countParts = (word: string) => word.split(ALL_SIGNS).length;
 
 const HYPHEN = new RegExp(`[${HYPHENS}]`, "g");
 export const withoutHyphens = (word: string) => word.replace(HYPHEN, "");
@@ -46,8 +54,57 @@ export function toSearchable(text: string): string[] {
   return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
 }
 
+/** Words whose singular has no rule. The engine and `singularOf` use this list. */
+export const IRREGULAR_WORDS = [
+  "men, mens => man",
+  "women, womens => woman",
+  "children, childrens => child",
+  "feet => foot",
+  "teeth => tooth",
+  "mice => mouse",
+  "scarves => scarf",
+  "knives => knife",
+  "shelves => shelf",
+  "leaves => leaf",
+  "loaves => loaf",
+  "halves => half",
+  "calves => calf",
+  "wolves => wolf",
+  "bus, buses => bus",
+  "gas, gases => gas",
+  "lens, lenses => lens",
+  "canvas, canvases => canvas",
+  // These are not the plural of "short", "tight" and "good".
+  "shorts => shorts",
+  "tights => tights",
+  "goods => goods",
+];
+
+const SINGULARS = new Map(
+  IRREGULAR_WORDS.flatMap((rule) => {
+    const [plurals = "", singular = ""] = rule.split(" => ");
+    return plurals.split(", ").map((plural) => [plural, singular] as const);
+  }),
+);
+
+/**
+ * Gives one form for the singular and the plural of an English word in small letters. The form is
+ * not always a word. It is only equal for the words that the engine also makes equal.
+ */
+function singularOf(word: string): string {
+  const own = word.replace(/'s?$/, "");
+  const irregular = SINGULARS.get(own);
+  if (irregular) return irregular;
+  if (own.length < 3 || /(ss|us)$/.test(own)) return own;
+  return own
+    .replace(/(?<=(ss|x|ch|sh|zz))es$/, "")
+    .replace(/(?<!s)s$/, "")
+    .replace(/(?<=..)ie$/, "y")
+    .replace(/(?<=o|x|ch|sh|zz)e$/, "");
+}
+
 /** The accents of Latin and Greek letters. Other marks are different letters, for example in Hindi. */
-const ACCENTS = /[\u0300-\u036f]/g;
+const ACCENTS = /([\p{sc=Latin}\p{sc=Greek}])[\u0300-\u036f]+/gu;
 /** Small letters that the engine also reads as these ones, and that have no accent to remove. */
 const PLAIN_LETTERS = new Map(
   Object.entries({ ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ð: "d", þ: "th", ł: "l", ı: "i" }),
@@ -58,18 +115,27 @@ const plainLetters = (word: string) =>
     .toLowerCase()
     .replace(SPECIAL_LETTERS, (letter) => PLAIN_LETTERS.get(letter) ?? letter)
     .normalize("NFD")
-    .replace(ACCENTS, "")
+    .replace(ACCENTS, "$1")
     .normalize("NFC");
+
+/** Two words with the same key are the same word for the engine. */
+export const keysOf = (words: string[], locale: Locale): string[] =>
+  words.map((word) => {
+    const key = plainLetters(withoutHyphens(word));
+    return isEnglish(locale) ? singularOf(key) : key;
+  });
 
 /**
  * Two texts with the same key are the same text for a rule of the merchant. Capital letters, accents,
- * spaces, signs and hyphens make no difference.
+ * spaces, signs, hyphens and an English plural make no difference.
  */
-export function textKey(text: string): string {
-  const cleaned = clean(text).replaceAll("’", "'");
-  const words = splitWords(cleaned) ?? [cleaned.trim()];
-  return plainLetters(words.map(withoutHyphens).join(" "));
+export function textKey(text: string, locale: Locale): string {
+  const cleaned = clean(text);
+  return keysOf(splitWords(cleaned) ?? [cleaned.trim()], locale).join(" ");
 }
+
+/** False for a text of signs only. */
+export const hasWord = (text: string) => splitWords(clean(text)) !== undefined;
 
 export interface SearchWord {
   word: string;

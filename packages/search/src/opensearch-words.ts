@@ -1,7 +1,15 @@
 import type { API } from "@opensearch-project/opensearch";
 import type { Locale } from "@primrow/core";
 import { TEXT_FIELDS, type TextField } from "./document.ts";
-import { canHaveError, ENGLISH, isEnglish, type SearchWord, withoutHyphens } from "./words.ts";
+import type { Synonyms } from "./synonyms.ts";
+import {
+  canHaveError,
+  ENGLISH,
+  IRREGULAR_WORDS,
+  isEnglish,
+  type SearchWord,
+  withoutHyphens,
+} from "./words.ts";
 
 export type Query = API.Search_RequestBody["query"] & {};
 type TextQuery = Query["multi_match"] & {};
@@ -15,32 +23,6 @@ type Templates = (API.Indices_Create_RequestBody["mappings"] & {})["dynamic_temp
 const WEIGHTS: Record<TextField, number> = { title: 8, attributes: 2, skus: 2, description: 1 };
 /** More than all words of a search can get from their fields. */
 const EXACT_WORD = 1000;
-
-/** The stemmer of the engine knows only regular plurals. */
-const IRREGULAR_WORDS = [
-  "men, mens => man",
-  "women, womens => woman",
-  "children, childrens => child",
-  "feet => foot",
-  "teeth => tooth",
-  "mice => mouse",
-  "scarves => scarf",
-  "knives => knife",
-  "shelves => shelf",
-  "leaves => leaf",
-  "loaves => loaf",
-  "halves => half",
-  "calves => calf",
-  "wolves => wolf",
-  "bus, buses => bus",
-  "gas, gases => gas",
-  "lens, lenses => lens",
-  "canvas, canvases => canvas",
-  // These are not the plural of "short", "tight" and "good".
-  "shorts => shorts",
-  "tights => tights",
-  "goods => goods",
-];
 
 /** The longest start of a word in the index. A longer one finds the words with the same start. */
 const MAX_START = 20;
@@ -205,5 +187,41 @@ export function wordQueries(
         ],
       },
     };
+  });
+}
+
+/**
+ * The words of the shopper are worth more, so that a title with them comes before a title with a
+ * synonym. A title with a synonym comes before a description with the words of the shopper.
+ */
+const SYNONYM = 1 / 3;
+
+/** Gives one query for each word, or for some words together that have a synonym. */
+export function phraseQueries(
+  words: SearchWord[],
+  locale: Locale,
+  locales: Locale[],
+  synonyms: Synonyms | undefined,
+  options: { isIncomplete?: boolean; withErrors: boolean },
+): Query[] {
+  const own = wordQueries(words, locales, options);
+  if (!synonyms) return own;
+  let start = 0;
+  return synonyms.split(words, locale).flatMap((phrase): Query[] => {
+    const { length } = phrase.words;
+    const queries = own.slice(start, start + length);
+    start += length;
+    if (phrase.synonyms.length === 0) return queries;
+    const others = phrase.synonyms.map((other): Query => {
+      const must = wordQueries(other, locales);
+      // A text with more words has a higher score for the same place in a product.
+      const byPlace: Query = { bool: { must, boost: (SYNONYM * length) / other.length } };
+      if (!options.withErrors) return byPlace;
+      const isThere = {
+        constant_score: { filter: { bool: { must } }, boost: EXACT_WORD * length },
+      };
+      return { bool: { must: [isThere, byPlace] } };
+    });
+    return [anyOf([{ bool: { must: queries } }, ...others])];
   });
 }

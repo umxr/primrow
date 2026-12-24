@@ -40,6 +40,7 @@ export {
   type RuleSet,
   type RuleSets,
   StaleVersionError,
+  type SynonymTexts,
 } from "./rule-sets.ts";
 export {
   createStoreFilters,
