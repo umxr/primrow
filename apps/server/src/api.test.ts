@@ -2,6 +2,7 @@ import type { KeyOwner, Keys, StoreId } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
 import { expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
+import { createTurns, limitsFor } from "./turns.ts";
 
 const storeId = "store" as StoreId;
 const publicKey = `pk_${"a".repeat(32)}`;
@@ -28,7 +29,8 @@ function start({
     ...changes,
   };
   const engine = { search, complete, listCollection };
-  const app = createApp({ checks: {}, api: { keys, engine }, log, onError });
+  const turns = createTurns(limitsFor(4), 50);
+  const app = createApp({ checks: {}, api: { keys, engine, turns }, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
       `${path}?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,

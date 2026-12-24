@@ -349,6 +349,16 @@ export function createOpenSearchEngine({
       if (!body.number_of_data_nodes) throw new Error("OpenSearch has no data node");
     },
 
+    async countProcessors() {
+      const query: API.Nodes_Info_Request = {
+        node_id: "data:true",
+        metric: ["os"],
+        filter_path: "nodes.*.os.allocated_processors",
+      };
+      const { nodes = {} } = await send(client.nodes.info(query));
+      return Object.values(nodes).reduce((sum, { os }) => sum + (os?.allocated_processors ?? 0), 0);
+    },
+
     async search(storeId, { text, sort = "relevance", ...query }) {
       const order = sort === "relevance" ? "_score" : byPrice(sort, query.market);
       return text

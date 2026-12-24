@@ -130,6 +130,8 @@ export class SearchRefusedError extends SearchEngineError {
 export interface SearchEngine {
   /** Rejects if the engine cannot serve searches. One index with a problem does not count. */
   ping(): Promise<void>;
+  /** The processors of the engine tell how many searches it can do at the same time. */
+  countProcessors(): Promise<number>;
   /**
    * Throws a SearchRefusedError when the same search always fails, and a different SearchEngineError
    * when it can operate later, for example because the store has no index yet.

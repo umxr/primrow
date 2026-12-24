@@ -1,3 +1,4 @@
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
@@ -20,13 +21,16 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
+import { clientOf } from "./client-address.ts";
 import { FILTER_RULES, filterParameters, readFilters, refuseFilters } from "./filters.ts";
 import { bearerTokenOf, content, failure } from "./http.ts";
 import { createKeyCache } from "./key-cache.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
+import { NoTurnError, type Turns } from "./turns.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
 const RETRY_AFTER_S = 5;
+const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
 const MAX_KEY_REQUEST_BYTES = 10_000;
 
@@ -41,13 +45,21 @@ export interface MerchantLogin {
 export interface ApiDependencies {
   keys: Keys;
   engine: Pick<SearchEngine, "search" | "complete" | "listCollection">;
+  /** Shares the engine between the stores and their shoppers. */
+  turns: Turns;
+  /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
+  trustedProxies?: number | undefined;
   login: MerchantLogin | undefined;
   /** Gets only IDs and error codes. */
   log?: ((message: string) => void) | undefined;
 }
 
 /** A merchant can do the same as a secret key, but only for the endpoints of the keys. */
-type Caller = Omit<KeyOwner, "type"> & { type: KeyOwner["type"] | "merchant" };
+type Caller = Omit<KeyOwner, "type"> & {
+  type: KeyOwner["type"] | "merchant";
+  /** One of the many shoppers who use the same public key. Absent when the server cannot know it. */
+  shopper?: string | undefined;
+};
 
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
@@ -187,7 +199,9 @@ const toKeyAnswer = <T extends ApiKey>({ createdAt, ...key }: T) => ({
 
 const refusals = {
   401: failure("The key is not valid, or a secret key is in the address"),
-  429: failure("Too many requests with this key. Wait for the seconds in Retry-After"),
+  429: failure(
+    "Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After",
+  ),
   503: failure("The service is not available now. Wait for the seconds in Retry-After"),
 };
 const notForPublicKeys = failure("A public key cannot use this endpoint");
@@ -199,7 +213,7 @@ function unavailable(c: Context) {
 
 export function addApi(
   app: OpenAPIHono,
-  { keys, engine, login, log = () => {} }: ApiDependencies,
+  { keys, engine, turns, trustedProxies, login, log = () => {} }: ApiDependencies,
 ): void {
   const findOwner = createKeyCache(keys.findOwner);
   const limitRequests = createRateLimiter(RATE);
@@ -225,6 +239,13 @@ export function addApi(
     return storeId && { id: storeId, type: "merchant", storeId };
   }
 
+  /** The server of a merchant has one address and searches for many shoppers. */
+  function shopperOf(c: Context, { type }: Caller) {
+    if (type !== "public" || trustedProxies === undefined) return undefined;
+    const socket = getConnInfo(c).remote.address;
+    return clientOf({ socket, forwardedFor: c.req.header("x-forwarded-for") }, trustedProxies);
+  }
+
   /** The only place that gives a request its store. It also limits the requests of the caller. */
   const allow = (...types: Caller["type"][]) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
@@ -243,10 +264,11 @@ export function addApi(
       }
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
 
-      const waitS = limitRequests(caller.id);
+      const shopper = shopperOf(c, caller);
+      const waitS = limitRequests(shopper === undefined ? caller.id : `${caller.id} ${shopper}`);
       if (waitS > 0) {
         c.header("Retry-After", String(Math.ceil(waitS)));
-        return c.json({ error: "Too many requests with this key" }, 429);
+        return c.json({ error: "Too many requests" }, 429);
       }
       if (!types.includes(caller.type)) {
         return c.json({ error: "A public key cannot use this endpoint" }, 403);
@@ -257,7 +279,7 @@ export function addApi(
         if (owner instanceof Error) return databaseFailed(c, owner);
         if (!owner) return c.json({ error: "The key is not valid" }, 401);
       }
-      c.set("caller", caller);
+      c.set("caller", { ...caller, shopper });
       return next();
     });
 
@@ -291,10 +313,17 @@ export function addApi(
   }
 
   /** Gives the products, or the reason that there are none. */
-  async function answer<T extends object>(c: Context, storeId: StoreId, find: () => Promise<T>) {
+  async function answer<T extends object>(c: Context, caller: Caller, find: () => Promise<T>) {
+    const { storeId, shopper: client } = caller;
     try {
-      return c.json(await find(), 200);
+      return c.json(await turns.take({ storeId, client }, find), 200);
     } catch (error) {
+      if (error instanceof NoTurnError) {
+        c.header("Retry-After", String(RETRY_TURN_AFTER_S));
+        return error.isOwnFault
+          ? c.json({ error: "Too many searches at the same time" }, 429)
+          : c.json({ error: "The service is busy. Try again later." }, 503);
+      }
       if (error instanceof SearchRefusedError) {
         return c.json({ error: "q: The text has too many words" }, 400);
       }
@@ -326,9 +355,8 @@ export function addApi(
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
       const { caller, filters } = c.var;
-      const { storeId } = caller;
-      return answer(c, storeId, async () => ({
-        ...(await engine.search(storeId, { ...query, text, filters })),
+      return answer(c, caller, async () => ({
+        ...(await engine.search(caller.storeId, { ...query, text, filters })),
         page: query.page,
       }));
     },
@@ -349,9 +377,9 @@ export function addApi(
     }),
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
-      const { storeId } = c.var.caller;
-      return answer(c, storeId, async () => ({
-        products: await engine.complete(storeId, { ...query, text }),
+      const { caller } = c.var;
+      return answer(c, caller, async () => ({
+        products: await engine.complete(caller.storeId, { ...query, text }),
       }));
     },
   );
@@ -372,9 +400,8 @@ export function addApi(
       const { id: collection } = c.req.valid("param");
       const query = c.req.valid("query");
       const { caller, filters } = c.var;
-      const { storeId } = caller;
-      return answer(c, storeId, async () => ({
-        ...(await engine.listCollection(storeId, { ...query, collection, filters })),
+      return answer(c, caller, async () => ({
+        ...(await engine.listCollection(caller.storeId, { ...query, collection, filters })),
         page: query.page,
       }));
     },

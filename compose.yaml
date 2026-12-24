@@ -9,6 +9,7 @@ services:
       OPENSEARCH_URL: http://opensearch:9200
       SHOPIFY_APPS: ${SHOPIFY_APPS:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     ports:
       - "127.0.0.1:${PRIMROW_PORT:-3000}:3000"
     depends_on:

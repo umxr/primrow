@@ -34,6 +34,7 @@ export async function createPrimrowServer(
   shopifyUrl: string,
   /** The default address has no search engine. */
   engineUrl = "http://127.0.0.1:1",
+  settings: Record<string, string> = {},
 ): Promise<PrimrowServer> {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -51,6 +52,7 @@ export async function createPrimrowServer(
     SHOPIFY_APPS: `${app.id}:${app.secret}`,
     ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     FAKE_SHOPIFY_URL: shopifyUrl,
+    ...settings,
   };
   let server: ChildProcess | undefined;
   let log = "";
