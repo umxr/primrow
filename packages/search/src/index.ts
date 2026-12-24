@@ -22,4 +22,5 @@ export {
 } from "./engine.ts";
 export { type IndexerOptions, runIndexer } from "./indexer.ts";
 export { createOpenSearchEngine, type OpenSearchOptions } from "./opensearch.ts";
-export { textKey } from "./words.ts";
+export { createSynonyms, type Synonym, type Synonyms } from "./synonyms.ts";
+export { hasWord, isEnglish, textKey } from "./words.ts";

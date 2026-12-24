@@ -40,19 +40,77 @@ export function toSearchable(text: string): string[] {
   return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
 }
 
+/** Words whose singular has no rule. The engine and `singularOf` use this list. */
+export const IRREGULAR_WORDS = [
+  "men, mens => man",
+  "women, womens => woman",
+  "children, childrens => child",
+  "feet => foot",
+  "teeth => tooth",
+  "mice => mouse",
+  "scarves => scarf",
+  "knives => knife",
+  "shelves => shelf",
+  "leaves => leaf",
+  "loaves => loaf",
+  "halves => half",
+  "calves => calf",
+  "wolves => wolf",
+  "bus, buses => bus",
+  "gas, gases => gas",
+  "lens, lenses => lens",
+  "canvas, canvases => canvas",
+  // These are not the plural of "short", "tight" and "good".
+  "shorts => shorts",
+  "tights => tights",
+  "goods => goods",
+];
+
+const SINGULARS = new Map(
+  IRREGULAR_WORDS.flatMap((rule) => {
+    const [plurals = "", singular = ""] = rule.split(" => ");
+    return plurals.split(", ").map((plural) => [plural, singular] as const);
+  }),
+);
+
+/**
+ * Gives one form for the singular and the plural of an English word in small letters. The form is
+ * not always a word. It is only equal for the words that the engine also makes equal.
+ */
+function singularOf(word: string): string {
+  const own = word.replace(/['’]s?$/, "");
+  const irregular = SINGULARS.get(own);
+  if (irregular) return irregular;
+  if (own.length < 3 || /(ss|us)$/.test(own)) return own;
+  return own
+    .replace(/(?<=(ss|x|ch|sh|zz))es$/, "")
+    .replace(/(?<!s)s$/, "")
+    .replace(/(?<=..)ie$/, "y")
+    .replace(/(?<=o|x|ch|sh|zz)e$/, "");
+}
+
 /** The accents of Latin and Greek letters. Other marks are different letters, for example in Hindi. */
 const ACCENTS = /[\u0300-\u036f]/g;
 
+/** Two words with the same key are the same word for the engine. */
+export const keysOf = (words: string[], locale: Locale): string[] =>
+  words.map((word) => {
+    const plain = withoutHyphens(word).toLowerCase().normalize("NFD").replace(ACCENTS, "");
+    const key = plain.normalize("NFC");
+    return isEnglish(locale) ? singularOf(key) : key;
+  });
+
 /**
  * Two texts with the same key are the same text for a rule of the merchant. Capital letters, accents,
- * spaces, signs and hyphens make no difference.
+ * spaces, signs, hyphens and an English plural make no difference.
  */
-export function textKey(text: string): string {
+export function textKey(text: string, locale: Locale): string {
   const cleaned = clean(text);
-  const words = cleaned.match(WORDS) ?? [cleaned.trim()];
-  const key = words.map(withoutHyphens).join(" ").toLowerCase();
-  return key.normalize("NFD").replace(ACCENTS, "").normalize("NFC");
+  return keysOf(cleaned.match(WORDS) ?? [cleaned.trim()], locale).join(" ");
 }
+
+/** False for a text of signs only. */
+export const hasWord = (text: string) => clean(text).match(WORDS) !== null;
 
 export interface SearchWord {
   word: string;

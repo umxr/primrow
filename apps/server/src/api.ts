@@ -574,8 +574,9 @@ export function addApi(
     (c) => {
       const { q: text, rules: wanted, ...query } = c.req.valid("query");
       return answerPage(c, { ...query, rules: wanted }, (parts, active, inTurn) => {
-        const rules = text ? active?.forText(text) : undefined;
-        return engine.search(c.var.caller.storeId, { ...query, text, ...parts, rules }, inTurn);
+        const rules = text ? active?.forText(text, query.locale) : undefined;
+        const all = { ...query, text, ...parts, rules, synonyms: active?.synonyms };
+        return engine.search(c.var.caller.storeId, all, inTurn);
       });
     },
   );
@@ -596,9 +597,9 @@ export function addApi(
     (c) => {
       const { q: text, rules: wanted, ...query } = c.req.valid("query");
       return answer(c, c.var.caller, wanted, async (active, inTurn) => {
-        const rules = active?.forText(text);
-        const { storeId } = c.var.caller;
-        return { products: await engine.complete(storeId, { ...query, text, rules }, inTurn) };
+        const rules = active?.forText(text, query.locale);
+        const all = { ...query, text, rules, synonyms: active?.synonyms };
+        return { products: await engine.complete(c.var.caller.storeId, all, inTurn) };
       });
     },
   );

@@ -17,6 +17,7 @@ import type {
   SearchQuery,
 } from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
+import { createSynonyms } from "./synonyms.ts";
 
 describe("with a false engine", () => {
   let server: Server | undefined;
@@ -336,6 +337,25 @@ describe("with the real engine", () => {
     for (const locale of ["en", "fr"]) {
       expect(await find("jackett trouserr sweaterr", locale, { rules: missing })).toEqual([]);
       expect(await find("coatt", locale, { rules: missing })).toEqual(["Coat"]);
+    }
+  });
+
+  it("accepts the largest synonyms together with a long text and typing errors", async () => {
+    const { find } = await newStore([named("Jacket"), named("Parka"), named("Hat")]);
+    const letters = "abcdefghij".split("");
+    const other = letters.map((letter) => `ultra-warm winter ${letter}`);
+    const synonyms = createSynonyms([
+      { from: ["jacket", "coat", "anorak"], to: ["parka", ...other.slice(1)] },
+    ]);
+    const rules = rulesWith({ pin: Array.from({ length: 250 }, (_, index) => `Product ${index}`) });
+    for (const locale of ["en", "fr"]) {
+      const more = { synonyms, rules };
+      expect(await find("jacket", locale, more)).toEqual(["Jacket", "Parka"]);
+      expect(await find("coat", locale, more)).toEqual(["Parka"]);
+      expect(await find("jackte", locale, more)).toEqual(["Jacket"]);
+      expect(await find("jacket coat anorak", locale, more)).toEqual(["Parka"]);
+      expect(await find("jacket coatt trouserr sweaterr", locale, more)).toEqual([]);
+      expect(await find("jacket coat ".repeat(16), locale, more)).toEqual(["Parka"]);
     }
   });
 

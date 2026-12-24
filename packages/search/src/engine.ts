@@ -1,5 +1,6 @@
 import type { Locale, StoreId, ValueGroup } from "@primrow/core";
 import type { ProductDocument } from "./document.ts";
+import type { Synonyms } from "./synonyms.ts";
 
 /** The lowest price of a product counts. A product without a price in the market is last. */
 const PRICE_ORDERS = ["price_asc", "price_desc"] as const;
@@ -105,12 +106,15 @@ export interface SearchQuery extends ListQuery {
    * filters and the rules do not count for this. Without a text, the search finds all products.
    */
   text?: string | undefined;
+  /** For the exact words of the text, and not for words with a typing error. */
+  synonyms?: Synonyms | undefined;
   sort?: (typeof SORT_ORDERS)[number];
 }
 
 export interface CompletionQuery extends Omit<ListQuery, "page" | "filters" | "counts"> {
   /** As the text of a search, but the shopper did not complete the last word. */
   text: string;
+  synonyms?: Synonyms | undefined;
 }
 
 export interface CollectionQuery extends ListQuery {

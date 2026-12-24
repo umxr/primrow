@@ -20,6 +20,7 @@ import {
   type Refusal,
   type SearchEngine,
   SearchEngineError,
+  type SearchQuery,
   SearchRefusedError,
   type SearchResult,
   type StoreIndexes,
@@ -33,7 +34,13 @@ import {
 } from "./opensearch-counts.ts";
 import { expandGroups, filterQueries, keyOf } from "./opensearch-filters.ts";
 import { hasLevels, leveledQueries, type Matches, matchingQueries } from "./opensearch-rules.ts";
-import { ANALYSIS, type Query, textTemplates, wordQueries } from "./opensearch-words.ts";
+import {
+  ANALYSIS,
+  phraseQueries,
+  type Query,
+  textTemplates,
+  wordQueries,
+} from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
 
 export interface OpenSearchOptions {
@@ -419,7 +426,7 @@ export function createOpenSearchEngine({
   async function findWords(
     shopper: Shopper,
     text: string,
-    query: ListQuery,
+    { synonyms, ...query }: ListQuery & Pick<SearchQuery, "synonyms">,
     order: Order,
     { isIncomplete = false } = {},
   ): Promise<SearchResult> {
@@ -430,7 +437,7 @@ export function createOpenSearchEngine({
       locales,
     );
     const matchesWith = (withErrors: boolean): Matches => ({
-      words: wordQueries(needed, locales, { isIncomplete, withErrors }),
+      words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
       small: smallWords,
     });
     const findWith = (withErrors: boolean) =>

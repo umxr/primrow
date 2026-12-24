@@ -218,9 +218,32 @@ curl -X PUT http://localhost:3000/v1/rules/draft \
 - **Conflict:** for a product with more than one action, the first of these wins: hide, pin, bury, boost. The order of the rules is only important for pinned products: those of the first rule are first.
 - **Pin:** in a search, a pinned product does not need the words of the shopper. It always needs the market and the filters of the shopper. In a collection, it must be a product of the collection.
 - **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
-- **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. Write "shirt" and "shirts" if the rule is for both.
+- **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. In English, "shirt" and "shirts" are the same text.
 - **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
 - **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values. A search text or a collection can be in 5 rules.
+
+#### Synonyms
+
+The same draft can have `synonyms`, for words that mean the same:
+
+```json
+{
+  "rules": [],
+  "synonyms": [
+    { "words": ["sofa", "couch"] },
+    { "from": ["laptop"], "to": ["notebook", "portable computer"] }
+  ]
+}
+```
+
+- With `words`, a search for each text also finds the products of the others. With `from` and `to`, only a search for `from` finds more.
+- A title with the word of the shopper usually comes first, then a title with a synonym, then a description with the word of the shopper.
+- The other words of the search stay necessary: "velvet sofa" finds "Velvet couch", but not "Leather couch".
+- Synonyms operate in all languages. A synonym of a synonym does not count.
+- A text can have 5 words and 10 synonyms. A search uses synonyms with 40 words in total. The first ones of each word count.
+- A word with a typing error has no synonyms, but the other words of the search keep theirs.
+
+#### Publish the draft
 
 Shoppers do not see a draft. Do these steps to give it to them:
 
@@ -228,7 +251,7 @@ Shoppers do not see a draft. Do these steps to give it to them:
 2. Send `{ "version": 3 }` to `POST /v1/rules/publish`, with the `version` that the answer to the draft gave you. The change is visible in less than 10 seconds and needs no new index.
 
 - When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
-- `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. To bring it back, save its `rules` as the draft and publish it.
+- `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. To bring it back, save its `rules` and `synonyms` as the draft and publish it. A save replaces the full set, so a set without `synonyms` removes them.
 
 `/openapi.json` describes all endpoints, also those for the keys.
 
