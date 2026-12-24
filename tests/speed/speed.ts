@@ -8,12 +8,13 @@ import { createPrimrowServer } from "../acceptance/primrow-server.ts";
 
 const { Pool } = createRequire(new URL("../../packages/core/package.json", import.meta.url))(
   "pg",
-) as typeof import("pg");
+) as { Pool: new (settings: { connectionString: string }) => Parameters<typeof createCatalog>[0] };
 
 const PRODUCTS = Number(process.env.PRODUCTS ?? 250_000);
 /** The 95th percentile on the server. */
 const LIMIT_MS = 50;
 const REQUESTS = 300;
+const MAX_WAIT_MS = 5 * 60_000;
 /** Other work on the computer can make one round slow, but not each round. */
 const ROUNDS = 3;
 const [MARKET, COLLECTION] = ["gid://shopify/Market/1", "gid://shopify/Collection/1"];
@@ -77,7 +78,10 @@ const COUNTS: Pairs = ["option.Color", "option.Size", "vendor", "price"].map((n)
 const byColor = (): [string, string] => ["filter.option.Color", pick(COLORS)];
 const LIST = `collections/${encodeURIComponent(COLLECTION)}/products`;
 
-/** Each request is new, because the engine remembers its last answers. */
+/**
+ * Some requests of one word are equal, as in a real store. The engine remembers its last answers, but
+ * the times are nearly the same without this memory.
+ */
 const TYPES: Record<string, () => [path: string, Pairs]> = {
   "one word": () => ["search", [["q", pick(random(2) ? KINDS : STYLES)]]],
   "two words": () => ["search", [["q", `${pick(STYLES)} ${pick(KINDS)}`]]],
@@ -105,17 +109,43 @@ const seconds = (start: number) => `${((performance.now() - start) / 1000).toFix
 const percentile = (sorted: number[], part: number) =>
   sorted[Math.ceil(sorted.length * part) - 1] ?? Number.NaN;
 
-const [database, engine] = await Promise.all([startPostgres(), startOpenSearch()]);
-const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
-  TRUSTED_PROXIES: "1",
-});
-const pool = new Pool({ connectionString: database.url });
-try {
+const stops: (() => Promise<unknown>)[] = [];
+let end: Promise<void> | undefined;
+/** Stops in the opposite sequence of the starts. After Ctrl+C, two callers wait for the same end. */
+function stopAll() {
+  end ??= (async () => {
+    for (const stop of stops.reverse()) await stop().catch(console.error);
+  })();
+  return end;
+}
+async function startAll() {
+  const database = await startPostgres();
+  stops.push(database.stop);
+  const engine = await startOpenSearch();
+  stops.push(engine.stop);
+  const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
+    TRUSTED_PROXIES: "1",
+  });
+  stops.push(server.crash);
+  const pool = new Pool({ connectionString: database.url });
+  stops.push(() => pool.end());
   await server.start();
+  return { server, pool };
+}
+
+const started = startAll();
+// A container without its start has no ID yet, so its start must end first.
+process.once("SIGINT", async () => {
+  await started.catch(() => {});
+  await stopAll();
+  process.exit(130);
+});
+try {
+  const { server, pool } = await started;
   const catalog = createCatalog(pool);
   const storeId = await catalog.createStore({ defaultLocale: "en" });
   const store = catalog.forStore(storeId);
-  await store.saveMarket({ id: MARKET, currency: "GBP" });
+  await store.saveMarkets([{ id: MARKET, currency: "GBP", countries: ["GB"] }]);
 
   let start = performance.now();
   const BATCH = 1000;
@@ -137,15 +167,21 @@ try {
     const response = await fetch(`${server.url}/v1/${path}?${new URLSearchParams(all)}`, {
       headers: { "x-forwarded-for": address },
     });
-    const body = (await response.json()) as { total?: number };
+    const body = (await response.json()) as { total?: number; products?: unknown[] };
     return { status: response.status, body, ms: performance.now() - started };
   }
-  while ((await catalog.listChangedStores()).length > 0) await sleep(200);
+  async function waitUntil(isDone: () => Promise<boolean>) {
+    while (!(await isDone())) {
+      if (performance.now() - start > MAX_WAIT_MS) throw new Error(`No index: ${server.log}`);
+      await sleep(200);
+    }
+  }
+  await waitUntil(async () => (await catalog.listChangedStores()).length === 0);
   for (const [path, total] of [
     ["search", PRODUCTS],
     [LIST, productIds.length],
   ] as const) {
-    while ((await request(path, [])).body.total !== total) await sleep(200);
+    await waitUntil(async () => (await request(path, [])).body.total === total);
   }
   console.log(`The index has them after ${seconds(start)}`);
 
@@ -156,7 +192,7 @@ try {
       const { status, body, ms } = await request(...make());
       if (status !== 200) throw new Error(`The server gave the status ${status}`);
       times.push(ms);
-      totals.push(body.total ?? 0);
+      totals.push(body.total ?? body.products?.length ?? 0);
     }
     for (const all of [times, totals]) all.sort((a, b) => a - b);
     return { times, totals };
@@ -183,6 +219,5 @@ try {
     process.exitCode = 1;
   }
 } finally {
-  await Promise.all([server.crash(), pool.end()]);
-  await Promise.all([database.stop(), engine.stop()]);
+  await stopAll();
 }
