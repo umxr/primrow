@@ -243,6 +243,21 @@ The same draft can have `synonyms`, for words that mean the same:
 - A text can have 5 words and 10 synonyms. A search uses synonyms with 40 words in total. The first ones of each word count.
 - A word with a typing error has no synonyms, but the other words of the search keep theirs.
 
+#### Redirects
+
+For some search texts, a page is better than a list of products. The same draft can have `redirects`:
+
+```json
+{
+  "rules": [],
+  "redirects": [{ "queries": ["delivery", "shipping costs"], "url": "/pages/delivery" }]
+}
+```
+
+- The answer of `/v1/search` then has `redirect` with this address, and also the products. Your storefront goes to the address.
+- The texts operate as those of a rule. A text can have only one page.
+- An address starts with `/` for a page of the storefront, or with `https://` for a different site. Primrow refuses all other addresses, because some of them can start a script.
+
 #### Publish the draft
 
 Shoppers do not see a draft. Do these steps to give it to them:
@@ -251,7 +266,7 @@ Shoppers do not see a draft. Do these steps to give it to them:
 2. Send `{ "version": 3 }` to `POST /v1/rules/publish`, with the `version` that the answer to the draft gave you. The change is visible in less than 10 seconds and needs no new index.
 
 - When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
-- `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. To bring it back, save its `rules` and `synonyms` as the draft and publish it. A save replaces the full set, so a set without `synonyms` removes them.
+- `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. To bring it back, save its `rules`, `synonyms` and `redirects` as the draft and publish it. A save replaces the full set, so it removes the parts that you do not send.
 
 `/openapi.json` describes all endpoints, also those for the keys.
 

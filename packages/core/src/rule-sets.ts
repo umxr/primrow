@@ -27,10 +27,17 @@ export interface Rule {
 /** Texts that mean the same, or texts that a search for `from` also finds. */
 export type SynonymTexts = { words: string[] } | { from: string[]; to: string[] };
 
+/** The page that a storefront shows for some search texts. */
+export interface Redirect {
+  queries: string[];
+  url: string;
+}
+
 /** All that a merchant publishes together. */
 export interface RuleSet {
   rules: Rule[];
   synonyms?: SynonymTexts[] | undefined;
+  redirects?: Redirect[] | undefined;
 }
 
 /** The last version that the merchant saved. It is 0 when the merchant saved nothing. */

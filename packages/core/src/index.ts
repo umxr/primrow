@@ -35,6 +35,7 @@ export {
   type Draft,
   MAX_VERSIONS,
   type PublishedVersion,
+  type Redirect,
   type Rule,
   type RuleProducts,
   type RuleSet,
