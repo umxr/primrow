@@ -189,3 +189,15 @@ it("lets the server of a merchant search for many shoppers", { timeout: TEST_MS 
   await attack(busy, () => "192.0.2.6", busy.secretKey);
   expect(slowEngine.most).toBeGreaterThan(4);
 });
+
+it("does not count the requests of one address for the other shoppers of the key", {
+  timeout: TEST_MS,
+}, async () => {
+  const statuses: number[] = [];
+  for (let wave = 0; wave < 5; wave++) {
+    const answers = Array.from({ length: 100 }, () => quiet.search("tea", "192.0.2.7"));
+    statuses.push(...(await Promise.all(answers)).map(({ status }) => status));
+  }
+  expect(statuses).toContain(429);
+  expect((await quiet.search("tea", "192.0.2.8")).status).toBe(200);
+});
