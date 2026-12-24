@@ -38,7 +38,7 @@ it("sends each parameter, and the default for a parameter without a value", asyn
   await primrow.collection("1", none);
   expect(lastQuery()).toEqual(PLACE);
   await primrow.autocomplete({ ...none, q: "a", limit: 3 });
-  expect(lastQuery()).toEqual([...PLACE, ["limit", "3"], ["q", "a"]]);
+  expect(lastQuery()).toEqual([...PLACE, ["limit", "3"], ["q", "a"]].sort());
 
   await primrow.collection("1", { sort: "price_asc", page: 2, limit: 0, count: ["type", "tag"] });
   const own = ["count=type", "count=tag", "limit=0", "page=2", "sort=price_asc"];
