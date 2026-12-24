@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect } from "vitest";
 import type { PrimrowServer } from "./primrow-server.ts";
 import type { FalseShopify } from "./shopify-server.ts";
@@ -25,6 +26,15 @@ export interface Shop {
 
 let requests = 0;
 
+/** One key has a limit of requests, and the tests are faster. They wait as a correct client does. */
+async function patiently(send: () => Promise<Response>): Promise<Response> {
+  for (;;) {
+    const response = await send();
+    if (response.status !== 429) return response;
+    await sleep(Number(response.headers.get("retry-after")) * 1000);
+  }
+}
+
 /** The server must have `TRUSTED_PROXIES: "1"`. */
 export async function installShop(
   server: PrimrowServer,
@@ -46,9 +56,11 @@ export async function installShop(
     const pairs = all.flatMap(([name, values]) => [values].flat().map((value) => [name, value]));
     // Each request comes from a different shopper, because one shopper has a limit.
     const address = `10.0.${Math.floor(++requests / 250) % 250}.${requests % 250}`;
-    return fetch(`${server.url}/v1/${path}?${new URLSearchParams(pairs)}`, {
-      headers: { "x-forwarded-for": address, authorization: `Bearer ${key}` },
-    });
+    return patiently(() =>
+      fetch(`${server.url}/v1/${path}?${new URLSearchParams(pairs)}`, {
+        headers: { "x-forwarded-for": address, authorization: `Bearer ${key}` },
+      }),
+    );
   };
   return {
     domain,
@@ -62,10 +74,12 @@ export async function installShop(
       return JSON.parse(answer) as Results;
     },
     send: (method, path, body, key = secretKey) =>
-      fetch(`${server.url}/v1/${path}`, {
-        method,
-        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
-      }),
+      patiently(() =>
+        fetch(`${server.url}/v1/${path}`, {
+          method,
+          headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        }),
+      ),
   };
 }
