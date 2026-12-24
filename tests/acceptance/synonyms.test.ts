@@ -230,6 +230,8 @@ it("refuses synonyms that cannot operate, and keeps the old ones", async () => {
     [{ words: ["sofa", "\ud800"] }],
     [{ words: ["sofa", "x".repeat(101)] }],
     [{ words: ["sofa", "one two three four five six"] }],
+    // One such text uses the space of all other synonyms in a search.
+    [{ words: ["sofa", "a-b-c-d-e-f-g-h-i-j-k"] }],
     [{ words: many(12) }],
     [{ from: ["sofa"] }],
     [{ to: ["sofa"] }],
