@@ -1,6 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import type { Rule, RuleProducts, RuleSet, SynonymTexts } from "@primrow/core";
 import {
+  countTextParts,
   createSynonyms,
   hasWord,
   isEnglish,
@@ -25,6 +26,8 @@ const MAX_TARGETS = 50;
 /** Of one text. Each of them makes a search larger. */
 const MAX_SYNONYMS = 10;
 const MAX_SYNONYM_WORDS = 5;
+/** Without this limit, one text such as "a-b-c-..." uses the space of all synonyms in a search. */
+const MAX_SYNONYM_PARTS = 10;
 
 const productId = wellFormed(200).openapi({
   description: "The ID of a product",
@@ -152,6 +155,9 @@ const synonymText = wellFormed(100)
   .refine(hasWord, "The text has no word")
   .refine((text) => textKey(text, "").split(" ").length <= MAX_SYNONYM_WORDS, {
     message: `The text can have ${MAX_SYNONYM_WORDS} words at most. Each Chinese or Japanese character is a word, but not in Katakana`,
+  })
+  .refine((text) => countTextParts(text) <= MAX_SYNONYM_PARTS, {
+    message: `The text can have ${MAX_SYNONYM_PARTS} parts at most. A sign in a word, such as the hyphen in "t-shirt", starts a new part`,
   });
 const synonymTexts = (min: number) =>
   z

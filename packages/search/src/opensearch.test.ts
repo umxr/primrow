@@ -86,6 +86,25 @@ describe("with a false engine", () => {
     expect(requests).toBe(2);
   });
 
+  it("asks again without the synonyms only when the refused search has one", async () => {
+    let requests = 0;
+    const engine = await startEngine((_request, response) => {
+      requests++;
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { type: "too_many_clauses" }, status: 400 }));
+    });
+    const synonyms = createSynonyms([{ from: ["sofa"], to: ["couch"] }]);
+    const requestsFor = async (text: string) => {
+      requests = 0;
+      const query = { text, synonyms, locale: "en", market: "uk", limit: 1 };
+      const search = engine.search(randomUUID() as StoreId, query);
+      await expect(search).rejects.toMatchObject({ name: "SearchRefusedError" });
+      return requests;
+    };
+    expect(await requestsFor("lamp")).toBe(1);
+    expect(await requestsFor("sofa")).toBe(2);
+  });
+
   it("starts each of its searches in a turn, and fails when one of them gets no turn", async () => {
     let requests = 0;
     const engine = await startEngine((_request, response) => {
