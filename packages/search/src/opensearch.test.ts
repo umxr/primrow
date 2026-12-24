@@ -372,7 +372,7 @@ describe("with the real engine", () => {
     }
   });
 
-  // Each word with errors uses much time and memory of the engine, which all stores share.
+  // Long texts use much time and memory of the engine, which all stores share.
   it("accepts errors only in the first words of a long text, and in no very long word", async () => {
     const words = [..."abcdefghijklmnopqrst"].map((letter) => letter.repeat(5));
     const long = "abcdefghij".repeat(3);
@@ -383,19 +383,30 @@ describe("with the real engine", () => {
     expect(await find(withError(19).join("-"))).toEqual([]);
     expect(await find(`x${long.slice(1)}`)).toEqual([`${long} ${long}k`]);
     expect(await find(`x${long.slice(1)}k`)).toEqual([]);
+    // The engine compares bytes, and each of these letters has 3.
+    const [short, tall] = ["スニーカーブルー", "スニーカーブルー".repeat(3)];
+    const japanese = await newStore([named(short), named(tall)]);
+    expect(await japanese.find(`${short}ア`, "ja")).toEqual([short]);
+    expect(await japanese.find(`${tall}ア`, "ja")).toEqual([]);
+    // The parts of a very long code are no longer a phrase.
+    expect(await find(words.slice(0, 6).join("-"))).toEqual([words.join(" ")]);
+    expect(await find(words.join("-"))).toEqual([]);
   });
 
   it("does not need a small word, but puts a product that has it first", async () => {
     const description = { en: "Take a tablet on each day" };
+    const titled = (id: string, title: string, more: Partial<Product> = {}) =>
+      product(id, {}, { title: { en: title }, description, vendor: "Other", ...more });
+    // Products with the same number have the order of their IDs, and the best ones have the last IDs.
     const { find } = await newStore([
-      named("Vitamin C", { description }),
-      named("Vitamin A", { description }),
-      named("Shoes for a run", { vendor: "Other", description }),
-      named("Shoes", { vendor: "On" }),
+      titled("1", "Vitamin C"),
+      titled("2", "Vitamin A"),
+      titled("3", "Shoes"),
+      titled("4", "Shoes", { vendor: "On" }),
     ]);
-    expect(await find("vitamin a")).toEqual(["Vitamin A", "Vitamin C"]);
-    expect(await find("vitamni a")).toEqual(["Vitamin A", "Vitamin C"]);
-    expect(await find("on shoes")).toEqual(["Shoes", "Shoes for a run"]);
+    expect(await find("vitamin a")).toEqual(["2", "1"]);
+    expect(await find("vitamni a")).toEqual(["2", "1"]);
+    expect(await find("on shoes")).toEqual(["4", "3"]);
   });
 
   it("needs the exact parts of a code in their order", async () => {

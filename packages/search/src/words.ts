@@ -70,7 +70,3 @@ export function wordsOf(text: string, locale: Locale): TextWords {
  */
 export const canHaveError = (word: string) =>
   word.length >= 4 && word.length <= 30 && !/\p{N}/u.test(word);
-
-const SEPARATOR = new RegExp(`[${HYPHENS}:,;]`);
-/** The engine makes a word of each part of a word such as "wool-blend". */
-export const countParts = (word: string) => word.split(SEPARATOR).length;

@@ -1,14 +1,7 @@
 import type { API } from "@opensearch-project/opensearch";
 import type { Locale } from "@primrow/core";
 import { TEXT_FIELDS, type TextField } from "./document.ts";
-import {
-  canHaveError,
-  countParts,
-  ENGLISH,
-  isEnglish,
-  type SearchWord,
-  withoutHyphens,
-} from "./words.ts";
+import { canHaveError, ENGLISH, isEnglish, type SearchWord, withoutHyphens } from "./words.ts";
 
 export type Query = API.Search_RequestBody["query"] & {};
 type TextQuery = Query["multi_match"] & {};
@@ -111,18 +104,17 @@ export function textTemplates(defaultLocale: Locale): Templates {
 const find = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "cross_fields", operator: "and", fields },
 });
-const findPhrase = (query: string, fields: string[]): Query => ({
-  multi_match: { query, type: "phrase", fields },
-});
 const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
 
 /** The fields that can have a similar word. A similar code is a different product. */
 const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
 /**
- * The engine compares each of these with all words of its index. Without this limit, the long texts
- * of one shopper make all other shoppers wait.
+ * The time and the memory of the engine grow with the bytes that it compares with all words of its
+ * index, and with the parts of a phrase. Without these limits, the long texts of one shopper make
+ * all other shoppers wait. An English letter has 1 byte, a Russian one 2 and a Japanese one 3.
  */
-const MAX_COMPARISONS = 12;
+const MAX_SIMILAR_BYTES = 60;
+const MAX_PHRASE_BYTES = 40;
 /**
  * The engine refuses a search with more than 1024 parts. Each similar word is one part for each
  * field. The other parts are for the exact words.
@@ -140,17 +132,18 @@ function formsOf(word: string): TextQuery[] {
   return /(s|ie)$/i.test(word) ? [...forms, { query: joined, analyzer: "standard" }] : forms;
 }
 
-/** Gives the forms of each word. A word that goes above the limit has none, and must be exact. */
-function formsWithin(words: SearchWord[], limit: number) {
-  let count = 0;
-  const forms = words.map(({ word }) => {
-    const forms = formsOf(word);
-    const total = forms.reduce((sum, { query }) => sum + countParts(query), count);
-    if (total > limit) return [];
-    count = total;
-    return forms;
-  });
-  return { forms, count };
+const bytesOf = ({ query }: TextQuery) => Buffer.byteLength(query);
+
+/** Leaves out each query that goes above the limit. */
+function limitBytes(queriesOfWords: TextQuery[][], limit: number): TextQuery[][] {
+  let rest = limit;
+  return queriesOfWords.map((queries) =>
+    queries.filter((query) => {
+      if (bytesOf(query) > rest) return false;
+      rest -= bytesOf(query);
+      return true;
+    }),
+  );
 }
 
 /** Gives one query for each word. A product must have each word in one or more fields. */
@@ -169,23 +162,35 @@ export function wordQueries(
     inFields(SIMILAR_FIELDS),
   ];
 
-  const findExact = ({ word, isLast }: SearchWord): Query[] => {
+  // The parts of a code must be together, because a different code can have the same parts.
+  const phrases = limitBytes(
+    words.map(({ word }) => (withoutHyphens(word) === word ? [] : [{ query: word }])),
+    MAX_PHRASE_BYTES,
+  );
+  const exactQueries = words.map(({ word, isLast }, index): Query[] => {
     const joined = withoutHyphens(word);
     return [
       find(joined, all),
-      // The parts of a code must be together, because a different code can have the same parts.
-      ...(joined === word ? [] : [findPhrase(word, all)]),
+      ...(phrases[index] ?? []).map(
+        ({ query }): Query => ({
+          multi_match: { query, type: "phrase", fields: all },
+        }),
+      ),
       ...(isIncomplete && isLast ? [find(joined, starts)] : []),
     ];
-  };
-  if (!withErrors) return words.map((word) => anyOf(findExact(word)));
+  });
+  if (!withErrors) return exactQueries.map(anyOf);
 
-  const { forms: formsOfWords, count } = formsWithin(words, MAX_COMPARISONS);
-  const share = Math.floor(MAX_SIMILAR_PARTS / (count * similar.length));
+  const similarForms = limitBytes(
+    words.map(({ word }) => formsOf(word)),
+    MAX_SIMILAR_BYTES,
+  );
+  const bytes = similarForms.flat().reduce((sum, query) => sum + bytesOf(query), 0);
+  // A part of a word that has fewer than 4 letters has no similar words.
+  const share = Math.floor(MAX_SIMILAR_PARTS / (Math.ceil(bytes / 4) * similar.length));
   const max_expansions = Math.min(share, MAX_SIMILAR_WORDS);
-  return words.map((word, index) => {
-    const exact = findExact(word);
-    const forms = formsOfWords[index] ?? [];
+  return exactQueries.map((exact, index) => {
+    const forms = similarForms[index] ?? [];
     if (forms.length === 0) return anyOf(exact);
     // The engine counts a swap of two letters as one error.
     const errors: Partial<TextQuery> = { operator: "and", fuzziness: "AUTO:4,8", max_expansions };
