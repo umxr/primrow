@@ -193,11 +193,18 @@ it("lets the server of a merchant search for many shoppers", { timeout: TEST_MS 
 it("does not count the requests of one address for the other shoppers of the key", {
   timeout: TEST_MS,
 }, async () => {
-  const statuses: number[] = [];
+  const statusesOf = async (count: number, address: string) => {
+    const answers = Array.from({ length: count }, () => quiet.search("tea", address));
+    return (await Promise.all(answers)).map(({ status }) => status);
+  };
+  // Without a wait for the answers, so that a slow computer also sends them in a short time. Not all
+  // at the same moment, because macOS resets new connections when more than 128 wait.
+  const waves: Promise<number[]>[] = [];
   for (let wave = 0; wave < 5; wave++) {
-    const answers = Array.from({ length: 100 }, () => quiet.search("tea", "192.0.2.7"));
-    statuses.push(...(await Promise.all(answers)).map(({ status }) => status));
+    waves.push(statusesOf(100, "192.0.2.7"));
+    await sleep(20);
   }
-  expect(statuses).toContain(429);
-  expect((await quiet.search("tea", "192.0.2.8")).status).toBe(200);
+  const others = await statusesOf(20, "192.0.2.8");
+  expect((await Promise.all(waves)).flat()).toContain(429);
+  expect(new Set(others)).toEqual(new Set([200]));
 });
