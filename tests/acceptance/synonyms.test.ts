@@ -51,12 +51,15 @@ beforeAll(async () => {
     products: PRODUCTS,
     collections: [],
   });
-  const total = async () => ((await (await shop.search("search")).json()) as Results).total;
-  await expect.poll(total, { timeout: 60_000 }).toBe(PRODUCTS.length);
 }, 300_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
   await Promise.all([database?.stop(), engine?.stop()]);
+});
+
+it("has an index of the store", { timeout: 60_000 }, async () => {
+  const total = async () => ((await (await shop.search("search")).json()) as Results).total;
+  await expect.poll(total, { timeout: 30_000 }).toBe(PRODUCTS.length);
 });
 
 const idsOf = ({ products }: Results) => products.map(({ id }) => Number(id.split("/").pop()));
