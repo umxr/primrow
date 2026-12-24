@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import type { KeyOwner, StoreId } from "@primrow/core";
+import { hasKeyFormat, type KeyOwner, type StoreId } from "@primrow/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createKeyCache, KeyCheckError } from "./key-cache.ts";
+import { CheckError, createCheckedCache } from "./checked-cache.ts";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -15,7 +15,7 @@ function start() {
   const rows = new Map([[key, owner]]);
   const answer = async (key: string): Promise<KeyOwner | undefined> => rows.get(key);
   const query = vi.fn(answer);
-  return { rows, query, answer, find: createKeyCache(query) };
+  return { rows, query, answer, find: createCheckedCache(query, hasKeyFormat) };
 }
 
 it("asks the database one time for many requests with the same key", async () => {
@@ -60,7 +60,7 @@ it("limits the queries for random keys, and a known key does not notice it", asy
   expect(query.mock.calls.length).toBeLessThan(500);
   const errors = results.flatMap((result) => (result.status === "rejected" ? result.reason : []));
   expect(errors.length).toBeGreaterThan(4500);
-  expect(errors.every((error) => error instanceof KeyCheckError)).toBe(true);
+  expect(errors.every((error) => error instanceof CheckError)).toBe(true);
   expect(await find(key)).toBe(owner);
 });
 
@@ -68,13 +68,13 @@ it("continues with a known key for one hour while the database is down", async (
   const { find, query, answer } = start();
   await find(key);
   query.mockRejectedValue(Object.assign(new Error("text"), { code: "ECONNREFUSED" }));
-  await expect(find(newKey())).rejects.toThrow(new KeyCheckError("ECONNREFUSED"));
+  await expect(find(newKey())).rejects.toThrow(new CheckError("ECONNREFUSED"));
   for (let minute = 1; minute < 60; minute++) {
     vi.advanceTimersByTime(60_000);
     expect(await find(key), `minute ${minute}`).toBe(owner);
   }
   vi.advanceTimersByTime(120_000);
-  await expect(find(key)).rejects.toThrow(KeyCheckError);
+  await expect(find(key)).rejects.toThrow(CheckError);
   query.mockImplementation(answer);
   vi.advanceTimersByTime(6000);
   expect(await find(key)).toBe(owner);

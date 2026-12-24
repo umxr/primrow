@@ -10,6 +10,7 @@ import type {
   CompletionQuery,
   Countable,
   Filter,
+  FilterGroups,
   Range,
   SearchEngine,
   SearchQuery,
@@ -305,7 +306,7 @@ describe("with the real engine", () => {
         {
           variants,
           publishedIn: markets,
-          vendor: pick(["A", "B"]),
+          vendor: pick(["A", "B", "C"]),
           tags: ["x", "y", "z"].filter(() => random(2)),
           metafields: {
             // The dot must not put one field into the other one.
@@ -322,14 +323,49 @@ describe("with the real engine", () => {
       return pick([{ min }, { max }, { min, max }]);
     };
     const makers: (() => Filter)[] = [
-      () => ({ by: "option", name: "Color", values: [pick(colors), pick(colors)] }),
+      () => ({ by: "option", name: "Color", values: [pick([...colors, "Cold"]), pick(colors)] }),
       () => ({ by: "option", name: "Size", values: [pick(sizes)] }),
       () => ({ by: "price", ...range() }),
       () => ({ by: "available" }),
-      () => ({ by: "vendor", values: ["A"] }),
-      () => ({ by: "tag", values: [pick(["x", "y"]), "z"] }),
+      () => ({ by: "vendor", values: [pick(["A", "AB", "C"])] }),
+      () => ({ by: "tag", values: [pick(["x", "y", "xy"]), "z"] }),
       () => ({ by: "number", name: "w.min", ...range() }),
     ];
+    const allGroups: FilterGroups[] = [
+      {
+        filter: { by: "option", name: "Color" },
+        groups: [
+          // A variant has only one of them, but a product can have both. One value is in two groups.
+          { value: "Cold", values: ["Blue", "Red=M"], labels: { en: "Cool", fr: "Froid" } },
+          // The name of a group can also be a value, and a value of a different group.
+          { value: "Red", values: ["red", "Red=M"] },
+        ],
+      },
+      {
+        filter: { by: "tag" },
+        // One search of the engine cannot count so many groups.
+        groups: [
+          ...Array.from({ length: 45 }, (_, index) => ({ value: `none ${index}`, values: ["-"] })),
+          { value: "xy", values: ["x", "y"] },
+        ],
+      },
+      {
+        filter: { by: "vendor" },
+        groups: [
+          { value: "AB", values: ["A", "B", "A"] },
+          { value: "C", values: ["C", "A"] },
+        ],
+      },
+    ];
+    /** What the values of a filter mean in one round. */
+    let groups: FilterGroups[] = [];
+    const groupsOf = (one: Countable | Filter) =>
+      groups.find(({ filter }) => nameOf(filter) === nameOf(one))?.groups ?? [];
+    const includes = (filter: Filter & { values: string[] }, value: string) =>
+      filter.values.some((each) => {
+        const group = groupsOf(filter).find(({ value }) => value === each);
+        return each === value || group?.values.includes(value);
+      });
     const isIn = (value: number, { min = 0, max = 99 }: Range) => value >= min && value <= max;
     type Shown = (typeof products)[number];
     const matches = (
@@ -340,16 +376,16 @@ describe("with the real engine", () => {
     ) => {
       switch (filter.by) {
         case "vendor":
-          return filter.values.includes(shown.vendor ?? "");
+          return includes(filter, shown.vendor ?? "");
         case "tag":
-          return shown.tags.some((tag) => filter.values.includes(tag));
+          return shown.tags.some((tag) => includes(filter, tag));
         case "number": {
           const { value } = shown.metafields[filter.name] as { value: number[] };
           return value.some((each) => isIn(each, filter));
         }
         case "option":
           return variant?.options.some(
-            ({ name, value }) => name.en === filter.name && filter.values.includes(value.en ?? ""),
+            ({ name, value }) => name.en === filter.name && includes(filter, value.en ?? ""),
           );
         case "available":
           return variant?.available;
@@ -379,7 +415,7 @@ describe("with the real engine", () => {
     const values = {
       "option Color": colors,
       "option Size": sizes,
-      vendor: ["A", "B"],
+      vendor: ["A", "B", "C"],
       tag: ["x", "y", "z"],
       available: ["true"],
     };
@@ -408,11 +444,18 @@ describe("with the real engine", () => {
         return numbers.length > 0 ? { range } : {};
       }
       const selected: readonly string[] = own && "values" in own ? own.values : own ? ["true"] : [];
-      const list = values[nameOf(one) as keyof typeof values]
+      const grouped = groupsOf(one).flatMap(({ values }) => values);
+      const names = groupsOf(one).map(({ value }) => value);
+      const all = [...names, ...selected, ...values[nameOf(one) as keyof typeof values]];
+      const list = [...new Set(all)]
+        .filter((value) => {
+          return names.includes(value) || !grouped.includes(value) || selected.includes(value);
+        })
         .map((value) => {
           const filter = one.by === "available" ? one : { ...one, values: [value] };
           const count = findAll([...others, filter as Filter], market).length;
-          return { value, label: value, count };
+          const label = groupsOf(one).find((group) => group.value === value)?.labels?.en ?? value;
+          return { value, label, count };
         })
         .filter(({ value, count }) => count > 0 || selected.includes(value))
         .toSorted((a, b) => b.count - a.count || (a.value < b.value ? -1 : 1));
@@ -423,8 +466,14 @@ describe("with the real engine", () => {
     for (let round = 0; round < 300; round++) {
       const market = pick(markets);
       const filters = makers.filter(() => random(5) < 2).map((make) => make());
-      const context = JSON.stringify({ market, filters });
-      const result = await search({ text: undefined, market, limit: 250, filters, counts });
+      groups = allGroups.filter(() => random(2));
+      const context = JSON.stringify({
+        market,
+        filters,
+        groups: groups.map(({ filter }) => filter),
+      });
+      const query = { text: undefined, market, limit: 250, filters, counts, groups };
+      const result = await search(query);
       const ids = result.products.map(({ id }) => id).toSorted();
       expect(ids, context).toEqual(findAll(filters, market).map(({ shown }) => shown.id));
       for (const [index, one] of counts.entries()) {

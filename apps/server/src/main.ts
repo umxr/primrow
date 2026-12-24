@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
-import { createKeys, migrate } from "@primrow/core";
+import { createKeys, createStoreFilters, migrate } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
 import { Pool, type PoolConfig } from "pg";
@@ -21,7 +21,8 @@ function connect(options: PoolConfig = {}) {
   return pool;
 }
 const database = connect();
-// A search checks its key here. Without an answer in 2 seconds, it continues with the last check.
+// A search checks its key and its filters here. Without an answer in 2 seconds, it continues with
+// the last check.
 const keyDatabase = connect({ max: 4, connectionTimeoutMillis: 1000, query_timeout: 1000 });
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
 // each keep one connection, and for each of them, five saves of its shop can wait for a batch.
@@ -69,6 +70,10 @@ const app = createApp({
   api: {
     engine: search,
     keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
+    storeFilters: {
+      ...createStoreFilters(database),
+      read: createStoreFilters(keyDatabase).read,
+    },
     turns,
     trustedProxies: config.TRUSTED_PROXIES,
   },

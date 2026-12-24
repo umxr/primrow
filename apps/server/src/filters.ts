@@ -1,9 +1,12 @@
-import type { Countable, Filter, Range } from "@primrow/search";
+import type { StoreFilter } from "@primrow/core";
+import type { Countable, Filter, FilterGroups, Range } from "@primrow/search";
 import { createMiddleware } from "hono/factory";
 
 const MAX_FILTERS = 10;
 const MAX_VALUES = 50;
 const MAX_COUNTS = 10;
+/** The count of all filters that the merchant selected. */
+const OF_STORE = "store";
 
 /** The message names the parameter, and does not repeat its value. */
 class FilterError extends Error {
@@ -91,20 +94,46 @@ export interface NamedCount {
   one: Countable;
 }
 
-function toCounts(names: string[] = []): NamedCount[] {
-  const counts = [...new Set(names)].map((name): NamedCount => {
-    const [, text] = /^(vendor|type|tag)$/.exec(name) ?? [];
-    const [, by, pairName] = /^(option|metafield|number)\.(.+)$/s.exec(name) ?? [];
-    const filter = `filter.${name}`;
-    if (text) return { filter, one: { by: TEXTS[text as keyof typeof TEXTS] } };
-    if (name === "price" || name === "available") return { filter, one: { by: name } };
-    if (pairName) return { filter, one: { by: by as "option", name: pairName } };
+/** Gives undefined for a name without a filter. */
+export function toCountable(name: string): Countable | undefined {
+  const [, text] = /^(vendor|type|tag)$/.exec(name) ?? [];
+  const [, by, pairName] = /^(option|metafield|number)\.(.+)$/s.exec(name) ?? [];
+  if (text) return { by: TEXTS[text as keyof typeof TEXTS] };
+  if (name === "price" || name === "available") return { by: name };
+  return pairName ? { by: by as "option", name: pairName } : undefined;
+}
+
+/** Checks the names. The filters of the store replace the name "store" later. */
+function readCounts(all: string[] = []): string[] {
+  const names = [...new Set(all)];
+  if (names.some((name) => name !== OF_STORE && !toCountable(name))) {
     throw new FilterError("count", "This filter does not exist");
-  });
-  if (counts.length > MAX_COUNTS) {
+  }
+  if (names.length > MAX_COUNTS) {
     throw new FilterError("count", `A request can count ${MAX_COUNTS} filters at most`);
   }
-  return counts;
+  return names;
+}
+
+/** Only these searches need the filters of the store. */
+export const needsStoreFilters = (filters: Filter[], counts: string[]) =>
+  counts.length > 0 || filters.some((filter) => "values" in filter);
+
+/** Puts the filters of the store into the search. */
+export function useStoreFilters(counts: string[], ofStore: StoreFilter[]) {
+  const names = counts.flatMap((name) =>
+    name === OF_STORE ? ofStore.map(({ name }) => name) : [name],
+  );
+  return {
+    counts: [...new Set(names)].flatMap((name): NamedCount[] => {
+      const one = toCountable(name);
+      return one ? [{ filter: `filter.${name}`, one }] : [];
+    }),
+    groups: ofStore.flatMap(({ name, groups }): FilterGroups[] => {
+      const filter = toCountable(name);
+      return filter && groups ? [{ filter, groups }] : [];
+    }),
+  };
 }
 
 /**
@@ -112,7 +141,7 @@ function toCounts(names: string[] = []): NamedCount[] {
  * not know, because a typing error must not show all products.
  */
 export const readFilters = createMiddleware<{
-  Variables: { filters: Filter[]; counts: NamedCount[] };
+  Variables: { filters: Filter[]; counts: string[] };
 }>(async (c, next) => {
   try {
     const parameters = c.req.queries() as Record<string, string[]>;
@@ -120,7 +149,7 @@ export const readFilters = createMiddleware<{
       throw new FilterError("count", "Write the name of this parameter without other characters");
     }
     c.set("filters", toFilters(parameters));
-    c.set("counts", toCounts(parameters.count));
+    c.set("counts", readCounts(parameters.count));
   } catch (error) {
     if (error instanceof FilterError) return c.json({ error: error.message }, 400);
     throw error;
@@ -149,7 +178,7 @@ export const filterParameters = [
   {
     ...inAddress(
       "count",
-      `The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. ${MAX_COUNTS} at most`,
+      `The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. ${MAX_COUNTS} at most. "store" means all filters that the merchant selected, in their order`,
       { ...texts, maxItems: MAX_COUNTS },
     ),
     example: ["vendor", "option.Color", "price"],

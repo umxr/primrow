@@ -1,5 +1,5 @@
 import { type API, Client, errors } from "@opensearch-project/opensearch";
-import type { Locale, ShopperContext, StoreId } from "@primrow/core";
+import type { Locale, ShopperContext, StoreId, ValueGroup } from "@primrow/core";
 import {
   type ByLocale,
   DOCUMENT_VERSION,
@@ -25,12 +25,12 @@ import {
 } from "./engine.ts";
 import {
   type Answers,
-  countSearches,
+  countFilters,
   type Labels,
   labelledName,
   labelSearch,
 } from "./opensearch-counts.ts";
-import { filterQueries } from "./opensearch-filters.ts";
+import { expandGroups, filterQueries, keyOf } from "./opensearch-filters.ts";
 import { ANALYSIS, type Query, textTemplates, wordQueries } from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
 
@@ -291,14 +291,26 @@ export function createOpenSearchEngine({
   }
 
   /** Puts the texts of the language into the counts. */
-  function translate(one: Countable, counts: FilterCounts, labels?: Labels): FilterCounts {
+  function translate(
+    one: Countable,
+    counts: FilterCounts,
+    locale: Locale,
+    groups: ValueGroup[] = [],
+    texts?: Labels,
+  ): FilterCounts {
+    const names = new Map(
+      groups.flatMap(({ value, labels = {} }) => {
+        const name = Object.hasOwn(labels, locale) ? labels[locale] : undefined;
+        return name === undefined ? [] : [[value, name]];
+      }),
+    );
     return {
-      ...(one.by === "option" && { label: labels?.get(undefined) ?? one.name }),
+      ...(one.by === "option" && { label: texts?.get(undefined) ?? one.name }),
       ...counts,
       ...(counts.values && {
         values: counts.values.map(({ value, count }) => ({
           value,
-          label: labels?.get(value) ?? value,
+          label: names.get(value) ?? texts?.get(value) ?? value,
           count,
         })),
       }),
@@ -310,37 +322,30 @@ export function createOpenSearchEngine({
   /** Counts the products that match all of these queries. */
   async function count(
     shopper: Shopper,
-    { locale, market, filters = [], counts = [] }: ListQuery,
+    { locale, market, filters = [], counts = [], groups = [] }: ListQuery,
     must: Query[],
   ): Promise<Pick<SearchResult, "counts">> {
     if (counts.length === 0) return {};
-    const searches = countSearches({
-      list: [isPublished(market), ...must],
-      filters,
-      market,
-      counts,
-    });
-    const [answers, texts] = await Promise.all([
-      Promise.all(
-        searches.map(async ({ body, more, read }) => {
-          const { aggregations = {} } = await find(shopper, body);
-          const next = more?.(aggregations as Answers);
-          const { aggregations: others = {} } = next ? await find(shopper, next) : {};
-          return read({ ...aggregations, ...others } as Answers);
-        }),
-      ),
+    const list = [isPublished(market), ...must];
+    const [counted, texts] = await Promise.all([
+      countFilters({ list, filters, market, counts, groups }, async (body) => {
+        const { aggregations = {} } = await find(shopper, body);
+        return aggregations as Answers;
+      }),
       Promise.all(counts.map((one) => readLabels(shopper, one, locale))),
     ]);
-    const counted = new Map(answers.flat());
     return {
-      counts: counts.map((one, place) => translate(one, counted.get(place) ?? {}, texts[place])),
+      counts: counts.map((one, place) => {
+        const own = groups.find(({ filter }) => keyOf(filter) === keyOf(one))?.groups;
+        return translate(one, counted[place] ?? {}, locale, own, texts[place]);
+      }),
     };
   }
 
   /** Gives one page of the products that match all of these queries, without the counts. */
   async function list(
     shopper: Shopper,
-    { locale, market, filters = [], page = 1, limit }: ListQuery,
+    { locale, market, filters = [], groups = [], page = 1, limit }: ListQuery,
     { must, should = [] }: { must: Query[]; should?: Query[] },
     order: SortOrder,
     { withTotal = true } = {},
@@ -353,7 +358,11 @@ export function createOpenSearchEngine({
       // The ID is last, so that two products never have the same place.
       sort: [order, { id: "asc" }],
       query: {
-        bool: { filter: [isPublished(market), ...filterQueries(filters, market)], must, should },
+        bool: {
+          filter: [isPublished(market), ...filterQueries(expandGroups(filters, groups), market)],
+          must,
+          should,
+        },
       },
     };
     const { hits } = await find(shopper, body);

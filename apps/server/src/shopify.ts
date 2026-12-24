@@ -9,8 +9,8 @@ import {
   type Shopify,
 } from "@primrow/shopify";
 import type { Context } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import type { MerchantLogin } from "./api.ts";
+import { limitBody } from "./body-limit.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
@@ -108,7 +108,7 @@ export function addShopifyRoutes(
   });
 
   // Not in the API description, because only Shopify can sign a request to this route.
-  app.post("/shopify/webhooks", bodyLimit({ maxSize: MAX_WEBHOOK_BYTES }), async (c) => {
+  app.post("/shopify/webhooks", limitBody(MAX_WEBHOOK_BYTES), async (c) => {
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
       const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);

@@ -1,9 +1,11 @@
 import { setTimeout } from "node:timers/promises";
-import type { KeyOwner, Keys, StoreId } from "@primrow/core";
+import type { KeyOwner, Keys, StoreFilters, StoreId } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { createTurns, limitsFor } from "./turns.ts";
+
+afterEach(() => void vi.useRealTimers());
 
 const storeId = "store" as StoreId;
 const publicKey = `pk_${"a".repeat(32)}`;
@@ -18,8 +20,12 @@ function start({
   search = noProducts,
   complete = async () => [],
   listCollection = noProducts,
+  readStoreFilters = async () => [],
   ...changes
-}: Partial<Keys> & Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> = {}) {
+}: Partial<Keys> &
+  Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> & {
+    readStoreFilters?: StoreFilters["read"];
+  } = {}) {
   const log = vi.fn();
   const onError = vi.fn();
   const keys: Keys = {
@@ -31,7 +37,8 @@ function start({
   };
   const engine = { search, complete, listCollection };
   const turns = createTurns(limitsFor(4), 50);
-  const app = createApp({ checks: {}, api: { keys, engine, turns }, log, onError });
+  const storeFilters = { read: readStoreFilters, save: async () => {} };
+  const app = createApp({ checks: {}, api: { keys, storeFilters, engine, turns }, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
       `${path}?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,
@@ -90,7 +97,7 @@ it("sends the full search to the engine, and all products without words", async 
   const search = vi.fn(async () => ({ products: [], total: 0 }));
   const { read } = start({ search });
   await read({ q: " linen ", sort: "price_desc", page: "3", limit: "10" });
-  const all = { market: "uk", locale: "en", filters: [], counts: [] };
+  const all = { market: "uk", locale: "en", filters: [], counts: [], groups: [] };
   const linen = { ...all, text: "linen", sort: "price_desc", page: 3, limit: 10 };
   expect(search).toHaveBeenLastCalledWith(storeId, linen, expect.any(Function));
   await read({ q: " " });
@@ -206,7 +213,7 @@ it("lists a collection with the same rules as a search", async () => {
   const response = await read({}, path(id));
   expect(await response.json()).toEqual({ products: [], total: 0, page: 1 });
   expect(response.headers.get("access-control-allow-origin")).toBe("*");
-  const all = { collection: id, market: "uk", locale: "en", filters: [], counts: [] };
+  const all = { collection: id, market: "uk", locale: "en", filters: [], counts: [], groups: [] };
   expect(listCollection).toHaveBeenLastCalledWith(
     storeId,
     {
@@ -417,5 +424,62 @@ it("accepts the login of a merchant only for the keys", async () => {
   for (const path of ["/v1/keys", "/v1/search?market=uk&locale=en"]) {
     const response = await app.request(path, { headers: { authorization: "Bearer a.b.c" } });
     expect(response.status, path).toBe(401);
+  }
+});
+
+it("gives the engine the filters and the groups of the store, also while the database is down", async () => {
+  const search = vi.fn(noProducts);
+  const groups = [{ value: "Blue", values: ["Navy"] }];
+  const saved = [{ name: "option.Color", groups }, { name: "price" }];
+  const readStoreFilters = vi.fn<StoreFilters["read"]>(async () => saved);
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const { app, read } = start({ search, readStoreFilters });
+  const address = `/v1/search?key=${publicKey}&market=uk&locale=en`;
+  await app.request(`${address}&filter.price.min=1`);
+  expect(readStoreFilters, "this search does not need them").not.toHaveBeenCalled();
+
+  const color = { by: "option", name: "Color" };
+  const counts = [{ by: "vendor" }, color, { by: "price" }];
+  const query = expect.objectContaining({ counts, groups: [{ filter: color, groups }] });
+  for (const isDown of [false, true]) {
+    if (isDown) readStoreFilters.mockRejectedValue(new Error("no database"));
+    const response = await app.request(`${address}&count=vendor&count=store&count=price`);
+    expect(response.status).toBe(200);
+    expect(search).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
+    vi.advanceTimersByTime(6000);
+  }
+  expect(readStoreFilters).toHaveBeenCalledTimes(2);
+
+  const down = start({ search, readStoreFilters });
+  expect((await down.read({ count: "vendor" })).status, "nobody knows the groups").toBe(503);
+  expect(down.log).toHaveBeenCalledOnce();
+  expect((await read({ "filter.option.Color": "Blue" })).status).toBe(200);
+});
+
+it("limits the groups of a store, and refuses a broken character", async () => {
+  const { app } = start();
+  const save = (filters: object[]) =>
+    app.request("/v1/filters", {
+      method: "PUT",
+      headers: { "content-type": "application/json", authorization: `Bearer ${secretKey}` },
+      body: JSON.stringify({ filters }),
+    });
+  const withGroups = (perFilter: number) =>
+    ["vendor", "type", "tag", "option.Color"].map((name) => ({
+      name,
+      groups: Array.from({ length: perFilter }, (_, i) => ({ value: `${i}`, values: ["x"] })),
+    }));
+  expect((await save(withGroups(25))).status).toBe(200);
+  const refused = await save(withGroups(26));
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toEqual({ error: "filters: A store can have 100 groups at most" });
+
+  expect((await save([{ name: "option.\u{1f600}" }])).status).toBe(200);
+  for (const filter of [
+    { name: "option.\ud800" },
+    { name: "vendor", groups: [{ value: "\ud800", values: ["x"] }] },
+    { name: "vendor", groups: [{ value: "x", values: ["\ud800"] }] },
+  ]) {
+    expect((await save([filter])).status, JSON.stringify(filter)).toBe(400);
   }
 });

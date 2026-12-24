@@ -1,17 +1,27 @@
 import type { API } from "@opensearch-project/opensearch";
-import type { Locale } from "@primrow/core";
+import type { Locale, ValueGroup } from "@primrow/core";
 import { labelStart, pair, toField } from "./document.ts";
-import { type Countable, type Filter, type FilterCounts, MAX_COUNTED_VALUES } from "./engine.ts";
+import {
+  type Countable,
+  type Filter,
+  type FilterCounts,
+  type FilterGroups,
+  MAX_COUNTED_VALUES,
+} from "./engine.ts";
 import {
   allOf,
   anyVariantQueries,
   countOf,
+  expandGroups,
+  filterQueries,
   inRange,
+  keyOf,
   MANY_CHOICES,
   scopeOf,
   splitFilters,
   type VariantFilters,
   valueQueries,
+  valuesOf,
   variantQueries,
 } from "./opensearch-filters.ts";
 import type { Query } from "./opensearch-words.ts";
@@ -43,12 +53,10 @@ type Counts = Map<string, number>;
  * values. With a lower number, the sum misses products.
  */
 const ALL_VALUES = { size: 10_000, shard_size: 10_000 };
-const TOP_VALUES = { size: MAX_COUNTED_VALUES, shard_size: 10_000 };
 /** The longest pattern that the engine accepts. */
 const MAX_PATTERN = 1000;
 
 const VALUE_FIELDS = { vendor: "vendor", productType: "productType", tag: "tags" } as const;
-const keyOf = (one: Countable | Filter) => ("name" in one ? `${one.by} ${one.name}` : one.by);
 
 /** Gives only the values with one of these starts, or all when the names are too long. */
 function startsWith(starts: string[]) {
@@ -179,7 +187,7 @@ const isFull = (answer: Answer) =>
   partsOf(answer).some(({ values }) => readBuckets(values).size >= ALL_VALUES.size);
 
 /** The nested documents of the engine have a different order, and a selected value is never absent. */
-function toValues(counts: Counts, selected: string[]): FilterCounts {
+function toValues(counts: Counts, selected: string[]): Pick<FilterCounts, "values"> {
   const sorted = [...counts]
     .filter(([, count]) => count > 0)
     .sort(([a, countOfA], [b, countOfB]) => countOfB - countOfA || (a < b ? -1 : 1));
@@ -199,13 +207,31 @@ function readRange(answer: Answer): FilterCounts {
     : {};
 }
 
-/** One search of the engine, and what its answer tells. */
-export interface CountSearch {
+/** What one answer tells about one filter. */
+interface Found {
+  /** The place of the filter in `counts`. */
+  place: number;
+  range?: FilterCounts;
+  values?: Counts;
+  groups?: Counts;
+}
+interface CountSearch {
   body: Body;
   /** One more search, when the first answer does not have all values. */
   more?(answers: Answers): Body | undefined;
-  /** The key is the place of the filter in `counts`. */
-  read(answers: Answers): [number, FilterCounts][];
+  read(answers: Answers): Found[];
+}
+
+/** More groups in one search make the other searches of the engine wait too long. */
+const GROUPS_IN_SEARCH = 20;
+/** A product has only one of these values, so the sum of the values of a group is correct. */
+const hasOneValue = (one: Countable) => one.by === "vendor" || one.by === "productType";
+
+/** Adds the products of the values of each group. */
+function sumGroups(groups: ValueGroup[], counts: Counts): Counts {
+  const sumOf = (group: ValueGroup) =>
+    [...new Set(valuesOf(group))].reduce((sum, value) => sum + (counts.get(value) ?? 0), 0);
+  return new Map(groups.map((group) => [group.value, sumOf(group)]));
 }
 
 export interface CountQuery {
@@ -214,30 +240,59 @@ export interface CountQuery {
   filters: readonly Filter[];
   market: string;
   counts: readonly Countable[];
+  groups: readonly FilterGroups[];
 }
 
 /**
+ * Gives the values of each filter in `counts`, in this order. `find` makes one search of the engine.
+ *
  * One search counts all filters without a selected value. Each filter with a selected value needs
  * its own search, because its own values do not change its counts. The list is a different search,
  * because the engine keeps only an answer without products for the next shopper.
+ *
+ * A product can have two values of a group, such as two colors. The sum of the values is then wrong,
+ * and the engine must count the products of each group.
  */
-export function countSearches({ list, filters, market, counts }: CountQuery): CountSearch[] {
-  const selected = new Map(filters.map((filter) => [keyOf(filter), filter]));
-  const places = counts.map((one, place) => ({ one, place, own: selected.get(keyOf(one)) }));
+export async function countFilters(
+  { list, filters, market, counts, groups }: CountQuery,
+  find: (body: Body) => Promise<Answers>,
+): Promise<FilterCounts[]> {
+  const expanded = expandGroups(filters, groups);
+  const places = counts.map((one, place) => {
+    const isSame = (filter: Filter) => keyOf(filter) === keyOf(one);
+    const own = filters.find(isSame);
+    return {
+      one,
+      place,
+      isSelected: own !== undefined,
+      /** The values in the words of the shopper. */
+      selected: own && "values" in own ? own.values : own?.by === "available" ? ["true"] : [],
+      others: expanded.filter((filter) => !isSame(filter)),
+      groups: groups.find(({ filter }) => keyOf(filter) === keyOf(one))?.groups ?? [],
+    };
+  });
+  type Place = (typeof places)[number];
 
-  function toSearch(counted: typeof places, own?: Filter): CountSearch {
-    const { variant, product } = splitFilters(filters.filter((filter) => filter !== own));
+  function valueSearch(counted: Place[], others: Filter[]): CountSearch {
+    const { variant, product } = splitFilters(others);
     const names = counted.flatMap(({ one }) => (one.by === "option" ? [one.name] : []));
-    const values = own && "values" in own ? own.values : [];
     const aggs: Aggregations = {};
     if (names.length > 0) {
       aggs.options = optionCounts(variant, market, startsWith(names.map((name) => pair(name, ""))));
     }
-    for (const { one, place } of counted) {
+    for (const { one, place, selected, groups } of counted) {
       const field = valueField(one);
-      if (field) aggs[place] = terms(field, TOP_VALUES);
-      if (field && values.length > 0) {
-        aggs[`selected ${place}`] = terms(field, { size: values.length, include: values });
+      if (field) {
+        // The answer loses the values of the groups later.
+        const size = MAX_COUNTED_VALUES + groups.flatMap(valuesOf).length;
+        aggs[place] = terms(field, { size, shard_size: 10_000 });
+      }
+      if (field && selected.length > 0) {
+        aggs[`selected ${place}`] = terms(field, { size: selected.length, include: selected });
+      }
+      if (field && groups.length > 0 && hasOneValue(one)) {
+        const include = [...new Set(groups.flatMap(valuesOf))];
+        aggs[`grouped ${place}`] = terms(field, { size: include.length, include });
       }
       if (one.by === "price") aggs[place] = priceLimits(variant, market);
       if (one.by === "number") aggs[place] = inFound([], limitsOf(`numbers.${toField(one.name)}`));
@@ -249,41 +304,98 @@ export function countSearches({ list, filters, market, counts }: CountQuery): Co
     return {
       body: countBody(query, aggs),
       more({ options }) {
-        if (own?.by !== "option" || !options || !isFull(options)) return undefined;
-        const include = own.values.map((value) => pair(own.name, value));
+        const include = counted.flatMap(({ one, selected }) =>
+          one.by === "option" ? selected.map((value) => pair(one.name, value)) : [],
+        );
+        if (include.length === 0 || !options || !isFull(options)) return undefined;
         return countBody(query, { "selected options": optionCounts(variant, market, { include }) });
       },
       read(answers) {
         const options = [answers.options, answers["selected options"]].flatMap((answer) =>
           answer ? [...readOptions(answer)] : [],
         );
-        return counted.map(({ one, place }) => {
+        return counted.map(({ one, place, groups }): Found => {
           const answer = answers[place] ?? {};
-          if (one.by === "price" || one.by === "number") return [place, readRange(answer)];
+          if (one.by === "price" || one.by === "number") return { place, range: readRange(answer) };
           if (one.by === "available") {
-            return [
-              place,
-              toValues(new Map([["true", answer.doc_count ?? 0]]), own ? ["true"] : []),
-            ];
+            return { place, values: new Map([["true", answer.doc_count ?? 0]]) };
           }
           if (one.by === "option") {
             const start = pair(one.name, "");
             const found = options.filter(([option]) => option.startsWith(start));
-            const counts = found.map(([option, count]) => [option.slice(start.length), count]);
-            return [place, toValues(new Map(counts as [string, number][]), values)];
+            const values = found.map(([option, count]) => [option.slice(start.length), count]);
+            return { place, values: new Map(values as [string, number][]) };
           }
           const found = [...readBuckets(answer), ...readBuckets(answers[`selected ${place}`])];
-          return [place, toValues(new Map(found), values)];
+          const grouped = answers[`grouped ${place}`];
+          return {
+            place,
+            values: new Map(found),
+            ...(grouped && { groups: sumGroups(groups, readBuckets(grouped)) }),
+          };
         });
       },
     };
   }
 
-  const free = places.filter(({ own }) => !own);
-  return [
-    ...(free.length > 0 ? [toSearch(free)] : []),
-    ...places.filter(({ own }) => own).map((one) => toSearch([one], one.own)),
+  /** Counts the products of some groups of one filter. */
+  function groupSearch({ one, place, others }: Place, groups: ValueGroup[]): CountSearch {
+    const { variant, product } = splitFilters(others);
+    const filters = groups.map((group) => {
+      const own = { ...one, values: valuesOf(group) } as Filter;
+      // The same variant must have a value of the group and match the other filters.
+      return allOf(
+        own.by === "option"
+          ? anyVariantQueries({ ...variant, options: [...variant.options, own] }, market)
+          : filterQueries([own], market),
+      );
+    });
+    const query = allOf([...list, ...product, ...anyVariantQueries(variant, market)]);
+    return {
+      body: countBody(query, { groups: { filters: { filters } } }),
+      read({ groups: { buckets = [] } = {} }) {
+        const counts = groups.map(({ value }, index): [string, number] => [
+          value,
+          buckets[index]?.doc_count ?? 0,
+        ]);
+        return [{ place, groups: new Map(counts) }];
+      },
+    };
+  }
+  function groupSearches(one: Place): CountSearch[] {
+    if (hasOneValue(one.one)) return [];
+    const searches: CountSearch[] = [];
+    for (let start = 0; start < one.groups.length; start += GROUPS_IN_SEARCH) {
+      searches.push(groupSearch(one, one.groups.slice(start, start + GROUPS_IN_SEARCH)));
+    }
+    return searches;
+  }
+
+  const free = places.filter(({ isSelected }) => !isSelected);
+  const searches = [
+    ...(free.length > 0 ? [valueSearch(free, expanded)] : []),
+    ...places.filter(({ isSelected }) => isSelected).map((one) => valueSearch([one], one.others)),
+    ...places.flatMap(groupSearches),
   ];
+  const found = await Promise.all(
+    searches.map(async ({ body, more, read }) => {
+      const answers = await find(body);
+      const next = more?.(answers);
+      return read(next ? { ...answers, ...(await find(next)) } : answers);
+    }),
+  );
+  return places.map(({ place, selected, groups }) => {
+    const own = found.flat().filter((one) => one.place === place);
+    const range = own.find(({ range }) => range)?.range;
+    if (range) return range;
+    const grouped = new Set(groups.flatMap(({ values }) => values));
+    const single = own
+      .flatMap(({ values = [] }) => [...values])
+      .filter(([value]) => !grouped.has(value) || selected.includes(value));
+    // The groups come last, because a value can have the name of its group.
+    const all = [...single, ...own.flatMap(({ groups = [] }) => [...groups])];
+    return toValues(new Map(all), selected);
+  });
 }
 
 /** The texts of one filter in one language. The key of the name of an option is undefined. */

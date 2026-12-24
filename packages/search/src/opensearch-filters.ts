@@ -1,5 +1,5 @@
 import { pair, toField } from "./document.ts";
-import type { Filter, Range } from "./engine.ts";
+import type { Countable, Filter, FilterGroups, Range } from "./engine.ts";
 import type { Query } from "./opensearch-words.ts";
 
 const FIELDS = { vendor: "vendor", productType: "productType", tag: "tags" } as const;
@@ -44,6 +44,25 @@ function toProductQuery(filter: ProductFilter): Query {
     default:
       return isOneOf(FIELDS[filter.by], filter.values);
   }
+}
+
+export const keyOf = (one: Countable | Filter) =>
+  "name" in one ? `${one.by} ${one.name}` : one.by;
+
+/** A group also has the products whose value is its name. */
+export const valuesOf = ({ value, values }: FilterGroups["groups"][number]) => [value, ...values];
+
+/** Replaces the name of each group by its values. */
+export function expandGroups(filters: readonly Filter[], all: readonly FilterGroups[]): Filter[] {
+  return filters.map((filter) => {
+    const groups = all.find((one) => keyOf(one.filter) === keyOf(filter))?.groups;
+    if (!groups || !("values" in filter)) return filter;
+    const values = filter.values.flatMap((value) => {
+      const group = groups.find((group) => group.value === value);
+      return group ? valuesOf(group) : value;
+    });
+    return { ...filter, values: [...new Set(values)] };
+  });
 }
 
 export function splitFilters(filters: readonly Filter[]) {
