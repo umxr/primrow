@@ -88,6 +88,10 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
   "one word": () => ["search", [["q", pick(random(2) ? KINDS : STYLES)]]],
   "two words": () => ["search", [["q", `${pick(STYLES)} ${pick(KINDS)}`]]],
   "typing error": () => ["search", [["q", `${pick(STYLES)} ${withError(pick(KINDS))}`]]],
+  "unknown word": () => [
+    "search",
+    [["q", `${pick(STYLES)} ${pick(KINDS)} ${word(random(8000), 5)}`]],
+  ],
   "number with a unit": () => [
     "search",
     [["q", `${1 + random(40)}${pick(["kg", " kg"])} ${pick(KINDS)}`]],
