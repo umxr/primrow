@@ -82,6 +82,8 @@ After a change to `apps/admin`, start `shopify app dev` again, because the serve
 
 ## Search with the API
 
+Do you use JavaScript or TypeScript? [`@primrow/sdk`](packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository.
+
 The page of the app has a section **API keys**. Each key has one of two types:
 
 | Type   | Starts with | Use                                                                                                         |
@@ -303,9 +305,12 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 | `packages/core`    | Product data model and database migrations       |
 | `packages/search`  | Search engine interface, adapter and indexer     |
 | `packages/shopify` | Shopify connector: installation, import, changes |
+| `packages/sdk`     | TypeScript SDK for a storefront                  |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 
+After a change of the API, run `pnpm --filter @primrow/sdk types`. It writes the types of the SDK from `/openapi.json`, and a test fails when they are old.
+
 ## Licence
 
-[AGPL-3.0](LICENSE). The SDK, storefront components and theme extension will use the MIT licence.
+[AGPL-3.0](LICENSE). The SDK in `packages/sdk` has the [MIT licence](packages/sdk/LICENSE). The storefront components and the theme extension will also use it.
