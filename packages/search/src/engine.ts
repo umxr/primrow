@@ -1,4 +1,4 @@
-import type { Locale, StoreId } from "@primrow/core";
+import type { Locale, StoreId, ValueGroup } from "@primrow/core";
 import type { ProductDocument } from "./document.ts";
 
 /** The lowest price of a product counts. A product without a price in the market is last. */
@@ -48,6 +48,11 @@ export interface FilterCounts {
   /** Only for "price" and "number", and absent when no product has a number. */
   range?: { min: number; max: number };
 }
+/** The groups of one filter. */
+export interface FilterGroups {
+  filter: Countable;
+  groups: ValueGroup[];
+}
 /** A filter has the values with the most products only. */
 export const MAX_COUNTED_VALUES = 100;
 
@@ -60,6 +65,11 @@ export interface ListQuery {
   filters?: Filter[];
   /** The answer has the values of each of these filters, in the same order. */
   counts?: Countable[];
+  /**
+   * The name of a group in a filter means all its values. A count has the group and not its values,
+   * and a product with two values of a group counts one time.
+   */
+  groups?: FilterGroups[];
   /** The first page is 1. */
   page?: number;
   limit: number;

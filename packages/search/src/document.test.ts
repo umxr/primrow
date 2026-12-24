@@ -198,3 +198,27 @@ it("stores no choices when they are too many for one document", () => {
   expect(choicesOf(MAX_CHOICES + 1, 1), "many values").toBe(0);
   expect(choicesOf(10, 1000), "each value has 100 prices in each market").toBe(0);
 });
+
+it("limits the texts in other languages of one product", () => {
+  const locales = Array.from({ length: 20 }, (_, index) => `l${index}`);
+  const texts = (text: string) => ({
+    en: text,
+    ...Object.fromEntries(locales.map((locale) => [locale, `${text} ${locale}`])),
+  });
+  const variants = Array.from({ length: 2048 }, (_, index) =>
+    variant(`${index}`, {
+      options: ["Size", "Color", "Length"].map((name) => ({
+        name: texts(name),
+        value: texts(`${"x".repeat(40)} ${index}`),
+      })),
+    }),
+  );
+  const long = { type: "localizedText", value: texts("x".repeat(60_000)) } as const;
+  const { labels } = toDocument(product({ variants, metafields: { long } }), "en");
+  expect(JSON.stringify(labels).length).toBeLessThan(700_000);
+  expect(labels.l19?.slice(0, 4)).toEqual([
+    ...["Size", "Color", "Length"].map((name) => `["option","${name}","${name} l19"]`),
+    `["option.Size","${"x".repeat(40)} 0","${"x".repeat(40)} 0 l19"]`,
+  ]);
+  expect(JSON.stringify(labels)).not.toContain("metafield");
+});

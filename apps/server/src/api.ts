@@ -2,16 +2,20 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
+  hasKeyFormat,
   KeyLimitError,
   type KeyOwner,
   type Keys,
+  type StoreFilters,
   type StoreId,
   UnknownKeyError,
   UnknownStoreError,
 } from "@primrow/core";
 import {
   COLLECTION_SORT_ORDERS,
+  type Filter,
   type InTurn,
+  type ListQuery,
   MAX_COUNTED_VALUES,
   MAX_RESULTS,
   type SearchEngine,
@@ -24,16 +28,18 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
+import { CheckError, createCheckedCache } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import {
   FILTER_RULES,
   filterParameters,
-  type NamedCount,
+  needsStoreFilters,
   readFilters,
   refuseFilters,
+  toCountable,
+  useStoreFilters,
 } from "./filters.ts";
 import { bearerTokenOf, content, failure } from "./http.ts";
-import { createKeyCache } from "./key-cache.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 import { NoTurnError, type Turns } from "./turns.ts";
 
@@ -42,6 +48,13 @@ const RETRY_AFTER_S = 5;
 const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
 const MAX_KEY_REQUEST_BYTES = 10_000;
+const MAX_FILTERS_REQUEST_BYTES = 200_000;
+const MAX_STORE_FILTERS = 25;
+const MAX_GROUPS = 50;
+/** "count=store" can ask the engine for all of them in one request. */
+const MAX_STORE_GROUPS = 100;
+/** The groups of one filter have so many values together, because a search can select them all. */
+const MAX_GROUPED_VALUES = 500;
 
 /** The login of the platform, for a merchant who has no secret key yet. */
 export interface MerchantLogin {
@@ -53,6 +66,7 @@ export interface MerchantLogin {
 
 export interface ApiDependencies {
   keys: Keys;
+  storeFilters: StoreFilters;
   engine: Pick<SearchEngine, "search" | "complete" | "listCollection">;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
@@ -63,7 +77,7 @@ export interface ApiDependencies {
   log?: ((message: string) => void) | undefined;
 }
 
-/** A merchant can do the same as a secret key, but only for the endpoints of the keys. */
+/** A merchant can do the same as a secret key, but cannot search. */
 type Caller = Omit<KeyOwner, "type"> & {
   type: KeyOwner["type"] | "merchant";
   /** One of the many shoppers who use the same public key. Absent when the server cannot know it. */
@@ -224,6 +238,67 @@ const NewKey = z
       .openapi({ description: "Only for you", example: "Storefront" }),
   })
   .openapi("NewApiKey");
+const isUnique = (names: string[]) => new Set(names).size === names.length;
+const filterText = z.string().min(1).max(1000);
+const Group = z
+  .strictObject({
+    value: filterText.openapi({
+      description:
+        "The name of the group, for the address and for the shopper. A product with this value is also in the group",
+      example: "Blue",
+    }),
+    labels: z
+      .record(z.string().min(1).max(35), filterText)
+      .optional()
+      .openapi({ description: "The names in other languages", example: { fr: "Bleu" } }),
+    values: z
+      .array(filterText)
+      .min(1)
+      .openapi({
+        description: "The exact values, in the default language of the store",
+        example: ["Navy", "Sky"],
+      }),
+  })
+  .openapi("FilterGroup");
+const OneStoreFilter = z
+  .strictObject({
+    name: z
+      .string()
+      .max(300)
+      .refine((name) => toCountable(name) !== undefined, "This filter does not exist")
+      .openapi({
+        description:
+          "vendor, type, tag, available, price, option.<name>, metafield.<key> or number.<key>",
+        example: "option.Color",
+      }),
+    groups: z
+      .array(Group)
+      .max(MAX_GROUPS)
+      .refine((groups) => isUnique(groups.map(({ value }) => value)), "Two groups have one name")
+      .refine(
+        (groups) => groups.flatMap(({ values }) => values).length <= MAX_GROUPED_VALUES,
+        `The groups of a filter can have ${MAX_GROUPED_VALUES} values together at most`,
+      )
+      .optional(),
+  })
+  .refine(({ name, groups }) => !groups || !/^(available|price|number\..*)$/s.test(name), {
+    path: ["groups"],
+    message: "This filter has no values for a group",
+  })
+  .openapi("StoreFilter");
+const AllStoreFilters = z
+  .strictObject({
+    filters: z
+      .array(OneStoreFilter)
+      .max(MAX_STORE_FILTERS)
+      .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
+      .refine(
+        (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
+        `A store can have ${MAX_STORE_GROUPS} groups at most`,
+      )
+      .openapi({ description: "The storefront gets them in this order" }),
+  })
+  .openapi("StoreFilters");
 const Key = z
   .object({
     id: z.string(),
@@ -257,9 +332,10 @@ function unavailable(c: Context) {
 
 export function addApi(
   app: OpenAPIHono,
-  { keys, engine, turns, trustedProxies, login, log = () => {} }: ApiDependencies,
+  { keys, storeFilters, engine, turns, trustedProxies, login, log = () => {} }: ApiDependencies,
 ): void {
-  const findOwner = createKeyCache(keys.findOwner);
+  const findOwner = createCheckedCache(keys.findOwner, hasKeyFormat);
+  const findStoreFilters = createCheckedCache((storeId) => storeFilters.read(storeId as StoreId));
   const limitRequests = createRateLimiter(RATE);
 
   let logAgainAt = 0;
@@ -272,7 +348,7 @@ export function addApi(
 
   function databaseFailed(c: Context, error: unknown) {
     const { code, message } = error as Error & { code?: string };
-    logFailure(`The database gave no API key: ${code ?? message}`);
+    logFailure(`The database gave no answer: ${code ?? message}`);
     return unavailable(c);
   }
 
@@ -374,19 +450,35 @@ export function addApi(
       if (error instanceof SearchRefusedError) {
         return c.json({ error: "q: The text has too many words" }, 400);
       }
+      if (error instanceof CheckError) return databaseFailed(c, error);
       if (!(error instanceof SearchEngineError)) throw error;
       logFailure(`A search of store ${storeId} failed: ${error.code}`);
       return unavailable(c);
     }
   }
-  /** Puts the names of the address next to the counts. */
-  function toPage({ counts, ...result }: SearchResult, named: NamedCount[], page: number) {
-    const filters = counts?.map(({ range, ...count }, index) => ({
-      filter: named[index]?.filter ?? "",
-      ...count,
-      ...range,
-    }));
-    return { ...result, page, ...(filters && { filters }) };
+  /** Gives one page with the filters of the request and the groups of the store. */
+  function answerPage(
+    c: Context<{ Variables: { caller: Caller; filters: Filter[]; counts: string[] } }>,
+    page: number,
+    find: (
+      query: Required<Pick<ListQuery, "filters" | "counts" | "groups">>,
+      inTurn: InTurn,
+    ) => Promise<SearchResult>,
+  ) {
+    const { caller, filters, counts: names } = c.var;
+    return answer(c, caller, async (inTurn) => {
+      const isNecessary = needsStoreFilters(filters, names);
+      const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
+      const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
+      const query = { filters, counts: named.map(({ one }) => one), groups };
+      const { counts = [], ...result } = await find(query, inTurn);
+      const counted = counts.map(({ range, ...count }, index) => ({
+        filter: named[index]?.filter ?? "",
+        ...count,
+        ...range,
+      }));
+      return { ...result, page, ...(names.length > 0 && { filters: counted }) };
+    });
   }
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow("public", "secret");
@@ -410,13 +502,9 @@ export function addApi(
     }),
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
-      const { caller, filters, counts: named } = c.var;
-      const counts = named.map(({ one }) => one);
-      return answer(c, caller, async (inTurn) => {
-        const all = { ...query, text, filters, counts };
-        const found = await engine.search(caller.storeId, all, inTurn);
-        return toPage(found, named, query.page);
-      });
+      return answerPage(c, query.page, (parts, inTurn) =>
+        engine.search(c.var.caller.storeId, { ...query, text, ...parts }, inTurn),
+      );
     },
   );
 
@@ -457,22 +545,74 @@ export function addApi(
     (c) => {
       const { id: collection } = c.req.valid("param");
       const query = c.req.valid("query");
-      const { caller, filters, counts: named } = c.var;
-      const counts = named.map(({ one }) => one);
-      return answer(c, caller, async (inTurn) => {
-        const all = { ...query, collection, filters, counts };
-        const found = await engine.listCollection(caller.storeId, all, inTurn);
-        return toPage(found, named, query.page);
-      });
+      return answerPage(c, query.page, (parts, inTurn) =>
+        engine.listCollection(c.var.caller.storeId, { ...query, collection, ...parts }, inTurn),
+      );
     },
   );
 
-  app.use(
-    "/v1/keys",
-    bodyLimit({
-      maxSize: MAX_KEY_REQUEST_BYTES,
-      onError: (c) => c.json({ error: "The request is too large" }, 413),
+  for (const [path, maxSize] of [
+    ["/v1/keys", MAX_KEY_REQUEST_BYTES],
+    ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
+  ] as const) {
+    const onError = (c: Context) => c.json({ error: "The request is too large" }, 413);
+    app.use(path, bodyLimit({ maxSize, onError }));
+  }
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/filters",
+      summary: "Read the filters of the storefront",
+      security: keySecurity,
+      middleware: allow("secret", "merchant"),
+      responses: {
+        200: { description: "The filters of the merchant", content: content(AllStoreFilters) },
+        403: notForPublicKeys,
+        ...refusals,
+      },
     }),
+    async (c) => {
+      try {
+        return c.json({ filters: await storeFilters.read(c.var.caller.storeId) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/v1/filters",
+      summary: "Replace the filters of the storefront",
+      description:
+        'A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.',
+      security: keySecurity,
+      middleware: allow("secret", "merchant"),
+      request: { body: { content: content(AllStoreFilters), required: true } },
+      responses: {
+        200: { description: "The new filters", content: content(AllStoreFilters) },
+        400: failure("The request is not valid. The old filters stay"),
+        403: notForPublicKeys,
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+        ...refusals,
+      },
+    }),
+    async (c) => {
+      const { filters } = c.req.valid("json");
+      try {
+        await storeFilters.save(c.var.caller.storeId, filters);
+        return c.json({ filters }, 200);
+      } catch (error) {
+        // The store went away after the check of the key.
+        if (error instanceof UnknownStoreError) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
+        return databaseFailed(c, error);
+      }
+    },
   );
 
   app.openapi(

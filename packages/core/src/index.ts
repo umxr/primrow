@@ -30,4 +30,10 @@ export type {
   StoreId,
   Variant,
 } from "./model.ts";
+export {
+  createStoreFilters,
+  type StoreFilter,
+  type StoreFilters,
+  type ValueGroup,
+} from "./store-filters.ts";
 export { inTransaction, inTransactionOf } from "./transaction.ts";

@@ -171,6 +171,28 @@ curl "http://localhost:3000/v1/search?key=pk_...&market=gid://shopify/Market/1&l
 - `price` and `number.<key>` give the lowest and the highest number. They are absent when no product has one.
 - Ask only for the filters that you show, because each count makes the search slower.
 
+### Select the filters of the storefront, and group their values
+
+With a secret key, save the filters that your storefront shows, in their order. A filter can have groups. This group makes one value "Blue" of three colors:
+
+```sh
+curl -X PUT http://localhost:3000/v1/filters \
+  -H "Authorization: Bearer sk_..." -H "Content-Type: application/json" \
+  -d '{ "filters": [
+    { "name": "option.Color", "groups": [
+      { "value": "Blue", "labels": { "fr": "Bleu" }, "values": ["Navy", "Sky"] }
+    ] },
+    { "name": "price" }
+  ] }'
+```
+
+- `count=store` then gives these filters in this order. You can change the filters without a change of the storefront.
+- The groups operate in each search and collection. `filter.option.Color=Blue` finds products with Navy, Sky or Blue. The counts have Blue and not its values, and a product with Navy and Sky counts one time.
+- A group always contains the products whose value is its name.
+- A price, a number and `available` cannot have groups.
+- A request replaces all filters. `GET /v1/filters` reads them. A change is visible in less than 10 seconds and needs no new index.
+- A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups.
+
 `/openapi.json` describes all endpoints, also those for the keys.
 
 ## Develop
