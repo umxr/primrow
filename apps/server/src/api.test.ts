@@ -1,5 +1,5 @@
 import { setTimeout } from "node:timers/promises";
-import type { KeyOwner, Keys, RuleSets, StoreFilters, StoreId } from "@primrow/core";
+import type { KeyOwner, Keys, Markets, RuleSets, StoreFilters, StoreId } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
@@ -22,11 +22,13 @@ function start({
   listCollection = noProducts,
   readStoreFilters = async () => [],
   readRules = async () => ({ version: 0, content: { rules: [] } }),
+  readMarkets = async () => ({ byCountry: new Map() }),
   ...changes
 }: Partial<Keys> &
   Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> & {
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
+    readMarkets?: Markets["read"];
   } = {}) {
   const log = vi.fn();
   const onError = vi.fn();
@@ -41,7 +43,8 @@ function start({
   const turns = createTurns(limitsFor(4), 50);
   const storeFilters = { read: readStoreFilters, save: async () => {} };
   const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
-  const api = { keys, storeFilters, ruleSets, engine, turns };
+  const markets = { read: readMarkets };
+  const api = { keys, storeFilters, markets, ruleSets, engine, turns };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
@@ -93,7 +96,7 @@ it("refuses a wrong name of the parameter for the counts", async () => {
       expect(((await response.json()) as { error: string }).error).toMatch(/count/i);
     }
   }
-  const response = await read({ q: "linen", country: "GB" });
+  const response = await read({ q: "linen", currency: "GBP" });
   expect(response.status, "a storefront can send its other parameters too").toBe(200);
 });
 
@@ -525,4 +528,31 @@ it("gives the engine the rules of the text or the collection, also while the dat
   const down = start({ readRules });
   expect((await down.read()).status, "nobody knows the hidden products").toBe(503);
   expect(down.log).toHaveBeenCalledOnce();
+});
+
+it("finds the market of a country, also while the database is down", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const search = vi.fn(noProducts);
+  const readMarkets = vi.fn(async () => ({ byCountry: new Map([["FR", "eu"]]), fallback: "uk" }));
+  const inCountry = (server: ReturnType<typeof start>, country: string) =>
+    server.app.request(
+      `/v1/search?${new URLSearchParams({ key: publicKey, locale: "en", country })}`,
+    );
+  const server = start({ search, readMarkets });
+  for (let round = 0; round < 2; round++) {
+    for (const [country, market] of [
+      ["fr", "eu"],
+      ["US", "uk"],
+    ] as const) {
+      expect((await inCountry(server, country)).status).toBe(200);
+      const query = expect.objectContaining({ market });
+      expect(search).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
+    }
+    readMarkets.mockRejectedValue(new Error("no database"));
+    vi.advanceTimersByTime(6000);
+  }
+  // A search with a market does not need the database of the markets.
+  const down = start({ readMarkets });
+  expect((await down.read()).status).toBe(200);
+  expect((await inCountry(down, "FR")).status).toBe(503);
 });

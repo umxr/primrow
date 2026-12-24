@@ -1,6 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
-import { createKeys, createRuleSets, createStoreFilters, migrate } from "@primrow/core";
+import {
+  createKeys,
+  createMarkets,
+  createRuleSets,
+  createStoreFilters,
+  migrate,
+} from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
 import { Pool, type PoolConfig } from "pg";
@@ -70,6 +76,7 @@ const app = createApp({
   api: {
     engine: search,
     keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
+    markets: createMarkets(keyDatabase),
     storeFilters: {
       ...createStoreFilters(database),
       read: createStoreFilters(keyDatabase).read,

@@ -5,6 +5,8 @@ export interface TestStore {
   /** The first locale is the primary one. */
   locales: { locale: string; published: boolean }[];
   markets: TestMarket[];
+  /** The country whose market is for all countries without one. */
+  backupRegion?: string;
   definitions: { key: string; type: string; isPublic: boolean }[];
   products: TestProduct[];
   collections: TestCollection[];
@@ -128,8 +130,10 @@ export function toRoot(
   onCollectionRead = (_id: number) => {},
 ): Entity {
   const active = store.markets.filter(({ isActive = true }) => isActive);
+  // A country can be in "Europe" and in "Germany". The smallest market wins.
+  const bySize = active.toSorted((a, b) => a.countries.length - b.countries.length);
   const marketOf = ({ context }: Record<string, unknown>) =>
-    active.find(({ countries }) => countries.includes((context as { country: string }).country));
+    bySize.find(({ countries }) => countries.includes((context as { country: string }).country));
   const publishedOn = (channels: readonly string[]) => (args: Record<string, unknown>) =>
     channels.some((channel) => publicationId(channel) === args.publicationId);
   let byId: Map<number, TestProduct> | undefined;
@@ -415,6 +419,12 @@ export function toRoot(
       new Connection(
         (/status:'?ACTIVE/i.test(String(query)) ? active : store.markets).map(toMarket),
       ),
+    backupRegion: {
+      __typename: "MarketRegionCountry",
+      id: gid("MarketRegionCountry", 0),
+      name: "Backup",
+      code: store.backupRegion ?? active[0]?.countries[0] ?? "US",
+    },
     publications: () =>
       new Connection(
         CHANNELS.map((handle) => ({
