@@ -54,6 +54,26 @@ export function toSearchable(text: string): string[] {
   return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
 }
 
+const [NUMBER, LETTERS] = ["\\p{Nd}+(?:[.,]\\p{Nd}+)*", "[\\p{L}\\p{M}]+"];
+const NUMBER_ONLY = new RegExp(`^${NUMBER}$`, "u");
+const LETTERS_ONLY = new RegExp(`^${LETTERS}$`, "u");
+/** For example "16kg" or "spf50". A code such as "B07X9" has more than one border. */
+const NUMBER_BORDER = new RegExp(
+  `(?<=^${NUMBER})(?=${LETTERS}$)|(?<=^${LETTERS})(?=${NUMBER}$)`,
+  "u",
+);
+
+/** Gives "16 kg" for "16kg", because shoppers and merchants write both. */
+export function splitNumber(word: string): string | undefined {
+  const parts = word.split(NUMBER_BORDER);
+  return parts.length === 2 ? parts.join(" ") : undefined;
+}
+/** Gives "16kg" for the words "16" and "kg". */
+export function joinNumber(first: string, second: string): string | undefined {
+  const [number, letters] = NUMBER_ONLY.test(first) ? [first, second] : [second, first];
+  return NUMBER_ONLY.test(number) && LETTERS_ONLY.test(letters) ? first + second : undefined;
+}
+
 /** Words whose singular has no rule. The engine and `singularOf` use this list. */
 export const IRREGULAR_WORDS = [
   "men, mens => man",

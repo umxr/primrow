@@ -1,5 +1,5 @@
 {
-  "mean": 0.89,
+  "mean": 0.918,
   "searches": {
     "linen shirt": 1,
     "jeans": 1,
@@ -60,8 +60,8 @@
     "laptop backpack 15": 1,
     "spf 50": 1,
     "16 kg kettlebell": 1,
-    "16kg kettlebell": 0,
-    "750ml bottle": 0,
+    "16kg kettlebell": 1,
+    "750ml bottle": 1,
     "moisturiser": 1,
     "wellies": 1,
     "trainers": 1,
