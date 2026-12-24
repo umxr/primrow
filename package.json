@@ -13,10 +13,11 @@
     "dev:shopify": "pnpm --filter @primrow/admin build && pnpm --filter @primrow/server dev:shopify",
     "lint": "biome ci .",
     "format": "biome check --write .",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p tests",
     "test": "./scripts/start-docker.sh && vitest run",
     "build": "pnpm -r build",
     "check": "./scripts/check.sh",
+    "speed": "./scripts/start-docker.sh && node tests/speed/speed.ts",
     "smoke": "./scripts/smoke.sh",
     "ci:local": "./scripts/ci.sh",
     "prepare": "git config core.hooksPath .githooks || true"
