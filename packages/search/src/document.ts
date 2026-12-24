@@ -39,9 +39,11 @@ export const SCOPES = ["every", "buyable"] as const;
 
 /**
  * Each option value has the prices of all markets. A product with 2,048 different values in three
- * options then made a document of 38 MB, and that stopped the engine.
+ * options then made a document of 38 MB, and that stopped the engine. A few values with many
+ * different prices also fill its memory.
  */
 export const MAX_CHOICES = 500;
+const MAX_CHOICE_PRICES = 20_000;
 
 export interface ProductDocument {
   /** Gives products with the same price one fixed order, so that no product is on two pages. */
@@ -149,15 +151,22 @@ function toValuesWithLimits(variants: Variant[]) {
 
 const buyableOf = (variants: Variant[]) => variants.filter(({ available }) => available);
 
-function toChoices(variants: Variant[]): ProductDocument["choices"] {
+/** Gives undefined when the choices are too many for one document. */
+function toChoices(variants: Variant[]): ProductDocument["choices"] | undefined {
   const byOption = Map.groupBy(
     variants.flatMap((variant) => variant.options.map((option) => ({ option, variant }))),
     ({ option }) => option,
   );
-  return [...byOption].map(([option, entries]) => {
+  if (byOption.size > MAX_CHOICES) return undefined;
+  const choices = [...byOption].map(([option, entries]) => {
     const own = entries.map(({ variant }) => variant);
     return { option, every: toValues(own), buyable: toValues(buyableOf(own)) };
   });
+  const prices = choices.flatMap((choice) =>
+    SCOPES.flatMap((scope) => Object.values(choice[scope].prices).map(({ length }) => length)),
+  );
+  const priceCount = prices.reduce((sum, length) => sum + length, 0);
+  return priceCount > MAX_CHOICE_PRICES ? undefined : choices;
 }
 
 /** The list has the prices of one market, and it is not empty. */
@@ -216,7 +225,7 @@ export function toDocument(
     ),
   }));
 
-  const manyChoices = new Set(variantValues.flatMap(({ options }) => options)).size > MAX_CHOICES;
+  const choices = toChoices(variantValues);
 
   /** Gives each text that is different from the text in the default locale. */
   function toLabels(filter: string, text: Localized<string | string[]>): LocalizedText[] {
@@ -282,8 +291,8 @@ export function toDocument(
     every: toValuesWithLimits(variantValues),
     buyable: toValuesWithLimits(buyableOf(variantValues)),
     collections,
-    choices: manyChoices ? [] : toChoices(variantValues),
-    manyChoices,
+    choices: choices ?? [],
+    manyChoices: !choices,
     variants: variantValues,
     labels: byLocale(labels, unique),
     prices,

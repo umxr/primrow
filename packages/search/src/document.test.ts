@@ -1,6 +1,6 @@
 import type { Product, Variant } from "@primrow/core";
 import { expect, it } from "vitest";
-import { toDocument } from "./document.ts";
+import { MAX_CHOICES, toDocument } from "./document.ts";
 
 const variant = (id: string, changes: Partial<Variant> = {}): Variant => ({
   id,
@@ -176,4 +176,25 @@ it("accepts each name of a locale, but gives no field to a name with special cha
   );
   expect(text.title).toEqual({ default: ["Jacket"], constructor: ["Jacke"] });
   expect(card).toEqual({ title: { default: "Jacket", constructor: "Jacke" } });
+});
+
+it("stores no choices when they are too many for one document", () => {
+  const markets = Array.from({ length: 50 }, (_, index) => `market ${index}`);
+  /** Each variant has a new value for one option, and one of these prices. */
+  const choicesOf = (values: number, prices: number) => {
+    const variants = Array.from({ length: 1000 }, (_, index) =>
+      variant(`${index}`, {
+        options: [{ name: { en: "Size" }, value: { en: `${index % values}` } }],
+        prices: Object.fromEntries(
+          markets.map((market) => [market, { amount: `${index % prices}`, currency: "EUR" }]),
+        ),
+      }),
+    );
+    const { choices, manyChoices } = toDocument(product({ variants }), "en");
+    expect(manyChoices).toBe(choices.length === 0);
+    return choices.length;
+  };
+  expect(choicesOf(10, 7)).toBe(10);
+  expect(choicesOf(MAX_CHOICES + 1, 1), "many values").toBe(0);
+  expect(choicesOf(10, 1000), "each value has 100 prices in each market").toBe(0);
 });
