@@ -12,6 +12,8 @@ export interface Plan {
   /** The publication of the Online Store. */
   publicationId: string;
   markets: PlannedMarket[];
+  /** The shoppers from a country without a market get the market of this country. */
+  backupCountry?: string;
   metafields: MetafieldDefinition[];
   /**
    * The price lists of the markets. Only for a comparison: Shopify does not tell when the price of a
@@ -30,6 +32,8 @@ export interface PlannedMarket {
   id: string;
   country: string;
   currency: string;
+  /** All its countries. The most specific market with a country has the shoppers of the country. */
+  countries: string[];
 }
 
 export interface MetafieldDefinition {
@@ -95,6 +99,8 @@ const MARKETS = `query ($after: String) {
     pageInfo { hasNextPage endCursor }
   }
 }`;
+/** The merchant selects one country for the shoppers from countries without a market. */
+const BACKUP_REGION = "{ backupRegion { ... on MarketRegionCountry { code } } }";
 const PUBLICATIONS = `query ($after: String) {
   page: publications(first: 50, after: $after) {
     nodes { id channels(first: 10) { nodes { handle } } }
@@ -148,28 +154,46 @@ export async function readLocales(graphql: Graphql) {
 }
 
 /**
- * Selects a country that uses the base currency of the market. For a country in more than one
- * market, Shopify can give the price of a different market, so the country with the fewest markets
- * is best. Leaves out a market without a country.
+ * Selects the country that gives the prices of each market. For a country in more than one market,
+ * Shopify gives the price of the most specific market: "Germany" and not "Europe". Thus the country
+ * must have its shoppers in this market. Then a country with the base currency of the market is best,
+ * and then one in few markets. Leaves out a market without a country.
  */
 export function chooseCountries(markets: ShopifyMarket[]): PlannedMarket[] {
-  const regionsOf = ({ conditions }: ShopifyMarket) =>
-    (conditions?.regionsCondition?.regions.nodes ?? []).filter(
-      (region): region is Region => region.code !== undefined,
-    );
-  const byCountry = Map.groupBy(markets.flatMap(regionsOf), ({ code }) => code);
+  // A different order in the next answer of Shopify is not a change, so the plan has its own order.
+  const all = markets
+    .map(({ id, currencySettings, conditions }) => ({
+      id,
+      base: currencySettings?.baseCurrency.currencyCode,
+      regions: (conditions?.regionsCondition?.regions.nodes ?? [])
+        .filter((region): region is Region => region.code !== undefined)
+        .toSorted((a, b) => (a.code < b.code ? -1 : 1)),
+    }))
+    .toSorted((a, b) => (a.id < b.id ? -1 : 1));
+  const byCountry = Map.groupBy(
+    all.flatMap(({ regions }) => regions),
+    ({ code }) => code,
+  );
   const marketsOf = ({ code }: Region) => byCountry.get(code)?.length ?? 0;
+  // The last one wins. The core uses the same order: the fewest countries, then the lowest ID.
+  const winners = new Map(
+    all
+      .toReversed()
+      .toSorted((a, b) => b.regions.length - a.regions.length)
+      .flatMap(({ id, regions }) => regions.map(({ code }) => [code, id])),
+  );
 
-  return markets.flatMap((market) => {
-    const regions = regionsOf(market);
+  return all.flatMap(({ id, base, regions }) => {
     const byCurrency = Map.groupBy(regions, ({ currency }) => currency.currencyCode);
-    const [mostUsed] = [...byCurrency.values()].toSorted((a, b) => b.length - a.length);
-    const base = market.currencySettings?.baseCurrency.currencyCode;
-    const inBase = base === undefined ? mostUsed : byCurrency.get(base);
-    const [best] = (inBase ?? regions).toSorted((a, b) => marketsOf(a) - marketsOf(b));
-    return best
-      ? [{ id: market.id, country: best.code, currency: best.currency.currencyCode }]
-      : [];
+    const [mostUsed] = [...byCurrency].toSorted(([, a], [, b]) => b.length - a.length);
+    const prefer = (some: Region[], isBetter: (region: Region) => boolean) =>
+      some.some(isBetter) ? some.filter(isBetter) : some;
+    const own = prefer(regions, ({ code }) => winners.get(code) === id);
+    const inBase = prefer(own, ({ currency }) => currency.currencyCode === (base ?? mostUsed?.[0]));
+    const [best] = inBase.toSorted((a, b) => marketsOf(a) - marketsOf(b));
+    if (!best) return [];
+    const countries = regions.map(({ code }) => code);
+    return [{ id, country: best.code, currency: best.currency.currencyCode, countries }];
   });
 }
 
@@ -199,6 +223,7 @@ export async function readPlan(graphql: Graphql, log: (message: string) => void)
 
   const activeMarkets = await readAll<ShopifyMarket>(graphql, MARKETS);
   const markets = chooseCountries(activeMarkets);
+  const { backupRegion } = await graphql<{ backupRegion: { code?: string } | null }>(BACKUP_REGION);
 
   const definitions = await readAll<{
     namespace: string;
@@ -218,6 +243,7 @@ export async function readPlan(graphql: Graphql, log: (message: string) => void)
     translations,
     publicationId: onlineStore.id,
     markets,
+    ...(backupRegion?.code && { backupCountry: backupRegion.code }),
     metafields: usable,
     priceLists: priceLists.flatMap((list) =>
       // The other catalogs have prices for companies, and no shopper sees them.

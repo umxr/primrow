@@ -1,0 +1,1596 @@
+// The command "pnpm --filter @primrow/sdk types" made this file from /openapi.json.
+
+export interface paths {
+    "/healthz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tell if the server process operates */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The process operates */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/readyz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tell if the server and its dependencies can process requests */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description All dependencies are available */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Readiness"];
+                    };
+                };
+                /** @description One or more dependencies are not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Readiness"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/autocomplete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find products while the shopper writes */
+        get: {
+            parameters: {
+                query: {
+                    /** @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries */
+                    country?: string;
+                    limit?: number;
+                    /** @description The language. A text without a translation is in the default language */
+                    locale: string;
+                    /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+                    market?: string;
+                    /** @description The text that the shopper writes now. The last word can be incomplete */
+                    q: string;
+                    /** @description Shows the draft of the rules and not the published version. Only for a secret key */
+                    rules?: "draft";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The best products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Completions"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Only a secret key can search with the draft of the rules */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/collections/{id}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the products of a collection
+         * @description The list is empty when the collection does not exist. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
+                     * @example [
+                     *       "vendor",
+                     *       "option.Color",
+                     *       "price"
+                     *     ]
+                     */
+                    count?: string[];
+                    /** @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries */
+                    country?: string;
+                    /** @description Only products that a shopper can buy */
+                    "filter.available"?: true;
+                    /** @description The highest price, in the market */
+                    "filter.price.max"?: number;
+                    /** @description The lowest price, in the market */
+                    "filter.price.min"?: number;
+                    /** @description One of these tags */
+                    "filter.tag"?: string[];
+                    /** @description One of these product types */
+                    "filter.type"?: string[];
+                    /** @description One of these vendors */
+                    "filter.vendor"?: string[];
+                    /**
+                     * @description The filters with a name of the merchant: filter.option.<name>, filter.metafield.<key>, filter.number.<key>.min and filter.number.<key>.max
+                     * @example {
+                     *       "filter.option.Color": [
+                     *         "Red",
+                     *         "Blue"
+                     *       ],
+                     *       "filter.number.custom.weight.max": 200
+                     *     }
+                     */
+                    filters?: {
+                        [key: string]: string[] | number;
+                    };
+                    /** @description The products on each page. page * limit can be 10000 at most */
+                    limit?: number;
+                    /** @description The language. A text without a translation is in the default language */
+                    locale: string;
+                    /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+                    market?: string;
+                    page?: number;
+                    /** @description Shows the draft of the rules and not the published version. Only for a secret key */
+                    rules?: "draft";
+                    /** @description "collection" is the order of the merchant. The price is the lowest price of a product. Products without a price are last */
+                    sort?: "collection" | "price_asc" | "price_desc";
+                };
+                header?: never;
+                path: {
+                    /** @description The ID of the collection. Encode it, because it can contain a slash */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SearchResults"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Only a secret key can search with the draft of the rules */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the filters of the storefront */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The filters of the merchant */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StoreFilters"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        /**
+         * Replace the filters of the storefront
+         * @description A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StoreFilters"];
+                };
+            };
+            responses: {
+                /** @description The new filters */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StoreFilters"];
+                    };
+                };
+                /** @description The request is not valid. The old filters stay */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the API keys of the store */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description All keys. The oldest one is first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            keys: components["schemas"]["ApiKey"][];
+                        };
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Make a new API key
+         * @description The server cannot show a secret key again, so save it immediately.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewApiKey"];
+                };
+            };
+            responses: {
+                /** @description The new key */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: date-time */
+                            createdAt: string;
+                            id: string;
+                            /** @description Only the answer to a new key contains a secret key */
+                            key: string;
+                            name: string;
+                            /**
+                             * @description A public key can only search. A secret key can also change the keys
+                             * @enum {string}
+                             */
+                            type: "public" | "secret";
+                        };
+                    };
+                };
+                /** @description The request is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The store has too many keys. Delete one first */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an API key
+         * @description The servers refuse the key after some seconds.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The key is deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The store has no key with this ID */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the rules that the merchant saved last */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The draft */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RuleDraft"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        /**
+         * Replace the draft of the rules
+         * @description The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. Pinned products are first, then boosted, then normal, then buried. In each group, the products keep their usual order. For a product with more than one action, the first of these wins: hide, pin, bury, boost. When two rules pin products, those of the first rule are first. A shopper who sorts by price gets the products of the rules, in the order of the price.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewRuleDraft"];
+                };
+            };
+            responses: {
+                /** @description The new draft */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RuleDraft"];
+                    };
+                };
+                /** @description The request is not valid. The old rules stay */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The draft now has a different version. Read it again */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give the draft to the shoppers
+         * @description The change is visible after 10 seconds at most. To bring an old version back, save its rules as the draft and publish it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RulesToPublish"];
+                };
+            };
+            responses: {
+                /** @description The published version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublishedRules"];
+                    };
+                };
+                /** @description The request is not valid. The old rules stay */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The draft now has a different version. Read it again */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the published versions of the rules */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The version that the shoppers have is first. The server keeps the last 100 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            versions: components["schemas"]["PublishedRules"][];
+                        };
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a published version of the rules */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    version: number | null;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The version and its rules */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublishedRulesWithContent"];
+                    };
+                };
+                /** @description The version is not a number */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The store has no published version with this number */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the products of a store
+         * @description Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
+                     * @example [
+                     *       "vendor",
+                     *       "option.Color",
+                     *       "price"
+                     *     ]
+                     */
+                    count?: string[];
+                    /** @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries */
+                    country?: string;
+                    /** @description Only products that a shopper can buy */
+                    "filter.available"?: true;
+                    /** @description The highest price, in the market */
+                    "filter.price.max"?: number;
+                    /** @description The lowest price, in the market */
+                    "filter.price.min"?: number;
+                    /** @description One of these tags */
+                    "filter.tag"?: string[];
+                    /** @description One of these product types */
+                    "filter.type"?: string[];
+                    /** @description One of these vendors */
+                    "filter.vendor"?: string[];
+                    /**
+                     * @description The filters with a name of the merchant: filter.option.<name>, filter.metafield.<key>, filter.number.<key>.min and filter.number.<key>.max
+                     * @example {
+                     *       "filter.option.Color": [
+                     *         "Red",
+                     *         "Blue"
+                     *       ],
+                     *       "filter.number.custom.weight.max": 200
+                     *     }
+                     */
+                    filters?: {
+                        [key: string]: string[] | number;
+                    };
+                    /** @description The products on each page. page * limit can be 10000 at most */
+                    limit?: number;
+                    /** @description The language. A text without a translation is in the default language */
+                    locale: string;
+                    /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+                    market?: string;
+                    page?: number;
+                    /** @description The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Without words, the answer has all products */
+                    q?: string;
+                    /** @description Shows the draft of the rules and not the published version. Only for a secret key */
+                    rules?: "draft";
+                    /** @description The price is the lowest price of a product. Products without a price are last */
+                    sort?: "relevance" | "price_asc" | "price_desc";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SearchResults"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Only a secret key can search with the draft of the rules */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
+export type webhooks = Record<string, never>;
+export interface components {
+    schemas: {
+        ApiKey: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            /** @description Only the answer to a new key contains a secret key */
+            key?: string;
+            name: string;
+            /**
+             * @description A public key can only search. A secret key can also change the keys
+             * @enum {string}
+             */
+            type: "public" | "secret";
+        };
+        Completions: {
+            products: components["schemas"]["Product"][];
+        };
+        Failure: {
+            error: string;
+        };
+        FilterGroup: {
+            /**
+             * @description The names in other languages
+             * @example {
+             *       "fr": "Bleu"
+             *     }
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * @description The name of the group, for the address and for the shopper. A product with this value is also in the group
+             * @example Blue
+             */
+            value: string;
+            /**
+             * @description The exact values, in the default language of the store
+             * @example [
+             *       "Navy",
+             *       "Sky"
+             *     ]
+             */
+            values: string[];
+        };
+        FilterValues: {
+            /**
+             * @description The name of the parameter that selects a value
+             * @example filter.option.Color
+             */
+            filter: string;
+            /** @description The name of an option, in the language of the shopper */
+            label?: string;
+            max?: number;
+            /** @description The lowest price or number. Absent when no product has one */
+            min?: number;
+            /** @description The value with the most products is first. 100 values at most, and each selected value */
+            values?: {
+                /** @description The products that the shopper gets with this value and with all other filters */
+                count: number;
+                /**
+                 * @description For the shopper
+                 * @example Rouge
+                 */
+                label: string;
+                /**
+                 * @description For the address
+                 * @example Red
+                 */
+                value: string;
+            }[];
+        };
+        NewApiKey: {
+            /**
+             * @description Only for you
+             * @example Storefront
+             */
+            name: string;
+            /**
+             * @description A public key can only search. A secret key can also change the keys
+             * @enum {string}
+             */
+            type: "public" | "secret";
+        };
+        NewRuleDraft: {
+            /** @description The version that you changed. When the draft has a different version now, the server refuses the request, and the changes of the other person stay */
+            basedOn?: number;
+            /** @description The pages that the storefront shows for some search texts */
+            redirects?: components["schemas"]["Redirect"][];
+            rules: components["schemas"]["Rule"][];
+            /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
+            synonyms?: components["schemas"]["Synonym"][];
+        };
+        Product: {
+            /** @description True when a shopper can buy one or more variants */
+            available: boolean;
+            handle?: string;
+            id: string;
+            image?: {
+                alt?: string;
+                url: string;
+            };
+            /** @description Absent when the product has no price in the market */
+            price?: {
+                /**
+                 * @description The price before a reduction, of the variant with the lowest price
+                 * @example 19.90
+                 */
+                compareAt?: string;
+                /** @example GBP */
+                currency: string;
+                /** @example 19.90 */
+                max: string;
+                /** @example 19.90 */
+                min: string;
+            };
+            title: string;
+            vendor?: string;
+        };
+        PublishedRules: {
+            /** Format: date-time */
+            publishedAt: string;
+            version: number;
+        };
+        PublishedRulesWithContent: components["schemas"]["PublishedRules"] & {
+            /** @description The pages that the storefront shows for some search texts */
+            redirects?: components["schemas"]["Redirect"][];
+            rules: components["schemas"]["Rule"][];
+            /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
+            synonyms?: components["schemas"]["Synonym"][];
+        };
+        Readiness: {
+            dependencies: {
+                [key: string]: "up" | "down";
+            };
+            ready: boolean;
+        };
+        Redirect: {
+            /**
+             * @example [
+             *       "delivery",
+             *       "shipping costs"
+             *     ]
+             */
+            queries: string[];
+            /** @example /pages/delivery */
+            url: string;
+        };
+        Rule: {
+            /** @description These products are before the normal products */
+            boost?: components["schemas"]["RuleProducts"][];
+            /** @description These products are after the normal products */
+            bury?: components["schemas"]["RuleProducts"][];
+            /**
+             * @description The rule operates in these collections
+             * @example [
+             *       "gid://shopify/Collection/1"
+             *     ]
+             */
+            collections?: string[];
+            /** @description These products are not in the list */
+            hide?: components["schemas"]["RuleProducts"][];
+            /**
+             * @description Only for you
+             * @example Summer
+             */
+            name?: string;
+            /** @description The first products, in this order. In a search, they do not need the words of the shopper. They always need the market and the filters of the shopper, and the collection */
+            pin?: string[];
+            /**
+             * @description The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does
+             * @example [
+             *       "shirt",
+             *       "linen shirt"
+             *     ]
+             */
+            queries?: string[];
+        };
+        RuleDraft: {
+            /** @description True when the shoppers have this version */
+            published: boolean;
+            /** @description The pages that the storefront shows for some search texts */
+            redirects?: components["schemas"]["Redirect"][];
+            rules: components["schemas"]["Rule"][];
+            /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
+            synonyms?: components["schemas"]["Synonym"][];
+            /** @description 0 when the store has no rules yet */
+            version: number;
+        };
+        RuleProducts: {
+            products: string[];
+        } | {
+            /**
+             * @description vendor, type, tag, available, option.<name> or metafield.<key>
+             * @example tag
+             */
+            filter: string;
+            /**
+             * @description The exact values, in the default language of the store. A product needs one of them. For "available", one value: "true" or "false"
+             * @example [
+             *       "new"
+             *     ]
+             */
+            values: string[];
+        };
+        RulesToPublish: {
+            /** @description The version of the draft */
+            version: number;
+        };
+        SearchResults: {
+            /** @description Only when the request has `count`, and in the same order */
+            filters?: components["schemas"]["FilterValues"][];
+            page: number;
+            products: components["schemas"]["Product"][];
+            /**
+             * @description Only in a search. The page that the merchant wants to show for this text, and not the products
+             * @example /pages/delivery
+             */
+            redirect?: string;
+            /** @description The products on all pages */
+            total: number;
+        };
+        StoreFilter: {
+            groups?: components["schemas"]["FilterGroup"][];
+            /**
+             * @description vendor, type, tag, available, price, option.<name>, metafield.<key> or number.<key>
+             * @example option.Color
+             */
+            name: string;
+        };
+        StoreFilters: {
+            /** @description The storefront gets them in this order */
+            filters: components["schemas"]["StoreFilter"][];
+        };
+        Synonym: {
+            /**
+             * @description A search for one of these texts also finds the products of the others
+             * @example [
+             *       "sofa",
+             *       "couch"
+             *     ]
+             */
+            words: string[];
+        } | {
+            /**
+             * @example [
+             *       "laptop"
+             *     ]
+             */
+            from: string[];
+            /**
+             * @description A search for a text in "from" also finds the products of these texts
+             * @example [
+             *       "notebook"
+             *     ]
+             */
+            to: string[];
+        };
+    };
+    responses: never;
+    parameters: never;
+    requestBodies: never;
+    headers: never;
+    pathItems: never;
+}
+export type $defs = Record<string, never>;
+export type operations = Record<string, never>;

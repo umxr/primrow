@@ -22,7 +22,12 @@ export type Price = Money & { compareAt?: string };
  * IDs of markets, products, variants and collections come from the platform of the merchant.
  * Primrow only compares them.
  */
-export type Market = { id: string; currency: string };
+export type Market = {
+  id: string;
+  currency: string;
+  /** The codes of its countries, such as "GB". More than one market can have a country. */
+  countries?: string[];
+};
 
 export type Product = {
   id: string;

@@ -335,7 +335,7 @@ it("asks Shopify before shop/redact deletes a store that looks installed", async
   const [storeId] = await storesOfShop();
   if (!storeId) throw new Error("The shop has no store");
   const catalog = createCatalog(pool).forStore(storeId);
-  await catalog.saveMarket({ id: "eu", currency: "EUR" });
+  await catalog.saveMarkets([{ id: "eu", currency: "EUR" }]);
 
   await sendWebhook(publicApp, "shop/redact");
   expect(await storesOfShop(), "the app is installed").toHaveLength(1);

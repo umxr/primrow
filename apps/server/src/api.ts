@@ -7,6 +7,7 @@ import {
   type KeyOwner,
   type Keys,
   MAX_VERSIONS,
+  type Markets,
   type PublishedVersion,
   type RuleSets,
   StaleVersionError,
@@ -75,6 +76,7 @@ export interface MerchantLogin {
 export interface ApiDependencies {
   keys: Keys;
   storeFilters: StoreFilters;
+  markets: Markets;
   ruleSets: RuleSets;
   engine: Pick<SearchEngine, "search" | "complete" | "listCollection">;
   /** Shares the engine between the stores and their shoppers. */
@@ -96,9 +98,18 @@ type Caller = Omit<KeyOwner, "type"> & {
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
 const shopperParameters = {
-  market: z.string().min(1).max(200).openapi({
-    description: "The ID of the market. The answer has only its products and its prices",
-    example: "gid://shopify/Market/1",
+  country: z
+    .string()
+    .regex(/^[A-Za-z0-9]{2}$/, 'A country has two letters, such as "GB"')
+    .transform((code) => code.toUpperCase())
+    .optional()
+    .openapi({
+      description:
+        "The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries",
+      example: "GB",
+    }),
+  market: z.string().min(1).max(200).optional().openapi({
+    description: 'The ID of the market, if you know it. Send "country" or "market", and not both',
   }),
   locale: z.string().min(1).max(35).openapi({
     description: "The language. A text without a translation is in the default language",
@@ -108,6 +119,13 @@ const shopperParameters = {
     description:
       "Shows the draft of the rules and not the published version. Only for a secret key",
   }),
+};
+type Place = { country?: string | undefined; market?: string | undefined };
+const isOnePlace = ({ country, market }: Place) =>
+  (country === undefined) !== (market === undefined);
+const NOT_ONE_PLACE = {
+  path: ["country"],
+  message: 'Send "country" or "market", and not both',
 };
 const listParameters = {
   ...shopperParameters,
@@ -139,16 +157,19 @@ const SearchParameters = z
     sort: z.enum(SORT_ORDERS).default("relevance").openapi({ description: PRICE_SORT }),
     ...listParameters,
   })
+  .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
 
-const CompletionParameters = z.object({
-  q: z.string().trim().min(1).max(200).openapi({
-    description: "The text that the shopper writes now. The last word can be incomplete",
-    example: "linen sh",
-  }),
-  ...shopperParameters,
-  limit: z.coerce.number().int().min(1).max(20).default(5),
-});
+const CompletionParameters = z
+  .object({
+    q: z.string().trim().min(1).max(200).openapi({
+      description: "The text that the shopper writes now. The last word can be incomplete",
+      example: "linen sh",
+    }),
+    ...shopperParameters,
+    limit: z.coerce.number().int().min(1).max(20).default(5),
+  })
+  .refine(isOnePlace, NOT_ONE_PLACE);
 
 const CollectionParameters = z
   .object({
@@ -158,6 +179,7 @@ const CollectionParameters = z
       .openapi({ description: `"collection" is the order of the merchant. ${PRICE_SORT}` }),
     ...listParameters,
   })
+  .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
 const CollectionId = z.object({
   id: z.string().min(1).max(200).openapi({
@@ -375,6 +397,7 @@ export function addApi(
   {
     keys,
     storeFilters,
+    markets,
     ruleSets,
     engine,
     turns,
@@ -390,6 +413,7 @@ export function addApi(
     const newer = await ruleSets.readNewer(storeId as StoreId, state, known?.version);
     return newer.content ? activate(newer.version, newer.content) : known;
   }
+  const findMarkets = createCheckedCache((storeId) => markets.read(storeId as StoreId));
   const findPublishedRules = createCheckedCache<ActiveRules>((storeId, known) =>
     readRules(storeId, "published", known),
   );
@@ -502,19 +526,41 @@ export function addApi(
     }
   }
 
+  /** Gives undefined when the store has no market for the country. */
+  async function marketOf(storeId: StoreId, { country, market }: Place) {
+    if (country === undefined) return market;
+    const markets = await findMarkets(storeId);
+    return markets?.byCountry.get(country) ?? markets?.fallback;
+  }
+
+  /** What the search of a shopper needs from the store. */
+  interface Visit {
+    market: string;
+    rules: ActiveRules | undefined;
+    inTurn: InTurn;
+  }
+  type Wanted = Place & { rules?: "draft" | undefined };
+
   /** Gives the products, or the reason that there are none. */
   async function answer<T extends object>(
     c: Context,
     { storeId, shopper: client, type }: Caller,
-    wanted: "draft" | undefined,
-    find: (rules: ActiveRules | undefined, inTurn: InTurn) => Promise<T>,
+    { rules: wanted, ...place }: Wanted,
+    find: (visit: Visit) => Promise<T>,
   ) {
     if (wanted && type !== "secret") {
       return c.json({ error: "rules: Only a secret key can use this parameter" }, 403);
     }
     try {
-      const rules = await (wanted ? readDraftRules(storeId) : findPublishedRules(storeId));
-      return c.json(await find(rules, (search) => turns.take({ storeId, client }, search)), 200);
+      const [market, rules] = await Promise.all([
+        marketOf(storeId, place),
+        wanted ? readDraftRules(storeId) : findPublishedRules(storeId),
+      ]);
+      if (market === undefined) {
+        return c.json({ error: "country: The store has no market for this country" }, 400);
+      }
+      const inTurn: InTurn = (search) => turns.take({ storeId, client }, search);
+      return c.json(await find({ market, rules, inTurn }), 200);
     } catch (error) {
       if (error instanceof NoTurnError) {
         c.header("Retry-After", String(RETRY_TURN_AFTER_S));
@@ -534,20 +580,24 @@ export function addApi(
   /** Gives one page with the filters of the request and the groups of the store. */
   function answerPage(
     c: Context<{ Variables: { caller: Caller; filters: Filter[]; counts: string[] } }>,
-    { page, rules: wanted }: { page: number; rules?: "draft" | undefined },
+    { page, rules, country, market }: Wanted & { page: number },
     find: (
-      query: Required<Pick<ListQuery, "filters" | "counts" | "groups">>,
-      rules: ActiveRules | undefined,
-      inTurn: InTurn,
+      query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">>,
+      visit: Visit,
     ) => Promise<SearchResult & { redirect?: string }>,
   ) {
     const { caller, filters, counts: names } = c.var;
-    return answer(c, c.var.caller, wanted, async (rules, inTurn) => {
+    return answer(c, c.var.caller, { rules, country, market }, async (visit) => {
       const isNecessary = needsStoreFilters(filters, names);
       const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
       const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
-      const query = { filters, counts: named.map(({ one }) => one), groups };
-      const { counts = [], ...result } = await find(query, rules, inTurn);
+      const query = {
+        market: visit.market,
+        filters,
+        counts: named.map(({ one }) => one),
+        groups,
+      };
+      const { counts = [], ...result } = await find(query, visit);
       const counted = counts.map(({ range, ...count }, index) => ({
         filter: named[index]?.filter ?? "",
         ...count,
@@ -581,8 +631,8 @@ export function addApi(
       responses: onePage,
     }),
     (c) => {
-      const { q: text, rules: wanted, ...query } = c.req.valid("query");
-      return answerPage(c, { ...query, rules: wanted }, async (parts, active, inTurn) => {
+      const { q: text, ...query } = c.req.valid("query");
+      return answerPage(c, query, async (parts, { rules: active, inTurn }) => {
         const rules = text ? active?.forText(text, query.locale) : undefined;
         const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
         const all = { ...query, text, ...parts, rules, synonyms: active?.synonyms };
@@ -606,10 +656,10 @@ export function addApi(
       },
     }),
     (c) => {
-      const { q: text, rules: wanted, ...query } = c.req.valid("query");
-      return answer(c, c.var.caller, wanted, async (active, inTurn) => {
+      const { q: text, ...query } = c.req.valid("query");
+      return answer(c, c.var.caller, query, async ({ market, rules: active, inTurn }) => {
         const rules = active?.forText(text, query.locale);
-        const all = { ...query, text, rules, synonyms: active?.synonyms };
+        const all = { ...query, market, text, rules, synonyms: active?.synonyms };
         return { products: await engine.complete(c.var.caller.storeId, all, inTurn) };
       });
     },
@@ -629,8 +679,8 @@ export function addApi(
     }),
     (c) => {
       const { id: collection } = c.req.valid("param");
-      const { rules: wanted, ...query } = c.req.valid("query");
-      return answerPage(c, { ...query, rules: wanted }, (parts, active, inTurn) => {
+      const query = c.req.valid("query");
+      return answerPage(c, query, (parts, { rules: active, inTurn }) => {
         const rules = active?.forCollection(collection);
         const all = { ...query, collection, ...parts, rules };
         return engine.listCollection(c.var.caller.storeId, all, inTurn);

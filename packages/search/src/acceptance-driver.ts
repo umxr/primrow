@@ -18,7 +18,7 @@ export const driver: SearchDriver = {
           "select id, currency from market where store_id = $1",
           [storeId],
         );
-        for (const market of markets.rows) await store.saveMarket(market);
+        await store.saveMarkets(markets.rows);
         await store.saveProducts(products.map(toProduct));
         await store.removeNotSavedSince(rows[0].now);
       },

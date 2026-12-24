@@ -55,7 +55,7 @@ export const driver: CatalogDriver = {
     const store = (id: string) => catalog.forStore(id as StoreId);
     return {
       createStore: (options) => catalog.createStore(options),
-      saveMarket: (storeId, market) => store(storeId).saveMarket(market),
+      saveMarket: (storeId, market) => store(storeId).saveMarkets([market]),
       saveProduct: (storeId, product) => store(storeId).saveProducts([toProduct(product)]),
       saveCollection: (storeId, collection) => store(storeId).saveCollections([collection]),
       async readProduct(storeId, id, context) {

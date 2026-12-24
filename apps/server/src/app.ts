@@ -18,7 +18,7 @@ export interface AppDependencies {
   shopify?: Shopify | undefined;
   api?: Pick<
     ApiDependencies,
-    "keys" | "storeFilters" | "ruleSets" | "engine" | "turns" | "trustedProxies"
+    "keys" | "storeFilters" | "markets" | "ruleSets" | "engine" | "turns" | "trustedProxies"
   >;
   log?: (message: string) => void;
   onError?: (error: Error) => void;
