@@ -239,7 +239,9 @@ const addChanges = (changed: string) => `
   with changed as (${changed})
   insert into product_change (store_id, product_id, revision, waiting_since)
   select $1, id, revision, revision from changed
-  on conflict (store_id, product_id) do update set revision = excluded.revision`;
+  on conflict (store_id, product_id) do update set
+    revision = excluded.revision,
+    waiting_since = coalesce(product_change.waiting_since, product_change.revision)`;
 
 /**
  * Two saves that lock their rows in the same order cannot wait for each other. The update takes its
