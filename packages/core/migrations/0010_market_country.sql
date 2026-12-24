@@ -12,3 +12,6 @@ alter table store
   add column fallback_country text,
   -- The market that the shoppers of each country had before the last change of the markets.
   add column old_markets jsonb;
+-- The first revision that the search index does not have. A later save changes only `revision`. It has no
+-- value in the rows from before this column.
+alter table product_change add column waiting_since bigint;
