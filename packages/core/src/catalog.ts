@@ -55,6 +55,8 @@ export interface ProductState {
  * It rejects a text that does not have the default locale of the store.
  */
 export interface StoreCatalog {
+  /** Gives undefined when the store does not exist. */
+  readDefaultLocale(): Promise<Locale | undefined>;
   saveMarket(market: Market): Promise<void>;
   /**
    * Saves all of the products or none. The markets must exist. The number of queries does not
@@ -449,6 +451,14 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
   }
 
   return {
+    async readDefaultLocale() {
+      const { rows } = await database.query<{ locale: Locale }>(
+        "select default_locale as locale from store where id = $1",
+        [storeId],
+      );
+      return rows[0]?.locale;
+    },
+
     async saveMarket({ id, currency }) {
       await database.query(
         `insert into market (store_id, id, currency) values ($1, $2, $3)

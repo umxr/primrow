@@ -1,6 +1,7 @@
 export {
   COLLECTION_SORT_ORDERS,
   type CollectionQuery,
+  type CompletionQuery,
   MAX_RESULTS,
   type ProductCard,
   type SearchEngine,

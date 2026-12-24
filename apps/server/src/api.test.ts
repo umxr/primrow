@@ -14,9 +14,10 @@ const owners: Record<string, KeyOwner> = {
 const noProducts = async () => ({ products: [], total: 0 });
 function start({
   search = noProducts,
+  complete = async () => [],
   listCollection = noProducts,
   ...changes
-}: Partial<Keys> & Partial<Pick<SearchEngine, "search" | "listCollection">> = {}) {
+}: Partial<Keys> & Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> = {}) {
   const log = vi.fn();
   const onError = vi.fn();
   const keys: Keys = {
@@ -26,7 +27,7 @@ function start({
     remove: async () => true,
     ...changes,
   };
-  const engine = { search, listCollection };
+  const engine = { search, complete, listCollection };
   const app = createApp({ checks: {}, api: { keys, engine }, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
@@ -183,6 +184,55 @@ it("lists a collection with the same rules as a search", async () => {
   const later = await broken.read({}, path(id));
   expect(later.status).toBe(503);
   expect(later.headers.get("retry-after")).toBe("5");
+});
+
+it("completes a text with the rules of a search", async () => {
+  const card = { id: "1", title: "Linen shirt", available: true };
+  const complete = vi.fn(async () => [card]);
+  const path = "/v1/autocomplete";
+  const { app, read } = start({ complete });
+  const response = await read({ q: " linen sh " }, path);
+  expect(await response.json()).toEqual({ products: [card] });
+  expect(response.headers.get("access-control-allow-origin")).toBe("*");
+  const all = { text: "linen sh", market: "uk", locale: "en" };
+  expect(complete).toHaveBeenLastCalledWith(storeId, { ...all, limit: 5 });
+  await read({ q: "linen sh", limit: "20" }, path);
+  expect(complete).toHaveBeenLastCalledWith(storeId, { ...all, limit: 20 });
+
+  complete.mockClear();
+  for (const [name, value] of [
+    ["q", " "],
+    ["q", "secret".repeat(40)],
+    ["market", ""],
+    ["locale", "secret".repeat(10)],
+    ["limit", "0"],
+    ["limit", "21"],
+  ] as const) {
+    const refused = await read({ q: "linen", [name]: value }, path);
+    expect(refused.status, `${name}=${value}`).toBe(400);
+    expect(refused.headers.get("access-control-allow-origin")).toBe("*");
+    const { error } = (await refused.json()) as { error: string };
+    expect(error).toContain(name);
+    expect(error).not.toContain("secret");
+  }
+  expect((await read({}, path)).status, "no text").toBe(400);
+  for (const key of ["pk_wrong", secretKey]) {
+    expect((await read({ q: "linen", key }, path)).status, key).toBe(401);
+  }
+  expect(complete).not.toHaveBeenCalled();
+  const headers = { authorization: `Bearer ${secretKey}` };
+  expect((await app.request(`${path}?q=a&market=uk&locale=en`, { headers })).status).toBe(200);
+
+  for (const [status, error] of [
+    [400, new SearchRefusedError("too_many_clauses")],
+    [503, new SearchEngineError("no_index")],
+  ] as const) {
+    const broken = start({ complete: () => Promise.reject(error) });
+    const answer = await broken.read({ q: "linen" }, path);
+    expect(answer.status).toBe(status);
+    expect(answer.headers.get("retry-after")).toBe(status === 503 ? "5" : null);
+    expect(await answer.json()).toEqual(failure);
+  }
 });
 
 it("asks the client to try again when the engine or the database fails, with one line in the log", async () => {

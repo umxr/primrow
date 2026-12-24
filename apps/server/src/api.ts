@@ -14,7 +14,6 @@ import {
   type SearchEngine,
   SearchEngineError,
   SearchRefusedError,
-  type SearchResult,
   SORT_ORDERS,
 } from "@primrow/search";
 import type { Context } from "hono";
@@ -40,7 +39,7 @@ export interface MerchantLogin {
 
 export interface ApiDependencies {
   keys: Keys;
-  engine: Pick<SearchEngine, "search" | "listCollection">;
+  engine: Pick<SearchEngine, "search" | "complete" | "listCollection">;
   login: MerchantLogin | undefined;
   /** Gets only IDs and error codes. */
   log?: ((message: string) => void) | undefined;
@@ -51,7 +50,7 @@ type Caller = Omit<KeyOwner, "type"> & { type: KeyOwner["type"] | "merchant" };
 
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
-const listParameters = {
+const shopperParameters = {
   market: z.string().min(1).max(200).openapi({
     description: "The ID of the market. The answer has only its products and its prices",
     example: "gid://shopify/Market/1",
@@ -60,6 +59,9 @@ const listParameters = {
     description: "The language. A text without a translation is in the default language",
     example: "en",
   }),
+};
+const listParameters = {
+  ...shopperParameters,
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce
     .number()
@@ -82,13 +84,22 @@ const SearchParameters = z
   .object({
     q: z.string().trim().max(200).optional().openapi({
       description:
-        "The words of the shopper. A product must have each word. Without words, the answer has all products",
+        "The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Without words, the answer has all products",
       example: "linen shirt",
     }),
     sort: z.enum(SORT_ORDERS).default("relevance").openapi({ description: PRICE_SORT }),
     ...listParameters,
   })
   .refine(isInResults, NOT_IN_RESULTS);
+
+const CompletionParameters = z.object({
+  q: z.string().trim().min(1).max(200).openapi({
+    description: "The text that the shopper writes now. The last word can be incomplete",
+    example: "linen sh",
+  }),
+  ...shopperParameters,
+  limit: z.coerce.number().int().min(1).max(20).default(5),
+});
 
 const CollectionParameters = z
   .object({
@@ -107,37 +118,39 @@ const CollectionId = z.object({
 });
 
 const amount = () => z.string().openapi({ example: "19.90" });
+const Products = z.array(
+  z
+    .object({
+      id: z.string(),
+      handle: z.string().optional(),
+      title: z.string(),
+      vendor: z.string().optional(),
+      image: z.object({ url: z.string(), alt: z.string().optional() }).optional(),
+      available: z
+        .boolean()
+        .openapi({ description: "True when a shopper can buy one or more variants" }),
+      price: z
+        .object({
+          min: amount(),
+          max: amount(),
+          currency: z.string().openapi({ example: "GBP" }),
+          compareAt: amount().optional().openapi({
+            description: "The price before a reduction, of the variant with the lowest price",
+          }),
+        })
+        .optional()
+        .openapi({ description: "Absent when the product has no price in the market" }),
+    })
+    .openapi("Product"),
+);
 const SearchResults = z
   .object({
-    products: z.array(
-      z
-        .object({
-          id: z.string(),
-          handle: z.string().optional(),
-          title: z.string(),
-          vendor: z.string().optional(),
-          image: z.object({ url: z.string(), alt: z.string().optional() }).optional(),
-          available: z
-            .boolean()
-            .openapi({ description: "True when a shopper can buy one or more variants" }),
-          price: z
-            .object({
-              min: amount(),
-              max: amount(),
-              currency: z.string().openapi({ example: "GBP" }),
-              compareAt: amount().optional().openapi({
-                description: "The price before a reduction, of the variant with the lowest price",
-              }),
-            })
-            .optional()
-            .openapi({ description: "Absent when the product has no price in the market" }),
-        })
-        .openapi("Product"),
-    ),
+    products: Products,
     total: z.number().int().openapi({ description: "The products on all pages" }),
     page: z.number().int(),
   })
   .openapi("SearchResults");
+const Completions = z.object({ products: Products }).openapi("Completions");
 
 const KeyType = z.enum(["public", "secret"]).openapi({
   description: "A public key can only search. A secret key can also change the keys",
@@ -263,7 +276,7 @@ export function addApi(
 
   // A storefront is on a different origin. The keys have no such header, because no page of a
   // different site must change them.
-  for (const path of ["/v1/search", "/v1/collections/:id/products"]) {
+  for (const path of ["/v1/search", "/v1/autocomplete", "/v1/collections/:id/products"]) {
     app.use(
       path,
       cors({
@@ -276,11 +289,10 @@ export function addApi(
     );
   }
 
-  /** Gives the page of products, or the reason that there is none. */
-  async function answer(c: Context, storeId: StoreId, page: number, result: Promise<SearchResult>) {
+  /** Gives the products, or the reason that there are none. */
+  async function answer<T extends object>(c: Context, storeId: StoreId, find: () => Promise<T>) {
     try {
-      const { products, total } = await result;
-      return c.json({ products, total, page }, 200);
+      return c.json(await find(), 200);
     } catch (error) {
       if (error instanceof SearchRefusedError) {
         return c.json({ error: "q: The text has too many words" }, 400);
@@ -293,11 +305,11 @@ export function addApi(
   const forStorefronts = {
     security: [{ publicKey: [] }, { apiKey: [] }],
     middleware: allow("public", "secret"),
-    responses: {
-      200: { description: "One page of products", content: content(SearchResults) },
-      400: failure("A parameter is not valid"),
-      ...refusals,
-    },
+  };
+  const failures = { 400: failure("A parameter is not valid"), ...refusals };
+  const onePage = {
+    200: { description: "One page of products", content: content(SearchResults) },
+    ...failures,
   };
 
   app.openapi(
@@ -307,11 +319,36 @@ export function addApi(
       summary: "Search the products of a store",
       request: { query: SearchParameters },
       ...forStorefronts,
+      responses: onePage,
     }),
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
       const { storeId } = c.var.caller;
-      return answer(c, storeId, query.page, engine.search(storeId, { ...query, text }));
+      return answer(c, storeId, async () => ({
+        ...(await engine.search(storeId, { ...query, text })),
+        page: query.page,
+      }));
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/autocomplete",
+      summary: "Find products while the shopper writes",
+      request: { query: CompletionParameters },
+      ...forStorefronts,
+      responses: {
+        200: { description: "The best products", content: content(Completions) },
+        ...failures,
+      },
+    }),
+    (c) => {
+      const { q: text, ...query } = c.req.valid("query");
+      const { storeId } = c.var.caller;
+      return answer(c, storeId, async () => ({
+        products: await engine.complete(storeId, { ...query, text }),
+      }));
     },
   );
 
@@ -323,13 +360,16 @@ export function addApi(
       description: "The list is empty when the collection does not exist.",
       request: { params: CollectionId, query: CollectionParameters },
       ...forStorefronts,
+      responses: onePage,
     }),
     (c) => {
       const { id: collection } = c.req.valid("param");
       const query = c.req.valid("query");
       const { storeId } = c.var.caller;
-      const result = engine.listCollection(storeId, { ...query, collection });
-      return answer(c, storeId, query.page, result);
+      return answer(c, storeId, async () => ({
+        ...(await engine.listCollection(storeId, { ...query, collection })),
+        page: query.page,
+      }));
     },
   );
 

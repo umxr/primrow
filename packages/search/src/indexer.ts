@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   createCatalog,
+  type Locale,
   type ProductState,
   type StoreCatalog,
   type StoreId,
@@ -138,9 +139,14 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
    * again. The shoppers must see each change also in this time. The job keeps the lock of the store
    * until the engine answers, because nothing finds an index that arrives after a deletion.
    */
-  async function createIndex(storeId: StoreId, store: StoreCatalog, live?: string) {
+  async function createIndex(
+    storeId: StoreId,
+    defaultLocale: Locale,
+    store: StoreCatalog,
+    live?: string,
+  ) {
     let isCreating = true;
-    const creation = engine.createIndex(storeId).finally(() => {
+    const creation = engine.createIndex(storeId, defaultLocale).finally(() => {
       isCreating = false;
     });
     const end = creation.catch(() => {});
@@ -169,12 +175,13 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     const found = await readIndexesOf(storeId);
     if (!needsBuild(found)) return;
     // After this, a deletion of the store waits in its list until this build releases the lock.
-    if (!(await catalog.listStores()).includes(storeId)) return;
+    const defaultLocale = await store.readDefaultLocale();
+    if (defaultLocale === undefined) return;
     const live = found.live?.name;
     if (found.others.length > 0) await engine.deleteIndexes(storeId, found.others, live);
 
     if (found.live?.version !== DOCUMENT_VERSION) {
-      const next = await createIndex(storeId, store, live);
+      const next = await createIndex(storeId, defaultLocale, store, live);
       let count = 0;
       let page = await store.readProductsAfter("");
       while (page.length > 0) {

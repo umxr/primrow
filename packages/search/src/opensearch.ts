@@ -1,12 +1,6 @@
 import { type API, Client, errors } from "@opensearch-project/opensearch";
 import type { Locale, ShopperContext, StoreId } from "@primrow/core";
-import {
-  type ByLocale,
-  DOCUMENT_VERSION,
-  isFieldName,
-  type ProductDocument,
-  TEXT_FIELDS,
-} from "./document.ts";
+import { type ByLocale, DOCUMENT_VERSION, isFieldName, type ProductDocument } from "./document.ts";
 import {
   type IndexWrite,
   type ListQuery,
@@ -18,6 +12,8 @@ import {
   type SearchResult,
   type StoreIndexes,
 } from "./engine.ts";
+import { ANALYSIS, type Query, textTemplates, wordQueries } from "./opensearch-words.ts";
+import { canHaveError, wordsOf } from "./words.ts";
 
 export interface OpenSearchOptions {
   url: string;
@@ -51,6 +47,12 @@ function aliasOf(storeId: StoreId): string {
 }
 
 /**
+ * An index of a different version does not have this name, so its searches fail. Without this, they
+ * give only a part of the products, because the index misses some fields.
+ */
+const searchAliasOf = (storeId: StoreId) => `${aliasOf(storeId)}-v${DOCUMENT_VERSION}`;
+
+/**
  * The engine makes a missing index when a write uses its name, but not when a write needs an alias.
  * A slow server thus cannot make an index again after a different server deleted it.
  */
@@ -58,8 +60,9 @@ const writeAliasOf = (index: string) => `${index}-write`;
 
 const EXACT = { type: "keyword", ignore_above: 1024 } as const;
 
-const NEW_INDEX: API.Indices_Create_RequestBody = {
+const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
   settings: {
+    analysis: ANALYSIS,
     number_of_shards: 1,
     // One server has no place for a copy. With more servers, each index has one copy.
     auto_expand_replicas: "0-1",
@@ -74,9 +77,7 @@ const NEW_INDEX: API.Indices_Create_RequestBody = {
     dynamic: false,
     // Without this, a title such as "2026-01-01" makes a date field, which refuses other titles.
     date_detection: false,
-    dynamic_templates: [
-      { text: { path_match: "text.*", match_mapping_type: "string", mapping: { type: "text" } } },
-    ],
+    dynamic_templates: textTemplates(defaultLocale),
     properties: {
       id: { type: "keyword" },
       // The only place that gets new fields: one for each text field and locale.
@@ -103,7 +104,7 @@ const NEW_INDEX: API.Indices_Create_RequestBody = {
       },
     },
   },
-};
+});
 
 const localesOf = (locale: Locale) => (isFieldName(locale) ? ["default", locale] : ["default"]);
 
@@ -136,7 +137,6 @@ function toCard(id: string, source: CardSource, { locale, market }: ShopperConte
   };
 }
 
-type Query = API.Search_RequestBody["query"] & {};
 type SortOrder = Exclude<API.Search_RequestBody["sort"], unknown[] | undefined>;
 
 const byPrice = (sort: "price_asc" | "price_desc", market: string): SortOrder => ({
@@ -189,38 +189,71 @@ export function createOpenSearchEngine({
     ]);
   }
 
+  /** The time when a request that arrives now must have its answer. */
+  const deadline = () => performance.now() + requestTimeoutMs;
+
   /** Gives one page of the products that match all of these queries. */
   async function list(
     storeId: StoreId,
     { locale, market, page = 1, limit }: ListQuery,
-    must: Query[],
+    { must, should = [] }: { must: Query[]; should?: Query[] },
     order: SortOrder,
+    { until = deadline(), withTotal = true } = {},
   ): Promise<SearchResult> {
     const request = client.search({
-      index: aliasOf(storeId),
+      index: searchAliasOf(storeId),
       body: {
         from: (page - 1) * limit,
         size: limit,
         _source: cardFields(localesOf(locale)),
-        track_total_hits: true,
-        // The ID is last, so that two products never have the same place. Its type is for an index of
-        // an older server, which does not have this field.
-        sort: [order, { id: { order: "asc", unmapped_type: "keyword" } }],
-        query: { bool: { filter: [{ term: { publishedIn: { value: market } } }], must } },
+        track_total_hits: withTotal,
+        // The ID is last, so that two products never have the same place.
+        sort: [order, { id: "asc" }],
+        query: { bool: { filter: [{ term: { publishedIn: { value: market } } }], must, should } },
       },
     });
     // The time limit of the client starts only when the request gets a connection.
-    const timer = setTimeout(() => request.abort(), requestTimeoutMs);
+    const timer = setTimeout(() => request.abort(), until - performance.now());
     const { hits } = await send(request).finally(() => clearTimeout(timer));
     const { total = 0 } = hits;
     return {
-      products: hits.hits.map(({ _id = "", _source }) => {
-        // The index is from an older server, and the indexer makes a new one now.
-        if (!_source?.card) throw new SearchEngineError("old_index");
-        return toCard(_id, _source as CardSource, { locale, market });
-      }),
+      products: hits.hits.map(({ _id = "", _source }) =>
+        toCard(_id, _source as CardSource, { locale, market }),
+      ),
       total: typeof total === "number" ? total : total.value,
     };
+  }
+
+  /** Accepts typing errors only when no product has the exact words. */
+  async function findWords(
+    storeId: StoreId,
+    text: string,
+    query: ListQuery,
+    order: SortOrder,
+    { isIncomplete = false } = {},
+  ): Promise<SearchResult> {
+    const { needed, small } = wordsOf(text, query.locale);
+    const locales = localesOf(query.locale);
+    const should = wordQueries(
+      small.map((word) => ({ word, isLast: false })),
+      locales,
+    );
+    // Both searches together have the time of one request.
+    const until = deadline();
+    const find = (withErrors: boolean) => {
+      const must = wordQueries(needed, locales, { isIncomplete, withErrors });
+      return list(storeId, query, { must, should }, order, { until, withTotal: !isIncomplete });
+    };
+    const exact = await find(false).catch((error) => {
+      throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
+    });
+    const isFound = exact.total > 0 || exact.products.length > 0;
+    if (isFound || !needed.some(({ word }) => canHaveError(word))) return exact;
+    return find(true).catch((error) => {
+      // The engine knows the text, but a long text has too many similar words.
+      if (error instanceof RefusedError) return exact;
+      throw error;
+    });
   }
 
   async function write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]> {
@@ -275,34 +308,25 @@ export function createOpenSearchEngine({
     },
 
     async search(storeId, { text, sort = "relevance", ...query }) {
-      const words: Query[] = text
-        ? [
-            {
-              multi_match: {
-                query: text,
-                type: "cross_fields",
-                operator: "and",
-                fields: TEXT_FIELDS.flatMap((field) =>
-                  localesOf(query.locale).map((locale) => `text.${field}.${locale}`),
-                ),
-              },
-            },
-          ]
-        : [];
       const order = sort === "relevance" ? "_score" : byPrice(sort, query.market);
-      return list(storeId, query, words, order).catch((error) => {
-        throw error instanceof RefusedError ? new SearchRefusedError(error.code) : error;
-      });
+      return text
+        ? findWords(storeId, text, query, order)
+        : list(storeId, query, { must: [] }, order);
     },
 
-    // The engine refuses this only when an older server made the index, and a new one comes soon.
+    async complete(storeId, { text, ...query }) {
+      const options = { isIncomplete: true };
+      return (await findWords(storeId, text, query, "_score", options)).products;
+    },
+
     listCollection(storeId, { collection, sort = "collection", ...query }) {
       const isIn: Query = { term: { "collections.id": { value: collection } } };
       const byRank: SortOrder = {
         "collections.rank": { order: "asc", nested: { path: "collections", filter: isIn } },
       };
       const order = sort === "collection" ? byRank : byPrice(sort, query.market);
-      return list(storeId, query, [{ nested: { path: "collections", query: isIn } }], order);
+      const must = [{ nested: { path: "collections", query: isIn } }];
+      return list(storeId, query, { must }, order);
     },
 
     async requestRebuild(storeId) {
@@ -335,9 +359,9 @@ export function createOpenSearchEngine({
       return stores;
     },
 
-    async createIndex(storeId) {
+    async createIndex(storeId, defaultLocale) {
       const index = `${aliasOf(storeId)}-${Date.now()}`;
-      const body = { ...NEW_INDEX, aliases: { [writeAliasOf(index)]: {} } };
+      const body = { ...newIndex(defaultLocale), aliases: { [writeAliasOf(index)]: {} } };
       const result = await send(client.indices.create({ index, body }, CHANGE));
       // The index exists, but the engine has no space for its data. The next build deletes it.
       if (!result.shards_acknowledged) throw new SearchEngineError("no_active_shard");
@@ -351,8 +375,15 @@ export function createOpenSearchEngine({
       await send(client.indices.refresh({ index }, CHANGE));
       await changeAliases([
         { add: { index, alias } },
-        // Fails when a different server already replaced the previous index.
-        ...(previous ? [{ remove: { index: previous, alias, must_exist: true } }] : []),
+        { add: { index, alias: searchAliasOf(storeId) } },
+        ...(previous
+          ? [
+              // Fails when a different server already replaced the previous index.
+              { remove: { index: previous, alias, must_exist: true } },
+              // An index of a different version does not have this name.
+              { remove: { index: previous, alias: searchAliasOf(storeId), must_exist: false } },
+            ]
+          : []),
       ]);
       // A deletion in the same request makes searches fail for some milliseconds, because the engine
       // closes the previous index before the searches know the new one.

@@ -185,6 +185,8 @@ it("deletes one store with all its data, and no other store", async () => {
   await catalog.deleteStore(ids[0]);
   expect(await catalog.listDeletedStores()).toEqual([ids[0]]);
   await catalog.forgetDeletedStore(ids[0]);
+  expect(await catalog.forStore(ids[0]).readDefaultLocale()).toBeUndefined();
+  expect(await catalog.forStore(ids[1]).readDefaultLocale()).toBe("en");
 
   expect(await database.dump()).not.toContain(ids[0]);
   expect(await catalog.forStore(ids[1]).readProductsForMerchant(["jacket"])).toEqual([jacket]);

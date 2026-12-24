@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { canHaveError, isEnglish, toSearchable, wordsOf } from "./words.ts";
+
+const read = (text: string, locale = "en") => wordsOf(text, locale).needed.map(({ word }) => word);
+
+describe("the words of a search", () => {
+  it.each([
+    ["linen shirt", ["linen", "shirt"]],
+    ["  “T-shirts”, black/white! ", ["T-shirts", "black", "white"]],
+    ["men’s WX-48213-", ["men’s", "WX-48213"]],
+    ["1,000 ml 3.5mm", ["1,000", "ml", "3.5mm"]],
+    // A product must not need a sign that the shopper can leave out.
+    ["Shoes™ & ½ socks 🧦", ["Shoes", "socks"]],
+    ["sno\u00adw cafe\u0301 \u200fred\u200e", ["snow", "café", "red"]],
+    ["\u0301 \u0301red WX_1_", ["red", "WX_1_"]],
+    ["NIKEスニーカー 赤い靴", ["NIKE", "スニーカー", "赤", "い", "靴"]],
+    ["ผ้าไหม 한국어 हिन्दी", ["ผ้าไหม", "한국어", "हिन्दी"]],
+  ])("%s", (text, expected) => {
+    expect(read(text, "ja")).toEqual(expected);
+  });
+
+  it("keeps a text without a letter as it is", () => {
+    for (const text of ["🧦", '"', "- -", "\0", "½", "\u0301"])
+      expect(read(text), text).toEqual([text]);
+  });
+
+  it("leaves out the small words of English, but not all words", () => {
+    expect(read("A jacket for the summer")).toEqual(["jacket", "summer"]);
+    expect(read("to be or not to be")).toEqual(["not"]);
+    expect(read("no show socks")).toEqual(["no", "show", "socks"]);
+    expect(read("the and")).toEqual(["the", "and"]);
+    expect(read("nouvel an", "fr")).toEqual(["nouvel", "an"]);
+    expect(wordsOf("The hat for the An", "en").small).toEqual(["the", "for", "an"]);
+    expect(wordsOf("the and", "en").small).toEqual([]);
+  });
+
+  it("knows if the last word can be incomplete", () => {
+    const last = (text: string) =>
+      wordsOf(text, "en")
+        .needed.filter(({ isLast }) => isLast)
+        .map(({ word }) => word);
+    expect(last("linen shi")).toEqual(["shi"]);
+    expect(last("linen for")).toEqual([]);
+    expect(last("the")).toEqual(["the"]);
+  });
+
+  it("reads a very long word fast", () => {
+    const start = performance.now();
+    for (const part of ["a", "a-", "a.", "靴", " -"]) {
+      const text = part.repeat(200_000);
+      toSearchable(text);
+      wordsOf(text, "en");
+    }
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
+it("gives a word with a hyphen also as one word", () => {
+  expect(toSearchable("Cotton T-shirt, V‑neck")).toEqual([
+    "Cotton T-shirt, V‑neck",
+    "Tshirt",
+    "Vneck",
+  ]);
+  expect(toSearchable("WX-48-213")).toEqual(["WX-48-213", "WX48213"]);
+  expect(toSearchable("a - b -c")).toEqual(["a - b -c"]);
+});
+
+it("knows the locales of English", () => {
+  const locales = ["en", "en-GB", "EN_us", "fr", "eng", "den", "default"];
+  expect(locales.filter(isEnglish)).toEqual(["en", "en-GB", "EN_us"]);
+});
+
+it("accepts no error in a number, a code, or a short or very long word", () => {
+  const long = "a".repeat(30);
+  const words = ["boat", "t-shrit", long, `${long}a`, "red", "48213", "WX-48213", "iphone15"];
+  expect(words.filter(canHaveError)).toEqual(["boat", "t-shrit", long]);
+});

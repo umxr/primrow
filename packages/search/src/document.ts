@@ -1,22 +1,25 @@
 import type { Locale, Localized, LocalizedText, Price, Product, ProductState } from "@primrow/core";
+import { decodeHTML } from "entities";
 import type { PriceRange } from "./engine.ts";
+import { toSearchable } from "./words.ts";
 
 /**
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 3;
+export const DOCUMENT_VERSION = 4;
 
+/** Each word has the same importance in one field. Fewer fields make each search faster. */
 export const TEXT_FIELDS = [
   "title",
-  "description",
-  "vendor",
-  "productType",
-  "tags",
+  /** Vendor, product type, tags and options. */
+  "attributes",
   "skus",
-  "options",
-  "metafields",
+  /** Also the metafields, because some of them are long texts. */
+  "description",
 ] as const;
+
+export type TextField = (typeof TEXT_FIELDS)[number];
 
 /** The key is "default" for the default locale of the store, and else the locale. */
 export type ByLocale<T> = Record<string, T>;
@@ -26,7 +29,7 @@ export interface ProductDocument {
   /** Gives products with the same price one fixed order, so that no product is on two pages. */
   id: string;
   /** For the words of a shopper. */
-  text: Record<(typeof TEXT_FIELDS)[number], Texts>;
+  text: Record<TextField, Texts>;
 
   // The other fields are for filters and sort orders. A text has its value in the default locale,
   // because each product has that value, and a filter must find the same products in each language.
@@ -59,8 +62,11 @@ const pair = (name: string, value: unknown) => `${encodeURIComponent(name)}=${va
 /** The locale of a request becomes a part of a field name, where "*" means all locales. */
 export const isFieldName = (locale: Locale) => /^[\w-]+$/.test(locale);
 
-/** An opening "<" of a tag has no space after it, and "a < b" is not a tag. */
-const withoutTags = (html: string) => html.replace(/<[a-z/!][^<>]*>/gi, " ");
+/**
+ * An opening "<" of a tag has no space after it, and "a < b" is not a tag. The entities come last,
+ * because "&lt;b&gt;" is a text about a tag.
+ */
+const toText = (html: string) => decodeHTML(html.replace(/<[a-z/!][^<>]*>/gi, " "));
 
 const unique = <T>(values: T[]) => [...new Set(values)];
 
@@ -93,9 +99,9 @@ export function toDocument(
     );
   }
   const toTexts = (values: Localized<string | string[]>[]): Texts =>
-    byLocale(values, (texts) => unique(texts.flat()));
+    byLocale(values, (texts) => unique(texts.flat().flatMap(toSearchable)));
   const toCardText = (text: LocalizedText) => byLocale([text], ([value]) => value as string);
-  const same = (texts: string[]) => toTexts([{ [defaultLocale]: texts }]);
+  const same = (texts: string[]) => ({ [defaultLocale]: texts });
   /** The catalog refuses a text without the default locale. */
   const inDefaultLocale = <T>(value: Localized<T>) => value[defaultLocale] as T;
 
@@ -110,22 +116,21 @@ export function toDocument(
     id: product.id,
     text: {
       title: toTexts([product.title]),
+      attributes: toTexts([
+        same(vendor === undefined ? tags : [vendor, ...tags]),
+        ...(productType ? [productType] : []),
+        ...options.flatMap(({ name, value }) => [name, value]),
+      ]),
+      skus: toTexts([same(variants.flatMap(({ sku }) => sku ?? []))]),
       description: toTexts([
         Object.fromEntries(
-          Object.entries(product.description).map(([locale, html]) => [locale, withoutTags(html)]),
+          Object.entries(product.description).map(([locale, html]) => [locale, toText(html)]),
         ),
-      ]),
-      vendor: same(vendor === undefined ? [] : [vendor]),
-      productType: toTexts(productType ? [productType] : []),
-      tags: same(tags),
-      skus: same(variants.flatMap(({ sku }) => sku ?? [])),
-      options: toTexts(options.flatMap(({ name, value }) => [name, value])),
-      metafields: toTexts(
-        metafields.flatMap(([, { type, value }]): Localized<string | string[]>[] => {
+        ...metafields.flatMap(([, { type, value }]): Localized<string | string[]>[] => {
           if (type === "localizedText") return [value];
           return type === "string" ? [{ [defaultLocale]: value }] : [];
         }),
-      ),
+      ]),
     },
     publishedIn: product.publishedIn,
     available: variants.some(({ available }) => available),

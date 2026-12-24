@@ -4,8 +4,8 @@ import type { AddressInfo } from "node:net";
 import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
-import { toDocument } from "./document.ts";
-import type { CollectionQuery, SearchEngine, SearchQuery } from "./engine.ts";
+import { DOCUMENT_VERSION, toDocument } from "./document.ts";
+import type { CollectionQuery, CompletionQuery, SearchEngine, SearchQuery } from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
 
 describe("with a false engine", () => {
@@ -56,6 +56,24 @@ describe("with a false engine", () => {
     const errors = results.map((result) => result.status === "rejected" && result.reason.name);
     expect(new Set(errors)).toEqual(new Set(["SearchEngineError"]));
   });
+
+  it("gives the exact words and the typing errors the time of one request together", async () => {
+    let requests = 0;
+    const engine = await startEngine((_request, response) => {
+      requests++;
+      if (requests > 1) return;
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ hits: { total: { value: 0 }, hits: [] } }));
+      }, 400);
+    }, 500);
+    const start = performance.now();
+    const query = { text: "shrit", locale: "en", market: "uk", limit: 1 };
+    const search = engine.search(randomUUID() as StoreId, query);
+    await expect(search).rejects.toMatchObject({ name: "SearchEngineError" });
+    expect(performance.now() - start).toBeLessThan(800);
+    expect(requests).toBe(2);
+  });
 });
 
 describe("with the real engine", () => {
@@ -87,9 +105,10 @@ describe("with the real engine", () => {
   async function newStore(
     products: Product[],
     collections: Record<string, Record<string, number>> = {},
+    defaultLocale = "en",
   ) {
     const id = randomUUID() as StoreId;
-    const index = await engine.createIndex(id);
+    const index = await engine.createIndex(id, defaultLocale);
     const collectionsOf = (productId: string) =>
       Object.entries(collections).flatMap(([id, ranks]) => {
         const rank = ranks[productId];
@@ -98,7 +117,7 @@ describe("with the real engine", () => {
     const writes = products.map((each) => ({
       id: each.id,
       revision: 1,
-      document: toDocument(each, "en", collectionsOf(each.id)),
+      document: toDocument(each, defaultLocale, collectionsOf(each.id)),
     }));
     expect(await engine.write(index, writes)).toEqual([]);
     await engine.makeLive(id, index);
@@ -112,8 +131,18 @@ describe("with the real engine", () => {
         limit: 10,
         ...query,
       });
-    return { id, index, search, listCollection };
+    /** Gives the IDs. The best product is first. */
+    const find = async (text: string, locale = "en", more: Partial<SearchQuery> = {}) =>
+      (await search({ text, locale, ...more })).products.map(({ id }) => id);
+    const complete = async (text: string, more: Partial<CompletionQuery> = {}) =>
+      (await engine.complete(id, { text, locale: "en", market: "uk", limit: 10, ...more })).map(
+        ({ id }) => id,
+      );
+    return { id, index, search, find, complete, listCollection };
   }
+  /** The ID is the title. */
+  const named = (title: string, changes: Partial<Product> = {}) =>
+    product(title, {}, { title: { en: title }, ...changes });
   const pounds = (amount: string) => ({ uk: { amount, currency: "GBP" } });
 
   it("gives products with the same price one order, and those without a price at the end", async () => {
@@ -226,7 +255,7 @@ describe("with the real engine", () => {
   });
 
   it("tells a search that always fails from a search that can operate later", async () => {
-    const { id, index, search, listCollection } = await newStore([product("1", {})]);
+    const { search } = await newStore([product("1", {})]);
     const text = Array.from({ length: 1500 }, (_, i) => `w${i}`).join(" ");
     await expect(search({ text })).rejects.toMatchObject({ name: "SearchRefusedError" });
 
@@ -239,18 +268,240 @@ describe("with the real engine", () => {
       name: "SearchEngineError",
       code: "index_not_found_exception",
     });
+  });
 
-    // The index of an older server has no cards until the indexer replaces it.
-    await openSearch.request("DELETE", `/${index}`);
-    await openSearch.request("PUT", `/${index}`);
-    await fetch(`${openSearch.url}/${index}/_doc/1?refresh=true`, {
-      method: "PUT",
+  // The index of an older server can miss fields, and would give a part of the products.
+  it("gives an error and not a part of the products until the index has the current version", async () => {
+    const { id, index, search, complete, listCollection } = await newStore([product("1", {})]);
+    const actions = [
+      { remove: { index, alias: "*" } },
+      { add: { index, alias: `primrow-${id}` } },
+      { add: { index, alias: `primrow-${id}-v${DOCUMENT_VERSION - 1}` } },
+    ];
+    const response = await fetch(`${openSearch.url}/_aliases`, {
+      method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ publishedIn: "uk", text: { title: { default: "Hat" } } }),
+      body: JSON.stringify({ actions }),
     });
-    await engine.makeLive(id, index);
-    await expect(search()).rejects.toMatchObject({ name: "SearchEngineError", code: "old_index" });
-    // An empty list would tell the shoppers that the collection has no products.
+    expect(response.ok).toBe(true);
+    for (const read of [search, () => search({ text: undefined }), () => complete("h")]) {
+      await expect(read()).rejects.toMatchObject({ name: "SearchEngineError" });
+    }
     await expect(listCollection()).rejects.toMatchObject({ name: "SearchEngineError" });
+
+    const next = await engine.createIndex(id, "en");
+    await engine.makeLive(id, next, index);
+    expect(await search()).toEqual({ products: [], total: 0 });
+  });
+
+  it("puts a word in the title before the same word in a different text", async () => {
+    const full = (title: string, tag = "new", description = "For the winter") =>
+      named(title, { tags: [tag, "sale"], description: { en: description } });
+    // The word is in almost all titles, and thus rare only in the other texts.
+    const others = Array.from({ length: 30 }, (_, i) => full(`Snowboard ${i}`));
+    const words = "a board with a long name for all people who like the snow and the mountains";
+    const { find } = await newStore([
+      full("Wax", "new", "snowboard ".repeat(50)),
+      full("Gloves", "snowboard"),
+      full("Helmet", "snowboard"),
+      full(`Snowboard ${words}`),
+      ...others,
+    ]);
+    const found = await find("snowboard", "en", { limit: 100 });
+    expect(found.slice(0, 31)).toContain(`Snowboard ${words}`);
+    expect(found.slice(31, 33).toSorted()).toEqual(["Gloves", "Helmet"]);
+    expect(found.slice(33)).toEqual(["Wax"]);
+  });
+
+  it("knows the plural of the usual words of a shop, and mixes no different words", async () => {
+    const pairs = Object.entries({
+      ...{ dress: "dresses", watch: "watches", box: "boxes", battery: "batteries", shoe: "shoes" },
+      ...{ hoodie: "hoodies", tie: "ties", scarf: "scarves", knife: "knives", shelf: "shelves" },
+      ...{ lens: "lenses", canvas: "canvases", man: "men's", woman: "womens", child: "children" },
+    });
+    const others = ["dressing", "shorts", "short", "organic", "organ", "tights", "tight"];
+    const { find } = await newStore([...pairs.flat(), ...others].map((word) => named(word)));
+    for (const pair of pairs) {
+      for (const word of pair) {
+        expect((await find(word)).toSorted(), word).toEqual(pair.toSorted());
+      }
+    }
+    for (const word of others) expect(await find(word), word).toEqual([word]);
+  });
+
+  it("accepts errors by the length of a word, and puts exact words first", async () => {
+    const { find } = await newStore([
+      named("Blue snowboard with a warm jacket"),
+      named("Blue snowboart jacket"),
+      named("Hat boat snowboard"),
+      named("White dress"),
+    ]);
+    expect(await find("bpat"), "1 error in 4 letters").toEqual(["Hat boat snowboard"]);
+    expect(await find("jakket"), "1 error in 6 letters").toHaveLength(2);
+    expect(await find("xsnowbord"), "2 errors in 8 letters").toHaveLength(2);
+    for (const text of ["hit", "bpt", "jakkot", "snxxbxard", "blue hit"]) {
+      expect(await find(text), text).toEqual([]);
+    }
+    // The end of these words is not a plural.
+    for (const text of ["dres", "drses", "whtie"])
+      expect(await find(text), text).toEqual(["White dress"]);
+    // Both products have "blue" and a similar jacket, and only one has the exact "snowboard".
+    expect(await find("blue snowboard jakcet")).toEqual([
+      "Blue snowboard with a warm jacket",
+      "Blue snowboart jacket",
+    ]);
+  });
+
+  // The engine refuses a search with too many parts, and each similar word is one part or more.
+  it("accepts errors when each word has many similar words", async () => {
+    const letters = [..."abcdefghijklmnopqrstuvwxyz"];
+    const words = ["stone", "maple", "cloud", "tiger", "piano", "lemon", "river", "chair"];
+    const similar = words.flatMap((word) =>
+      [0, 2, 4].flatMap((at) => letters.map((x) => word.slice(0, at) + x + word.slice(at + 1))),
+    );
+    const both = (text: string) => ({ en: text, fr: text });
+    const { find } = await newStore([
+      ...[0, 1, 2].map((part) => {
+        const text = both(similar.filter((_, i) => i % 3 === part).join(" "));
+        return product(`similar ${part}`, {}, { title: text, description: text, tags: [text.en] });
+      }),
+      product("1", {}, { title: both(`${words.join(" ")} snowboard`) }),
+    ]);
+    for (const locale of ["en", "fr"]) {
+      expect(await find(`${words.join(" ")} snowbaord`, locale), locale).toEqual(["1"]);
+    }
+  });
+
+  // Long texts use much time and memory of the engine, which all stores share.
+  it("accepts errors only in the first words of a long text, and in no very long word", async () => {
+    const words = [..."abcdefghijklmnopqrst"].map((letter) => letter.repeat(5));
+    const long = "abcdefghij".repeat(3);
+    const { find } = await newStore([named(words.join(" ")), named(`${long} ${long}k`)]);
+    const withError = (at: number) => words.map((word, i) => (i === at ? `${word}x` : word));
+    expect(await find(withError(0).join(" "))).toEqual([words.join(" ")]);
+    expect(await find(withError(19).join(" "))).toEqual([]);
+    expect(await find(withError(19).join("-"))).toEqual([]);
+    expect(await find(`x${long.slice(1)}`)).toEqual([`${long} ${long}k`]);
+    expect(await find(`x${long.slice(1)}k`)).toEqual([]);
+    // The engine compares bytes, and each of these letters has 3.
+    const [short, tall] = ["スニーカーブルー", "スニーカーブルー".repeat(3)];
+    const japanese = await newStore([named(short), named(tall)]);
+    expect(await japanese.find(`${short}ア`, "ja")).toEqual([short]);
+    expect(await japanese.find(`${tall}ア`, "ja")).toEqual([]);
+    // The parts of a very long code are no longer a phrase.
+    expect(await find(words.slice(0, 6).join("-"))).toEqual([words.join(" ")]);
+    expect(await find(words.join("-"))).toEqual([]);
+  });
+
+  it("does not need a small word, but puts a product that has it first", async () => {
+    const description = { en: "Take a tablet on each day" };
+    const titled = (id: string, title: string, more: Partial<Product> = {}) =>
+      product(id, {}, { title: { en: title }, description, vendor: "Other", ...more });
+    // Products with the same number have the order of their IDs, and the best ones have the last IDs.
+    const { find } = await newStore([
+      titled("1", "Vitamin C"),
+      titled("2", "Vitamin A"),
+      titled("3", "Shoes"),
+      titled("4", "Shoes", { vendor: "On" }),
+    ]);
+    expect(await find("vitamin a")).toEqual(["2", "1"]);
+    expect(await find("vitamni a")).toEqual(["2", "1"]);
+    expect(await find("on shoes")).toEqual(["4", "3"]);
+  });
+
+  it("needs the exact parts of a code in their order", async () => {
+    const variant = (sku: string) => ({
+      ...{ id: sku, sku, available: true, options: [], prices: {} },
+    });
+    const { find, complete } = await newStore([
+      named("One", { variants: [variant("AB-12-34"), variant("AB-56-78")] }),
+      named("Two", { variants: [variant("ABCDEFGH")] }),
+      named("T shirt"),
+      named("Tshirt"),
+    ]);
+    for (const text of ["AB-12-34", "ab1234", "AB 12 34", "12-34"]) {
+      expect(await find(text), text).toEqual(["One"]);
+    }
+    for (const text of ["AB-12-78", "AB-12-35", "ABCDEFGX"]) {
+      expect(await find(text), text).toEqual([]);
+    }
+    expect(await complete("AB-12-3")).toEqual(["One"]);
+    expect(await complete("ABCDE")).toEqual(["Two"]);
+    expect((await find("t-shirt")).toSorted()).toEqual(["T shirt", "Tshirt"]);
+  });
+
+  it("uses the rules of English for each text in English, and only there", async () => {
+    const shirt = { fr: "Les robes de nuit", en: "The night dress", "en-GB": "The nightgowns" };
+    const { find } = await newStore(
+      [
+        product("1", {}, { title: shirt, vendor: "Example" }),
+        product("2", {}, { title: { fr: "Robe nouvel an" } }),
+        product("3", {}, { title: { fr: "Robe nouvel hiver" } }),
+      ],
+      {},
+      "fr",
+    );
+    expect(await find("nouvel an", "fr")).toEqual(["2"]);
+    expect(await find("les robes", "fr")).toEqual(["1"]);
+    expect((await find("robe", "fr")).toSorted(), "no plural in French").toEqual(["2", "3"]);
+    expect(await find("a night dresses with example", "en")).toEqual(["1"]);
+    expect(await find("nightgown", "en-GB")).toEqual(["1"]);
+    // The small words count when a shopper writes in a different language.
+    expect(await find("dress for", "fr")).toEqual([]);
+  });
+
+  it("ignores accents and case, and finds words of languages without spaces", async () => {
+    const { find, complete } = await newStore([
+      named("sneaker", {
+        title: { en: "sneaker", ja: "赤いスニーカー", el: "ΚΌΚΚΙΝΑ ΠΑΠΟΎΤΣΙΑ" },
+        vendor: "NIKE",
+      }),
+      named("Größe Übergröße", { description: { en: "Cafe\u0301 İstanbul" } }),
+    ]);
+    // The vendor is only in the default language, which has different rules.
+    for (const text of ["NIKEスニーカー", "赤いNIKE", "ｎｉｋｅ"]) {
+      expect(await find(text, "ja"), text).toEqual(["sneaker"]);
+    }
+    expect(await complete("NIKEスニ", { locale: "ja" })).toEqual(["sneaker"]);
+    expect(await find("κοκκινα παπούτσια", "el")).toEqual(["sneaker"]);
+    for (const text of ["GRÖSSE", "ubergrosse", "café", "istanbul"]) {
+      expect(await find(text), text).toEqual(["Größe Übergröße"]);
+    }
+  });
+
+  it("completes only the last word, also a long one, and puts complete words first", async () => {
+    const long = "Donaudampfschifffahrtskapitän";
+    const { complete } = await newStore([
+      named(`${long} hat`, { description: { en: "Waterproof" } }),
+      named("Boots"),
+      named("Boo"),
+      named("Bootleg jeans"),
+    ]);
+    for (let length = 1; length <= long.length; length++) {
+      const text = long.slice(0, length);
+      expect(await complete(text), text).toEqual([`${long} hat`]);
+    }
+    expect((await complete("boo"))[0]).toBe("Boo");
+    expect((await complete("boots"))[0]).toBe("Boots");
+    expect(await complete("boo", { limit: 1 })).toHaveLength(1);
+    expect(await complete("boo jeans")).toEqual([]);
+    expect(await complete("boot for the je")).toEqual([]);
+    expect(await complete("bootleg for the")).toEqual(["Bootleg jeans"]);
+    // A description helps only with complete words.
+    expect(await complete("waterproof")).toEqual([`${long} hat`]);
+    expect(await complete("wat")).toEqual([]);
+  });
+
+  it("answers each strange text", async () => {
+    const { find, complete } = await newStore([named("Hat 🧦")]);
+    const nothing = ["\0", '"', "- -", "*", "&", "™", "½", "\u0301", "\ud800", "a".repeat(200)];
+    const parts = ["shrit ", "ab-", "abcd.", "abcd_", "abcd-efgh ", "靴", "é ", "1 ", "the "];
+    const long = parts.map((part) => part.repeat(200).slice(0, 200));
+    for (const text of [...nothing, ...long]) {
+      expect(await find(text), text).toEqual([]);
+      expect(await complete(text), text).toEqual([]);
+    }
+    expect(await find("🧦")).toEqual(["Hat 🧦"]);
+    expect(await find("½ ™ hat & \u0301")).toEqual(["Hat 🧦"]);
   });
 });
