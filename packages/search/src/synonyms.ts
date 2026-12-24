@@ -1,5 +1,5 @@
 import type { Locale } from "@primrow/core";
-import { isEnglish, keysOf, type SearchWord, withoutHyphens, wordsOf } from "./words.ts";
+import { countParts, isEnglish, keysOf, type SearchWord, wordsOf } from "./words.ts";
 
 /** A search for one of the texts in `from` also finds what a search for each text in `to` finds. */
 export interface Synonym {
@@ -19,13 +19,8 @@ export interface Synonyms {
   split(words: SearchWord[], locale: Locale): Phrase[];
 }
 
-/**
- * The engine accepts a limited number of parts in one search. A word with a hyphen has two, because
- * the engine also searches for it without the hyphen.
- */
+/** The engine accepts a limited number of words in one search, and makes some words of "No.5". */
 const MAX_PARTS = 40;
-const countParts = (words: SearchWord[]) =>
-  words.reduce((sum, { word }) => sum + (withoutHyphens(word) === word ? 1 : 2), 0);
 
 /** Takes the first synonym of each phrase, then the second one, until the limit. */
 function limitParts(phrases: Phrase[]): Phrase[] {
@@ -36,7 +31,7 @@ function limitParts(phrases: Phrase[]): Phrase[] {
     for (const [index, { synonyms }] of phrases.entries()) {
       const words = synonyms[place];
       if (!words) continue;
-      left -= countParts(words);
+      for (const { word } of words) left -= countParts(word);
       if (left < 0) return limited;
       limited[index]?.synonyms.push(words);
     }

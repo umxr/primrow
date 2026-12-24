@@ -26,6 +26,7 @@ const STORE: TestStore = {
   collections: [{ id: 1, title: "All", productIds: [1, 2] }],
 };
 const [EUROPE, GERMANY, BRITAIN] = STORE.markets as [TestMarket, TestMarket, TestMarket];
+const AMERICA: TestMarket = { id: 6, countries: ["US"], currency: "USD", rate: 5 };
 const COLLECTION = `collections/${encodeURIComponent(gid("Collection", 1))}/products`;
 
 interface ComparisonDriver {
@@ -160,17 +161,17 @@ async function installMarkets(name: string, markets: TestMarket[], backupRegion 
 
   const { source } = one;
   /** Starts the comparison with Shopify. An import with the new markets follows. */
-  async function setMarkets(next: TestMarket[]) {
-    source.store = { ...source.store, markets: next };
+  async function setMarkets(next: TestMarket[], backup = backupRegion) {
+    source.store = { ...source.store, markets: next, backupRegion: backup };
     const file = new URL("../../packages/shopify/src/acceptance-driver.ts", import.meta.url);
     const { driver } = (await import(file.href)) as { driver: ComparisonDriver };
     await driver.requestComparison(database.url, domain, "recent");
   }
   /** Shopify has started to make the file of the products, but does not give it. */
-  async function setMarketsAndHold(next: TestMarket[]) {
+  async function setMarketsAndHold(next: TestMarket[], backup?: string) {
     const { length } = source.operations;
     source.isHeld = true;
-    await setMarkets(next);
+    await setMarkets(next, backup);
     await waitUntil("an import starts", async () => source.operations.length > length);
   }
   return { source, find, readState, setMarkets, setMarketsAndHold };
@@ -214,10 +215,47 @@ it("keeps the shoppers in their market when the import of a new one fails", {
 }, async () => {
   const store = await installMarkets("failed-import", [EUROPE, BRITAIN]);
   store.source.hasBulkAccess = false;
-  await store.setMarkets([EUROPE, GERMANY, BRITAIN]);
+  await store.setMarkets([EUROPE, GERMANY, BRITAIN, AMERICA], "US");
   await waitUntil("the import fails", async () => (await store.readState()) === "failed");
   await waitForServer();
   expect(await store.find("DE")).toBe("2 for 20 EUR");
+  for (const country of ["US", "BR"]) expect(await store.find(country)).toBe("2 for 10 GBP");
+});
+
+it("keeps the shoppers in the market of the backup region until their new market is complete", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installMarkets("new-country", [EUROPE, BRITAIN]);
+  // The new market is also for the countries without a market.
+  await store.setMarketsAndHold([EUROPE, BRITAIN, AMERICA], "US");
+  await waitForServer();
+  for (const country of ["US", "BR"]) expect(await store.find(country)).toBe("2 for 10 GBP");
+  store.source.isHeld = false;
+  for (const country of ["US", "BR"]) {
+    await waitUntil(country, async () => (await store.find(country)) === "2 for 50 USD");
+  }
+});
+
+it("moves the shoppers of a replaced market when the products are there", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installMarkets("replaced", [EUROPE, BRITAIN]);
+  await store.setMarketsAndHold([EUROPE, { ...BRITAIN, id: 7, rate: 4 }]);
+  await waitForServer();
+  expect(await store.find("GB")).toBe("2 for 10 GBP");
+
+  // Shopify gives the products, but not yet the collections.
+  const { source } = store;
+  const { length } = source.operations;
+  source.isHeld = false;
+  await waitUntil("the products", async () => source.operations.at(-1)?.status === "COMPLETED");
+  source.isHeld = true;
+  await waitUntil("the collections", async () => source.operations.length > length);
+  for (const country of ["GB", "BR"]) {
+    await waitUntil(country, async () => (await store.find(country)) === "2 for 40 GBP");
+  }
+  expect(await store.readState()).toBe("running");
+  source.isHeld = false;
 });
 
 it("has the prices of a market also when a smaller market has some of its countries", {

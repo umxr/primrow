@@ -17,7 +17,7 @@ import type {
   SearchQuery,
 } from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
-import { createSynonyms } from "./synonyms.ts";
+import { createSynonyms, type Synonyms } from "./synonyms.ts";
 
 describe("with a false engine", () => {
   let server: Server | undefined;
@@ -362,10 +362,15 @@ describe("with the real engine", () => {
     }
   });
 
-  it("accepts the largest synonyms with hyphens together with the largest rules", async () => {
+  it.each([
+    ["a hyphen", (index: number) => `ab${index}-shirt`],
+    // The engine makes two words of each of these.
+    ["a dot", (index: number) => `no.${index}`],
+    ["a colon", (index: number) => `${index}:9`],
+  ])("accepts the largest synonyms with %s together with the largest rules", async (_, toWord) => {
     const own = ["sofa", "lamp", "chair", "rug"];
     const words = [...own, "red", "blue", "green", "black", "white", "long"];
-    const synonymsWithHyphen = Array.from({ length: 40 }, (_, index) => `ab${index}-shirt`);
+    const others = Array.from({ length: 40 }, (_, index) => toWord(index));
     const letter = (index: number) => String.fromCharCode(97 + (index % 26));
     // The engine counts only the similar words that a product has.
     const similar = Array.from(
@@ -386,13 +391,13 @@ describe("with the real engine", () => {
       );
     const { find, complete } = await newStore([
       everywhere(words.join(" ")),
-      everywhere(synonymsWithHyphen.join(" ")),
+      everywhere(others.join(" ")),
       ...similar.map((word) => everywhere(`${own.join(" ")} ${word}`)),
     ]);
     const synonyms = createSynonyms(
       own.map((word, index) => ({
         from: [word],
-        to: synonymsWithHyphen.slice(index * 10, index * 10 + 10),
+        to: others.slice(index * 10, index * 10 + 10),
       })),
     );
     const many = Array.from({ length: 250 }, (_, index) => `Product ${index}`);
@@ -411,6 +416,18 @@ describe("with the real engine", () => {
       expect(usual.length).toBeGreaterThan(0);
       expect(await find(mistake, locale, { synonyms }), locale).toEqual(usual);
     }
+  });
+
+  it("searches without the synonyms when they are too large for the engine", async () => {
+    const { find } = await newStore([named("Sofa"), named("Couch"), named("Velvet sofa")]);
+    // These do not come from `createSynonyms`, which has a limit.
+    const isLast = false;
+    const large = Array.from({ length: 1100 }, (_, index) => [{ word: `couch${index}`, isLast }]);
+    const synonyms: Synonyms = {
+      split: (words) => words.map((word) => ({ words: [word], synonyms: large })),
+    };
+    expect(await find("sofa", "en", { synonyms })).toEqual(await find("sofa"));
+    expect(await find("velvte sofa", "en", { synonyms })).toEqual(["Velvet sofa"]);
   });
 
   it("needs all words of a synonym, in each place of a product", async () => {

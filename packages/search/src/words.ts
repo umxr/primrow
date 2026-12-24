@@ -1,6 +1,8 @@
 import type { Locale } from "@primrow/core";
 
 const HYPHENS = "\\-\\u2010\\u2011";
+/** One word can have these signs between its parts, such as "t-shirt", "men's" or "16:9". */
+const SIGNS = `[${HYPHENS}'’.:·,;]`;
 const EASTERN = "\\p{sc=Han}\\p{sc=Hiragana}[\\p{scx=Katakana}&&\\p{L}]";
 /** A sign such as "½" or "™" is not a letter, because a product must not need it. */
 const LETTER = `[[\\p{L}\\p{Nd}\\p{Nl}]--[${EASTERN}]]`;
@@ -8,7 +10,7 @@ const LETTER = `[[\\p{L}\\p{Nd}\\p{Nl}]--[${EASTERN}]]`;
 const PART = `${LETTER}[[\\p{L}\\p{M}\\p{Nd}\\p{Nl}_\\u200c\\u200d]--[${EASTERN}]]*`;
 /** Chinese and Japanese have no spaces, so the engine makes a word of each of their characters. */
 const WORDS = new RegExp(
-  `[\\p{sc=Han}\\p{sc=Hiragana}]|[\\p{scx=Katakana}&&\\p{L}]+|${PART}(?:[${HYPHENS}'’.:·,;]${PART})*`,
+  `[\\p{sc=Han}\\p{sc=Hiragana}]|[\\p{scx=Katakana}&&\\p{L}]+|${PART}(?:${SIGNS}${PART})*`,
   "gv",
 );
 /** The check before the first letter keeps the time short for a very long word. */
@@ -38,6 +40,10 @@ const APOSTROPHES = /[‘’＇]/g;
 /** Gives undefined for a text of signs only. */
 const splitWords = (cleaned: string) =>
   cleaned.replace(APOSTROPHES, "'").replace(BETWEEN_WORDS, " ").match(WORDS) ?? undefined;
+
+const ALL_SIGNS = new RegExp(SIGNS, "gv");
+/** The engine makes this number of words at most. For example, "No.5" is two words. */
+export const countParts = (word: string) => word.split(ALL_SIGNS).length;
 
 const HYPHEN = new RegExp(`[${HYPHENS}]`, "g");
 export const withoutHyphens = (word: string) => word.replace(HYPHEN, "");

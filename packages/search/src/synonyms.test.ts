@@ -42,8 +42,8 @@ it("limits the words of all synonyms in one search, and shares them between the 
   expect(found).toEqual([`x=${first}`, `y=${first}`]);
 });
 
-it("counts a word with a hyphen two times, because the engine searches for both of its forms", () => {
-  const names = Array.from({ length: 10 }, (_, index) => `n${index}-shirt`);
+it.each(["-shirt", ".5", ":9", "'s"])("counts the two parts of a word with %s", (end) => {
+  const names = Array.from({ length: 10 }, (_, index) => `n${index}${end}`);
   const from = ["w", "x", "y", "z"];
   const first = names.slice(0, 5).join("=");
   expect(split([{ from, to: names }], "w x y z")).toEqual(from.map((word) => `${word}=${first}`));

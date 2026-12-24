@@ -69,7 +69,7 @@ const product = (id: string, title: string, changes: Partial<Product> = {}): Pro
 async function newStore(products: Product[], market = "eu", defaultLocale = "en") {
   const id = await catalog.createStore({ defaultLocale });
   const store = catalog.forStore(id);
-  await store.saveMarket({ id: market, currency: "EUR" });
+  await store.saveMarkets([{ id: market, currency: "EUR" }]);
   await store.saveProducts(products);
   return { ...store, id };
 }
@@ -270,7 +270,7 @@ it("has each change from the time of the copy in the old and in the new index", 
       if (index !== before && !isChanged) {
         isChanged = true;
         const { rows } = await pool.query("select clock_timestamp() as now");
-        await store.saveMarket({ id: "eu", currency: "EUR" });
+        await store.saveMarkets([{ id: "eu", currency: "EUR" }]);
         await store.saveProducts([product("a", "Blue hat")]);
         await store.removeNotSavedSince(rows[0].now);
       }
@@ -371,7 +371,7 @@ it("accepts products with many metafields, languages and markets", async () => {
     Object.fromEntries(["en", ...names(20, "l")].map((locale) => [locale, `${text} ${locale}`]));
   const markets = names(50, "market");
   const store = await newStore([]);
-  for (const id of markets) await store.saveMarket({ id, currency: "EUR" });
+  await store.saveMarkets(markets.map((id) => ({ id, currency: "EUR" })));
   await store.saveProducts(
     ["1", "2"].map((id) =>
       product(id, "", {
