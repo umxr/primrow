@@ -1,0 +1,93 @@
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import {
+  createCatalog,
+  createRuleSets,
+  MAX_VERSIONS,
+  migrate,
+  type RuleSets,
+  StaleVersionError,
+  type StoreId,
+  UnknownStoreError,
+} from "./index.ts";
+
+let database: TestDatabase;
+let pool: Pool;
+let sets: RuleSets;
+
+beforeAll(async () => {
+  database = await startPostgres();
+  pool = new Pool({ connectionString: database.url });
+  await migrate(pool);
+  sets = createRuleSets(pool);
+}, 120_000);
+afterAll(async () => {
+  await pool?.end();
+  await database?.stop();
+});
+const newStore = () => createCatalog(pool).createStore({ defaultLocale: "en" });
+const named = (name: string) => ({ rules: [{ name, queries: [name], pin: ["1"] }] });
+
+it("keeps each text of a rule", async () => {
+  const store = await newStore();
+  const content = named(`Blau \u0000 🧦 "\\ \ud800`);
+  await sets.publish(store, (await sets.saveDraft(store, content)).version);
+  expect(await sets.readDraft(store)).toEqual({ version: 1, published: true, ...content });
+  expect(await sets.readPublished(store)).toEqual({ version: 1, content });
+});
+
+it("sends the content of the published version only when it is new", async () => {
+  const store = await newStore();
+  const empty = { version: 0, content: { rules: [] } };
+  expect(await sets.readPublished(store)).toEqual(empty);
+  expect(await sets.readPublished(store, 0)).toEqual({ version: 0 });
+  await sets.publish(store, (await sets.saveDraft(store, named("a"))).version);
+  await sets.saveDraft(store, named("b"));
+  expect(await sets.readPublished(store, 0)).toEqual({ version: 1, content: named("a") });
+  expect(await sets.readPublished(store, 1)).toEqual({ version: 1 });
+  // A backup of the database can bring an old version back.
+  expect(await sets.readPublished(store, 7)).toEqual({ version: 1, content: named("a") });
+  await createCatalog(pool).deleteStore(store);
+  expect(await sets.readPublished(store, 1)).toEqual(empty);
+});
+
+it("keeps one draft and the last published versions", { timeout: 60_000 }, async () => {
+  const store = await newStore();
+  const count = MAX_VERSIONS + 3;
+  for (let i = 0; i < count; i++) {
+    await sets.saveDraft(store, named("not published"));
+    await sets.publish(store, (await sets.saveDraft(store, named(`${i}`))).version);
+  }
+  const draft = await sets.saveDraft(store, named("draft"));
+  const versions = (await sets.listVersions(store)).map(({ version }) => version);
+  expect(versions).toEqual(
+    Array.from({ length: MAX_VERSIONS }, (_, index) => draft.version - 1 - 2 * index),
+  );
+  const { rows } = await pool.query("select from rule_version where store_id = $1", [store]);
+  expect(rows).toHaveLength(MAX_VERSIONS + 1);
+  expect(await sets.readVersion(store, draft.version)).toBeUndefined();
+  expect(await sets.readVersion(store, versions.at(-1) as number)).toMatchObject(named("3"));
+});
+
+it("accepts one of two changes that start from the same draft at the same time", async () => {
+  const store = await newStore();
+  const { version } = await sets.saveDraft(store, named("a"));
+  const results = await Promise.allSettled([
+    sets.saveDraft(store, named("b"), version),
+    sets.saveDraft(store, named("c"), version),
+    sets.publish(store, version),
+  ]);
+  const refused = results.flatMap((one) => (one.status === "rejected" ? [one.reason] : []));
+  expect(refused.length).toBeGreaterThan(0);
+  expect(refused.every((error) => error instanceof StaleVersionError)).toBe(true);
+  expect((await sets.readDraft(store)).version).toBe(version + 1);
+});
+
+it("refuses a change of a store that does not exist", async () => {
+  const missing = randomUUID() as StoreId;
+  await expect(sets.saveDraft(missing, named("a"))).rejects.toThrow(UnknownStoreError);
+  await expect(sets.publish(missing, 0)).rejects.toThrow(UnknownStoreError);
+  expect(await sets.readDraft(missing)).toEqual({ version: 0, published: false, rules: [] });
+});

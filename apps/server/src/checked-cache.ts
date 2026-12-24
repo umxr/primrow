@@ -31,7 +31,8 @@ function keep<T>(map: Map<string, T>, key: string, value: T, max: number) {
   if (map.size > max) map.delete(map.keys().next().value as string);
 }
 
-type Find<T> = (key: string) => Promise<T | undefined>;
+/** Also gets the value that the cache has now, so that the database can send only a new one. */
+type Find<T> = (key: string, known?: T) => Promise<T | undefined>;
 
 /**
  * Keeps the values of a database for the searches of the shoppers. Throws a CheckError when the
@@ -39,8 +40,11 @@ type Find<T> = (key: string) => Promise<T | undefined>;
  */
 export function createCheckedCache<T extends object>(
   find: Find<T>,
-  isPossible: (key: string) => boolean = () => true,
-): Find<T> {
+  {
+    isPossible = () => true,
+    maxKnown = MAX_KNOWN,
+  }: { isPossible?: (key: string) => boolean; maxKnown?: number } = {},
+): (key: string) => Promise<T | undefined> {
   const known = new Map<string, Known<T>>();
   /** The time of the check. */
   const wrong = new Map<string, number>();
@@ -50,9 +54,9 @@ export function createCheckedCache<T extends object>(
   async function check(key: string) {
     const checkedAt = performance.now();
     try {
-      const value = await find(key);
+      const value = await find(key, known.get(key)?.value);
       if (value) {
-        keep(known, key, { value, checkedAt, checkAgainAt: checkedAt + CHECK_AGAIN_MS }, MAX_KNOWN);
+        keep(known, key, { value, checkedAt, checkAgainAt: checkedAt + CHECK_AGAIN_MS }, maxKnown);
       } else {
         known.delete(key);
         keep(wrong, key, checkedAt, MAX_WRONG);

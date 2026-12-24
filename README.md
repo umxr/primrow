@@ -194,6 +194,42 @@ curl -X PUT http://localhost:3000/v1/filters \
 - A request replaces all filters. `GET /v1/filters` reads them. A change is visible in less than 10 seconds and needs no new index.
 - A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups.
 
+### Pin, boost, bury and hide products
+
+A rule changes the products for some search texts and some collections. Save your rules as a draft with a secret key:
+
+```sh
+curl -X PUT http://localhost:3000/v1/rules/draft \
+  -H "Authorization: Bearer sk_..." -H "Content-Type: application/json" \
+  -d '{ "rules": [
+    {
+      "name": "Summer",
+      "queries": ["shirt", "shirts"],
+      "collections": ["gid://shopify/Collection/1"],
+      "pin": ["gid://shopify/Product/7"],
+      "boost": [{ "filter": "tag", "values": ["new"] }],
+      "bury": [{ "filter": "available", "values": ["false"] }],
+      "hide": [{ "products": ["gid://shopify/Product/9"] }]
+    }
+  ] }'
+```
+
+- **Order:** pinned products are first, then boosted, then normal, then buried. In each of these groups, the products keep their usual order.
+- **Conflict:** for a product with more than one action, the first of these wins: hide, pin, bury, boost. The order of the rules is only important for pinned products: those of the first rule are first.
+- **Pin:** in a search, a pinned product does not need the words of the shopper. It always needs the market and the filters of the shopper. In a collection, it must be a product of the collection.
+- **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
+- **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. Write "shirt" and "shirts" if the rule is for both.
+- **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
+- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values. A search text or a collection can be in 5 rules.
+
+Shoppers do not see a draft. Do these steps to give it to them:
+
+1. Search with `rules=draft` and your secret key to examine the draft.
+2. Send `{ "version": 3 }` to `POST /v1/rules/publish`, with the `version` that the answer to the draft gave you. The change is visible in less than 10 seconds and needs no new index.
+
+- When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
+- `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. To bring it back, save its `rules` as the draft and publish it.
+
 `/openapi.json` describes all endpoints, also those for the keys.
 
 ## Develop

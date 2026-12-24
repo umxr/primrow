@@ -31,6 +31,17 @@ export type {
   Variant,
 } from "./model.ts";
 export {
+  createRuleSets,
+  type Draft,
+  MAX_VERSIONS,
+  type PublishedVersion,
+  type Rule,
+  type RuleProducts,
+  type RuleSet,
+  type RuleSets,
+  StaleVersionError,
+} from "./rule-sets.ts";
+export {
   createStoreFilters,
   type StoreFilter,
   type StoreFilters,

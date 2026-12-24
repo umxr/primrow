@@ -15,3 +15,12 @@ export const refuseInput: Hook<unknown, Env, string, unknown> = (result, c) => {
   const problems = result.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`);
   return c.json({ error: problems.join("; ") }, 400);
 };
+
+export const isUnique = (texts: string[]) => new Set(texts).size === texts.length;
+/** Half of a character cannot be in an address, and the engine cannot find it. */
+export const wellFormed = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((text) => text.isWellFormed(), "The text has a broken character");

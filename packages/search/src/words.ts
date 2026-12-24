@@ -40,6 +40,20 @@ export function toSearchable(text: string): string[] {
   return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
 }
 
+/** The accents of Latin and Greek letters. Other marks are different letters, for example in Hindi. */
+const ACCENTS = /[\u0300-\u036f]/g;
+
+/**
+ * Two texts with the same key are the same text for a rule of the merchant. Capital letters, accents,
+ * spaces, signs and hyphens make no difference.
+ */
+export function textKey(text: string): string {
+  const cleaned = clean(text);
+  const words = cleaned.match(WORDS) ?? [cleaned.trim()];
+  const key = words.map(withoutHyphens).join(" ").toLowerCase();
+  return key.normalize("NFD").replace(ACCENTS, "").normalize("NFC");
+}
+
 export interface SearchWord {
   word: string;
   /** The shopper can continue to write the last word of the text. */

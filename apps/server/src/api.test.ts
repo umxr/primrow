@@ -1,5 +1,5 @@
 import { setTimeout } from "node:timers/promises";
-import type { KeyOwner, Keys, StoreFilters, StoreId } from "@primrow/core";
+import type { KeyOwner, Keys, RuleSets, StoreFilters, StoreId } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
@@ -21,10 +21,12 @@ function start({
   complete = async () => [],
   listCollection = noProducts,
   readStoreFilters = async () => [],
+  readRules = async () => ({ version: 0, content: { rules: [] } }),
   ...changes
 }: Partial<Keys> &
   Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> & {
     readStoreFilters?: StoreFilters["read"];
+    readRules?: RuleSets["readPublished"];
   } = {}) {
   const log = vi.fn();
   const onError = vi.fn();
@@ -38,7 +40,9 @@ function start({
   const engine = { search, complete, listCollection };
   const turns = createTurns(limitsFor(4), 50);
   const storeFilters = { read: readStoreFilters, save: async () => {} };
-  const app = createApp({ checks: {}, api: { keys, storeFilters, engine, turns }, log, onError });
+  const ruleSets = { readPublished: readRules } as Partial<RuleSets> as RuleSets;
+  const api = { keys, storeFilters, ruleSets, engine, turns };
+  const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
       `${path}?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,
@@ -482,4 +486,42 @@ it("limits the groups of a store, and refuses a broken character", async () => {
   ]) {
     expect((await save([filter])).status, JSON.stringify(filter)).toBe(400);
   }
+});
+
+it("gives the engine the rules of the text or the collection, also while the database is down", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const search = vi.fn(noProducts);
+  const listCollection = vi.fn(noProducts);
+  const rule = { queries: ["Shirt"], collections: ["1"], pin: ["a"] };
+  const hide = [{ filter: "available", values: ["false"] }, { products: ["b"] }];
+  const content = { rules: [rule, { queries: ["shirt!"], pin: ["c", "a"], hide }] };
+  const readRules = vi.fn(async (_: StoreId, known?: number) =>
+    known === 7 ? { version: 7 } : { version: 7, content },
+  );
+  const { read } = start({ search, listCollection, readRules });
+  const none = { hide: [], pin: [], bury: [], boost: [] };
+  const all = { by: "id", values: ["b"] };
+  const merged = { ...none, pin: ["a", "c"], hide: [{ by: "available", value: false }, all] };
+  for (let round = 0; round < 3; round++) {
+    // In the second round, the database has no new version.
+    if (round === 2) readRules.mockRejectedValue(new Error("no database"));
+    for (const [q, rules] of [
+      ["SHIRT", merged],
+      ["shirts", undefined],
+      ["", undefined],
+    ] as const) {
+      expect((await read({ q })).status).toBe(200);
+      const query = expect.objectContaining({ rules });
+      expect(search).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
+    }
+    expect((await read({}, "/v1/collections/1/products")).status).toBe(200);
+    const query = expect.objectContaining({ rules: { ...none, pin: ["a"] } });
+    expect(listCollection).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
+    vi.advanceTimersByTime(6000);
+  }
+  expect(readRules).toHaveBeenCalledTimes(3);
+
+  const down = start({ readRules });
+  expect((await down.read()).status, "nobody knows the hidden products").toBe(503);
+  expect(down.log).toHaveBeenCalledOnce();
 });

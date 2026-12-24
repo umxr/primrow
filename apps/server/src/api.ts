@@ -6,6 +6,10 @@ import {
   KeyLimitError,
   type KeyOwner,
   type Keys,
+  MAX_VERSIONS,
+  type PublishedVersion,
+  type RuleSets,
+  StaleVersionError,
   type StoreFilters,
   type StoreId,
   UnknownKeyError,
@@ -39,16 +43,20 @@ import {
   toCountable,
   useStoreFilters,
 } from "./filters.ts";
-import { bearerTokenOf, content, failure } from "./http.ts";
+import { bearerTokenOf, content, failure, isUnique, wellFormed } from "./http.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
+import { type ActiveRules, activate, RULES_DESCRIPTION, ruleSetShape } from "./rules.ts";
 import { NoTurnError, type Turns } from "./turns.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
 const RETRY_AFTER_S = 5;
 const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
-const MAX_KEY_REQUEST_BYTES = 10_000;
+const MAX_SMALL_REQUEST_BYTES = 10_000;
 const MAX_FILTERS_REQUEST_BYTES = 200_000;
+const MAX_RULES_REQUEST_BYTES = 1_000_000;
+/** The rules of one store can be large, and the server keeps those of many stores. */
+const MAX_KNOWN_RULE_SETS = 1000;
 const MAX_STORE_FILTERS = 25;
 const MAX_GROUPS = 50;
 /** "count=store" can ask the engine for all of them in one request. */
@@ -67,6 +75,7 @@ export interface MerchantLogin {
 export interface ApiDependencies {
   keys: Keys;
   storeFilters: StoreFilters;
+  ruleSets: RuleSets;
   engine: Pick<SearchEngine, "search" | "complete" | "listCollection">;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
@@ -94,6 +103,10 @@ const shopperParameters = {
   locale: z.string().min(1).max(35).openapi({
     description: "The language. A text without a translation is in the default language",
     example: "en",
+  }),
+  rules: z.enum(["draft"]).optional().openapi({
+    description:
+      "Shows the draft of the rules and not the published version. Only for a secret key",
   }),
 };
 const listParameters = {
@@ -238,14 +251,6 @@ const NewKey = z
       .openapi({ description: "Only for you", example: "Storefront" }),
   })
   .openapi("NewApiKey");
-const isUnique = (names: string[]) => new Set(names).size === names.length;
-/** Half of a character cannot be in an address, and the engine cannot find it. */
-const wellFormed = (max: number) =>
-  z
-    .string()
-    .min(1)
-    .max(max)
-    .refine((text) => text.isWellFormed(), "The text has a broken character");
 const filterText = wellFormed(1000);
 const Group = z
   .strictObject({
@@ -304,6 +309,31 @@ const AllStoreFilters = z
       .openapi({ description: "The storefront gets them in this order" }),
   })
   .openapi("StoreFilters");
+/** The largest number that the database accepts. */
+const versionNumber = z.number().int().min(0).max(2_147_483_647);
+const NewDraft = z
+  .strictObject({
+    ...ruleSetShape,
+    basedOn: versionNumber.optional().openapi({
+      description:
+        "The version that you changed. When the draft has a different version now, the server refuses the request, and the changes of the other person stay",
+    }),
+  })
+  .openapi("NewRuleDraft");
+const Draft = z
+  .object({
+    version: versionNumber.openapi({ description: "0 when the store has no rules yet" }),
+    published: z.boolean().openapi({ description: "True when the shoppers have this version" }),
+    ...ruleSetShape,
+  })
+  .openapi("RuleDraft");
+const Published = z
+  .object({ version: versionNumber, publishedAt: z.iso.datetime() })
+  .openapi("PublishedRules");
+const toPublishedAnswer = <T extends PublishedVersion>({ publishedAt, ...rest }: T) => ({
+  ...rest,
+  publishedAt: publishedAt.toISOString(),
+});
 const Key = z
   .object({
     id: z.string(),
@@ -337,10 +367,26 @@ function unavailable(c: Context) {
 
 export function addApi(
   app: OpenAPIHono,
-  { keys, storeFilters, engine, turns, trustedProxies, login, log = () => {} }: ApiDependencies,
+  {
+    keys,
+    storeFilters,
+    ruleSets,
+    engine,
+    turns,
+    trustedProxies,
+    login,
+    log = () => {},
+  }: ApiDependencies,
 ): void {
-  const findOwner = createCheckedCache(keys.findOwner, hasKeyFormat);
+  const findOwner = createCheckedCache((key) => keys.findOwner(key), { isPossible: hasKeyFormat });
   const findStoreFilters = createCheckedCache((storeId) => storeFilters.read(storeId as StoreId));
+  const findPublishedRules = createCheckedCache<ActiveRules>(
+    async (storeId, known) => {
+      const { version, content } = await ruleSets.readPublished(storeId as StoreId, known?.version);
+      return content ? activate(version, content) : known;
+    },
+    { maxKnown: MAX_KNOWN_RULE_SETS },
+  );
   const limitRequests = createRateLimiter(RATE);
 
   let logAgainAt = 0;
@@ -437,14 +483,29 @@ export function addApi(
     );
   }
 
+  async function readDraftRules(storeId: StoreId) {
+    try {
+      const { version, ...content } = await ruleSets.readDraft(storeId);
+      return activate(version, content);
+    } catch (error) {
+      const { code, message } = error as Error & { code?: string };
+      throw new CheckError(code ?? message, { cause: error });
+    }
+  }
+
   /** Gives the products, or the reason that there are none. */
   async function answer<T extends object>(
     c: Context,
-    { storeId, shopper: client }: Caller,
-    find: (inTurn: InTurn) => Promise<T>,
+    { storeId, shopper: client, type }: Caller,
+    wanted: "draft" | undefined,
+    find: (rules: ActiveRules | undefined, inTurn: InTurn) => Promise<T>,
   ) {
+    if (wanted && type !== "secret") {
+      return c.json({ error: "rules: Only a secret key can use this parameter" }, 403);
+    }
     try {
-      return c.json(await find((search) => turns.take({ storeId, client }, search)), 200);
+      const rules = await (wanted ? readDraftRules(storeId) : findPublishedRules(storeId));
+      return c.json(await find(rules, (search) => turns.take({ storeId, client }, search)), 200);
     } catch (error) {
       if (error instanceof NoTurnError) {
         c.header("Retry-After", String(RETRY_TURN_AFTER_S));
@@ -464,19 +525,20 @@ export function addApi(
   /** Gives one page with the filters of the request and the groups of the store. */
   function answerPage(
     c: Context<{ Variables: { caller: Caller; filters: Filter[]; counts: string[] } }>,
-    page: number,
+    { page, rules: wanted }: { page: number; rules?: "draft" | undefined },
     find: (
       query: Required<Pick<ListQuery, "filters" | "counts" | "groups">>,
+      rules: ActiveRules | undefined,
       inTurn: InTurn,
     ) => Promise<SearchResult>,
   ) {
     const { caller, filters, counts: names } = c.var;
-    return answer(c, caller, async (inTurn) => {
+    return answer(c, c.var.caller, wanted, async (rules, inTurn) => {
       const isNecessary = needsStoreFilters(filters, names);
       const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
       const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
       const query = { filters, counts: named.map(({ one }) => one), groups };
-      const { counts = [], ...result } = await find(query, inTurn);
+      const { counts = [], ...result } = await find(query, rules, inTurn);
       const counted = counts.map(({ range, ...count }, index) => ({
         filter: named[index]?.filter ?? "",
         ...count,
@@ -487,7 +549,11 @@ export function addApi(
   }
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow("public", "secret");
-  const failures = { 400: failure("A parameter is not valid"), ...refusals };
+  const failures = {
+    400: failure("A parameter is not valid"),
+    403: failure("Only a secret key can search with the draft of the rules"),
+    ...refusals,
+  };
   const onePage = {
     200: { description: "One page of products", content: content(SearchResults) },
     ...failures,
@@ -506,10 +572,11 @@ export function addApi(
       responses: onePage,
     }),
     (c) => {
-      const { q: text, ...query } = c.req.valid("query");
-      return answerPage(c, query.page, (parts, inTurn) =>
-        engine.search(c.var.caller.storeId, { ...query, text, ...parts }, inTurn),
-      );
+      const { q: text, rules: wanted, ...query } = c.req.valid("query");
+      return answerPage(c, { ...query, rules: wanted }, (parts, active, inTurn) => {
+        const rules = text ? active?.forText(text) : undefined;
+        return engine.search(c.var.caller.storeId, { ...query, text, ...parts, rules }, inTurn);
+      });
     },
   );
 
@@ -527,11 +594,12 @@ export function addApi(
       },
     }),
     (c) => {
-      const { q: text, ...query } = c.req.valid("query");
-      const { caller } = c.var;
-      return answer(c, caller, async (inTurn) => ({
-        products: await engine.complete(caller.storeId, { ...query, text }, inTurn),
-      }));
+      const { q: text, rules: wanted, ...query } = c.req.valid("query");
+      return answer(c, c.var.caller, wanted, async (active, inTurn) => {
+        const rules = active?.forText(text);
+        const { storeId } = c.var.caller;
+        return { products: await engine.complete(storeId, { ...query, text, rules }, inTurn) };
+      });
     },
   );
 
@@ -549,16 +617,20 @@ export function addApi(
     }),
     (c) => {
       const { id: collection } = c.req.valid("param");
-      const query = c.req.valid("query");
-      return answerPage(c, query.page, (parts, inTurn) =>
-        engine.listCollection(c.var.caller.storeId, { ...query, collection, ...parts }, inTurn),
-      );
+      const { rules: wanted, ...query } = c.req.valid("query");
+      return answerPage(c, { ...query, rules: wanted }, (parts, active, inTurn) => {
+        const rules = active?.forCollection(collection);
+        const all = { ...query, collection, ...parts, rules };
+        return engine.listCollection(c.var.caller.storeId, all, inTurn);
+      });
     },
   );
 
   for (const [path, maxSize] of [
-    ["/v1/keys", MAX_KEY_REQUEST_BYTES],
+    ["/v1/keys", MAX_SMALL_REQUEST_BYTES],
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
+    ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
+    ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
   ] as const) {
     app.use(path, limitBody(maxSize));
   }
@@ -614,6 +686,161 @@ export function addApi(
         if (error instanceof UnknownStoreError) {
           return c.json({ error: "The key is not valid" }, 401);
         }
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  /** Only a person or a server of the merchant can use the endpoints below. */
+  const forMerchants = {
+    security: keySecurity,
+    middleware: allow("secret", "merchant"),
+  };
+  const merchantRefusals = { 403: notForPublicKeys, ...refusals };
+  const bodyRefusals = {
+    400: failure("The request is not valid. The old rules stay"),
+    409: failure("The draft now has a different version. Read it again"),
+    413: failure("The request is too large"),
+    415: failure("The content type is not application/json"),
+  };
+  /** Gives the answer for each error of a change of the rules. */
+  function rulesFailed(c: Context, error: unknown) {
+    if (error instanceof StaleVersionError) return c.json({ error: error.message }, 409);
+    // The store went away after the check of the key.
+    if (error instanceof UnknownStoreError) return c.json({ error: "The key is not valid" }, 401);
+    return databaseFailed(c, error);
+  }
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/rules/draft",
+      summary: "Read the rules that the merchant saved last",
+      ...forMerchants,
+      responses: {
+        200: { description: "The draft", content: content(Draft) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        return c.json(await ruleSets.readDraft(c.var.caller.storeId), 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/v1/rules/draft",
+      summary: "Replace the draft of the rules",
+      description: `The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. ${RULES_DESCRIPTION}`,
+      ...forMerchants,
+      request: { body: { content: content(NewDraft), required: true } },
+      responses: {
+        200: { description: "The new draft", content: content(Draft) },
+        ...bodyRefusals,
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { basedOn, ...rules } = c.req.valid("json");
+      try {
+        return c.json(await ruleSets.saveDraft(c.var.caller.storeId, rules, basedOn), 200);
+      } catch (error) {
+        return rulesFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/rules/publish",
+      summary: "Give the draft to the shoppers",
+      description:
+        "The change is visible after 10 seconds at most. To bring an old version back, save its rules as the draft and publish it.",
+      ...forMerchants,
+      request: {
+        body: {
+          content: content(
+            z
+              .strictObject({
+                version: versionNumber.openapi({ description: "The version of the draft" }),
+              })
+              .openapi("RulesToPublish"),
+          ),
+          required: true,
+        },
+      },
+      responses: {
+        200: { description: "The published version", content: content(Published) },
+        ...bodyRefusals,
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        const { version } = c.req.valid("json");
+        const published = await ruleSets.publish(c.var.caller.storeId, version);
+        return c.json(toPublishedAnswer(published), 200);
+      } catch (error) {
+        return rulesFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/rules/versions",
+      summary: "List the published versions of the rules",
+      ...forMerchants,
+      responses: {
+        200: {
+          description: `The version that the shoppers have is first. The server keeps the last ${MAX_VERSIONS}`,
+          content: content(z.object({ versions: z.array(Published) })),
+        },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        const versions = await ruleSets.listVersions(c.var.caller.storeId);
+        return c.json({ versions: versions.map(toPublishedAnswer) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/rules/versions/{version}",
+      summary: "Read a published version of the rules",
+      ...forMerchants,
+      request: { params: z.object({ version: z.coerce.number().pipe(versionNumber) }) },
+      responses: {
+        200: {
+          description: "The version and its rules",
+          content: content(Published.extend(ruleSetShape).openapi("PublishedRulesWithContent")),
+        },
+        400: failure("The version is not a number"),
+        404: failure("The store has no published version with this number"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        const { version } = c.req.valid("param");
+        const found = await ruleSets.readVersion(c.var.caller.storeId, version);
+        return found
+          ? c.json(toPublishedAnswer(found), 200)
+          : c.json({ error: "The store has no published version with this number" }, 404);
+      } catch (error) {
         return databaseFailed(c, error);
       }
     },
