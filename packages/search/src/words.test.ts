@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { canHaveError, isEnglish, textKey, toSearchable, wordsOf } from "./words.ts";
+import {
+  canHaveError,
+  isEnglish,
+  joinNumber,
+  splitNumber,
+  textKey,
+  toSearchable,
+  wordsOf,
+} from "./words.ts";
 
 const read = (text: string, locale = "en") => wordsOf(text, locale).needed.map(({ word }) => word);
 
@@ -127,5 +135,31 @@ describe("the key of a text", () => {
       const [one = "", other = ""] = pair.split("/");
       expect(textKey(other, "en"), pair).not.toBe(textKey(one, "en"));
     }
+  });
+});
+
+describe("a number with letters", () => {
+  it.each([
+    ["16kg", "16 kg"],
+    ["SPF50", "SPF 50"],
+    ["1.75l", "1.75 l"],
+    ["1,000ml", "1,000 ml"],
+    ["6м", "6 м"],
+  ])("%s is also %s", (joined, divided) => {
+    expect(splitNumber(joined)).toBe(divided);
+    const [first = "", second = ""] = divided.split(" ");
+    expect(joinNumber(first, second)).toBe(joined);
+  });
+
+  it("does not change a code, a number or a word", () => {
+    for (const word of ["B07X9", "16:9", "16", "kg", "men's", "kg.5", "1.", "x".repeat(200)])
+      expect(splitNumber(word), word).toBeUndefined();
+    for (const [one, other] of [
+      ["16", "9"],
+      ["linen", "shirt"],
+      ["1", "6kg"],
+      ["16", "t-shirt"],
+    ] as const)
+      expect(joinNumber(one, other), `${one} ${other}`).toBeUndefined();
   });
 });

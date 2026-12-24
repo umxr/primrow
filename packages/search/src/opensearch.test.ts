@@ -963,6 +963,15 @@ describe("with the real engine", () => {
     expect(await find(words.join("-"))).toEqual([]);
   });
 
+  // 8 synonyms with numbers have so many joined words that the engine refuses some searches with an
+  // error in a word. The answer then has no synonyms at all.
+  it("gives both spellings of a number to the words of the shopper, and not to synonyms", async () => {
+    const synonyms = createSynonyms([{ from: ["weight"], to: ["16 kg"] }]);
+    const { find } = await newStore([named("Kettlebell 16kg"), named("Kettlebell 16 kg")]);
+    expect(await find("16 kg", "en", { synonyms })).toHaveLength(2);
+    expect(await find("weight", "en", { synonyms })).toEqual(["Kettlebell 16 kg"]);
+  });
+
   it("does not need a small word, but puts a product that has it first", async () => {
     const description = { en: "Take a tablet on each day" };
     const titled = (id: string, title: string, more: Partial<Product> = {}) =>
@@ -997,6 +1006,7 @@ describe("with the real engine", () => {
     }
     expect(await complete("AB-12-3")).toEqual(["One"]);
     expect(await complete("ABCDE")).toEqual(["Two"]);
+    expect((await complete("t-sh")).toSorted()).toEqual(["T shirt", "Tshirt"]);
     expect((await find("t-shirt")).toSorted()).toEqual(["T shirt", "Tshirt"]);
   });
 
@@ -1065,7 +1075,8 @@ describe("with the real engine", () => {
   it("answers each strange text", async () => {
     const { find, complete } = await newStore([named("Hat 🧦")]);
     const nothing = ["\0", '"', "- -", "*", "&", "™", "½", "\u0301", "\ud800", "a".repeat(200)];
-    const parts = ["shrit ", "ab-", "abcd.", "abcd_", "abcd-efgh ", "靴", "é ", "1 ", "the "];
+    const words = ["shrit ", "ab-", "abcd.", "abcd_", "abcd-efgh ", "靴", "é ", "1 ", "the "];
+    const parts = [...words, "1 x ", "1x ", "x1"];
     const long = parts.map((part) => part.repeat(200).slice(0, 200));
     for (const text of [...nothing, ...long]) {
       expect(await find(text), text).toEqual([]);

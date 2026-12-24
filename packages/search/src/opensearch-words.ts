@@ -7,7 +7,9 @@ import {
   ENGLISH,
   IRREGULAR_WORDS,
   isEnglish,
+  joinNumber,
   type SearchWord,
+  splitNumber,
   withoutHyphens,
 } from "./words.ts";
 
@@ -87,6 +89,10 @@ const find = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "cross_fields", operator: "and", fields },
 });
 const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
+/** Each word that the last part can become is a part of the search for the engine. */
+const startOfPhrase = (query: string, fields: string[]): Query => ({
+  multi_match: { query, type: "phrase_prefix", max_expansions: 10, fields },
+});
 
 /** The fields that can have a similar word. A similar code is a different product. */
 const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
@@ -97,6 +103,8 @@ const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
  */
 const MAX_SIMILAR_BYTES = 60;
 const MAX_PHRASE_BYTES = 40;
+/** The first pairs of a text can also be one word, such as "16kg" for "16 kg". */
+const MAX_JOINED_PAIRS = 5;
 /**
  * The engine refuses a search with more than 1024 parts. Each similar word is one part for each
  * field. The other parts are for the exact words.
@@ -128,11 +136,24 @@ function limitBytes(queriesOfWords: TextQuery[][], limit: number): TextQuery[][]
   );
 }
 
+/** Gives the joined words that a product can have in the place of each word. */
+function joinedWords(words: SearchWord[]): SearchWord[][] {
+  const joined = words.map((): SearchWord[] => []);
+  let left = MAX_JOINED_PAIRS;
+  for (const [index, { word, isLast }] of words.entries()) {
+    const both = left > 0 && index > 0 && joinNumber(words[index - 1]?.word ?? "", word);
+    if (!both) continue;
+    left--;
+    for (const place of [index - 1, index]) joined[place]?.push({ word: both, isLast });
+  }
+  return joined;
+}
+
 /** Gives one query for each word. A product must have each word in one or more fields. */
 export function wordQueries(
   words: SearchWord[],
   locales: Locale[],
-  { isIncomplete = false, withErrors = false } = {},
+  { isIncomplete = false, withErrors = false, withBothSpellings = false } = {},
 ): Query[] {
   const inFields = (fields: readonly TextField[], part = "") =>
     fields.flatMap((field) =>
@@ -146,19 +167,25 @@ export function wordQueries(
 
   // The parts of a code must be together, because a different code can have the same parts.
   const phrases = limitBytes(
-    words.map(({ word }) => (withoutHyphens(word) === word ? [] : [{ query: word }])),
+    words.map(({ word }) => {
+      if (withoutHyphens(word) !== word) return [{ query: word }];
+      const parts = withBothSpellings ? splitNumber(word) : undefined;
+      return parts ? [{ query: parts }] : [];
+    }),
     MAX_PHRASE_BYTES,
   );
-  const exactQueries = words.map(({ word, isLast }, index): Query[] => {
-    const joined = withoutHyphens(word);
+  const joinedOf = withBothSpellings ? joinedWords(words) : [];
+  const exactQueries = words.map((own, index): Query[] => {
+    const isStart = isIncomplete && own.isLast;
     return [
-      find(joined, all),
-      ...(phrases[index] ?? []).map(
-        ({ query }): Query => ({
-          multi_match: { query, type: "phrase", fields: all },
-        }),
-      ),
-      ...(isIncomplete && isLast ? [find(joined, starts)] : []),
+      ...[own, ...(joinedOf[index] ?? [])].flatMap(({ word, isLast }) => {
+        const joined = withoutHyphens(word);
+        return [find(joined, all), ...(isIncomplete && isLast ? [find(joined, starts)] : [])];
+      }),
+      ...(phrases[index] ?? []).flatMap(({ query }): Query[] => [
+        { multi_match: { query, type: "phrase", fields: all } },
+        ...(isStart ? [startOfPhrase(query, inFields(START_FIELDS))] : []),
+      ]),
     ];
   });
   if (!withErrors) return exactQueries.map(anyOf);
@@ -204,7 +231,8 @@ export function phraseQueries(
   synonyms: Synonyms | undefined,
   options: { isIncomplete?: boolean; withErrors: boolean },
 ): Query[] {
-  const own = wordQueries(words, locales, options);
+  // With both spellings of the synonyms, the engine refuses a long search.
+  const own = wordQueries(words, locales, { ...options, withBothSpellings: true });
   if (!synonyms) return own;
   let start = 0;
   return synonyms.split(words, locale).flatMap((phrase): Query[] => {

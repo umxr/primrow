@@ -216,7 +216,8 @@ describe("the rules of the same set", () => {
 });
 
 it("refuses synonyms that cannot operate, and keeps the old ones", async () => {
-  await useSynonyms({ words: ["sofa", "couch"] });
+  // This one has exactly as many parts as a text can have.
+  await useSynonyms({ words: ["sofa", "couch", "a-b c-d e-f g-h i-j"] });
   const before = await (await shop.send("GET", "rules/draft")).json();
   const many = (length: number) => Array.from({ length }, (_, index) => `word${index}`);
   for (const synonyms of [

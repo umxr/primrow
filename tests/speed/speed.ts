@@ -46,11 +46,13 @@ const makeProduct = (number: number): Product => {
   const [kind, style, vendor] = [pick(KINDS), pick(STYLES), pick(VENDORS)];
   const words = Array.from({ length: 30 }, () => pick(random(2) ? STYLES : NAMES));
   const price = 5 + random(300);
+  // Merchants write both, and a shopper can write the other one.
+  const weight = random(4) ? "" : ` ${1 + random(40)}${pick([" kg", "kg"])}`;
   const color = { name: { en: "Color" }, value: { en: pick(COLORS) } };
   return {
     id: `gid://shopify/Product/${number}`,
     handle: { en: `product-${number}` },
-    title: { en: `${style} ${pick(NAMES)} ${kind}` },
+    title: { en: `${style} ${pick(NAMES)} ${kind}${weight}` },
     description: { en: words.join(" ") },
     vendor,
     productType: { en: kind },
@@ -86,6 +88,10 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
   "one word": () => ["search", [["q", pick(random(2) ? KINDS : STYLES)]]],
   "two words": () => ["search", [["q", `${pick(STYLES)} ${pick(KINDS)}`]]],
   "typing error": () => ["search", [["q", `${pick(STYLES)} ${withError(pick(KINDS))}`]]],
+  "number with a unit": () => [
+    "search",
+    [["q", `${1 + random(40)}${pick(["kg", " kg"])} ${pick(KINDS)}`]],
+  ],
   "sort by price": () => [
     "search",
     [

@@ -27,6 +27,12 @@ const PRODUCTS: Omit<TestProduct, "id">[] = [
   { title: "Party dress", translations: { fr: { title: "Robe nouvel an" } } },
   { title: "Wool dress", translations: { fr: { title: "Robe nouvel hiver" } } },
   { title: "Snowboard bag" },
+  { title: "Kettlebell 16 kg" },
+  { title: "Water bottle 750ml" },
+  { title: "Case for Phone 15" },
+  { title: "Sunscreen SPF50" },
+  { title: "Rope 10.5 mm" },
+  { title: "Fleece top", variants: [{ value: "2XL", price: 5 }] },
 ];
 
 type Results = { products: { id: string; title: string }[]; total: number };
@@ -152,6 +158,43 @@ describe("a typing error", () => {
     expect(await search("SKU-12-0")).toEqual([12]);
     for (const q of ["WX-48215", "48215", "SKU-99-0", "rod scarf", "xyzzy", "linen qwerty"]) {
       expect(await search(q), q).toEqual([]);
+    }
+  });
+});
+
+// UMA-352: shoppers and merchants write "16 kg" and "16kg".
+describe("a number with letters", () => {
+  it.each([
+    ["kettlebell 16 kg", [17]],
+    ["16KG kettlebell", [17]],
+    ["750 ml bottle", [18]],
+    ["750ml bottle", [18]],
+    ["phone15 case", [19]],
+    ["spf 50 sunscreen", [20]],
+    ["spf50", [20]],
+    ["10.5mm rope", [21]],
+    ["fleece 2 xl", [22]],
+  ])("%s", async (q, expected) => {
+    expect(await search(q)).toEqual(expected);
+  });
+
+  it("is not a different number, and not its letters alone", async () => {
+    for (const q of ["6kg kettlebell", "kettlebell 1 6kg", "75 ml bottle", "50ml", "fleece xl"]) {
+      expect(await search(q), q).toEqual([]);
+    }
+  });
+
+  it("completes it after each letter", async () => {
+    for (const [text, number] of [
+      ["kettlebell 16kg", 17],
+      ["bottle 750 ml", 18],
+      ["phone15", 19],
+      ["sunscreen spf 50", 20],
+    ] as const) {
+      for (let length = 3; length <= text.length; length++) {
+        const q = text.slice(0, length);
+        expect(await complete(q, { limit: "20" }), q).toContain(number);
+      }
     }
   });
 });
