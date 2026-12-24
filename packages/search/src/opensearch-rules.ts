@@ -15,11 +15,11 @@ export interface Matches {
 /**
  * A score has only 24 bits. When we add a large number to it, two almost equal scores become equal,
  * and the products change places. When we multiply it by a power of two, it keeps all of its bits.
- * One level is more than the best score divided by the worst one. All levels are in the range of a
- * score, which is from 2^-126 to 2^127.
+ * One level is more than the best score divided by the worst one: with 250,000 products, a text of
+ * 2 MB gives 2^45. All levels are in the range of a score, which is from 2^-126 to 2^127.
  */
-const LEVEL = 2 ** 45;
-const PINNED = 2 ** 70;
+const LEVEL = 2 ** 60;
+const PINNED = 2 ** 80;
 
 const withScore = (filter: Query, boost: number): Query => ({ constant_score: { filter, boost } });
 const anyOf = (should: Query[]): Query => ({ bool: { should } });
@@ -50,7 +50,6 @@ export function leveledQueries({ list, words = [], small = [] }: Matches, rules:
     bool: {
       must: words.length > 0 ? words : [{ match_all: {} }],
       should: small,
-      must_not: pin.length > 0 ? [isInIds(pin)] : [],
     },
   };
   const levels = [

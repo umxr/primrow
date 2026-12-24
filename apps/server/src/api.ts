@@ -32,7 +32,7 @@ import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { limitBody } from "./body-limit.ts";
-import { CheckError, createCheckedCache } from "./checked-cache.ts";
+import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import {
   FILTER_RULES,
@@ -55,8 +55,8 @@ const LOG_AGAIN_MS = 10_000;
 const MAX_SMALL_REQUEST_BYTES = 10_000;
 const MAX_FILTERS_REQUEST_BYTES = 200_000;
 const MAX_RULES_REQUEST_BYTES = 1_000_000;
-/** The rules of one store can be large, and the server keeps those of many stores. */
-const MAX_KNOWN_RULE_SETS = 1000;
+/** Only some merchants examine their draft at the same time. */
+const MAX_DRAFTS = 100;
 const MAX_STORE_FILTERS = 25;
 const MAX_GROUPS = 50;
 /** "count=store" can ask the engine for all of them in one request. */
@@ -383,15 +383,17 @@ export function addApi(
     log = () => {},
   }: ApiDependencies,
 ): void {
-  const findOwner = createCheckedCache((key) => keys.findOwner(key), { isPossible: hasKeyFormat });
+  const findOwner = createCheckedCache((key) => keys.findOwner(key), hasKeyFormat);
   const findStoreFilters = createCheckedCache((storeId) => storeFilters.read(storeId as StoreId));
-  const findPublishedRules = createCheckedCache<ActiveRules>(
-    async (storeId, known) => {
-      const { version, content } = await ruleSets.readPublished(storeId as StoreId, known?.version);
-      return content ? activate(version, content) : known;
-    },
-    { maxKnown: MAX_KNOWN_RULE_SETS },
+  /** To activate the rules is slow for a large set, so the server does it only for a new version. */
+  async function readRules(storeId: string, state: "draft" | "published", known?: ActiveRules) {
+    const newer = await ruleSets.readNewer(storeId as StoreId, state, known?.version);
+    return newer.content ? activate(newer.version, newer.content) : known;
+  }
+  const findPublishedRules = createCheckedCache<ActiveRules>((storeId, known) =>
+    readRules(storeId, "published", known),
   );
+  const drafts = new Map<StoreId, ActiveRules>();
   const limitRequests = createRateLimiter(RATE);
 
   let logAgainAt = 0;
@@ -449,8 +451,9 @@ export function addApi(
       if (!types.includes(caller.type)) {
         return c.json({ error: "A public key cannot use this endpoint" }, 403);
       }
-      // The cache keeps a deleted key for some seconds. The key can then only search.
-      if (caller.type === "secret" && !types.includes("public")) {
+      // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
+      const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
+      if (caller.type === "secret" && isPrivate) {
         const owner = await keys.findOwner(token).catch((error: Error) => error);
         if (owner instanceof Error) return databaseFailed(c, owner);
         if (!owner) return c.json({ error: "The key is not valid" }, 401);
@@ -490,8 +493,9 @@ export function addApi(
 
   async function readDraftRules(storeId: StoreId) {
     try {
-      const { version, ...content } = await ruleSets.readDraft(storeId);
-      return activate(version, content);
+      const draft = await readRules(storeId, "draft", drafts.get(storeId));
+      if (draft) keep(drafts, storeId, draft, MAX_DRAFTS);
+      return draft;
     } catch (error) {
       const { code, message } = error as Error & { code?: string };
       throw new CheckError(code ?? message, { cause: error });

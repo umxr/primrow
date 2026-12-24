@@ -318,7 +318,8 @@ describe("with the real engine", () => {
   it("accepts the largest rules together with a long text", async () => {
     const { find } = await newStore([named("Hat"), named("Coat")]);
     const many = (length: number) => Array.from({ length }, (_, index) => `Product ${index}`);
-    const targets = Array.from({ length: 25 }, () => ({ by: "id" as const, values: many(100) }));
+    // 5 rules can have 250 parts together, and each metafield is a different field of the engine.
+    const targets = many(84).map((name) => ({ by: "metafield" as const, name, values: many(10) }));
     const pin = [...many(249), "Coat"];
     const rules = rulesWith({ pin, hide: targets, boost: targets, bury: targets });
     const longWords = Array.from({ length: 18 }, (_, index) => `jackett${index % 10}xy`);
@@ -347,7 +348,9 @@ describe("with the real engine", () => {
     const synonyms = createSynonyms([
       { from: ["jacket", "coat", "anorak"], to: ["parka", ...other.slice(1)] },
     ]);
-    const rules = rulesWith({ pin: Array.from({ length: 250 }, (_, index) => `Product ${index}`) });
+    const many = Array.from({ length: 250 }, (_, index) => `Product ${index}`);
+    const targets = many.map((name) => ({ by: "metafield" as const, name, values: many }));
+    const rules = rulesWith({ pin: many, boost: targets });
     for (const locale of ["en", "fr"]) {
       const more = { synonyms, rules };
       expect(await find("jacket", locale, more)).toEqual(["Jacket", "Parka"]);

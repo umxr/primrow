@@ -284,11 +284,32 @@ describe("a conflict", () => {
   });
 });
 
+it("operates with the largest rules that a merchant can save", { timeout: 60_000 }, async () => {
+  const many = (length: number, name: string) =>
+    Array.from({ length }, (_, index) => `${name}-${index}`);
+  for (const action of ["hide", "boost", "bury"] as const) {
+    const rules = many(5, action).map((rule) => ({
+      queries: ["shirt"],
+      collections: [collection],
+      pin: many(50, `pin-${rule}`),
+      // Each metafield is a different field of the engine.
+      [action]: many(50, rule).map((name) => ({
+        filter: `metafield.${name}`,
+        values: many(10, name),
+      })),
+    }));
+    expect(await orderWith(rules, "search", { q: "shirt" }), action).toEqual(SHIRTS);
+    expect(idsOf(await withDraft(COLLECTION)), action).toEqual(IN_COLLECTION);
+    const completed = await withDraft("autocomplete", { q: "shirt" });
+    expect(completed.products, action).not.toEqual([]);
+  }
+});
+
 describe("the text of a rule", () => {
   it("is equal with different capital letters, accents, spaces, signs and hyphens", async () => {
     await saveDraft([
       { queries: ["  Linen SHIRT ", "Tee-Shirt", "Été"], pin: [product(7)] },
-      { queries: ["★"], pin: [product(6)] },
+      { queries: ["★", "Men's shirt", "Smørrebrød"], pin: [product(6)] },
     ]);
     for (const [q, pinned] of [
       ["linen shirt", 7],
@@ -297,6 +318,11 @@ describe("the text of a rule", () => {
       ["tee-shirt", 7],
       ["ete", 7],
       ["★", 6],
+      ["linen,shirt", 7],
+      // A telephone writes the second sign.
+      ["men's shirt", 6],
+      ["men’s shirt", 6],
+      ["smorrebrod", 6],
       ["shirt", undefined],
       ["linen", undefined],
       ["linen shirt red", undefined],
@@ -399,6 +425,10 @@ describe("the draft and the versions", () => {
     const seen = await saveDraft([rule(1)]);
     const newer = await saveDraft([rule(2)], seen.version);
     expect((await publish(seen.version)).status).toBe(409);
+    // An old published version needs a new draft.
+    const versions = await shop.send("GET", "rules/versions");
+    const [live] = ((await versions.json()) as { versions: { version: number }[] }).versions;
+    expect((await publish(live?.version ?? 0)).status).toBe(409);
     // A second person started from the same draft.
     const late = await shop.send("PUT", "rules/draft", { rules: [], basedOn: seen.version });
     expect(late.status).toBe(409);
@@ -491,6 +521,16 @@ describe("a refusal", () => {
       [{ ...good, boost: [{ filter: "number.custom.weight", values: ["10"] }] }],
       [{ ...good, boost: [{ filter: "available", values: ["yes"] }] }],
       [{ ...good, bury: [{ filter: "tag", values: many(501) }] }],
+      [{ ...good, bury: Array(51).fill({ products: ["1"] }) }],
+      [
+        {
+          ...good,
+          hide: Array(26).fill({ products: ["1"] }),
+          boost: Array(25).fill({ products: ["1"] }),
+        },
+      ],
+      [{ ...good, hide: Array(300_000).fill({}) }],
+      [{ ...good, hide: [{ products: Array(300_000).fill(1) }] }],
       [{ ...good, unpin: [product(1)] }],
       // Two forms of one text.
       Array.from({ length: 6 }, (_, index) => ({

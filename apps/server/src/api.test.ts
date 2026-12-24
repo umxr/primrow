@@ -26,7 +26,7 @@ function start({
 }: Partial<Keys> &
   Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> & {
     readStoreFilters?: StoreFilters["read"];
-    readRules?: RuleSets["readPublished"];
+    readRules?: RuleSets["readNewer"];
   } = {}) {
   const log = vi.fn();
   const onError = vi.fn();
@@ -40,7 +40,7 @@ function start({
   const engine = { search, complete, listCollection };
   const turns = createTurns(limitsFor(4), 50);
   const storeFilters = { read: readStoreFilters, save: async () => {} };
-  const ruleSets = { readPublished: readRules } as Partial<RuleSets> as RuleSets;
+  const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
   const api = { keys, storeFilters, ruleSets, engine, turns };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
@@ -495,7 +495,7 @@ it("gives the engine the rules of the text or the collection, also while the dat
   const rule = { queries: ["Shirt"], collections: ["1"], pin: ["a"] };
   const hide = [{ filter: "available", values: ["false"] }, { products: ["b"] }];
   const content = { rules: [rule, { queries: ["shirt!"], pin: ["c", "a"], hide }] };
-  const readRules = vi.fn(async (_: StoreId, known?: number) =>
+  const readRules = vi.fn(async (_: StoreId, _state: string, known?: number) =>
     known === 7 ? { version: 7 } : { version: 7, content },
   );
   const { read } = start({ search, listCollection, readRules });

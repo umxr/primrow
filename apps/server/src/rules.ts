@@ -19,6 +19,8 @@ const MAX_LISTS = 50;
 const MAX_PINNED = 50;
 /** All IDs and filter values of one rule, without the pinned products. */
 const MAX_SELECTED = 500;
+/** The engine refuses a search with more than 1,024 parts, and each of these is one part. */
+const MAX_TARGETS = 50;
 
 /** Of one text. Each of them makes a search larger. */
 const MAX_SYNONYMS = 10;
@@ -44,7 +46,7 @@ function toTarget({ filter, values }: { filter: string; values: string[] }) {
 
 const Products = z
   .union([
-    z.strictObject({ products: z.array(productId).min(1) }),
+    z.strictObject({ products: z.array(productId).min(1).max(MAX_SELECTED) }),
     z
       .strictObject({
         filter: wellFormed(300).openapi({
@@ -54,6 +56,7 @@ const Products = z
         values: z
           .array(wellFormed(1000))
           .min(1)
+          .max(MAX_SELECTED)
           .openapi({
             description:
               'The exact values, in the default language of the store. A product needs one of them. For "available", one value: "true" or "false"',
@@ -63,7 +66,8 @@ const Products = z
       .refine((target) => toTarget(target) !== undefined, "A rule cannot use this filter"),
   ])
   .openapi("RuleProducts");
-const actions = (description: string) => z.array(Products).optional().openapi({ description });
+const actions = (description: string) =>
+  z.array(Products).max(MAX_TARGETS).optional().openapi({ description });
 const sizeOf = (target: RuleProducts) =>
   "products" in target ? target.products.length : target.values.length;
 
@@ -107,6 +111,13 @@ const OneRule = z
     ({ pin = [], hide = [], boost = [], bury = [] }) =>
       pin.length + hide.length + boost.length + bury.length > 0,
     { message: "The rule has no action" },
+  )
+  .refine(
+    ({ hide = [], boost = [], bury = [] }) =>
+      hide.length + boost.length + bury.length <= MAX_TARGETS,
+    {
+      message: `A rule can have ${MAX_TARGETS} parts in "hide", "boost" and "bury" together. One part can have many products or values`,
+    },
   )
   .refine(
     ({ hide = [], boost = [], bury = [] }) =>
@@ -271,27 +282,36 @@ export function activate(
       [...listsOf(redirect)].map((list) => [list, redirect.url] as const),
     ),
   );
-  const lists = new Map<string, ListRules>();
+  // The lists of a rule share its content, because a rule can have many lists and many products.
+  const lists = new Map<string, ListRules[]>();
   for (const rule of rules) {
-    const [hide, boost, bury] = [rule.hide, rule.boost, rule.bury].map(toTargets) as [
-      RuleTarget[],
-      RuleTarget[],
-      RuleTarget[],
-    ];
+    const own: ListRules = {
+      hide: toTargets(rule.hide),
+      pin: rule.pin ?? [],
+      bury: toTargets(rule.bury),
+      boost: toTargets(rule.boost),
+    };
     for (const list of listsOf(rule)) {
-      const own = lists.get(list) ?? { hide: [], pin: [], bury: [], boost: [] };
-      lists.set(list, {
-        hide: [...own.hide, ...hide],
-        pin: [...new Set([...own.pin, ...(rule.pin ?? [])])],
-        bury: [...own.bury, ...bury],
-        boost: [...own.boost, ...boost],
-      });
+      const others = lists.get(list);
+      if (others) others.push(own);
+      else lists.set(list, [own]);
     }
   }
+  const find = (list: string): ListRules | undefined => {
+    const all = lists.get(list);
+    return (
+      all && {
+        hide: all.flatMap(({ hide }) => hide),
+        pin: [...new Set(all.flatMap(({ pin }) => pin))],
+        bury: all.flatMap(({ bury }) => bury),
+        boost: all.flatMap(({ boost }) => boost),
+      }
+    );
+  };
   return {
     version,
-    forText: (text, locale) => lists.get(ofText(text, locale)),
-    forCollection: (id) => lists.get(ofCollection(id)),
+    forText: (text, locale) => find(ofText(text, locale)),
+    forCollection: (id) => find(ofCollection(id)),
     redirectFor: (text, locale) => pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && { synonyms: createSynonyms(synonyms.map(toDirections)) }),
   };

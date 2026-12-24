@@ -25,7 +25,7 @@ interface Known<T> {
 }
 
 /** Replaces the entry, and removes the oldest one when the map is full. */
-function keep<T>(map: Map<string, T>, key: string, value: T, max: number) {
+export function keep<T>(map: Map<string, T>, key: string, value: T, max: number) {
   map.delete(key);
   map.set(key, value);
   if (map.size > max) map.delete(map.keys().next().value as string);
@@ -40,10 +40,7 @@ type Find<T> = (key: string, known?: T) => Promise<T | undefined>;
  */
 export function createCheckedCache<T extends object>(
   find: Find<T>,
-  {
-    isPossible = () => true,
-    maxKnown = MAX_KNOWN,
-  }: { isPossible?: (key: string) => boolean; maxKnown?: number } = {},
+  isPossible: (key: string) => boolean = () => true,
 ): (key: string) => Promise<T | undefined> {
   const known = new Map<string, Known<T>>();
   /** The time of the check. */
@@ -56,7 +53,7 @@ export function createCheckedCache<T extends object>(
     try {
       const value = await find(key, known.get(key)?.value);
       if (value) {
-        keep(known, key, { value, checkedAt, checkAgainAt: checkedAt + CHECK_AGAIN_MS }, maxKnown);
+        keep(known, key, { value, checkedAt, checkAgainAt: checkedAt + CHECK_AGAIN_MS }, MAX_KNOWN);
       } else {
         known.delete(key);
         keep(wrong, key, checkedAt, MAX_WRONG);
