@@ -7,19 +7,26 @@ import { installShop, type Results, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 import { gid, type TestProduct } from "./shopify-store.ts";
 
+const typeOf = (productType: string, german: string) => ({
+  productType,
+  translations: { de: { product_type: german } },
+});
 /** The number of each product is its place in this list, and the first one is 1. */
 const PRODUCTS: Omit<TestProduct, "id">[] = [
-  { title: "Snowboard boots", productType: "Snowboard Boots", tags: ["winter"] },
-  { title: "Snowboard bindings", productType: "Snowboard Parts", tags: ["winter"] },
+  { title: "Snowboard boots", ...typeOf("Snowboard Boots", "Boardschuhe"), tags: ["winter"] },
+  { title: "Snowboard bindings", ...typeOf("Snowboard Parts", "Teile"), tags: ["winter"] },
   {
     title: "All mountain freestyle snowboard with a soft nose",
-    productType: "Snowboards",
-    translations: { de: { title: "Weiches Brett für den ganzen Berg", product_type: "Bretter" } },
+    ...typeOf("Snowboards", "Bretter"),
   },
-  { title: "Tall leather ankle boots with a zip", productType: "Boots", tags: ["winter"] },
-  { title: "T-shirt bag", productType: "Bags" },
-  { title: "Long organic cotton t-shirt with a round neck", productType: "T-Shirts" },
-  { title: "Bretter Reiniger", productType: "Pflege" },
+  {
+    title: "Tall leather ankle boots with a zip",
+    ...typeOf("Boots", "Stiefel"),
+    tags: ["winter"],
+  },
+  { title: "T-shirt bag", ...typeOf("Bags", "Taschen") },
+  { title: "Long organic cotton t-shirt with a round neck", ...typeOf("T-Shirts", "Hemden") },
+  { title: "Bretter Reiniger", ...typeOf("Care", "Pflege") },
 ];
 
 let database: TestDatabase;
