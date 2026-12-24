@@ -255,6 +255,7 @@ For some search texts, a page is better than a list of products. The same draft 
 ```
 
 - The answer of `/v1/search` then has `redirect` with this address, and also the products. Your storefront goes to the address.
+- Only the texts in `queries` count. A synonym of such a text does not give the address.
 - The texts operate as those of a rule. A text can have only one page.
 - An address starts with `/` for a page of the storefront, or with `https://` for a different site. Primrow refuses all other addresses, because some of them can start a script.
 

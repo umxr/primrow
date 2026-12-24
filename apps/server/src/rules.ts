@@ -200,11 +200,12 @@ const STOREFRONT = "https://storefront.invalid";
  * some characters in an address, so that a script or a different site can look like a page.
  */
 function isPage(address: string) {
-  if (/[\s\\\p{C}]/u.test(address) || !/^(\/(?!\/)|https:\/\/)/.test(address)) return false;
+  if (/[\s\\\p{C}]/u.test(address) || !/^(\/(?!\/)|https:\/\/)/i.test(address)) return false;
   if (!URL.canParse(address, STOREFRONT)) return false;
-  const { origin, protocol, username, password } = new URL(address, STOREFRONT);
-  const isSafe = protocol === "https:" && !username && !password;
-  return isSafe && (origin === STOREFRONT || !address.startsWith("/"));
+  const { origin, protocol, username, password, pathname } = new URL(address, STOREFRONT);
+  if (protocol !== "https:" || username || password) return false;
+  // A storefront that uses only the path must not go to a different site: "/.//example.com".
+  return !address.startsWith("/") || (origin === STOREFRONT && !pathname.startsWith("//"));
 }
 
 const OneRedirect = z
