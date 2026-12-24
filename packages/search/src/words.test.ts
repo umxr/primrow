@@ -7,7 +7,7 @@ describe("the words of a search", () => {
   it.each([
     ["linen shirt", ["linen", "shirt"]],
     ["  “T-shirts”, black/white! ", ["T-shirts", "black", "white"]],
-    ["men’s WX-48213-", ["men’s", "WX-48213"]],
+    ["men’s WX-48213-", ["men's", "WX-48213"]],
     ["linen,shirt;red size:9", ["linen", "shirt", "red", "size:9"]],
     ["1,000 ml 3.5mm", ["1,000", "ml", "3.5mm"]],
     // A product must not need a sign that the shopper can leave out.
@@ -85,7 +85,7 @@ describe("the key of a text", () => {
     ],
     ["tshirt", ["T-Shirt", "t\u2011shirt", "TSHIRT"]],
     ["ete", ["Été", "e\u0301te"]],
-    ["men's shirt", ["Men’s shirt"]],
+    ["men's shirt", ["Men’s shirt", "men‘s shirt", "men＇s shirt"]],
     ["smorrebrod strasse", ["Smørrebrød STRAẞE", "smørrebrød straße"]],
     ["кофе", ["КОФЕ"]],
     ["🧦", [" 🧦 "]],
@@ -106,6 +106,8 @@ describe("the key of a text", () => {
       "★",
       "की",
       "का",
+      "мой",
+      "мои",
       "ガ",
       "カ",
     ];
