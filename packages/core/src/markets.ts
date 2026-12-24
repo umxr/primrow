@@ -16,20 +16,39 @@ export interface Markets {
 export function createMarkets(pool: Pool): Markets {
   return {
     async read(storeId) {
-      const { rows } = await pool.query<{ id: string; countries: string[]; isFallback: boolean }>(
-        // During an import, a market that the merchant removed can still have an old country. The last
-        // one that the import saved is correct.
-        `select id, countries, is_fallback as "isFallback" from market
-         where store_id = $1 order by saved_at, id`,
+      const { rows } = await pool.query<{
+        id: string;
+        countries: string[];
+        isRemoved: boolean;
+        fallback: string | null;
+      }>(
+        // The last market with a country wins. The most specific one is last: "Germany" and not
+        // "Europe". But a market without all its products is before all others, and a removed one is
+        // only for the shoppers whose new market is not complete.
+        `with market_state as (
+           select market.*, complete_at < coalesce(
+             (select min(revision) from product_change where store_id = $1), complete_at + 1
+           ) is true as is_complete
+           from market where store_id = $1
+         )
+         select market_state.id, countries, is_removed as "isRemoved",
+           fallback_country as fallback
+         from market_state join store on store.id = store_id
+         where is_complete or not is_removed
+         order by is_complete and not is_removed, is_complete, cardinality(countries) desc,
+           market_state.id collate "C" desc`,
         [storeId],
       );
-      const fallback = rows.findLast(({ isFallback }) => isFallback)?.id;
-      return {
-        byCountry: new Map(
-          rows.flatMap(({ id, countries }) => countries.map((code) => [code, id])),
+      const current = new Set(
+        rows.flatMap(({ countries, isRemoved }) => (isRemoved ? [] : countries)),
+      );
+      const byCountry = new Map(
+        rows.flatMap(({ id, countries }) =>
+          countries.filter((code) => current.has(code)).map((code) => [code, id]),
         ),
-        ...(fallback !== undefined && { fallback }),
-      };
+      );
+      const fallback = byCountry.get(rows[0]?.fallback ?? "");
+      return { byCountry, ...(fallback !== undefined && { fallback }) };
     },
   };
 }

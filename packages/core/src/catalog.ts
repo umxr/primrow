@@ -9,6 +9,7 @@ import type {
   ShopperCollection,
   ShopperContext,
   ShopperProduct,
+  StoreCountries,
   StoreId,
 } from "./model.ts";
 import { placeItems } from "./positions.ts";
@@ -59,6 +60,11 @@ export interface StoreCatalog {
   readDefaultLocale(): Promise<Locale | undefined>;
   saveMarket(market: Market): Promise<void>;
   /**
+   * Replaces the countries of all markets, which must exist. The shoppers go to a new market only
+   * after `removeNotSavedSince`, when the search index also has its products.
+   */
+  saveCountries(countries: StoreCountries): Promise<void>;
+  /**
    * Saves all of the products or none. The markets must exist. The number of queries does not
    * depend on the number of products, so an import must save many products in each call.
    */
@@ -69,8 +75,8 @@ export interface StoreCatalog {
    */
   saveCollections(collections: readonly Collection[]): Promise<void>;
   /**
-   * Removes each market, product and collection that had no save since this time. The time must come
-   * from the clock of the database, because each save uses that clock.
+   * Removes each market, product and collection that had no save since this time. The other markets
+   * are then complete. The time must come from the clock of the database, because each save uses it.
    */
   removeNotSavedSince(time: Date): Promise<void>;
   /** Does nothing for an ID that does not exist. */
@@ -459,16 +465,27 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       return rows[0]?.locale;
     },
 
-    async saveMarket({ id, currency, countries = [], isFallback = false }) {
+    async saveMarket({ id, currency }) {
       await database.query(
-        `insert into market (store_id, id, currency, countries, is_fallback)
-         values ($1, $2, $3, $4, $5)
+        `insert into market (store_id, id, currency) values ($1, $2, $3)
          on conflict (store_id, id) do update set
            currency = excluded.currency,
-           countries = excluded.countries,
-           is_fallback = excluded.is_fallback,
            saved_at = clock_timestamp()`,
-        [storeId, id, currency, countries, isFallback],
+        [storeId, id, currency],
+      );
+    },
+
+    async saveCountries({ byMarket, fallback }) {
+      await database.query(
+        `with changed as (update store set fallback_country = $3 where id = $1)
+         update market set
+           is_removed = not $2::jsonb ? id,
+           countries = case when $2::jsonb ? id
+             then array(select jsonb_array_elements_text($2::jsonb -> id)) else countries end,
+           -- A market that comes back can have lost some of its products.
+           complete_at = case when not (is_removed and $2::jsonb ? id) then complete_at end
+         where store_id = $1`,
+        [storeId, JSON.stringify(byMarket), fallback],
       );
     },
 
@@ -534,6 +551,12 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
           storeId,
           time,
         ]);
+        await client.query(
+          `update market set complete_at = coalesce(
+             (select max(revision) from product_change where store_id = $1), 0)
+           where store_id = $1 and complete_at is null`,
+          [storeId],
+        );
       });
     },
 

@@ -172,7 +172,11 @@ async function prepare(run: Run, { products, collections }: State): Promise<Stat
   const next: State = { step: "products", plan, products, collections, ...START_OF_FILE };
   await inTransactionOf(run.client, async () => {
     await lockRun(run);
-    for (const { country: _, ...market } of plan.markets) await run.store.saveMarket(market);
+    for (const { id, currency } of plan.markets) await run.store.saveMarket({ id, currency });
+    await run.store.saveCountries({
+      byMarket: Object.fromEntries(plan.markets.map(({ id, countries }) => [id, countries])),
+      fallback: plan.backupCountry,
+    });
     await update(run.client, run, "plan = $3", plan);
     await saveProgress(run, next);
   });

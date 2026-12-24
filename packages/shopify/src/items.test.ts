@@ -17,8 +17,8 @@ const plan: Plan = {
   translations: ["de"],
   publicationId: "online",
   markets: [
-    { id: "uk", country: "GB", currency: "GBP", countries: ["GB"], isFallback: false },
-    { id: "eu", country: "FR", currency: "EUR", countries: ["FR"], isFallback: false },
+    { id: "uk", country: "GB", currency: "GBP", countries: ["GB"] },
+    { id: "eu", country: "FR", currency: "EUR", countries: ["FR"] },
   ],
   priceLists: [],
   metafields: Object.entries(metafieldTypes).map(([key, type]) => ({
