@@ -123,7 +123,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 - `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.
 - A product must have each word of `q`. When no product has them, Primrow accepts typing errors: 1 in a word from 4 letters, 2 from 8 letters, and none in a word with a digit or with more than 30 letters. In a long text, this is only for the first words.
 - When no product has all words, also with typing errors, the search gives the products with the most of them, but half or more. "backpack for school" then finds a backpack. The answer has `"partial": true`, so tell the shopper that these products do not match the full text. A filter never causes this. The autocomplete does not do it.
-- A number and its letters can have a space or not: "16kg" and "16 kg" find the same products. In a long text, this is only for the first ones, and it is not for synonyms.
+- A number and its letters can have a space or not: "16kg" also finds "16 kg", and "16 kg" also finds "16kg". In a long text, this is only for the first ones, and it is not for synonyms.
 - Accents and case do not count. In English, the plural does not count, and small words such as "for" are not necessary: "shirts for men" finds "Man shirt". A product with the small word comes first: "vitamin a" gives Vitamin A before Vitamin C.
 - Filters select products in a search and in a collection. The next section explains them.
 - `/v1/autocomplete` gives the best products while a shopper writes, because the last word of `q` can be incomplete. It needs `q`, `locale`, and `country` or `market`. `limit` is 20 at most, and 5 without it. The answer has only `products`.

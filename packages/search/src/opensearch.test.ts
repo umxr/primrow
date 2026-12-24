@@ -974,6 +974,12 @@ describe("with the real engine", () => {
     expect(await find("weight", "en", { synonyms })).toEqual(["Kettlebell 16 kg"]);
   });
 
+  it("joins only the first 5 pairs of a number and a word", async () => {
+    const { complete } = await newStore([named("Weights 1kg 2kg 3kg 4kg")]);
+    expect(await complete("1 kg 2 kg 3 kg")).toEqual(["Weights 1kg 2kg 3kg 4kg"]);
+    expect(await complete("1 kg 2 kg 3 kg 4 kg")).toEqual([]);
+  });
+
   it("does not need a small word, but puts a product that has it first", async () => {
     const description = { en: "Take a tablet on each day" };
     const titled = (id: string, title: string, more: Partial<Product> = {}) =>
