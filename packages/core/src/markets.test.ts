@@ -69,6 +69,8 @@ it("gives a country to a new market when the index has its products", async () =
   await catalog.saveProducts([{ ...HAT, publishedIn: ["europe", "germany"] }]);
   await catalog.completeMarkets();
   expect(await read(), "the index does not have the product").toEqual(before);
+  await catalog.saveProducts([{ ...HAT, publishedIn: ["europe", "germany"] }]);
+  expect(await read(), "the index does not have the first save").toEqual(before);
   await catalog.forgetChanges(await catalog.readChangedProducts());
   const after = { DE: "germany", FR: "europe", JP: "japan", fallback: "germany" };
   expect(await read()).toEqual(after);

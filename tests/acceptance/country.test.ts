@@ -293,6 +293,41 @@ it("keeps the shoppers when a removed market comes back after a failed import", 
   expect(await store.find("IE")).toBe("2 for 10 GBP");
 });
 
+it("keeps the shoppers in their market while the index accepts no products", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installMarkets("old-index", [EUROPE, BRITAIN]);
+  /** The engine does this itself when its disk is almost full. Searches continue. */
+  const setWrites = async (areRefused: boolean) => {
+    const response = await fetch(`${engine.url}/primrow-*/_settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ "index.blocks.write": areRefused }),
+    });
+    expect(response.status).toBe(200);
+  };
+  const { source } = store;
+  const importMarkets = async (markets: TestMarket[]) => {
+    const { length } = source.operations;
+    await store.setMarkets(markets);
+    await waitUntil("an import starts", async () => source.operations.length > length);
+    await waitUntil("the import is done", async () => (await store.readState()) === "done");
+  };
+  await setWrites(true);
+  try {
+    await importMarkets([EUROPE, GERMANY, BRITAIN]);
+    // This import saves the same products again.
+    await importMarkets([EUROPE, GERMANY, BRITAIN, AMERICA]);
+    await waitForServer();
+    expect(await store.find("DE")).toBe("2 for 20 EUR");
+    expect(await store.find("US")).toBe("2 for 10 GBP");
+  } finally {
+    await setWrites(false);
+  }
+  await waitUntil("Germany", async () => (await store.find("DE")) === "2 for 30 EUR");
+  await waitUntil("America", async () => (await store.find("US")) === "2 for 50 USD");
+});
+
 it("has the prices of a market also when a smaller market has some of its countries", {
   timeout: TEST_MS,
 }, async () => {
