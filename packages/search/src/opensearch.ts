@@ -25,7 +25,7 @@ import {
 } from "./engine.ts";
 import {
   type Answers,
-  countSearches,
+  countFilters,
   type Labels,
   labelledName,
   labelSearch,
@@ -327,17 +327,13 @@ export function createOpenSearchEngine({
   ): Promise<Pick<SearchResult, "counts">> {
     if (counts.length === 0) return {};
     const list = [isPublished(market), ...must];
-    const searches = countSearches({ list, filters, market, counts, groups });
-    const [answers, texts] = await Promise.all([
-      Promise.all(
-        searches.bodies.map(async (body) => {
-          const { aggregations = {} } = await find(shopper, body);
-          return aggregations as Answers;
-        }),
-      ),
+    const [counted, texts] = await Promise.all([
+      countFilters({ list, filters, market, counts, groups }, async (body) => {
+        const { aggregations = {} } = await find(shopper, body);
+        return aggregations as Answers;
+      }),
       Promise.all(counts.map((one) => readLabels(shopper, one, locale))),
     ]);
-    const counted = searches.read(answers);
     return {
       counts: counts.map((one, place) => {
         const own = groups.find(({ filter }) => keyOf(filter) === keyOf(one))?.groups;

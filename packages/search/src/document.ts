@@ -44,6 +44,8 @@ export const SCOPES = ["every", "buyable"] as const;
  */
 export const MAX_CHOICES = 500;
 const MAX_CHOICE_PRICES = 20_000;
+/** Each choice repeats the names and the values of the other options, and these can be long. */
+const MAX_CHOICES_LENGTH = 1_000_000;
 /**
  * The labels of one product, in letters. With 20 languages, the labels of a large product were six
  * times larger than the rest of its document. A value without a label shows its default text.
@@ -169,11 +171,13 @@ function toChoices(variants: Variant[]): ProductDocument["choices"] | undefined 
     const own = entries.map(({ variant }) => variant);
     return { option, every: toValues(own), buyable: toValues(buyableOf(own)) };
   });
-  const prices = choices.flatMap((choice) =>
-    SCOPES.flatMap((scope) => Object.values(choice[scope].prices).map(({ length }) => length)),
+  const values = choices.flatMap((choice) => SCOPES.map((scope) => choice[scope]));
+  const sum = (lengths: number[]) => lengths.reduce((sum, length) => sum + length, 0);
+  const priceCount = sum(
+    values.flatMap(({ prices }) => Object.values(prices).map(({ length }) => length)),
   );
-  const priceCount = prices.reduce((sum, length) => sum + length, 0);
-  return priceCount > MAX_CHOICE_PRICES ? undefined : choices;
+  const length = sum(values.flatMap(({ options }) => options.map(({ length }) => length)));
+  return priceCount > MAX_CHOICE_PRICES || length > MAX_CHOICES_LENGTH ? undefined : choices;
 }
 
 /** The list has the prices of one market, and it is not empty. */
