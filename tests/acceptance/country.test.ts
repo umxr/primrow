@@ -71,12 +71,12 @@ const priceOf = (results: Results) =>
 
 it("gives the products and the prices of the market of the country", async () => {
   for (const [country, market, price] of [
-    ["FR", 1, { min: "20.00", currency: "EUR" }],
-    ["DE", 2, { min: "30.00", currency: "EUR" }],
-    ["GB", 3, { min: "10.00", currency: "GBP" }],
-    ["IE", 3, { min: "10.00", currency: "GBP" }],
+    ["FR", 1, { min: "20", currency: "EUR" }],
+    ["DE", 2, { min: "30", currency: "EUR" }],
+    ["GB", 3, { min: "10", currency: "GBP" }],
+    ["IE", 3, { min: "10", currency: "GBP" }],
     // Some services give small letters.
-    ["fr", 1, { min: "20.00", currency: "EUR" }],
+    ["fr", 1, { min: "20", currency: "EUR" }],
   ] as const) {
     const results = await inCountry(country, "search", { q: "shirt" });
     expect(results, country).toEqual(await inMarket(market, "search", { q: "shirt" }));
