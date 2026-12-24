@@ -25,9 +25,9 @@ import {
   SORT_ORDERS,
 } from "@primrow/search";
 import type { Context } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
+import { limitBody } from "./body-limit.ts";
 import { CheckError, createCheckedCache } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import {
@@ -555,8 +555,7 @@ export function addApi(
     ["/v1/keys", MAX_KEY_REQUEST_BYTES],
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
   ] as const) {
-    const onError = (c: Context) => c.json({ error: "The request is too large" }, 413);
-    app.use(path, bodyLimit({ maxSize, onError }));
+    app.use(path, limitBody(maxSize));
   }
 
   app.openapi(
