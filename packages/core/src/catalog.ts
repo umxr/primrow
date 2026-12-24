@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { lockInTransaction } from "./lock.ts";
+import { readMarkets } from "./markets.ts";
 import type {
   Collection,
   Locale,
@@ -227,13 +228,10 @@ const insert = (table: string, columns: string) => `
   insert into ${table} (store_id, ${columns})
   select $1, ${columns} from json_populate_recordset(null::${table}, $2)`;
 
-/** A market that comes back can have lost some of its products. */
 const SAVE_MARKETS = `${insert("market", "id, currency, countries")}
   on conflict (store_id, id) do update set
     currency = excluded.currency,
     countries = excluded.countries,
-    complete_at = case when not market.is_removed then market.complete_at end,
-    is_removed = false,
     saved_at = clock_timestamp()`;
 
 /** Remembers the products of the statement `changed`, which gives an ID and a revision. */
@@ -479,20 +477,16 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
 
     async saveMarkets(markets, fallback) {
       await inOneTransaction(async (client) => {
+        const { byCountry, fallback: others } = await readMarkets(client, storeId);
+        const old = { byCountry: Object.fromEntries(byCountry), fallback: others };
         await client.query(
-          `update store set fallback_country = $2,
-             old_fallback_country = case when exists (
-               select from market where store_id = $1 and complete_at is null and not is_removed
-             ) then old_fallback_country else fallback_country end
-           where id = $1`,
-          [storeId, fallback],
+          "update store set fallback_country = $2, old_markets = $3 where id = $1",
+          [storeId, fallback, JSON.stringify(old)],
         );
         const rows = markets.map((market) => ({ countries: [], ...market }));
         await client.query(SAVE_MARKETS, [storeId, JSON.stringify(rows)]);
         await client.query(
-          // Without its products, a removed market has no shoppers to keep.
-          `update market set is_removed = true,
-             countries = case when complete_at is null then '{}' else countries end
+          `update market set countries = null, complete_at = null
            where store_id = $1 and id <> all($2)`,
           [storeId, markets.map(({ id }) => id)],
         );
@@ -501,10 +495,9 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
 
     async completeMarkets() {
       await database.query(
-        // The products of a removed market are not in it now.
-        `update market set complete_at = case when not is_removed then coalesce(
-           complete_at, (select max(revision) from product_change where store_id = $1), 0) end
-         where store_id = $1`,
+        `update market set complete_at =
+           coalesce((select max(revision) from product_change where store_id = $1), 0)
+         where store_id = $1 and complete_at is null and countries is not null`,
         [storeId],
       );
     },

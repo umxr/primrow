@@ -87,10 +87,10 @@ it("keeps the old fallback until the market of the new one is complete", async (
   expect(await read()).toEqual({ ...before, CA: "europe" });
   // The merchant also removes the old market of these shoppers.
   await start({ america: ["US"] }, "US");
-  expect(await read()).toEqual({ US: "europe", fallback: "europe" });
+  expect(await read()).toEqual({ ...before, CA: "europe" });
   // A different market replaces the one that was never complete.
   await start({ canada: ["CA"], "new america": ["US"] }, "US");
-  expect(await read()).toEqual({ CA: "europe", US: "europe", fallback: "europe" });
+  expect(await read()).toEqual({ ...before, CA: "europe" });
   await catalog.completeMarkets();
   expect(await read()).toMatchObject({ US: "new america", fallback: "new america" });
 });
@@ -99,18 +99,86 @@ it("keeps the shoppers of a removed market only when they have no complete one",
   const { catalog, start, importAll, read } = await newStore();
   const germany = { germany: ["DE"] };
   await importAll({ ...EUROPE, ...germany, japan: ["JP"], spain: ["ES"] }, "FR");
+  await start({ ...EUROPE, "new germany": ["DE"] }, "FR");
+  // The import moves the products of the old Germany to the new one, and Europe keeps its products.
+  expect(await read()).toMatchObject({ DE: "europe", JP: "europe" });
+  await importAll({ ...EUROPE, ...germany, japan: ["JP"], spain: ["ES"] }, "FR");
 
   const next = { ...EUROPE, "new japan": ["JP"] };
   await start(next, "JP");
-  // Spain is in no market now, so its shoppers get the fallback.
-  expect(await read()).toEqual({ DE: "europe", FR: "europe", JP: "japan", fallback: "japan" });
+  // Spain is in no market now, and the market of the new fallback is not complete.
+  const others = { ES: "spain", FR: "europe", fallback: "europe" };
+  expect(await read()).toEqual({ DE: "europe", JP: "japan", ...others });
   // A market that comes back can have lost some of its products in the import.
   await start({ ...next, ...germany }, "JP");
   expect((await read()).DE).toBe("europe");
   // The old market of Japan has no products now.
   await catalog.saveProducts([{ ...HAT, publishedIn: ["new japan"] }]);
   await catalog.completeMarkets();
-  expect(await read()).toMatchObject({ JP: "new japan", fallback: "new japan" });
+  expect(await read()).toMatchObject({ JP: "new japan", fallback: "europe" });
   await catalog.forgetChanges(await catalog.readChangedProducts());
   expect(await read()).toMatchObject({ DE: "germany", JP: "new japan", fallback: "new japan" });
+});
+
+/** Gives the same numbers in each run. */
+function createRandom(seed: number) {
+  let state = seed;
+  return (max: number) => {
+    state = (state * 48271) % 2147483647;
+    return state % max;
+  };
+}
+
+it("never gives an empty market to shoppers who had a full one", { timeout: 60_000 }, async () => {
+  const COUNTRIES = ["DE", "FR", "GB", "US"];
+  const testStore = async (seed: number) => {
+    const random = createRandom(seed);
+    const { start, importAll, read } = await newStore();
+    const newPlan = (): [ByMarket, string] => {
+      const ids = ["a", "b", "c", "d"].filter(() => random(3) > 0);
+      const markets = ids.map((id) => [id, COUNTRIES.filter(() => random(2) > 0)]);
+      return [Object.fromEntries(markets), COUNTRIES[random(4)] ?? ""];
+    };
+    const steps: string[] = [];
+    /** The markets that had all products, and that each list has since then. */
+    let full = new Set<string>();
+    let before: Record<string, string> = {};
+    for (let step = 0; step < 6; step++) {
+      const [markets, fallback] = newPlan();
+      const isDone = step === 0 || random(3) === 0;
+      steps.push(JSON.stringify([markets, fallback, isDone]));
+      await (isDone ? importAll : start)(markets, fallback);
+      const now = await read();
+      const message = `seed ${seed}: ${steps.join(" ")} gives ${JSON.stringify(now)}`;
+
+      const list = Object.keys(markets);
+      full = new Set(isDone ? list : list.filter((id) => full.has(id)));
+      const marketOf = (code: string, all: Record<string, string>) => all[code] ?? all.fallback;
+      for (const code of [...COUNTRIES, "other"]) {
+        const [old, own] = [marketOf(code, before), marketOf(code, now)];
+        const [planned] = list
+          .filter((id) => markets[id]?.includes(code))
+          .sort(
+            (a, b) => (markets[a]?.length ?? 0) - (markets[b]?.length ?? 0) || (a < b ? -1 : 1),
+          );
+        // Without a market for the country and the fallback, the store has none.
+        if (planned === undefined && !list.some((id) => markets[id]?.includes(fallback))) {
+          expect(own, message).toBeUndefined();
+        } else if (planned !== undefined && full.has(planned)) {
+          expect(own, message).toBe(planned);
+        } else if (old !== undefined && full.has(old)) {
+          expect(full.has(own ?? ""), message).toBe(true);
+        } else if (old !== undefined) {
+          // Its products can be there, because the import possibly moved none.
+          expect(own === old || full.has(own ?? ""), message).toBe(true);
+        } else {
+          expect(own, message).toBeDefined();
+        }
+      }
+      before = now;
+    }
+  };
+  for (let seed = 1; seed <= 300; seed += 10) {
+    await Promise.all(Array.from({ length: 10 }, (_, index) => testStore(seed + index)));
+  }
 });
