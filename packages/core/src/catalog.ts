@@ -237,7 +237,8 @@ const SAVE_MARKETS = `${insert("market", "id, currency, countries")}
 /** Remembers the products of the statement `changed`, which gives an ID and a revision. */
 const addChanges = (changed: string) => `
   with changed as (${changed})
-  insert into product_change (store_id, product_id, revision) select $1, id, revision from changed
+  insert into product_change (store_id, product_id, revision, waiting_since)
+  select $1, id, revision, revision from changed
   on conflict (store_id, product_id) do update set revision = excluded.revision`;
 
 /**

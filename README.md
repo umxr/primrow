@@ -115,7 +115,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 
 - `country` is the country of the shopper with two letters (ISO 3166-1), and `locale` is a language of the store. Both are necessary. The answer has the products and the prices of the market of this country.
 - As on Shopify, the most specific market wins: "Germany" and not "Europe". A country without a market gets the market of the backup region, which the merchant selects in the Shopify admin.
-- A new market gets its shoppers when all its products are in the index. Until then, they stay in the market that they had. If you replace a market by a new one, its shoppers see fewer products for a short time, because the import moves the products to the new market.
+- A new market gets its shoppers when all its products are in the index. Until then, they stay in the market that they had. If you replace a market by a new one, its shoppers see fewer products until the import has moved all products to the new market.
 - If you know the ID of the market, for example from `localization.market.id` in a Liquid theme, send `market` and not `country`.
 - Format the amounts of a price for the shopper. They are numbers as text, and `9.5` can arrive for 9.50.
 - `sort` is `relevance`, `price_asc` or `price_desc`. `page` and `limit` select the products, with 10,000 at most.

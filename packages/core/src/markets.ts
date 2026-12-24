@@ -72,7 +72,8 @@ export async function readMarkets(client: Pool | PoolClient, storeId: StoreId) {
   const { rows } = await client.query<Row>(
     `select market.id, countries, complete_at is not null as "isSaved",
        (complete_at < coalesce(
-         (select min(revision) from product_change where store_id = $1), complete_at + 1
+         (select min(coalesce(waiting_since, revision)) from product_change where store_id = $1),
+         complete_at + 1
        )) is true as "isComplete",
        fallback_country as fallback, old_markets as old
      from market join store on store.id = store_id
