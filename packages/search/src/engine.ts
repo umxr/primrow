@@ -19,7 +19,8 @@ export const MAX_RESULTS = 10_000;
  */
 export type Filter =
   | { by: "vendor" | "productType" | "tag"; values: string[] }
-  | { by: "option" | "metafield"; name: string; values: string[] }
+  | { by: "option"; name: string; values: string[] }
+  | { by: "metafield"; name: string; values: string[] }
   /** One number of the metafield must be in the range. */
   | ({ by: "number"; name: string } & Range)
   /** In the currency of the market. A variant without a price in the market is never in the range. */
@@ -28,6 +29,28 @@ export type Filter =
 
 export type Range = { min?: number; max?: number };
 
+/**
+ * A filter whose values the shopper wants to see. Each count tells how many products the shopper
+ * gets with this value and with all other filters. The values of the filter itself do not count.
+ */
+export type Countable =
+  | { by: "vendor" | "productType" | "tag" | "available" | "price" }
+  | { by: "option" | "metafield" | "number"; name: string };
+
+export interface FilterCounts {
+  /** The name of an option in the language of the shopper. */
+  label?: string;
+  /**
+   * The value with the most products is first. A value without products is only in the list when it
+   * is in the filters. Absent for "price" and "number". The value of "available" is "true".
+   */
+  values?: { value: string; label: string; count: number }[];
+  /** Only for "price" and "number", and absent when no product has a number. */
+  range?: { min: number; max: number };
+}
+/** A filter has the values with the most products only. */
+export const MAX_COUNTED_VALUES = 100;
+
 /** What each list of products needs. */
 export interface ListQuery {
   locale: Locale;
@@ -35,6 +58,8 @@ export interface ListQuery {
   market: string;
   /** A product must have all of them. */
   filters?: Filter[];
+  /** The answer has the values of each of these filters, in the same order. */
+  counts?: Countable[];
   /** The first page is 1. */
   page?: number;
   limit: number;
@@ -49,7 +74,7 @@ export interface SearchQuery extends ListQuery {
   sort?: (typeof SORT_ORDERS)[number];
 }
 
-export interface CompletionQuery extends Omit<ListQuery, "page" | "filters"> {
+export interface CompletionQuery extends Omit<ListQuery, "page" | "filters" | "counts"> {
   /** As the text of a search, but the shopper did not complete the last word. */
   text: string;
 }
@@ -85,6 +110,8 @@ export interface SearchResult {
   products: ProductCard[];
   /** The number of products on all pages. */
   total: number;
+  /** Only when the query asks for them. */
+  counts?: FilterCounts[];
 }
 
 export interface StoreIndexes {
@@ -124,6 +151,12 @@ export class SearchRefusedError extends SearchEngineError {
 }
 
 /**
+ * Starts one search of the engine when its turn comes. Rejects when the turn does not come, and the
+ * operation of the engine then rejects with the same error.
+ */
+export type InTurn = <T>(search: () => Promise<T>) => Promise<T>;
+
+/**
  * The only contract between Primrow and a search engine.
  * No code outside this package may import an engine client.
  */
@@ -135,15 +168,18 @@ export interface SearchEngine {
   /**
    * Throws a SearchRefusedError when the same search always fails, and a different SearchEngineError
    * when it can operate later, for example because the store has no index yet.
+   *
+   * One request can need many searches of the engine, for example for its counts. Each of them
+   * starts through `inTurn`.
    */
-  search(storeId: StoreId, query: SearchQuery): Promise<SearchResult>;
+  search(storeId: StoreId, query: SearchQuery, inTurn?: InTurn): Promise<SearchResult>;
   /** The best products for a text that a shopper writes now. Has the errors of `search`. */
-  complete(storeId: StoreId, query: CompletionQuery): Promise<ProductCard[]>;
+  complete(storeId: StoreId, query: CompletionQuery, inTurn?: InTurn): Promise<ProductCard[]>;
   /**
    * Gives no products for a collection that does not exist. Each error is a SearchEngineError, and
    * the same request can operate later.
    */
-  listCollection(storeId: StoreId, query: CollectionQuery): Promise<SearchResult>;
+  listCollection(storeId: StoreId, query: CollectionQuery, inTurn?: InTurn): Promise<SearchResult>;
   /** Asks the servers to make a new index of all products. Does not wait for it. */
   requestRebuild(storeId: StoreId): Promise<void>;
 

@@ -1,6 +1,6 @@
 import type { Product, Variant } from "@primrow/core";
 import { expect, it } from "vitest";
-import { toDocument } from "./document.ts";
+import { MAX_CHOICES, toDocument } from "./document.ts";
 
 const variant = (id: string, changes: Partial<Variant> = {}): Variant => ({
   id,
@@ -79,10 +79,42 @@ it("keeps the words of each language apart, and the exact values in the default 
     vendor: "Example",
     productType: "Coats",
     tags: ["winter"],
-    options: ["Colour=Blue", "Colour=Red"],
-    metafields: ["care=cold", "care=dry", "code=X1", "warm=true"],
+    metafields: { care: ["cold", "dry"], code: ["X1"], warm: ["true"] },
     numbers: { sizes: [1.5, 2] },
-    lowest: { eu: 9, uk: 8 },
+    every: {
+      options: ["Colour=Blue", "Colour=Red"],
+      prices: { eu: [10, 9], uk: [8] },
+      lowest: { eu: 9, uk: 8 },
+      // The second variant has no price in "uk".
+      highest: { eu: 10 },
+    },
+    buyable: {
+      options: ["Colour=Red"],
+      prices: { eu: [9] },
+      lowest: { eu: 9 },
+      highest: { eu: 9 },
+    },
+    choices: [
+      {
+        option: "Colour=Blue",
+        every: { options: ["Colour=Blue"], prices: { eu: [10], uk: [8] } },
+        buyable: { options: [], prices: {} },
+      },
+      {
+        option: "Colour=Red",
+        every: { options: ["Colour=Red"], prices: { eu: [9] } },
+        buyable: { options: ["Colour=Red"], prices: { eu: [9] } },
+      },
+    ],
+    manyChoices: false,
+    labels: {
+      // "care" has two values and one German text, so nothing tells which value it is.
+      de: [
+        '["type","Coats","Mäntel"]',
+        '["option","Colour","Farbe"]',
+        '["option.Colour","Blue","Blau"]',
+      ],
+    },
     prices: [
       {
         market: "eu",
@@ -121,16 +153,20 @@ it.each([
 });
 
 it("does not mix a name and its value", () => {
-  const { metafields } = toDocument(
+  const { every } = toDocument(
     product({
-      metafields: {
-        "a=b": { type: "string", value: "c" },
-        a: { type: "string", value: "b=c" },
-      },
+      variants: [
+        variant("1", {
+          options: [
+            { name: { en: "a=b" }, value: { en: "c" } },
+            { name: { en: "a" }, value: { en: "b=c" } },
+          ],
+        }),
+      ],
     }),
     "en",
   );
-  expect(new Set(metafields).size).toBe(2);
+  expect(new Set(every.options).size).toBe(2);
 });
 
 it("accepts each name of a locale, but gives no field to a name with special characters", () => {
@@ -140,4 +176,63 @@ it("accepts each name of a locale, but gives no field to a name with special cha
   );
   expect(text.title).toEqual({ default: ["Jacket"], constructor: ["Jacke"] });
   expect(card).toEqual({ title: { default: "Jacket", constructor: "Jacke" } });
+});
+
+it("stores no choices when they are too many for one document", () => {
+  const markets = Array.from({ length: 50 }, (_, index) => `market ${index}`);
+  /** Each variant has a new value for one option, and one of these prices. */
+  const choicesOf = (values: number, prices: number) => {
+    const variants = Array.from({ length: 1000 }, (_, index) =>
+      variant(`${index}`, {
+        options: [{ name: { en: "Size" }, value: { en: `${index % values}` } }],
+        prices: Object.fromEntries(
+          markets.map((market) => [market, { amount: `${index % prices}`, currency: "EUR" }]),
+        ),
+      }),
+    );
+    const { choices, manyChoices } = toDocument(product({ variants }), "en");
+    expect(manyChoices).toBe(choices.length === 0);
+    return choices.length;
+  };
+  expect(choicesOf(10, 7)).toBe(10);
+  expect(choicesOf(MAX_CHOICES + 1, 1), "many values").toBe(0);
+  expect(choicesOf(10, 1000), "each value has 100 prices in each market").toBe(0);
+
+  const withNames = (letters: number) => {
+    const variants = Array.from({ length: 2048 }, (_, index) =>
+      variant(`${index}`, {
+        options: [1, 13, 166].map((step) => ({
+          name: { en: `${step} `.padEnd(letters, "x") },
+          value: { en: `${Math.floor(index / step) % 166} `.padEnd(letters, "x") },
+        })),
+      }),
+    );
+    return toDocument(product({ variants }), "en").choices.length;
+  };
+  expect(withNames(8)).toBeGreaterThan(300);
+  expect(withNames(200), "long names and values").toBe(0);
+});
+
+it("limits the texts in other languages of one product", () => {
+  const locales = Array.from({ length: 20 }, (_, index) => `l${index}`);
+  const texts = (text: string) => ({
+    en: text,
+    ...Object.fromEntries(locales.map((locale) => [locale, `${text} ${locale}`])),
+  });
+  const variants = Array.from({ length: 2048 }, (_, index) =>
+    variant(`${index}`, {
+      options: ["Size", "Color", "Length"].map((name) => ({
+        name: texts(name),
+        value: texts(`${"x".repeat(40)} ${index}`),
+      })),
+    }),
+  );
+  const long = { type: "localizedText", value: texts("x".repeat(60_000)) } as const;
+  const { labels } = toDocument(product({ variants, metafields: { long } }), "en");
+  expect(JSON.stringify(labels).length).toBeLessThan(700_000);
+  expect(labels.l19?.slice(0, 4)).toEqual([
+    ...["Size", "Color", "Length"].map((name) => `["option","${name}","${name} l19"]`),
+    `["option.Size","${"x".repeat(40)} 0","${"x".repeat(40)} 0 l19"]`,
+  ]);
+  expect(JSON.stringify(labels)).not.toContain("metafield");
 });

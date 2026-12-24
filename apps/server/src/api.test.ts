@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import type { KeyOwner, Keys, StoreId } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
 import { expect, it, vi } from "vitest";
@@ -72,26 +73,46 @@ it("tells which parameter is wrong, and does not repeat its value", async () => 
   expect((await read({ page: "416" })).status, "the last page of 24 products").toBe(200);
 });
 
+it("refuses a wrong name of the parameter for the counts", async () => {
+  const { read } = start();
+  for (const name of ["Count", "count[]", "counts"]) {
+    for (const path of ["/v1/search", "/v1/autocomplete"]) {
+      const response = await read({ q: "linen", [name]: "vendor" }, path);
+      expect(response.status, `${path} ${name}`).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toMatch(/count/i);
+    }
+  }
+  const response = await read({ q: "linen", country: "GB" });
+  expect(response.status, "a storefront can send its other parameters too").toBe(200);
+});
+
 it("sends the full search to the engine, and all products without words", async () => {
   const search = vi.fn(async () => ({ products: [], total: 0 }));
   const { read } = start({ search });
   await read({ q: " linen ", sort: "price_desc", page: "3", limit: "10" });
-  const all = { market: "uk", locale: "en", filters: [] };
-  expect(search).toHaveBeenLastCalledWith(storeId, {
-    ...all,
-    text: "linen",
-    sort: "price_desc",
-    page: 3,
-    limit: 10,
-  });
+  const all = { market: "uk", locale: "en", filters: [], counts: [] };
+  const linen = { ...all, text: "linen", sort: "price_desc", page: 3, limit: 10 };
+  expect(search).toHaveBeenLastCalledWith(storeId, linen, expect.any(Function));
   await read({ q: " " });
-  expect(search).toHaveBeenLastCalledWith(storeId, {
-    ...all,
-    text: "",
-    sort: "relevance",
-    page: 1,
-    limit: 24,
-  });
+  const everything = { ...all, text: "", sort: "relevance", page: 1, limit: 24 };
+  expect(search).toHaveBeenLastCalledWith(storeId, everything, expect.any(Function));
+});
+
+it("gives each search of the engine its own turn, also when one request needs many", async () => {
+  let running = 0;
+  let most = 0;
+  const search: SearchEngine["search"] = async (_storeId, _query, inTurn) => {
+    const one = async () => {
+      most = Math.max(most, ++running);
+      await setTimeout(1);
+      running--;
+    };
+    await Promise.all(Array.from({ length: 20 }, () => inTurn?.(one)));
+    return { products: [], total: 0 };
+  };
+  const { read } = start({ search });
+  expect((await read()).status).toBe(200);
+  expect(most).toBe(limitsFor(4).perStore);
 });
 
 it("lets a page on a different origin read each answer of the search, and only of the search", async () => {
@@ -158,6 +179,7 @@ it("gives the engine one filter for each name, and one for the two limits of a r
         { by: "available" },
       ],
     }),
+    expect.any(Function),
   );
 
   search.mockClear();
@@ -184,20 +206,28 @@ it("lists a collection with the same rules as a search", async () => {
   const response = await read({}, path(id));
   expect(await response.json()).toEqual({ products: [], total: 0, page: 1 });
   expect(response.headers.get("access-control-allow-origin")).toBe("*");
-  const all = { collection: id, market: "uk", locale: "en", filters: [] };
-  expect(listCollection).toHaveBeenLastCalledWith(storeId, {
-    ...all,
-    sort: "collection",
-    page: 1,
-    limit: 24,
-  });
+  const all = { collection: id, market: "uk", locale: "en", filters: [], counts: [] };
+  expect(listCollection).toHaveBeenLastCalledWith(
+    storeId,
+    {
+      ...all,
+      sort: "collection",
+      page: 1,
+      limit: 24,
+    },
+    expect.any(Function),
+  );
   await read({ sort: "price_asc", page: "2", limit: "10" }, path(id));
-  expect(listCollection).toHaveBeenLastCalledWith(storeId, {
-    ...all,
-    sort: "price_asc",
-    page: 2,
-    limit: 10,
-  });
+  expect(listCollection).toHaveBeenLastCalledWith(
+    storeId,
+    {
+      ...all,
+      sort: "price_asc",
+      page: 2,
+      limit: 10,
+    },
+    expect.any(Function),
+  );
 
   listCollection.mockClear();
   for (const [name, value] of [
@@ -241,9 +271,9 @@ it("completes a text with the rules of a search", async () => {
   expect(await response.json()).toEqual({ products: [card] });
   expect(response.headers.get("access-control-allow-origin")).toBe("*");
   const all = { text: "linen sh", market: "uk", locale: "en" };
-  expect(complete).toHaveBeenLastCalledWith(storeId, { ...all, limit: 5 });
+  expect(complete).toHaveBeenLastCalledWith(storeId, { ...all, limit: 5 }, expect.any(Function));
   await read({ q: "linen sh", limit: "20" }, path);
-  expect(complete).toHaveBeenLastCalledWith(storeId, { ...all, limit: 20 });
+  expect(complete).toHaveBeenLastCalledWith(storeId, { ...all, limit: 20 }, expect.any(Function));
 
   complete.mockClear();
   for (const [name, value] of [
