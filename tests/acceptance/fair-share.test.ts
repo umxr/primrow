@@ -95,11 +95,12 @@ async function installShop(on: PrimrowServer): Promise<Shop> {
     fetch(`${on.url}/v1/search?${new URLSearchParams({ q, market, locale: "en" })}`, {
       headers: { authorization: `Bearer ${token}`, "x-forwarded-for": address },
     });
-  await expect
-    .poll(async () => ((await (await read("tea", "")).json()) as { total: number }).total, {
-      timeout: 30_000,
-    })
-    .toBe(2);
+  for (let tries = 0; ; tries++) {
+    const { total } = (await (await read("tea", "")).json()) as { total?: number };
+    if (total === 2) break;
+    if (tries === 300) throw new Error("The store has no index");
+    await sleep(100);
+  }
   return {
     key,
     secretKey,
