@@ -362,6 +362,105 @@ describe("with the real engine", () => {
     }
   });
 
+  it("accepts the largest synonyms with hyphens together with the largest rules", async () => {
+    const own = ["sofa", "lamp", "chair", "rug"];
+    const words = [...own, "red", "blue", "green", "black", "white", "long"];
+    const synonymsWithHyphen = Array.from({ length: 40 }, (_, index) => `ab${index}-shirt`);
+    const letter = (index: number) => String.fromCharCode(97 + (index % 26));
+    // The engine counts only the similar words that a product has.
+    const similar = Array.from(
+      { length: 230 },
+      (_, index) => `velvet${letter(index)}n${letter(index / 26)}`,
+    );
+    // The engine counts only the fields that have a word, so these products have it in all fields.
+    const everywhere = (text: string) =>
+      product(
+        text,
+        {},
+        {
+          title: { en: text, fr: text },
+          description: { en: text, fr: text },
+          tags: text.split(" "),
+          variants: [{ id: "v", sku: text, available: true, options: [], prices: {} }],
+        },
+      );
+    const { find, complete } = await newStore([
+      everywhere(words.join(" ")),
+      everywhere(synonymsWithHyphen.join(" ")),
+      ...similar.map((word) => everywhere(`${own.join(" ")} ${word}`)),
+    ]);
+    const synonyms = createSynonyms(
+      own.map((word, index) => ({
+        from: [word],
+        to: synonymsWithHyphen.slice(index * 10, index * 10 + 10),
+      })),
+    );
+    const many = Array.from({ length: 250 }, (_, index) => `Product ${index}`);
+    const hide = many.map((name) => ({ by: "option" as const, name, values: ["a"] }));
+    const rules = rulesWith({ pin: many, hide });
+    for (const locale of ["en", "fr"]) {
+      for (const length of [4, 6, 7, 8, 10]) {
+        const text = words.slice(0, length).join(" ");
+        const more = { synonyms, rules, limit: 300 };
+        const products = length === 4 ? 232 : 1;
+        expect(await find(text, locale, more), `${length} ${locale}`).toHaveLength(products);
+        expect(await complete(text, { ...more, locale })).toHaveLength(products);
+      }
+      const mistake = `${own.join(" ")} velvteana`;
+      const usual = await find(mistake, locale);
+      expect(usual.length).toBeGreaterThan(0);
+      expect(await find(mistake, locale, { synonyms }), locale).toEqual(usual);
+    }
+  });
+
+  it("needs all words of a synonym, in each place of a product", async () => {
+    const { find } = await newStore([
+      named("Trainer"),
+      named("Running shoe"),
+      named("Running shirt"),
+      named("Leather shoe"),
+      product("Described", {}, { description: { en: "A trainer" } }),
+      product("Divided", {}, { title: { en: "Shoe" }, description: { en: "For running" } }),
+    ]);
+    const synonyms = createSynonyms([
+      { from: ["trainer", "runner"], to: ["trainer", "running shoe"] },
+    ]);
+    expect(await find("trainer", "en", { synonyms })).toEqual([
+      "Trainer",
+      "Running shoe",
+      ...["Divided", "Described"],
+    ]);
+    // An error in one word finds the synonyms of the other ones, and exact words stay first.
+    expect(await find("trainr", "en", { synonyms })).toEqual(["Trainer", "Described"]);
+  });
+
+  it("does not mix the options or the values of different rules", async () => {
+    const withOption = (id: string, name: string, value: string, available = true) =>
+      product(
+        id,
+        {},
+        {
+          variants: [
+            { id, available, options: [{ name: { en: name }, value: { en: value } }], prices: {} },
+          ],
+        },
+      );
+    const { search } = await newStore([
+      withOption("red", "Color", "Red"),
+      withOption("small", "Size", "Small"),
+      withOption("size red", "Size", "Red"),
+      withOption("sold", "Color", "Small", false),
+    ]);
+    const shown = async (hide: ListRules["hide"]) =>
+      (await search({ rules: rulesWith({ hide }) })).products.map(({ id }) => id).toSorted();
+    const color = { by: "option" as const, name: "Color", values: ["Red"] };
+    const size = { by: "option" as const, name: "Size", values: ["Small"] };
+    expect(await shown([color, size])).toEqual(["size red", "sold"]);
+    expect(await shown([color, { by: "available", value: false }])).toEqual(["size red", "small"]);
+    const both = [true, false].map((value) => ({ by: "available" as const, value }));
+    expect(await shown(both)).toEqual([]);
+  });
+
   it("sorts by price when no product has a price in the market", async () => {
     const { search } = await newStore([named("b"), named("a")]);
     const { products } = await search({ text: undefined, sort: "price_desc" });
