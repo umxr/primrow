@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
-import { toDocument } from "./document.ts";
+import { DOCUMENT_VERSION, toDocument } from "./document.ts";
 import type { CollectionQuery, CompletionQuery, SearchEngine, SearchQuery } from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
 
@@ -255,7 +255,7 @@ describe("with the real engine", () => {
   });
 
   it("tells a search that always fails from a search that can operate later", async () => {
-    const { id, index, search, listCollection } = await newStore([product("1", {})]);
+    const { search } = await newStore([product("1", {})]);
     const text = Array.from({ length: 1500 }, (_, i) => `w${i}`).join(" ");
     await expect(search({ text })).rejects.toMatchObject({ name: "SearchRefusedError" });
 
@@ -268,19 +268,30 @@ describe("with the real engine", () => {
       name: "SearchEngineError",
       code: "index_not_found_exception",
     });
+  });
 
-    // The index of an older server has no cards until the indexer replaces it.
-    await openSearch.request("DELETE", `/${index}`);
-    await openSearch.request("PUT", `/${index}`);
-    await fetch(`${openSearch.url}/${index}/_doc/1?refresh=true`, {
-      method: "PUT",
+  // The index of an older server can miss fields, and would give a part of the products.
+  it("gives an error and not a part of the products until the index has the current version", async () => {
+    const { id, index, search, complete, listCollection } = await newStore([product("1", {})]);
+    const actions = [
+      { remove: { index, alias: "*" } },
+      { add: { index, alias: `primrow-${id}` } },
+      { add: { index, alias: `primrow-${id}-v${DOCUMENT_VERSION - 1}` } },
+    ];
+    const response = await fetch(`${openSearch.url}/_aliases`, {
+      method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ publishedIn: "uk", text: { title: { default: "Hat" } } }),
+      body: JSON.stringify({ actions }),
     });
-    await engine.makeLive(id, index);
-    await expect(search()).rejects.toMatchObject({ name: "SearchEngineError", code: "old_index" });
-    // An empty list would tell the shoppers that the collection has no products.
+    expect(response.ok).toBe(true);
+    for (const read of [search, () => search({ text: undefined }), () => complete("h")]) {
+      await expect(read()).rejects.toMatchObject({ name: "SearchEngineError" });
+    }
     await expect(listCollection()).rejects.toMatchObject({ name: "SearchEngineError" });
+
+    const next = await engine.createIndex(id, "en");
+    await engine.makeLive(id, next, index);
+    expect(await search()).toEqual({ products: [], total: 0 });
   });
 
   it("puts a word in the title before the same word in a different text", async () => {
@@ -359,8 +370,32 @@ describe("with the real engine", () => {
     for (const locale of ["en", "fr"]) {
       expect(await find(`${words.join(" ")} snowbaord`, locale), locale).toEqual(["1"]);
     }
-    // The engine refuses the similar words of this text, and no product has the exact words.
-    expect(await find(`${similar.slice(0, 80).join(" ")} xxxxxx`, "fr")).toEqual([]);
+  });
+
+  // Each word with errors uses much time and memory of the engine, which all stores share.
+  it("accepts errors only in the first words of a long text, and in no very long word", async () => {
+    const words = [..."abcdefghijklmnopqrst"].map((letter) => letter.repeat(5));
+    const long = "abcdefghij".repeat(3);
+    const { find } = await newStore([named(words.join(" ")), named(`${long} ${long}k`)]);
+    const withError = (at: number) => words.map((word, i) => (i === at ? `${word}x` : word));
+    expect(await find(withError(0).join(" "))).toEqual([words.join(" ")]);
+    expect(await find(withError(19).join(" "))).toEqual([]);
+    expect(await find(withError(19).join("-"))).toEqual([]);
+    expect(await find(`x${long.slice(1)}`)).toEqual([`${long} ${long}k`]);
+    expect(await find(`x${long.slice(1)}k`)).toEqual([]);
+  });
+
+  it("does not need a small word, but puts a product that has it first", async () => {
+    const description = { en: "Take a tablet on each day" };
+    const { find } = await newStore([
+      named("Vitamin C", { description }),
+      named("Vitamin A", { description }),
+      named("Shoes for a run", { vendor: "Other", description }),
+      named("Shoes", { vendor: "On" }),
+    ]);
+    expect(await find("vitamin a")).toEqual(["Vitamin A", "Vitamin C"]);
+    expect(await find("vitamni a")).toEqual(["Vitamin A", "Vitamin C"]);
+    expect(await find("on shoes")).toEqual(["Shoes", "Shoes for a run"]);
   });
 
   it("needs the exact parts of a code in their order", async () => {
@@ -449,9 +484,8 @@ describe("with the real engine", () => {
   it("answers each strange text", async () => {
     const { find, complete } = await newStore([named("Hat 🧦")]);
     const nothing = ["\0", '"', "- -", "*", "&", "™", "½", "\u0301", "\ud800", "a".repeat(200)];
-    const long = ["shrit ", "ab-", "a.b", "abcd-efgh ", "靴", "é ", "1 "].map((part) =>
-      part.repeat(200).slice(0, 200),
-    );
+    const parts = ["shrit ", "ab-", "abcd.", "abcd_", "abcd-efgh ", "靴", "é ", "1 ", "the "];
+    const long = parts.map((part) => part.repeat(200).slice(0, 200));
     for (const text of [...nothing, ...long]) {
       expect(await find(text), text).toEqual([]);
       expect(await complete(text), text).toEqual([]);

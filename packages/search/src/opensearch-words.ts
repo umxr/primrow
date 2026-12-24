@@ -1,7 +1,14 @@
 import type { API } from "@opensearch-project/opensearch";
 import type { Locale } from "@primrow/core";
 import { TEXT_FIELDS, type TextField } from "./document.ts";
-import { canHaveError, ENGLISH, isEnglish, type SearchWord, withoutHyphens } from "./words.ts";
+import {
+  canHaveError,
+  countParts,
+  ENGLISH,
+  isEnglish,
+  type SearchWord,
+  withoutHyphens,
+} from "./words.ts";
 
 export type Query = API.Search_RequestBody["query"] & {};
 type TextQuery = Query["multi_match"] & {};
@@ -112,6 +119,11 @@ const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
 /** The fields that can have a similar word. A similar code is a different product. */
 const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
 /**
+ * The engine compares each of these with all words of its index. Without this limit, the long texts
+ * of one shopper make all other shoppers wait.
+ */
+const MAX_COMPARISONS = 12;
+/**
  * The engine refuses a search with more than 1024 parts. Each similar word is one part for each
  * field. The other parts are for the exact words.
  */
@@ -126,6 +138,19 @@ function formsOf(word: string): TextQuery[] {
   const forms = [...new Set([joined, word])].map((query) => ({ query }));
   // The rules of English make "dre" of "dres". This analyzer has no such rules.
   return /(s|ie)$/i.test(word) ? [...forms, { query: joined, analyzer: "standard" }] : forms;
+}
+
+/** Gives the forms of each word. A word that goes above the limit has none, and must be exact. */
+function formsWithin(words: SearchWord[], limit: number) {
+  let count = 0;
+  const forms = words.map(({ word }) => {
+    const forms = formsOf(word);
+    const total = forms.reduce((sum, { query }) => sum + countParts(query), count);
+    if (total > limit) return [];
+    count = total;
+    return forms;
+  });
+  return { forms, count };
 }
 
 /** Gives one query for each word. A product must have each word in one or more fields. */
@@ -155,12 +180,12 @@ export function wordQueries(
   };
   if (!withErrors) return words.map((word) => anyOf(findExact(word)));
 
-  const formCount = words.flatMap(({ word }) => formsOf(word)).length;
-  const share = Math.floor(MAX_SIMILAR_PARTS / (formCount * similar.length));
-  const max_expansions = Math.min(Math.max(share, 1), MAX_SIMILAR_WORDS);
-  return words.map((word) => {
+  const { forms: formsOfWords, count } = formsWithin(words, MAX_COMPARISONS);
+  const share = Math.floor(MAX_SIMILAR_PARTS / (count * similar.length));
+  const max_expansions = Math.min(share, MAX_SIMILAR_WORDS);
+  return words.map((word, index) => {
     const exact = findExact(word);
-    const forms = formsOf(word.word);
+    const forms = formsOfWords[index] ?? [];
     if (forms.length === 0) return anyOf(exact);
     // The engine counts a swap of two letters as one error.
     const errors: Partial<TextQuery> = { operator: "and", fuzziness: "AUTO:4,8", max_expansions };

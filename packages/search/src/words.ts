@@ -46,15 +46,31 @@ export interface SearchWord {
   isLast: boolean;
 }
 
-/** The words that a product must have. The locale is the language of the shopper. */
-export function wordsOf(text: string, locale: Locale): SearchWord[] {
+interface TextWords {
+  /** A product must have each of these words. */
+  needed: SearchWord[];
+  /** A product with these words is better, for example "Vitamin A" for the text "vitamin a". */
+  small: string[];
+}
+
+/** The locale is the language of the shopper. */
+export function wordsOf(text: string, locale: Locale): TextWords {
   // A text of signs only goes to the engine as it is. It finds nothing, or a product with an emoji.
   const found = clean(text).match(WORDS) ?? [text];
   const words = found.map((word, index) => ({ word, isLast: index === found.length - 1 }));
-  if (!isEnglish(locale)) return words;
-  const important = words.filter(({ word }) => !SMALL_WORDS.has(word.toLowerCase()));
-  return important.length > 0 ? important : words;
+  const isSmall = ({ word }: SearchWord) => SMALL_WORDS.has(word.toLowerCase());
+  if (!isEnglish(locale) || words.every(isSmall)) return { needed: words, small: [] };
+  const small = new Set(words.filter(isSmall).map(({ word }) => word.toLowerCase()));
+  return { needed: words.filter((word) => !isSmall(word)), small: [...small] };
 }
 
-/** An error in a number or a code gives a different product, and a short word has too many similar ones. */
-export const canHaveError = (word: string) => word.length >= 4 && !/\p{N}/u.test(word);
+/**
+ * An error in a number or a code gives a different product, and a short word has too many similar
+ * ones. The memory that the engine needs grows with the length, and 200 letters can use all of it.
+ */
+export const canHaveError = (word: string) =>
+  word.length >= 4 && word.length <= 30 && !/\p{N}/u.test(word);
+
+const SEPARATOR = new RegExp(`[${HYPHENS}:,;]`);
+/** The engine makes a word of each part of a word such as "wool-blend". */
+export const countParts = (word: string) => word.split(SEPARATOR).length;

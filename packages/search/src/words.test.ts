@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canHaveError, isEnglish, toSearchable, wordsOf } from "./words.ts";
 
-const read = (text: string, locale = "en") => wordsOf(text, locale).map(({ word }) => word);
+const read = (text: string, locale = "en") => wordsOf(text, locale).needed.map(({ word }) => word);
 
 describe("the words of a search", () => {
   it.each([
@@ -30,12 +30,14 @@ describe("the words of a search", () => {
     expect(read("no show socks")).toEqual(["no", "show", "socks"]);
     expect(read("the and")).toEqual(["the", "and"]);
     expect(read("nouvel an", "fr")).toEqual(["nouvel", "an"]);
+    expect(wordsOf("The hat for the An", "en").small).toEqual(["the", "for", "an"]);
+    expect(wordsOf("the and", "en").small).toEqual([]);
   });
 
   it("knows if the last word can be incomplete", () => {
     const last = (text: string) =>
       wordsOf(text, "en")
-        .filter(({ isLast }) => isLast)
+        .needed.filter(({ isLast }) => isLast)
         .map(({ word }) => word);
     expect(last("linen shi")).toEqual(["shi"]);
     expect(last("linen for")).toEqual([]);
@@ -68,7 +70,8 @@ it("knows the locales of English", () => {
   expect(locales.filter(isEnglish)).toEqual(["en", "en-GB", "EN_us"]);
 });
 
-it("accepts no error in a number, a code or a short word", () => {
-  const words = ["boat", "t-shrit", "red", "48213", "WX-48213", "iphone15"];
-  expect(words.filter(canHaveError)).toEqual(["boat", "t-shrit"]);
+it("accepts no error in a number, a code, or a short or very long word", () => {
+  const long = "a".repeat(30);
+  const words = ["boat", "t-shrit", long, `${long}a`, "red", "48213", "WX-48213", "iphone15"];
+  expect(words.filter(canHaveError)).toEqual(["boat", "t-shrit", long]);
 });
