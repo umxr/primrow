@@ -21,6 +21,11 @@ export async function startOpenSearch(): Promise<TestEngine> {
     ...["run", "--detach", "--rm", "--publish", "127.0.0.1::9200"],
     ...["--env", "discovery.type=single-node", "--env", "DISABLE_SECURITY_PLUGIN=true"],
     ...["--env", "DISABLE_INSTALL_DEMO_CONFIG=true"],
+    // As in compose.yaml. These statistics also write documents, which a test can count.
+    ...["latency", "cpu", "memory"].flatMap((name) => [
+      "--env",
+      `search.insights.top_queries.${name}.enabled=false`,
+    ]),
     ...["--env", "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"],
     "opensearchproject/opensearch:3.10.1",
   );

@@ -25,6 +25,15 @@ expect "the system is ready" 200 "$(status "$url/readyz")"
 expect "the admin page loads" 200 "$(status "$url/")"
 expect "the API description loads" 200 "$(status "$url/openapi.json")"
 
+# The engine must not keep the text that a shopper writes, because it can contain an email address.
+engine() { compose exec -T opensearch curl -s "http://127.0.0.1:9200/$1"; }
+engine "_search?q=shopper-text" >/dev/null
+sleep 10 # The statistics of the engine need up to 5 seconds.
+for type in latency cpu memory; do
+  kept="$(engine "_insights/top_queries?type=$type")"
+  expect "the engine keeps no search of a shopper ($type)" '{"top_queries":[]}' "$kept"
+done
+
 compose stop --timeout 5 opensearch >/dev/null 2>&1
 expect "the system reports a stopped search engine" 503 "$(status "$url/readyz")"
 expect "the server continues to operate" 200 "$(status "$url/healthz")"

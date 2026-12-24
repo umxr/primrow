@@ -55,6 +55,10 @@ services:
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       # Each store has one index, and a second one during a rebuild. The default limit is 1000.
       cluster.max_shards_per_node: "3000"
+      # These statistics keep the text of searches for 7 days, and a shopper can write an email address.
+      search.insights.top_queries.latency.enabled: "false"
+      search.insights.top_queries.cpu.enabled: "false"
+      search.insights.top_queries.memory.enabled: "false"
       OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-512m} -Xmx${OPENSEARCH_HEAP:-512m}
     volumes:
       - opensearch:/usr/share/opensearch/data
