@@ -7,9 +7,10 @@ export type FilterValues = Schemas["FilterValues"];
 export type SearchResults = Schemas["SearchResults"];
 export type Completions = Schemas["Completions"];
 
-/** The key is the name of the filter in an answer, such as "filter.option.Color". */
-export type Filters = Record<string, FilterValue | readonly FilterValue[] | undefined>;
-type FilterValue = string | number | boolean;
+/** The names are those of the API, such as "filter.option.Color" or "filter.price.max". */
+export type Filters = Record<`filter.${string}`, Value | readonly Value[] | undefined>;
+/** A filter for the products that are not available does not exist, so there is no `false`. */
+type Value = string | number | true;
 
 type QueryOf<Path extends "/v1/search" | "/v1/autocomplete" | "/v1/collections/{id}/products"> =
   paths[Path]["get"]["parameters"]["query"];
@@ -73,7 +74,11 @@ export interface Primrow {
 
 /** The three requests have the same parameters, but a different order of products. */
 type AnyParameters = Omit<SearchParameters, "sort"> & { sort?: string | undefined };
-type Parameters = Record<string, FilterValue | readonly FilterValue[] | undefined>;
+type Parameters = Record<string, Value | readonly Value[] | undefined>;
+
+/** A page often has no value for a parameter. The default then stays. */
+const withValues = (all: Parameters) =>
+  Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined)) as Parameters;
 
 export function createPrimrow({
   url,
@@ -85,18 +90,21 @@ export function createPrimrow({
 }: PrimrowOptions): Primrow {
   async function get<T>(
     path: string,
-    { filters, ...own }: AnyParameters,
+    { filters = {}, ...parameters }: AnyParameters,
     { signal }: RequestOptions = {},
   ): Promise<T> {
-    const parameters: Parameters = own;
+    // A page can take the filters from its own address, where a visitor can write each name.
+    const wrong = Object.keys(filters).find((name) => !name.startsWith("filter."));
+    if (wrong !== undefined) throw new TypeError(`"${wrong}" is not the name of a filter`);
+
     const isSecret = !key.startsWith("pk_");
-    const hasPlace = parameters.country !== undefined || parameters.market !== undefined;
+    const own = withValues(parameters);
     const all: Parameters = {
       locale,
-      ...(!hasPlace && { country, market }),
+      ...(!("country" in own || "market" in own) && { country, market }),
       // Before a request with a header, a browser asks the server for permission, for each address.
       ...(!isSecret && { key }),
-      ...parameters,
+      ...own,
       ...filters,
     };
     const query = new URLSearchParams();
@@ -114,7 +122,10 @@ export function createPrimrow({
     });
     if (response.ok && body) return body;
     const wait = Number(response.headers.get("retry-after"));
-    const message = body?.error ?? `The server gave no correct answer (status ${response.status})`;
+    const message =
+      typeof body?.error === "string"
+        ? body.error
+        : `The server gave no correct answer (status ${response.status})`;
     throw new PrimrowError(message, response.status, wait > 0 ? wait : undefined);
   }
 

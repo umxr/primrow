@@ -1,6 +1,6 @@
 # @primrow/sdk
 
-Adds the search of [Primrow](https://github.com/umxr/primrow) to a storefront. It operates in browsers and on servers, has no dependencies, and needs about 1 KB compressed.
+Adds the search of [Primrow](https://github.com/umxr/primrow) to a storefront. It operates in browsers and on servers, has no dependencies, and needs less than 1.5 KB compressed.
 
 ```ts
 import { createPrimrow } from "@primrow/sdk";
@@ -39,7 +39,9 @@ async function complete(q: string) {
 }
 ```
 
-- An answer gives each filter its name in `filter`. Use this name in `filters`.
+- An answer gives each filter its name in `filter`. Use this name in `filters`. For a price or a number, add `.min` or `.max`: `filter.price.max`.
+- `filters` accepts only names that start with `filter.`, so you can give it the filters from the address of your page.
+- A parameter with the value `undefined` does not change the request.
 - `country`, `market` and `locale` in a request replace the values of `createPrimrow`.
 - The SDK sends a public key in the address, because a header makes the browser send an additional request before each search.
 - Use a secret key (`sk_`) only on your server. The SDK sends it in a header.
@@ -56,7 +58,11 @@ try {
 }
 ```
 
-`retryAfter` is the number of seconds to wait after the status 429 or 503. The SDK does not try again itself. When you stop a request with a signal, the error is an `AbortError`. When there is no connection, it is the error of `fetch`.
+`retryAfter` is the number of seconds to wait after the status 429 or 503. The SDK does not try again itself. When a signal stops a request, the error is the reason of the signal, usually an `AbortError`. When there is no connection, it is the error of `fetch`.
+
+## TypeScript
+
+The types need TypeScript 5 or newer.
 
 ## Licence
 
