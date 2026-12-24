@@ -258,6 +258,41 @@ it("moves the shoppers of a replaced market when the products are there", {
   source.isHeld = false;
 });
 
+it("keeps the shoppers of a country that moves out of a market that stays", {
+  timeout: TEST_MS,
+}, async () => {
+  const eurozone = { ...EUROPE, countries: ["DE", "FR"] };
+  const store = await installMarkets("moved-country", [eurozone, BRITAIN], "DE");
+  await store.setMarketsAndHold([{ ...EUROPE, countries: ["FR"] }, GERMANY, BRITAIN]);
+  await waitForServer();
+  for (const country of ["DE", "BR", "FR"]) {
+    expect(await store.find(country), country).toBe("2 for 20 EUR");
+  }
+  store.source.isHeld = false;
+  for (const country of ["DE", "BR"]) {
+    await waitUntil(country, async () => (await store.find(country)) === "2 for 30 EUR");
+  }
+  expect(await store.find("FR")).toBe("2 for 20 EUR");
+});
+
+it("keeps the shoppers when a removed market comes back after a failed import", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installMarkets("market-again", [EUROPE, BRITAIN]);
+  store.source.hasBulkAccess = false;
+  await store.setMarkets([EUROPE, { ...BRITAIN, id: 7, rate: 4 }, AMERICA], "US");
+  await waitUntil("the import fails", async () => (await store.readState()) === "failed");
+  store.source.hasBulkAccess = true;
+  await store.setMarketsAndHold([EUROPE, BRITAIN, AMERICA], "US");
+  await waitForServer();
+  for (const country of ["US", "BR", "IE", "GB"]) {
+    expect(await store.find(country), country).toBe("2 for 10 GBP");
+  }
+  store.source.isHeld = false;
+  await waitUntil("America", async () => (await store.find("BR")) === "2 for 50 USD");
+  expect(await store.find("IE")).toBe("2 for 10 GBP");
+});
+
 it("has the prices of a market also when a smaller market has some of its countries", {
   timeout: TEST_MS,
 }, async () => {
