@@ -40,7 +40,7 @@ async function complete(q: string) {
 ```
 
 - An answer gives each filter its name in `filter`. Use this name in `filters`. For a price or a number, add `.min` or `.max`: `filter.price.max`.
-- `filters` accepts only names that start with `filter.`, so you can give it the filters from the address of your page.
+- `filters` accepts only names that start with `filter.`, and refuses all others. Do you take the filters from the address of your page? Then select these names first, because an address can also have names such as `utm_source`.
 - A parameter with the value `undefined` does not change the request.
 - `country`, `market` and `locale` in a request replace the values of `createPrimrow`.
 - The SDK sends a public key in the address, because a header makes the browser send an additional request before each search.

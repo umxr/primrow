@@ -72,8 +72,8 @@ it("accepts only filters in `filters`, because they can come from the address of
     ["filter.tag", "a"],
     ["filter.tag", "b"],
   ]);
-  for (const name of ["rules", "key", "country", "filter"]) {
-    const error = await failureOf(primrow.search({ filters: { [name]: "draft" } }));
+  for (const name of ["rules", "key", "country", "filter", "x.filter.tag"]) {
+    const error = await failureOf(primrow.search({ filters: { ...filters, [name]: "draft" } }));
     expect(error, name).toBeInstanceOf(TypeError);
     expect(error.message).toContain(name);
   }
