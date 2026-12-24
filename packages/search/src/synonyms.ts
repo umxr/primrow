@@ -42,6 +42,9 @@ function limitParts(phrases: Phrase[]): Phrase[] {
 /** The words that a product needs for this text. */
 const neededIn = (text: string, locale: Locale) =>
   wordsOf(text, locale).needed.map(({ word }) => ({ word, isLast: false }));
+/** The words that the engine makes of a text, at most. "Black t-shirt" gives 3. */
+export const countTextParts = (text: string) =>
+  neededIn(text, "").reduce((sum, { word }) => sum + countParts(word), 0);
 const keyOf = (words: SearchWord[], locale: Locale) =>
   keysOf(
     words.map(({ word }) => word),

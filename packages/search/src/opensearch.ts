@@ -428,16 +428,20 @@ export function createOpenSearchEngine({
   async function findWords(
     shopper: Shopper,
     text: string,
-    query: WordsQuery,
+    { synonyms: all, ...query }: WordsQuery,
     order: Order,
     options?: { isIncomplete: boolean },
   ): Promise<SearchResult> {
+    const { needed } = wordsOf(text, query.locale);
+    // Without a synonym in this search, a second one is the same and gets the same refusal.
+    const isUseful = all?.split(needed, query.locale).some(({ synonyms }) => synonyms.length > 0);
+    const synonyms = isUseful ? all : undefined;
     try {
-      return await findExactOrSimilar(shopper, text, query, order, options);
+      return await findExactOrSimilar(shopper, text, { ...query, synonyms }, order, options);
     } catch (error) {
       if (!(error instanceof RefusedError)) throw error;
-      if (!query.synonyms) throw new SearchRefusedError(error.code);
-      return findWords(shopper, text, { ...query, synonyms: undefined }, order, options);
+      if (!synonyms) throw new SearchRefusedError(error.code);
+      return findWords(shopper, text, query, order, options);
     }
   }
 
