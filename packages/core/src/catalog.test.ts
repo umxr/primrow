@@ -33,7 +33,7 @@ afterAll(async () => {
 async function newStore() {
   const id = await catalog.createStore({ defaultLocale: "en" });
   const store = catalog.forStore(id);
-  await store.saveMarket({ id: "eu", currency: "EUR" });
+  await store.saveMarkets([{ id: "eu", currency: "EUR" }]);
   return { ...store, id };
 }
 
@@ -177,7 +177,7 @@ it("deletes one store with all its data, and no other store", async () => {
   ] as const;
   for (const id of ids) {
     const store = catalog.forStore(id);
-    await store.saveMarket({ id: "eu", currency: "EUR" });
+    await store.saveMarkets([{ id: "eu", currency: "EUR" }]);
     await store.saveProducts([jacket]);
     await store.saveCollections([{ id: "c", title: { en: "C" }, productIds: ["jacket"] }]);
   }
@@ -219,7 +219,7 @@ it("removes each item without a save since a time, in one store only", async () 
   const [store, other] = [await newStore(), await newStore()];
   const collection = { id: "c", title: { en: "C" }, productIds: ["old", "new"] };
   for (const each of [store, other]) {
-    await each.saveMarket({ id: "old", currency: "GBP" });
+    await each.saveMarkets([{ id: "old", currency: "GBP" }]);
     await each.saveProducts([product("old"), product("new", { publishedIn: ["eu", "old"] })]);
     await each.saveCollections([collection]);
   }
@@ -227,7 +227,7 @@ it("removes each item without a save since a time, in one store only", async () 
 
   await inTransaction(pool, async (client) => {
     const inside = catalog.forStore(store.id, client);
-    await inside.saveMarket({ id: "eu", currency: "EUR" });
+    await inside.saveMarkets([{ id: "eu", currency: "EUR" }]);
     await inside.saveProducts([product("new", { publishedIn: ["eu", "old"] })]);
     await inside.removeNotSavedSince(rows[0].now);
     expect(await inside.listProductIds()).toEqual(["new"]);
@@ -271,7 +271,7 @@ describe("the changes for the search index", () => {
     await store.saveProducts([product("a"), product("b")]);
     await store.saveProducts([product("b", { vendor: "New" })]);
     const { rows } = await pool.query("select clock_timestamp() as now");
-    await store.saveMarket({ id: "eu", currency: "EUR" });
+    await store.saveMarkets([{ id: "eu", currency: "EUR" }]);
     await store.saveProducts([product("c")]);
     await store.removeNotSavedSince(rows[0].now);
     await other.saveProducts([product("a")]);
@@ -305,7 +305,7 @@ describe("the changes for the search index", () => {
     let removal: Promise<void> | undefined;
     await inTransaction(pool, async (client) => {
       const inside = catalog.forStore(store.id, client);
-      await inside.saveMarket({ id: "eu", currency: "EUR" });
+      await inside.saveMarkets([{ id: "eu", currency: "EUR" }]);
       await inside.saveProducts([product("m")]);
       removal = store.removeNotSavedSince(rows[0].now);
       await vi.waitUntil(async () => {
@@ -437,7 +437,7 @@ describe("the collections of the products in the search index", () => {
     expect([store.show("1"), store.show("2")]).toEqual([[], ["a", "b"]]);
 
     const { rows } = await pool.query("select clock_timestamp() as now");
-    await store.saveMarket({ id: "eu", currency: "EUR" });
+    await store.saveMarkets([{ id: "eu", currency: "EUR" }]);
     await store.saveProducts([product("a"), product("b")]);
     await store.saveCollections([list("2", ["a", "b"])]);
     await store.writeChanges();
@@ -546,7 +546,7 @@ describe("when PostgreSQL believes that a full table is empty", () => {
 describe("a save that must fail", () => {
   it("refuses a market of a different store, and changes nothing", async () => {
     const [storeA, storeB] = [await newStore(), await newStore()];
-    await storeA.saveMarket({ id: "only-a", currency: "GBP" });
+    await storeA.saveMarkets([{ id: "only-a", currency: "GBP" }]);
     const before = product("1", { variants: [variant("v")] });
     await storeB.saveProducts([before]);
 

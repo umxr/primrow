@@ -13,42 +13,66 @@ export interface Markets {
   read(storeId: StoreId): Promise<StoreMarkets>;
 }
 
+interface Row {
+  id: string;
+  countries: string[];
+  isRemoved: boolean;
+  isComplete: boolean;
+  fallback: string | null;
+  oldFallback: string | null;
+}
+
+/**
+ * The most specific market with a country has its shoppers: "Germany" and not "Europe". But a market
+ * gets no new shoppers before it is complete.
+ */
+function chooseMarkets(rows: Row[]): StoreMarkets {
+  // The last market with a country wins.
+  const byCountryIn = (some: Row[]) =>
+    new Map(some.flatMap(({ id, countries }) => countries.map((code) => [code, id])));
+  const present = rows.filter(({ isRemoved }) => !isRemoved);
+  const all = byCountryIn(present);
+  const complete = byCountryIn(present.filter(({ isComplete }) => isComplete));
+  const removed = rows.filter(({ isRemoved }) => isRemoved);
+  const completeRemoved = byCountryIn(removed.filter(({ isComplete }) => isComplete));
+  // An import moves the products of a removed market to the new one.
+  const moved = byCountryIn(removed);
+  const findFull = (code: string) => {
+    const isReplaced = all.has(code) && moved.has(code);
+    return (
+      complete.get(code) ?? (isReplaced ? (completeRemoved.get(code) ?? all.get(code)) : undefined)
+    );
+  };
+
+  const { fallback, oldFallback } = rows[0] ?? {};
+  const hasFallback = fallback && all.has(fallback);
+  const old = oldFallback ?? "";
+  // The first import has no complete market, and a part of the products is then better than none.
+  const forOthers = hasFallback
+    ? (findFull(fallback) ?? complete.get(old) ?? completeRemoved.get(old))
+    : undefined;
+  const byCountry = new Map(
+    [...all].map(([code, id]) => [code, findFull(code) ?? forOthers ?? id]),
+  );
+  const chosen = forOthers ?? (hasFallback ? all.get(fallback) : undefined);
+  return { byCountry, ...(chosen !== undefined && { fallback: chosen }) };
+}
+
 export function createMarkets(pool: Pool): Markets {
   return {
     async read(storeId) {
-      const { rows } = await pool.query<{
-        id: string;
-        countries: string[];
-        isRemoved: boolean;
-        fallback: string | null;
-      }>(
-        // The last market with a country wins. The most specific one is last: "Germany" and not
-        // "Europe". But a market without all its products is before all others, and a removed one is
-        // only for the shoppers whose new market is not complete.
-        `with market_state as (
-           select market.*, complete_at < coalesce(
+      const { rows } = await pool.query<Row>(
+        `select market.id, countries, is_removed as "isRemoved",
+           (complete_at < coalesce(
              (select min(revision) from product_change where store_id = $1), complete_at + 1
-           ) is true as is_complete
-           from market where store_id = $1
-         )
-         select market_state.id, countries, is_removed as "isRemoved",
-           fallback_country as fallback
-         from market_state join store on store.id = store_id
-         where is_complete or not is_removed
-         order by is_complete and not is_removed, is_complete, cardinality(countries) desc,
-           market_state.id collate "C" desc`,
+           )) is true as "isComplete",
+           fallback_country as fallback, old_fallback_country as "oldFallback"
+         from market join store on store.id = store_id
+         where store_id = $1
+         order by cardinality(countries) desc, market.id collate "C" desc`,
         [storeId],
       );
-      const current = new Set(
-        rows.flatMap(({ countries, isRemoved }) => (isRemoved ? [] : countries)),
-      );
-      const byCountry = new Map(
-        rows.flatMap(({ id, countries }) =>
-          countries.filter((code) => current.has(code)).map((code) => [code, id]),
-        ),
-      );
-      const fallback = byCountry.get(rows[0]?.fallback ?? "");
-      return { byCountry, ...(fallback !== undefined && { fallback }) };
+      return chooseMarkets(rows);
     },
   };
 }

@@ -78,7 +78,7 @@ class TestShop {
     const storeId = await catalog.createStore({ defaultLocale: "en" });
     this.catalog = catalog.forStore(storeId);
     for (const { id, currency } of this.plan.markets) {
-      await this.catalog.saveMarket({ id, currency });
+      await this.catalog.saveMarkets([{ id, currency }]);
     }
     await pool.query("insert into shopify_shop (domain, store_id) values ($1, $2)", [
       this.domain,

@@ -9,7 +9,6 @@ import type {
   ShopperCollection,
   ShopperContext,
   ShopperProduct,
-  StoreCountries,
   StoreId,
 } from "./model.ts";
 import { placeItems } from "./positions.ts";
@@ -58,12 +57,16 @@ export interface ProductState {
 export interface StoreCatalog {
   /** Gives undefined when the store does not exist. */
   readDefaultLocale(): Promise<Locale | undefined>;
-  saveMarket(market: Market): Promise<void>;
   /**
-   * Replaces the countries of all markets, which must exist. The shoppers go to a new market only
-   * after `removeNotSavedSince`, when the search index also has its products.
+   * Replaces the list of markets. The shoppers from a country without a market get the market of the
+   * `fallback` country. A market that is not in the list stays until `removeNotSavedSince`.
    */
-  saveCountries(countries: StoreCountries): Promise<void>;
+  saveMarkets(markets: readonly Market[], fallback?: string): Promise<void>;
+  /**
+   * Tells that `saveProducts` saved all products after `saveMarkets`. Only then, and when the search
+   * index also has the products, do the shoppers go to a new market.
+   */
+  completeMarkets(): Promise<void>;
   /**
    * Saves all of the products or none. The markets must exist. The number of queries does not
    * depend on the number of products, so an import must save many products in each call.
@@ -75,8 +78,8 @@ export interface StoreCatalog {
    */
   saveCollections(collections: readonly Collection[]): Promise<void>;
   /**
-   * Removes each market, product and collection that had no save since this time. The other markets
-   * are then complete. The time must come from the clock of the database, because each save uses it.
+   * Removes each market, product and collection that had no save since this time. The time must come
+   * from the clock of the database, because each save uses that clock.
    */
   removeNotSavedSince(time: Date): Promise<void>;
   /** Does nothing for an ID that does not exist. */
@@ -223,6 +226,15 @@ const READ_COLLECTION_FOR_SHOPPER = readCollection(`
 const insert = (table: string, columns: string) => `
   insert into ${table} (store_id, ${columns})
   select $1, ${columns} from json_populate_recordset(null::${table}, $2)`;
+
+/** A market that comes back can have lost some of its products. */
+const SAVE_MARKETS = `${insert("market", "id, currency, countries")}
+  on conflict (store_id, id) do update set
+    currency = excluded.currency,
+    countries = excluded.countries,
+    complete_at = case when not market.is_removed then market.complete_at end,
+    is_removed = false,
+    saved_at = clock_timestamp()`;
 
 /** Remembers the products of the statement `changed`, which gives an ID and a revision. */
 const addChanges = (changed: string) => `
@@ -465,27 +477,35 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       return rows[0]?.locale;
     },
 
-    async saveMarket({ id, currency }) {
-      await database.query(
-        `insert into market (store_id, id, currency) values ($1, $2, $3)
-         on conflict (store_id, id) do update set
-           currency = excluded.currency,
-           saved_at = clock_timestamp()`,
-        [storeId, id, currency],
-      );
+    async saveMarkets(markets, fallback) {
+      await inOneTransaction(async (client) => {
+        await client.query(
+          `update store set fallback_country = $2,
+             old_fallback_country = case when exists (
+               select from market where store_id = $1 and complete_at is null and not is_removed
+             ) then old_fallback_country else fallback_country end
+           where id = $1`,
+          [storeId, fallback],
+        );
+        const rows = markets.map((market) => ({ countries: [], ...market }));
+        await client.query(SAVE_MARKETS, [storeId, JSON.stringify(rows)]);
+        await client.query(
+          // Without its products, a removed market has no shoppers to keep.
+          `update market set is_removed = true,
+             countries = case when complete_at is null then '{}' else countries end
+           where store_id = $1 and id <> all($2)`,
+          [storeId, markets.map(({ id }) => id)],
+        );
+      });
     },
 
-    async saveCountries({ byMarket, fallback }) {
+    async completeMarkets() {
       await database.query(
-        `with changed as (update store set fallback_country = $3 where id = $1)
-         update market set
-           is_removed = not $2::jsonb ? id,
-           countries = case when $2::jsonb ? id
-             then array(select jsonb_array_elements_text($2::jsonb -> id)) else countries end,
-           -- A market that comes back can have lost some of its products.
-           complete_at = case when not (is_removed and $2::jsonb ? id) then complete_at end
+        // The products of a removed market are not in it now.
+        `update market set complete_at = case when not is_removed then coalesce(
+           complete_at, (select max(revision) from product_change where store_id = $1), 0) end
          where store_id = $1`,
-        [storeId, JSON.stringify(byMarket), fallback],
+        [storeId],
       );
     },
 
@@ -551,12 +571,6 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
           storeId,
           time,
         ]);
-        await client.query(
-          `update market set complete_at = coalesce(
-             (select max(revision) from product_change where store_id = $1), 0)
-           where store_id = $1 and complete_at is null`,
-          [storeId],
-        );
       });
     },
 

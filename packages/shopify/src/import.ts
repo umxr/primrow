@@ -172,11 +172,8 @@ async function prepare(run: Run, { products, collections }: State): Promise<Stat
   const next: State = { step: "products", plan, products, collections, ...START_OF_FILE };
   await inTransactionOf(run.client, async () => {
     await lockRun(run);
-    for (const { id, currency } of plan.markets) await run.store.saveMarket({ id, currency });
-    await run.store.saveCountries({
-      byMarket: Object.fromEntries(plan.markets.map(({ id, countries }) => [id, countries])),
-      fallback: plan.backupCountry,
-    });
+    const markets = plan.markets.map(({ country: _, ...market }) => market);
+    await run.store.saveMarkets(markets, plan.backupCountry);
     await update(run.client, run, "plan = $3", plan);
     await saveProgress(run, next);
   });
@@ -303,7 +300,11 @@ async function importFile(run: Run, state: FileState): Promise<State | undefined
     step === "products"
       ? { step: "collections", plan, products, collections, ...START_OF_FILE }
       : { step: "finish", products, collections };
-  await saveProgress(run, next);
+  await inTransactionOf(run.client, async () => {
+    await lockRun(run);
+    if (step === "products") await run.store.completeMarkets();
+    await saveProgress(run, next);
+  });
   return next;
 }
 
