@@ -47,7 +47,7 @@ afterAll(async () => {
 const idsOf = ({ products }: Results) => products.map(({ id }) => Number(id.split("/").at(-1)));
 /** Also gives "some" when the answer says that its products do not have all words. */
 async function search(q: string, more: Parameters = {}, key?: string) {
-  const answer = (await shop.get("search", { q, ...more }, key)) as Results & { partial?: boolean };
+  const answer = await shop.get("search", { q, ...more }, key);
   expect(answer.total, q).toBe(answer.products.length);
   return [...idsOf(answer), ...(answer.partial ? ["some"] : [])];
 }
@@ -65,7 +65,7 @@ it.each([
   // The gloves have fewer of the words.
   ["a warm hat for winter", [2, "some"]],
   ["shoes to run on the road", [4, "some"]],
-  ["bagpack for school", [1, "some"]],
+  ["backpak for school", [1, "some"]],
   ["scholo backpack", [1, "some"]],
 ])("%s", async (q, expected) => {
   expect(await search(q)).toEqual(expected);
