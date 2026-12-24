@@ -45,6 +45,7 @@ import {
   phraseQueries,
   type Query,
   textTemplates,
+  typeQueries,
   wordQueries,
 } from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
@@ -110,7 +111,15 @@ const NUMBER_FIELDS = [
   "variants.prices.*",
 ];
 /** The answer of a search is slow when the engine must read past these fields. */
-const NOT_IN_SOURCE = [...SCOPES, "choices", "variants", "labels", "metafields", "numbers"];
+const NOT_IN_SOURCE = [
+  "types",
+  ...SCOPES,
+  "choices",
+  "variants",
+  "labels",
+  "metafields",
+  "numbers",
+];
 
 const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
   settings: {
@@ -141,7 +150,7 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
       ...NUMBER_FIELDS.map((path) => ({
         [path]: { path_match: path, mapping: { type: "double" as const } },
       })),
-      ...["metafields.*", "labels.*"].map((path) => ({
+      ...["types.*", "metafields.*", "labels.*"].map((path) => ({
         [path]: { path_match: path, mapping: EXACT },
       })),
     ],
@@ -150,6 +159,7 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
       id: { type: "keyword" },
       // Only the dynamic objects get new fields. This one gets a field for each text field and locale.
       text: { type: "object", dynamic: true },
+      types: BY_NAME,
       publishedIn: { type: "keyword" },
       available: { type: "boolean" },
       manyChoices: { type: "boolean" },
@@ -385,7 +395,7 @@ export function createOpenSearchEngine({
       ...queries
     } = isLeveled
       ? leveledQueries(matches, rules)
-      : { filter: [], must: matchingQueries(matches, rules), should: matches.small ?? [] };
+      : { filter: [], must: matchingQueries(matches, rules), should: matches.better ?? [] };
     const orders = new Set<SortOrder>([...(isLeveled ? ["_score"] : []), sort]);
     const body: API.Search_RequestBody = {
       from: (page - 1) * limit,
@@ -470,7 +480,7 @@ export function createOpenSearchEngine({
     );
     const matchesWith = (withErrors: boolean): WordMatches => ({
       words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
-      small: smallWords,
+      better: [...smallWords, ...typeQueries(needed, query.locale, locales, { withErrors })],
     });
     const findWith = (matches: Matches) =>
       list(shopper, query, matches, order, { withTotal: !isIncomplete });

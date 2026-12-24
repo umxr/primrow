@@ -6,6 +6,8 @@ import {
   splitNumber,
   textKey,
   toSearchable,
+  typeKeysIn,
+  typeKeysOf,
   wordsOf,
 } from "./words.ts";
 
@@ -161,5 +163,29 @@ describe("a number with letters", () => {
       ["16", "t-shirt"],
     ] as const)
       expect(joinNumber(one, other), `${one} ${other}`).toBeUndefined();
+  });
+});
+
+describe("the type of a product in a search", () => {
+  const typesIn = (text: string, locale = "en") => typeKeysIn(wordsOf(text, locale).needed, locale);
+
+  it("has one key for all spellings", () => {
+    const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type, "en")[0]);
+    expect(keys).toEqual(["tshirt", "tshirt", "tshirt"]);
+    // A shopper with a different language has no rules for the English plural.
+    expect(typeKeysOf("Snowboards", "en")).toEqual(["snowboard", "snowboards"]);
+    expect(typeKeysOf("Röcke", "de")).toEqual(["rocke"]);
+  });
+
+  it("can be each group of words", () => {
+    expect(typesIn("winter boots")).toEqual(["winter", "winterboot", "boot"]);
+    expect(typesIn("bags for the gym")).toEqual(["bag", "baggym", "gym"]);
+    expect(typesIn("jeans", "fr")).toEqual(["jeans"]);
+  });
+
+  it("is not in a long text", () => {
+    const text = (length: number) => Array.from({ length }, (_, i) => `word${i}`).join(" ");
+    expect(typesIn(text(8))).toHaveLength(8 + 7 + 6);
+    expect(typesIn(text(9))).toEqual([]);
   });
 });

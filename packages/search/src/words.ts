@@ -154,6 +154,29 @@ export function textKey(text: string, locale: Locale): string {
   return keysOf(splitWords(cleaned) ?? [cleaned.trim()], locale).join(" ");
 }
 
+/** One key for "T-Shirts", "t shirt" and "tshirt". */
+const typeKey = (words: string[]) => words.join("");
+/** The keys of a product type. The second one is for a shopper with a different language. */
+export const typeKeysOf = (type: string, locale: Locale): string[] => [
+  ...new Set([locale, ""].map((each) => typeKey(textKey(type, each).split(" ")))),
+];
+const MAX_TYPE_WORDS = 3;
+/** The engine refuses a long text when it also has the parts for the types. */
+const MAX_WORDS_WITH_TYPE = 8;
+/** The keys of the types that a text can name. "Winter boots" can name "Boots" and "Winter Boots". */
+export function typeKeysIn(words: SearchWord[], locale: Locale): string[] {
+  if (words.length > MAX_WORDS_WITH_TYPE) return [];
+  const keys = keysOf(
+    words.map(({ word }) => word),
+    locale,
+  );
+  const lengths = Array.from({ length: MAX_TYPE_WORDS }, (_, index) => index + 1);
+  const groups = keys.flatMap((_, start) =>
+    lengths.map((length) => typeKey(keys.slice(start, start + length))),
+  );
+  return [...new Set(groups)];
+}
+
 /** False for a text of signs only. */
 export const hasWord = (text: string) => splitWords(clean(text)) !== undefined;
 
