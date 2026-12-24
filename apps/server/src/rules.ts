@@ -151,7 +151,7 @@ function isInFew(lists: Iterable<string>, max: number) {
 const synonymText = wellFormed(100)
   .refine(hasWord, "The text has no word")
   .refine((text) => textKey(text, "").split(" ").length <= MAX_SYNONYM_WORDS, {
-    message: `The text can have ${MAX_SYNONYM_WORDS} words at most`,
+    message: `The text can have ${MAX_SYNONYM_WORDS} words at most. Each Chinese or Japanese character is a word, but not in Katakana`,
   });
 const synonymTexts = (min: number) =>
   z
@@ -180,17 +180,17 @@ const toDirections = (one: SynonymTexts) =>
   "words" in one ? { from: one.words, to: one.words } : one;
 
 function hasFewSynonyms(all: SynonymTexts[]) {
-  const pairs = all.map(toDirections).flatMap(({ from, to }) =>
-    from.flatMap((text) => {
-      const own = textKey(text, "en");
-      return to.map((other) => [own, textKey(other, "en")]).filter(([, other]) => other !== own);
-    }),
-  );
-  const unique = new Set(pairs.map((pair) => JSON.stringify(pair)));
-  return isInFew(
-    [...unique].map((pair) => JSON.parse(pair)[0]),
-    MAX_SYNONYMS,
-  );
+  const synonymsOf = new Map<string, Set<string>>();
+  for (const { from, to } of all.map(toDirections)) {
+    // A key needs some time, and each text is in many pairs.
+    const others = to.map((text) => textKey(text, "en"));
+    for (const own of from.map((text) => textKey(text, "en"))) {
+      const synonyms = synonymsOf.get(own) ?? new Set();
+      synonymsOf.set(own, synonyms);
+      for (const other of others) if (other !== own) synonyms.add(other);
+    }
+  }
+  return [...synonymsOf.values()].every(({ size }) => size <= MAX_SYNONYMS);
 }
 
 const STOREFRONT = "https://storefront.invalid";
@@ -200,11 +200,12 @@ const STOREFRONT = "https://storefront.invalid";
  * some characters in an address, so that a script or a different site can look like a page.
  */
 function isPage(address: string) {
-  if (/[\s\\\p{C}]/u.test(address) || !/^(\/(?!\/)|https:\/\/)/.test(address)) return false;
+  if (/[\s\\\p{C}]/u.test(address) || !/^(\/(?!\/)|https:\/\/)/i.test(address)) return false;
   if (!URL.canParse(address, STOREFRONT)) return false;
-  const { origin, protocol, username, password } = new URL(address, STOREFRONT);
-  const isSafe = protocol === "https:" && !username && !password;
-  return isSafe && (origin === STOREFRONT || !address.startsWith("/"));
+  const { origin, protocol, username, password, pathname } = new URL(address, STOREFRONT);
+  if (protocol !== "https:" || username || password) return false;
+  // A storefront that uses only the path must not go to a different site: "/.//example.com".
+  return !address.startsWith("/") || (origin === STOREFRONT && !pathname.startsWith("//"));
 }
 
 const OneRedirect = z

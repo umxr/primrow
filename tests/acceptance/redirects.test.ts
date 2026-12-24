@@ -130,6 +130,9 @@ it("refuses an address that is not a page, and keeps the old redirects", async (
     "/\\example.com",
     "/\t/example.com",
     "\\\\example.com",
+    // The path of these is "//example.com", which is a different site for a storefront that uses it.
+    "/.//example.com",
+    "/pages/..//example.com",
     "http://example.com",
     "https:example.com",
     "https://",
@@ -165,6 +168,8 @@ it("refuses an address that is not a page, and keeps the old redirects", async (
     version,
     redirects: PAGES,
   });
+  await save([{ queries: ["help"], url: "HTTPS://help.example.com/a//b" }]);
+  expect((await find("help")).redirect).toBe("HTTPS://help.example.com/a//b");
   await save([{ queries: ["été"], url: "/pages/%C3%A9t%C3%A9" }]);
   expect((await find("ete", { locale: "fr" })).redirect).toBe("/pages/%C3%A9t%C3%A9");
 });

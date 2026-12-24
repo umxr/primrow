@@ -1,5 +1,5 @@
 import type { Locale } from "@primrow/core";
-import { isEnglish, keysOf, type SearchWord, wordsOf } from "./words.ts";
+import { isEnglish, keysOf, type SearchWord, withoutHyphens, wordsOf } from "./words.ts";
 
 /** A search for one of the texts in `from` also finds what a search for each text in `to` finds. */
 export interface Synonym {
@@ -19,19 +19,24 @@ export interface Synonyms {
   split(words: SearchWord[], locale: Locale): Phrase[];
 }
 
-/** The engine accepts a limited number of words in one search. */
-const MAX_WORDS = 40;
+/**
+ * The engine accepts a limited number of parts in one search. A word with a hyphen has two, because
+ * the engine also searches for it without the hyphen.
+ */
+const MAX_PARTS = 40;
+const countParts = (words: SearchWord[]) =>
+  words.reduce((sum, { word }) => sum + (withoutHyphens(word) === word ? 1 : 2), 0);
 
 /** Takes the first synonym of each phrase, then the second one, until the limit. */
-function limitWords(phrases: Phrase[]): Phrase[] {
+function limitParts(phrases: Phrase[]): Phrase[] {
   const longest = Math.max(0, ...phrases.map(({ synonyms }) => synonyms.length));
   const limited = phrases.map((phrase): Phrase => ({ ...phrase, synonyms: [] }));
-  let left = MAX_WORDS;
+  let left = MAX_PARTS;
   for (let place = 0; place < longest; place++) {
     for (const [index, { synonyms }] of phrases.entries()) {
       const words = synonyms[place];
       if (!words) continue;
-      left -= words.length;
+      left -= countParts(words);
       if (left < 0) return limited;
       limited[index]?.synonyms.push(words);
     }
@@ -52,16 +57,17 @@ type Table = Map<string, Map<string, SearchWord[]>>;
 
 function toTable(all: readonly Synonym[], locale: Locale): Table {
   const table: Table = new Map();
+  const read = (text: string) => {
+    const words = neededIn(text, locale);
+    return { key: keyOf(words, locale), words };
+  };
   for (const { from, to } of all) {
-    const others = to.map((text) => neededIn(text, locale));
-    for (const text of from) {
-      const key = keyOf(neededIn(text, locale), locale);
+    // A key needs some time, and each text is in many pairs.
+    const others = to.map(read);
+    for (const { key } of from === to ? others : from.map(read)) {
       const own = table.get(key) ?? new Map<string, SearchWord[]>();
       table.set(key, own);
-      for (const words of others) {
-        const other = keyOf(words, locale);
-        if (other !== key) own.set(other, words);
-      }
+      for (const { key: other, words } of others) if (other !== key) own.set(other, words);
     }
   }
   return table;
@@ -90,7 +96,7 @@ export function createSynonyms(all: readonly Synonym[]): Synonyms {
         });
         start += own.length;
       }
-      return limitWords(phrases);
+      return limitParts(phrases);
     },
   };
 }

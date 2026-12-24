@@ -240,10 +240,10 @@ The same draft can have `synonyms`, for words that mean the same:
 ```
 
 - With `words`, a search for each text also finds the products of the others. With `from` and `to`, only a search for `from` finds more.
-- A title with the word of the shopper usually comes first, then a title with a synonym, then a description with the word of the shopper.
+- A title with the word of the shopper usually comes first, then a title with a synonym, then a description with the word of the shopper. A rare word is worth more than a frequent one. If many of your titles have the word and few have its synonym, the products of the synonym can come first.
 - The other words of the search stay necessary: "velvet sofa" finds "Velvet couch", but not "Leather couch".
 - Synonyms operate in all languages. A synonym of a synonym does not count.
-- A text can have 5 words and 10 synonyms. A search uses synonyms with 40 words in total. The first ones of each word count.
+- A text can have 5 words and 10 synonyms. A search uses synonyms with 40 words in total. The first ones of each word count. Here, a word with a hyphen counts as two.
 - A word with a typing error has no synonyms, but the other words of the search keep theirs.
 
 #### Redirects
@@ -258,6 +258,7 @@ For some search texts, a page is better than a list of products. The same draft 
 ```
 
 - The answer of `/v1/search` then has `redirect` with this address, and also the products. Your storefront goes to the address.
+- Only the texts in `queries` count. A synonym of such a text does not give the address.
 - The texts operate as those of a rule. A text can have only one page.
 - An address starts with `/` for a page of the storefront, or with `https://` for a different site. Primrow refuses all other addresses, because some of them can start a script.
 
