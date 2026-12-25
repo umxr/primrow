@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -98,4 +99,35 @@ it("makes a request that an owner held do nothing after the owner lost the role"
   for (const wrong of ["not an ID", "\0", ""]) {
     expect(await people.changeRole(store, wrong, "editor", second)).toBeUndefined();
   }
+});
+
+it("makes one owner and one organization when two people come at the same time", async () => {
+  const store = await newStore();
+  let second: Promise<string> | undefined;
+  await inTransaction(pool, async (client) => {
+    await people.add(store, { name: "First", ownsAccount: false }, client);
+    second = add(store, "Second");
+    await sleep(200);
+  });
+  await second;
+  expect(await people.list(store)).toMatchObject([
+    { name: "First", role: "owner" },
+    { name: "Second", role: "editor" },
+  ]);
+});
+
+it("keeps one owner when two stores of the organization remove the owners at the same time", async () => {
+  const store = await newStore();
+  const [first, second] = [await add(store, "First"), await add(store, "Second", true)];
+  const { next } = await newStoreBeside(store);
+  // This transaction is a change of a role that came to the lock first and is not complete.
+  let change: Promise<unknown> | undefined;
+  await inTransaction(pool, async (client) => {
+    await people.add(next, { name: "Third", ownsAccount: false }, client);
+    change = people.changeRole(store, second, "editor", second).catch((error: Error) => error);
+    await sleep(200);
+    await client.query("update person set role = 'viewer' where id = $1", [first]);
+  });
+  expect(await change).toBeInstanceOf(LastOwnerError);
+  expect(await people.findRole(store, second)).toBe("owner");
 });
