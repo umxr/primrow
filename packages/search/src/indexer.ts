@@ -10,6 +10,7 @@ import {
 import type { Pool } from "pg";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
 import { type SearchEngine, SearchEngineError, type StoreIndexes } from "./engine.ts";
+import { isEnglish } from "./words.ts";
 
 export interface IndexerOptions {
   /** Not the pool of the searches: each job keeps one connection while it waits for the engine. */
@@ -32,10 +33,15 @@ const MAX_BATCHES = 20;
 
 const NO_INDEXES: StoreIndexes = { others: [] };
 
-const needsBuild = ({ live, others }: StoreIndexes) =>
-  !live ||
-  live.version < DOCUMENT_VERSION ||
-  (live.version === DOCUMENT_VERSION && others.length > 0);
+/** The engine has rules for English words, and it cannot change them in an index with products. */
+const hasRulesOf = (locale: Locale, { live }: StoreIndexes) =>
+  live?.defaultLocale !== undefined && isEnglish(live.defaultLocale) === isEnglish(locale);
+
+const needsBuild = (indexes: StoreIndexes, defaultLocale: Locale) => {
+  const { live, others } = indexes;
+  if (live?.version !== DOCUMENT_VERSION) return !live || live.version < DOCUMENT_VERSION;
+  return others.length > 0 || !hasRulesOf(defaultLocale, indexes);
+};
 
 /** A higher version belongs to a newer server, which does all work for that store. */
 const acceptsChanges = ({ live }: StoreIndexes) =>
@@ -73,7 +79,7 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
   const jobs = new Map<StoreId, { work: Work; done: Promise<void> }>();
 
   /** What the last comparison found. A job reads the indexes of its store again. */
-  let stores: StoreId[] = [];
+  let stores: { id: StoreId; defaultLocale: Locale }[] = [];
   let indexes = new Map<StoreId, StoreIndexes>();
   let compareAt = 0;
   const indexesOf = (storeId: StoreId) => indexes.get(storeId) ?? NO_INDEXES;
@@ -91,10 +97,12 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
   }
 
   async function write(storeId: StoreId, targets: string[], states: ProductState[]) {
-    const writes = states.map(({ id, revision, defaultLocale, product, collections }) => ({
+    const writes = states.map(({ id, revision, product, ...state }) => ({
       id,
       revision,
-      ...(product && { document: toDocument(product, defaultLocale, collections) }),
+      ...(product && {
+        document: toDocument(product, state.defaultLocale, state.collections, state.storeLocale),
+      }),
     }));
     await Promise.all(
       targets.map(async (index) => {
@@ -172,15 +180,15 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
 
   /** Also deletes what a crash left behind. */
   async function build(storeId: StoreId, store: StoreCatalog) {
-    const found = await readIndexesOf(storeId);
-    if (!needsBuild(found)) return;
     // After this, a deletion of the store waits in its list until this build releases the lock.
     const defaultLocale = await store.readDefaultLocale();
     if (defaultLocale === undefined) return;
+    const found = await readIndexesOf(storeId);
+    if (!needsBuild(found, defaultLocale)) return;
     const live = found.live?.name;
     if (found.others.length > 0) await engine.deleteIndexes(storeId, found.others, live);
 
-    if (found.live?.version !== DOCUMENT_VERSION) {
+    if (found.live?.version !== DOCUMENT_VERSION || !hasRulesOf(defaultLocale, found)) {
       const next = await createIndex(storeId, defaultLocale, store, live);
       let count = 0;
       let page = await store.readProductsAfter("");
@@ -220,9 +228,11 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     const countBuilds = () => [...jobs.values()].filter(({ work }) => work === build).length;
     const hasIndex = (storeId: StoreId) => Number(indexesOf(storeId).live !== undefined);
     // Without an index, shoppers find nothing, so these stores do not wait for the other builds.
-    for (const storeId of stores.toSorted((a, b) => hasIndex(a) - hasIndex(b))) {
+    for (const { id, defaultLocale } of stores.toSorted(
+      (a, b) => hasIndex(a.id) - hasIndex(b.id),
+    )) {
       if (signal.aborted || countBuilds() >= MAX_BUILDS) break;
-      if (needsBuild(indexesOf(storeId))) await start(storeId, build);
+      if (needsBuild(indexesOf(id), defaultLocale)) await start(id, build);
     }
     for (const storeId of await catalog.listDeletedStores()) {
       if (signal.aborted || jobs.size >= MAX_JOBS) return;

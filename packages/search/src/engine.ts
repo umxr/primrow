@@ -156,7 +156,12 @@ export interface SearchResult {
 
 export interface StoreIndexes {
   /** The index that the searches use. The version is the DOCUMENT_VERSION of its documents. */
-  live?: { name: string; version: number };
+  live?: {
+    name: string;
+    version: number;
+    /** The one that `createIndex` got. Absent in an index from an older version of Primrow. */
+    defaultLocale?: Locale;
+  };
   /** The names of indexes that a server did not complete or did not delete. */
   others: string[];
 }

@@ -136,6 +136,51 @@ it("gives the words of a store the rules of its default language", async () => {
   expect(await read(english.id)).toEqual([[], ["1"], ["1"]]);
 });
 
+it("makes a new index only when the rules for the default language change", async () => {
+  const store = await newStore(
+    [product("1", "", { title: { de: "Hats" }, description: { de: "" } })],
+    "eu",
+    "de",
+  );
+  startIndexer();
+  await soon(() => find(store.id, "hats"), ["1"]);
+  expect(await find(store.id, "hat")).toEqual([]);
+  const german = await liveIndex(store.id);
+
+  await store.changeDefaultLocale("fr");
+  await stopIndexers();
+  startIndexer(); // The first comparison is immediate.
+  await store.saveProducts([product("2", "", { title: { fr: "Gants" }, description: { fr: "" } })]);
+  await soon(() => find(store.id, "gants"), ["2"]);
+  expect(await liveIndex(store.id)).toEqual(german);
+
+  await store.changeDefaultLocale("en");
+  await stopIndexers();
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1"]);
+  expect((await liveIndex(store.id))?.name).not.toBe(german?.name);
+  // The searches use the new index a short time before the server deletes the old one.
+  await soon(async () => (await engine.readIndexes(store.id)).get(store.id)?.others, []);
+});
+
+it("makes a new index when the old one does not tell its default language", async () => {
+  const store = await newStore([product("1", "Hats")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1"]);
+  await stopIndexers();
+  const old = await liveIndex(store.id);
+  // As the indexes of the previous version
+  const response = await fetch(`${openSearch.url}/${old?.name}/_mapping`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ _meta: { version: DOCUMENT_VERSION } }),
+  });
+  expect(response.status).toBe(200);
+  startIndexer();
+  await soon(async () => (await liveIndex(store.id))?.defaultLocale, "en");
+  expect((await liveIndex(store.id))?.name).not.toBe(old?.name);
+});
+
 it("skips only the product that the engine refuses, and logs no text", async () => {
   const good = Array.from({ length: 20 }, (_, i) => product(`p${i}`, "Good"));
   const long = `long${"x".repeat(600)}`;
@@ -294,7 +339,7 @@ it("deletes the index of a store that disappears during a build, and continues",
       return engine.write(index, writes);
     },
   });
-  await vi.waitUntil(async () => !(await catalog.listStores()).includes(store.id), {
+  await vi.waitUntil(async () => !(await catalog.listStores()).some(({ id }) => id === store.id), {
     timeout: 15_000,
   });
   const other = await newStore([product("1", "Hat")]);

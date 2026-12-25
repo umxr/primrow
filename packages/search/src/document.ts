@@ -195,6 +195,7 @@ export function toDocument(
   product: Product,
   defaultLocale: Locale,
   collections: ProductState["collections"] = [],
+  storeLocale = defaultLocale,
 ): ProductDocument {
   const { vendor, productType, tags, variants } = product;
   const [image] = product.images;
@@ -204,6 +205,9 @@ export function toDocument(
     const locales = Map.groupBy(entries, ([locale]) =>
       locale === defaultLocale ? "default" : locale,
     );
+    // The field "default" has the word rules of the store, and these texts need their own ones.
+    const own = defaultLocale !== storeLocale && locales.get("default");
+    if (own) locales.set(defaultLocale, own);
     return Object.fromEntries(
       [...locales]
         .filter(([locale]) => isFieldName(locale))

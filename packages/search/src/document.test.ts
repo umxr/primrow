@@ -237,3 +237,12 @@ it("limits the texts in other languages of one product", () => {
   ]);
   expect(JSON.stringify(labels)).not.toContain("metafield");
 });
+
+it("keeps the texts in their own language after a change of the store language", () => {
+  const boots = product({ title: { en: "Boots", de: "Stiefel" } });
+  const { text, card } = toDocument(boots, "en", [], "de");
+  // A German index has no rules for English words in the field "default".
+  expect(text.title).toEqual({ default: ["Boots"], en: ["Boots"], de: ["Stiefel"] });
+  expect(card.title).toEqual({ default: "Boots", en: "Boots", de: "Stiefel" });
+  expect(toDocument(boots, "en").text.title).toEqual({ default: ["Boots"], de: ["Stiefel"] });
+});
