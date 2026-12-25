@@ -154,6 +154,61 @@ export function textKey(text: string, locale: Locale): string {
   return keysOf(splitWords(cleaned) ?? [cleaned.trim()], locale).join(" ");
 }
 
+const MAX_TYPE_WORDS = 5;
+/** The engine refuses a long text when it also has the parts for the types. */
+const MAX_WORDS_WITH_TYPE = 8;
+/** One key for "T-Shirts", "t shirt" and "tshirt". */
+const typeKey = (words: SearchWord[], locale: Locale) =>
+  keysOf(
+    words.map(({ word }) => word),
+    locale,
+  ).join("");
+
+/**
+ * The keys of a product type. Each shopper can use its name, so they do not depend on the language of
+ * the type: the English ones are for shoppers in English, and the last one is for all others.
+ */
+export function typeKeysOf(type: string): string[] {
+  // "Slip-On Shoes" is also "slip on shoes", and a search in English does not need the "on".
+  const english = [type, type.replace(HYPHEN, " ")].map((text) =>
+    typeKey(wordsOf(text, "en").needed, "en"),
+  );
+  return [...new Set([...english, typeKey(wordsOf(type, "").needed, "")])];
+}
+
+/** Counts the small words between the others too, and "slip-on" as two words, as the engine does. */
+function countWords(words: NeededWord[]): number {
+  const small = (words.at(-1)?.place ?? 0) - (words[0]?.place ?? 0) + 1 - words.length;
+  return words.reduce((sum, { word }) => sum + countParts(word), small);
+}
+
+/**
+ * In English, the last word tells what the shopper wants: a "phone case" is a case. A small word ends
+ * this part, as in "bag for the gym". A size such as in "snowboard 158cm" is not the main word.
+ */
+function mainWordOf(words: NeededWord[]): NeededWord | undefined {
+  const end = words.findIndex(({ place }, index) => words[index + 1]?.place !== place + 1);
+  const first = words.slice(0, end + 1);
+  return first.findLast(({ word }) => !/\p{N}/u.test(word)) ?? first.at(-1);
+}
+
+/**
+ * The keys of the types that a text can name, each with its number of words in the text. "Winter
+ * boots" can name "Boots" and "Winter Boots". In languages other than English, it is the full text,
+ * because we do not know the main word.
+ */
+export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, number> {
+  if (words.length > MAX_WORDS_WITH_TYPE) return new Map();
+  const lengths = Array.from({ length: MAX_TYPE_WORDS }, (_, index) => index + 1);
+  const main = mainWordOf(words);
+  const groups = words
+    .flatMap((_, start) => lengths.map((length) => words.slice(start, start + length)))
+    .filter((group) =>
+      main && isEnglish(locale) ? group.includes(main) : group.length === words.length,
+    );
+  return new Map(groups.map((group) => [typeKey(group, locale), countWords(group)]));
+}
+
 /** False for a text of signs only. */
 export const hasWord = (text: string) => splitWords(clean(text)) !== undefined;
 
@@ -163,9 +218,14 @@ export interface SearchWord {
   isLast: boolean;
 }
 
+export interface NeededWord extends SearchWord {
+  /** The index of the word in the text, which can also have small words. */
+  place: number;
+}
+
 interface TextWords {
   /** A product must have each of these words. */
-  needed: SearchWord[];
+  needed: NeededWord[];
   /** A product with these words is better, for example "Vitamin A" for the text "vitamin a". */
   small: string[];
 }
@@ -174,7 +234,7 @@ interface TextWords {
 export function wordsOf(text: string, locale: Locale): TextWords {
   // A text of signs only goes to the engine as it is. It finds nothing, or a product with an emoji.
   const found = splitWords(clean(text)) ?? [text];
-  const words = found.map((word, index) => ({ word, isLast: index === found.length - 1 }));
+  const words = found.map((word, place) => ({ word, place, isLast: place === found.length - 1 }));
   const isSmall = ({ word }: SearchWord) => SMALL_WORDS.has(word.toLowerCase());
   if (!isEnglish(locale) || words.every(isSmall)) return { needed: words, small: [] };
   const small = new Set(words.filter(isSmall).map(({ word }) => word.toLowerCase()));

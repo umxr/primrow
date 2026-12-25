@@ -8,8 +8,8 @@ export interface Matches {
   list?: Query[];
   /** The words of the shopper. A pinned product does not need them. */
   words?: Query[];
-  /** A product with these words is better. */
-  small?: Query[];
+  /** A product that matches one of them is better. */
+  better?: Query[];
 }
 
 export type WordMatches = Matches & Required<Pick<Matches, "words">>;
@@ -46,12 +46,12 @@ export function matchingQueries(
  * The products of the list with a score that has the level of each product: pinned, boosted, normal
  * or buried. In a level, the score has the order of the words.
  */
-export function leveledQueries({ list, words = [], small = [] }: Matches, rules: ListRules) {
+export function leveledQueries({ list, words = [], better = [] }: Matches, rules: ListRules) {
   const { pin, bury, boost } = rules;
   const byWords: Query = {
     bool: {
       must: words.length > 0 ? words : [{ match_all: {} }],
-      should: small,
+      should: better,
     },
   };
   const levels = [

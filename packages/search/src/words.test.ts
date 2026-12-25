@@ -6,6 +6,8 @@ import {
   splitNumber,
   textKey,
   toSearchable,
+  typeKeysIn,
+  typeKeysOf,
   wordsOf,
 } from "./words.ts";
 
@@ -161,5 +163,74 @@ describe("a number with letters", () => {
       ["16", "t-shirt"],
     ] as const)
       expect(joinNumber(one, other), `${one} ${other}`).toBeUndefined();
+  });
+});
+
+describe("the type of a product in a search", () => {
+  const typesIn = (text: string, locale = "en") => [
+    ...typeKeysIn(wordsOf(text, locale).needed, locale).keys(),
+  ];
+
+  it("has one key for all spellings", () => {
+    const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type)[0]);
+    expect(keys).toEqual(["tshirt", "tshirt", "tshirt"]);
+    // A shopper with a different language has no rules for the English plural.
+    expect(typeKeysOf("Snowboards")).toEqual(["snowboard", "snowboards"]);
+    expect(typeKeysOf("Röcke")).toEqual(["rocke"]);
+  });
+
+  it.each([
+    ["Food and Drink", ["food and drink", "Food & Drinks"]],
+    ["Vitamin A", ["vitamin a", "vitamins"]],
+    ["Slip-On Shoes", ["slip on shoes", "slip-on shoe", "slipon shoes"]],
+    ["For You", ["for you"]],
+    ["Men's Long Sleeve T-Shirts", ["mens long sleeve t shirts", "men’s long sleeve tshirt"]],
+  ])("finds %s", (type, texts) => {
+    for (const text of texts)
+      for (const locale of ["en", "en-GB"])
+        expect(typesIn(text, locale), `${text} ${locale}`).toContainEqual(
+          expect.toBeOneOf(typeKeysOf(type)),
+        );
+    expect(typesIn(type, "fr")).toContainEqual(expect.toBeOneOf(typeKeysOf(type)));
+  });
+
+  it("has the main word of the text", () => {
+    expect(typesIn("winter boots")).toEqual(["winterboot", "boot"]);
+    expect(typesIn("jeans", "fr")).toEqual(["jeans"]);
+  });
+
+  it.each([
+    ["leather phone case", ["leatherphonecase", "phonecase", "case"]],
+    ["bags for the gym", ["bag", "baggym"]],
+    [
+      "backpack with laptop compartment",
+      ["backpack", "backpacklaptop", "backpacklaptopcompartment"],
+    ],
+    ["the winter boots", ["winterboot", "boot"]],
+    // A size or a model is not the main word.
+    ["snowboard 158cm", ["snowboard", "snowboard158cm"]],
+    ["usb cable 2 m", ["usbcable2m", "cable2m", "2m", "m"]],
+    ["501", ["501"]],
+  ])("finds the main word of %s", (text, keys) => {
+    expect(typesIn(text)).toEqual(keys);
+  });
+
+  it("is the full text in a language with a different order of the words", () => {
+    // The boots are the main word of the French text, and the winter is the last one.
+    expect(typesIn("bottes hiver", "fr")).toEqual(["botteshiver"]);
+  });
+
+  it("has a number of words", () => {
+    const countsIn = (text: string) => [...typeKeysIn(wordsOf(text, "en").needed, "en").values()];
+    expect(countsIn("winter boots")).toEqual([2, 1]);
+    // The type has the words of the title "Slip on shoes polish", also the small one.
+    expect(countsIn("slip on shoes")).toEqual([1, 3]);
+    expect(countsIn("slip-on shoes")).toEqual([3, 1]);
+  });
+
+  it("is not in a long text", () => {
+    const text = (length: number) => Array.from({ length }, (_, i) => `word${i}`).join(" ");
+    expect(typesIn(text(8))).toHaveLength(5);
+    expect(typesIn(text(9))).toEqual([]);
   });
 });
