@@ -163,6 +163,24 @@ it("makes a new index only when the rules for the default language change", asyn
   await soon(async () => (await engine.readIndexes(store.id)).get(store.id)?.others, []);
 });
 
+it("makes a new index when the old one does not tell its default language", async () => {
+  const store = await newStore([product("1", "Hats")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["1"]);
+  await stopIndexers();
+  const old = await liveIndex(store.id);
+  // As the indexes of the previous version
+  const response = await fetch(`${openSearch.url}/${old?.name}/_mapping`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ _meta: { version: DOCUMENT_VERSION } }),
+  });
+  expect(response.status).toBe(200);
+  startIndexer();
+  await soon(async () => (await liveIndex(store.id))?.defaultLocale, "en");
+  expect((await liveIndex(store.id))?.name).not.toBe(old?.name);
+});
+
 it("skips only the product that the engine refuses, and logs no text", async () => {
   const good = Array.from({ length: 20 }, (_, i) => product(`p${i}`, "Good"));
   const long = `long${"x".repeat(600)}`;

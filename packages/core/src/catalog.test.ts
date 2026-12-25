@@ -11,6 +11,7 @@ import {
   type ProductState,
   type Variant,
 } from "./index.ts";
+import { lockInTransaction } from "./lock.ts";
 import { inTransaction } from "./transaction.ts";
 
 let database: TestDatabase;
@@ -154,6 +155,10 @@ it("keeps the default locale of an item until the next save, in one store only",
   for (const each of [store, other]) {
     await each.saveProducts([product("1"), product("2")]);
     await each.saveCollections([list("sale", ["1"])]);
+    // The items from before the migration do not have a locale.
+    for (const table of ["product", "collection"]) {
+      await pool.query(`update ${table} set default_locale = null where store_id = $1`, [each.id]);
+    }
   }
   const german = { title: { de: "Eins" }, description: { de: "" } };
   const readLocales = async ({ readProductsAfter }: typeof store) =>
@@ -178,10 +183,29 @@ it("keeps the default locale of an item until the next save, in one store only",
   await store.changeDefaultLocale("fr");
   expect(await titles(), "after a second change").toEqual(["Eins", "2"]);
   await store.saveCollections([{ ...list("sale", ["1"]), title: { fr: "Soldes" } }]);
-  expect(await store.readCollectionForShopper("sale", shopper)).toMatchObject({ title: "Soldes" });
+  for (const locale of ["fr", "en"]) {
+    const seen = await store.readCollectionForShopper("sale", { ...shopper, locale });
+    expect(seen, locale).toMatchObject({ title: "Soldes" });
+  }
 
   expect(await other.readDefaultLocale()).toBe("en");
   expect((await readLocales(other)).map(([, locale]) => locale)).toEqual(["en", "en"]);
+});
+
+it("changes the default locale only when no save is active, because they can block each other", async () => {
+  const store = await newStore();
+  let isDone = false;
+  let change: Promise<void> | undefined;
+  await inTransaction(pool, async (client) => {
+    await lockInTransaction(client, "save", store.id, "shared");
+    change = store.changeDefaultLocale("de").then(() => {
+      isDone = true;
+    });
+    await sleep(300);
+    expect(isDone).toBe(false);
+  });
+  await change;
+  expect(await store.readDefaultLocale()).toBe("de");
 });
 
 it("keeps the order of variants and collection items when a save changes it", async () => {
