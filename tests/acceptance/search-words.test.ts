@@ -1,6 +1,6 @@
 // UMA-335: a search accepts the usual forms of a word and typing errors, and it can complete a word.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
@@ -38,7 +38,7 @@ const PRODUCTS: Omit<TestProduct, "id">[] = [
 type Results = { products: { id: string; title: string }[]; total: number; partial?: true };
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let key: string;
@@ -63,7 +63,7 @@ const sorted = async (ids: Promise<number[]>) => (await ids).toSorted((a, b) => 
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, engine.url);
@@ -97,7 +97,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 
 describe("the forms of a word", () => {

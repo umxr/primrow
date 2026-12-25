@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Catalog, CatalogDriver } from "./catalog-driver.ts";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import type { SearchDriver, SearchTools } from "./search-driver.ts";
@@ -27,7 +27,7 @@ const TEST_MS = 90_000;
 const britain = gid("Market", 1);
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let catalog: Catalog;
@@ -43,7 +43,7 @@ async function load<T>(path: string): Promise<T> {
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, engine.url);
@@ -58,7 +58,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all([catalog?.close(), search?.close(), server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 
 const newStore = (products: TestProduct[], collections: TestCollection[] = []): TestStore => ({

@@ -1,6 +1,6 @@
 // UMA-345: an answer gives the values of the filters with the number of products.
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { type FalseShop, type FalseShopify, startFalseShopify } from "./shopify-server.ts";
@@ -132,7 +132,7 @@ function randomProduct(id: number): TestProduct {
 const RANDOM_PRODUCTS = Array.from({ length: 120 }, (_, index) => randomProduct(index + 1));
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let small: Shop;
@@ -188,7 +188,7 @@ async function installShop(domain: string, products: TestProduct[], inCollection
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   const settings = { TRUSTED_PROXIES: "1" };
@@ -214,7 +214,7 @@ it("has an index of both stores", { timeout: 60_000 }, async () => {
 
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 
 const count = (value: string, count: number, label = value): Value => ({ value, label, count });

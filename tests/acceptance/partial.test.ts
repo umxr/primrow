@@ -1,6 +1,6 @@
 // UMA-353: a sentence with a word that no product has still finds the products with the other words.
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Parameters, type Results, type Shop } from "./shop.ts";
@@ -21,7 +21,7 @@ const PRODUCTS: Omit<TestProduct, "id">[] = [
 const inMarket = PRODUCTS.filter(({ notIn = [] }) => !notIn.includes(1)).length;
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let shop: Shop;
@@ -29,7 +29,7 @@ let shop: Shop;
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   const settings = { TRUSTED_PROXIES: "1" };
@@ -48,7 +48,7 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 
 const idsOf = ({ products }: Results) => products.map(({ id }) => Number(id.split("/").at(-1)));
