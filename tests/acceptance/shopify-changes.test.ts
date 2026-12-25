@@ -1,7 +1,7 @@
 // UMA-300: the catalog and the index follow each change on Shopify.
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { Catalog, CatalogDriver } from "./catalog-driver.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -69,10 +69,12 @@ const newStore = (products: TestProduct[], collections: TestCollection[] = []): 
   collections,
 });
 
+// `expect.poll` does not operate in tests that run together.
 const waitUntil = (description: string, isTrue: () => Promise<boolean>, timeout = LIMIT_MS) =>
-  expect
-    .poll(() => isTrue().catch(() => false), { timeout, interval: 50, message: description })
-    .toBe(true);
+  vi.waitFor(async () => expect(await isTrue().catch(() => false), description).toBe(true), {
+    timeout,
+    interval: 50,
+  });
 
 const isImported = async (domain: string) =>
   ((await (await server.readImport(domain)).json()) as { state: string }).state === "done";
@@ -167,7 +169,10 @@ function changesOf(shop: FalseShop, domain: string) {
 const numbered = (count: number, title: string): TestProduct[] =>
   Array.from({ length: count }, (_, index) => ({ id: index + 1, title: `${title} ${index + 1}` }));
 
-it("follows new, changed and deleted products and collections", { timeout: TEST_MS }, async () => {
+// Each `it.concurrent` test has its own shop and waits most of the time, so they run together.
+it.concurrent("follows new, changed and deleted products and collections", {
+  timeout: TEST_MS,
+}, async () => {
   const merchant = await installShop(
     newStore(
       [
@@ -211,7 +216,7 @@ it("follows new, changed and deleted products and collections", { timeout: TEST_
   );
 });
 
-it("reads a product and a collection that need more than one page", {
+it.concurrent("reads a product and a collection that need more than one page", {
   timeout: TEST_MS,
 }, async () => {
   const merchant = await installShop(
@@ -245,7 +250,7 @@ it("reads a product and a collection that need more than one page", {
   );
 });
 
-it("accepts duplicate, late and unknown webhooks", { timeout: TEST_MS }, async () => {
+it.concurrent("accepts duplicate, late and unknown webhooks", { timeout: TEST_MS }, async () => {
   const merchant = await installShop(newStore(numbered(3, "Cup")));
   const sendFirst = merchant.setProduct(1, { title: "Mug" });
   const sendSecond = merchant.setProduct(1, { title: "Glass" });
@@ -273,7 +278,7 @@ it("accepts duplicate, late and unknown webhooks", { timeout: TEST_MS }, async (
   );
 });
 
-it("keeps a change that arrives while an import reads older data", {
+it.concurrent("keeps a change that arrives while an import reads older data", {
   timeout: TEST_MS,
 }, async () => {
   const merchant = await installShop(
@@ -319,7 +324,9 @@ it("keeps a change that arrives while an import reads older data", {
   ]);
 });
 
-it("repairs a missed webhook with the regular comparison", { timeout: TEST_MS }, async () => {
+it.concurrent("repairs a missed webhook with the regular comparison", {
+  timeout: TEST_MS,
+}, async () => {
   const merchant = await installShop(
     newStore(numbered(4, "Pen"), [{ id: 1, title: "Office", productIds: [1] }]),
   );
@@ -365,6 +372,7 @@ it("repairs a missed webhook with the regular comparison", { timeout: TEST_MS },
   );
 });
 
+// This test stops the server, so it runs alone.
 it("continues after a crash, and when Shopify is busy", { timeout: TEST_MS }, async () => {
   const merchant = await installShop(newStore(numbered(2, "Ring")));
   merchant.shop.latency = 1000;
@@ -384,6 +392,7 @@ it("continues after a crash, and when Shopify is busy", { timeout: TEST_MS }, as
   );
 });
 
+// This test measures time, so it runs alone.
 it("needs less than 10 seconds for 95 % of the changes", { timeout: TEST_MS }, async () => {
   const count = 100;
   const merchant = await installShop(newStore(numbered(count, "Coat")));
