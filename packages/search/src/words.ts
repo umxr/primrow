@@ -54,7 +54,8 @@ export function toSearchable(text: string): string[] {
   return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
 }
 
-const [NUMBER, LETTERS] = ["\\p{Nd}+(?:[.,]\\p{Nd}+)*", "[\\p{L}\\p{M}]+"];
+/** Regular expressions for the engine and for this file. */
+export const [NUMBER, LETTERS] = ["\\p{Nd}+(?:[.,]\\p{Nd}+)*", "[\\p{L}\\p{M}]+"];
 const NUMBER_ONLY = new RegExp(`^${NUMBER}$`, "u");
 const LETTERS_ONLY = new RegExp(`^${LETTERS}$`, "u");
 /** For example "16kg" or "spf50". A code such as "B07X9" has more than one border. */
