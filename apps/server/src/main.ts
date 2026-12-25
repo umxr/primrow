@@ -10,23 +10,15 @@ import {
 } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
-import { Pool, type PoolConfig } from "pg";
+import type { PoolConfig } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
+import { connectDatabase } from "./database.ts";
 import { createTurns, limitsFor } from "./turns.ts";
 
 const config = loadConfig(process.env);
 
-function connect(options: PoolConfig = {}) {
-  const pool = new Pool({
-    connectionString: config.DATABASE_URL,
-    connectionTimeoutMillis: 2000,
-    ...options,
-  });
-  // Without this listener, a lost idle connection stops the process.
-  pool.on("error", (error) => console.error("Database connection lost:", error.message));
-  return pool;
-}
+const connect = (options?: PoolConfig) => connectDatabase(config.DATABASE_URL, options);
 const database = connect();
 // A search checks its key, its filters and its rules here. Without an answer in 2 seconds, it continues with
 // the last check.

@@ -194,14 +194,19 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
       let page = await store.readProductsAfter("");
       while (page.length > 0) {
         signal.throwIfAborted();
-        await write(storeId, [next], page);
-        // The shoppers continue to see each change. The new index can also have an older page.
+        // The database reads while the engine writes. A product can change after this read, but the
+        // engine refuses a page that is older than the change.
+        const [following] = await Promise.all([
+          store.readProductsAfter(page.at(-1)?.id ?? ""),
+          write(storeId, [next], page),
+        ]);
+        // The shoppers continue to see each change.
         if (live) await writeNextChanges(store, storeId, [live, next]);
         // No shopper waits for these changes, and the new index has them. Without this, the engine
         // gets each product of a new store two times.
         else await store.forgetChanges(page);
         count += page.length;
-        page = await store.readProductsAfter(page.at(-1)?.id ?? "");
+        page = following;
       }
       if (!live) await writeChangesTo(next, storeId, store);
       await engine.makeLive(storeId, next, live);
