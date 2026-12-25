@@ -12,6 +12,8 @@ export interface TestDatabase {
   stop(): Promise<void>;
 }
 
+export const POSTGRES_IMAGE = "postgres:18";
+
 const SCHEMA_QUERY = `
   with own as (
     select oid, nspname from pg_namespace
@@ -36,7 +38,7 @@ const SCHEMA_QUERY = `
 export async function startPostgres(): Promise<TestDatabase> {
   const id = await startContainer(
     ...["--publish", "127.0.0.1::5432"],
-    ...["--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_PASSWORD=test", "postgres:18"],
+    ...["--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_PASSWORD=test", POSTGRES_IMAGE],
   );
   const stop = async () => void (await docker("rm", "--force", "--volumes", id));
   const psql = (sql: string) => docker("exec", id, "psql", "-U", "postgres", "-tAc", sql);

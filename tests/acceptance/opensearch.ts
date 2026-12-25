@@ -11,6 +11,8 @@ export interface TestEngine {
   stop(): Promise<void>;
 }
 
+export const OPENSEARCH_IMAGE = "opensearchproject/opensearch:3.10.1";
+
 const runEngine = (heap: string, ...options: string[]) =>
   startContainer(
     ...["--publish", "127.0.0.1::9200", ...options],
@@ -22,7 +24,7 @@ const runEngine = (heap: string, ...options: string[]) =>
       `search.insights.top_queries.${name}.enabled=false`,
     ]),
     ...["--env", `OPENSEARCH_JAVA_OPTS=-Xms${heap} -Xmx${heap} -XX:G1HeapRegionSize=4m`],
-    "opensearchproject/opensearch:3.10.1",
+    OPENSEARCH_IMAGE,
   );
 
 async function waitUntilReady(url: string) {
