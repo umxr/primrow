@@ -1,6 +1,6 @@
 // UMA-344: a shopper filters the products of a search and of a collection.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { type FalseShop, type FalseShopify, startFalseShopify } from "./shopify-server.ts";
@@ -101,7 +101,7 @@ type Results = { products: { id: string }[]; total: number };
 type Parameters = Record<string, string | string[]>;
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let key: string;
@@ -134,7 +134,7 @@ async function expectProducts(parameters: Parameters, expected: number[]) {
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, engine.url);
@@ -177,7 +177,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 
 describe("one filter", () => {

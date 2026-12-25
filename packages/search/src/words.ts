@@ -176,11 +176,17 @@ export function typeKeysOf(type: string): string[] {
   return [...new Set([...english, typeKey(wordsOf(type, "").needed, "")])];
 }
 
+/** Counts the small words between the others too, and "slip-on" as two words, as the engine does. */
+function countWords(words: NeededWord[]): number {
+  const small = (words.at(-1)?.place ?? 0) - (words[0]?.place ?? 0) + 1 - words.length;
+  return words.reduce((sum, { word }) => sum + countParts(word), small);
+}
+
 /**
- * The keys of the types that a text can name, each with its number of words. "Winter boots" can name
- * "Boots" and "Winter Boots". The words are the necessary ones of `wordsOf`.
+ * The keys of the types that a text can name, each with its number of words in the text. "Winter
+ * boots" can name "Boots" and "Winter Boots".
  */
-export function typeKeysIn(words: SearchWord[], locale: Locale): Map<string, number> {
+export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, number> {
   if (words.length > MAX_WORDS_WITH_TYPE) return new Map();
   const lengths = Array.from({ length: MAX_TYPE_WORDS }, (_, index) => index + 1);
   const groups = words.flatMap((_, start) =>
@@ -188,13 +194,7 @@ export function typeKeysIn(words: SearchWord[], locale: Locale): Map<string, num
       .filter((length) => start + length <= words.length)
       .map((length) => words.slice(start, start + length)),
   );
-  return new Map(
-    groups.map((group) => [
-      typeKey(group, locale),
-      // The engine also counts "slip-on" as two words.
-      group.reduce((sum, { word }) => sum + countParts(word), 0),
-    ]),
-  );
+  return new Map(groups.map((group) => [typeKey(group, locale), countWords(group)]));
 }
 
 /** False for a text of signs only. */
@@ -206,9 +206,14 @@ export interface SearchWord {
   isLast: boolean;
 }
 
+export interface NeededWord extends SearchWord {
+  /** The index of the word in the text, which can also have small words. */
+  place: number;
+}
+
 interface TextWords {
   /** A product must have each of these words. */
-  needed: SearchWord[];
+  needed: NeededWord[];
   /** A product with these words is better, for example "Vitamin A" for the text "vitamin a". */
   small: string[];
 }
@@ -217,7 +222,7 @@ interface TextWords {
 export function wordsOf(text: string, locale: Locale): TextWords {
   // A text of signs only goes to the engine as it is. It finds nothing, or a product with an emoji.
   const found = splitWords(clean(text)) ?? [text];
-  const words = found.map((word, index) => ({ word, isLast: index === found.length - 1 }));
+  const words = found.map((word, place) => ({ word, place, isLast: place === found.length - 1 }));
   const isSmall = ({ word }: SearchWord) => SMALL_WORDS.has(word.toLowerCase());
   if (!isEnglish(locale) || words.every(isSmall)) return { needed: words, small: [] };
   const small = new Set(words.filter(isSmall).map(({ word }) => word.toLowerCase()));

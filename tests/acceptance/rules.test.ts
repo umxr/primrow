@@ -1,6 +1,6 @@
 // UMA-348: a merchant pins, boosts, buries and hides products, with a draft and versions.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Parameters, type Results, type Shop } from "./shop.ts";
@@ -51,7 +51,7 @@ const SHIRTS = [3, 1, 2, 6, 4];
 const IN_COLLECTION = [7, 6, 5, 4, 3, 2, 1];
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let shop: Shop;
@@ -74,7 +74,7 @@ const store = (): TestStore => ({
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   const settings = { TRUSTED_PROXIES: "1" };
@@ -85,7 +85,7 @@ beforeAll(async () => {
 }, 300_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 
 const product = (id: number) => gid("Product", id);
