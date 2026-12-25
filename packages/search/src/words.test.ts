@@ -170,11 +170,26 @@ describe("the type of a product in a search", () => {
   const typesIn = (text: string, locale = "en") => typeKeysIn(wordsOf(text, locale).needed, locale);
 
   it("has one key for all spellings", () => {
-    const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type, "en")[0]);
+    const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type)[0]);
     expect(keys).toEqual(["tshirt", "tshirt", "tshirt"]);
     // A shopper with a different language has no rules for the English plural.
-    expect(typeKeysOf("Snowboards", "en")).toEqual(["snowboard", "snowboards"]);
-    expect(typeKeysOf("Röcke", "de")).toEqual(["rocke"]);
+    expect(typeKeysOf("Snowboards")).toEqual(["snowboard", "snowboards"]);
+    expect(typeKeysOf("Röcke")).toEqual(["rocke"]);
+  });
+
+  it.each([
+    ["Food and Drink", ["food and drink", "Food & Drinks"]],
+    ["Vitamin A", ["vitamin a", "vitamins"]],
+    ["Slip-On Shoes", ["slip on shoes", "slip-on shoe", "slipon shoes"]],
+    ["For You", ["for you"]],
+    ["Men's Long Sleeve T-Shirts", ["mens long sleeve t shirts", "men’s long sleeve tshirt"]],
+  ])("finds %s", (type, texts) => {
+    for (const text of texts)
+      for (const locale of ["en", "en-GB"])
+        expect(typesIn(text, locale), `${text} ${locale}`).toContainEqual(
+          expect.toBeOneOf(typeKeysOf(type)),
+        );
+    expect(typesIn(type, "fr")).toContainEqual(expect.toBeOneOf(typeKeysOf(type)));
   });
 
   it("can be each group of words", () => {
@@ -185,7 +200,7 @@ describe("the type of a product in a search", () => {
 
   it("is not in a long text", () => {
     const text = (length: number) => Array.from({ length }, (_, i) => `word${i}`).join(" ");
-    expect(typesIn(text(8))).toHaveLength(8 + 7 + 6);
+    expect(typesIn(text(8))).toHaveLength(8 + 7 + 6 + 5 + 4);
     expect(typesIn(text(9))).toEqual([]);
   });
 });
