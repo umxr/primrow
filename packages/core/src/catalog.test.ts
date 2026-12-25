@@ -149,6 +149,41 @@ it("gives the default locale for a missing translation, and never a third locale
   }
 });
 
+it("keeps the default locale of an item until the next save, in one store only", async () => {
+  const [store, other] = [await newStore(), await newStore()];
+  for (const each of [store, other]) {
+    await each.saveProducts([product("1"), product("2")]);
+    await each.saveCollections([list("sale", ["1"])]);
+  }
+  const german = { title: { de: "Eins" }, description: { de: "" } };
+  const readLocales = async ({ readProductsAfter }: typeof store) =>
+    (await readProductsAfter("")).map(({ id, defaultLocale }) => [id, defaultLocale]);
+
+  await store.changeDefaultLocale("de");
+  await store.changeDefaultLocale("de");
+  await store.saveProducts([product("1", german)]);
+  await expect(store.saveProducts([product("2")])).rejects.toThrow('default locale "de"');
+  expect(await readLocales(store)).toEqual([
+    ["1", "de"],
+    ["2", "en"],
+  ]);
+  const shopper = { locale: "fr", market: "eu" };
+  const titles = () =>
+    Promise.all(
+      ["1", "2"].map(async (id) => (await store.readProductForShopper(id, shopper))?.title),
+    );
+  expect(await titles()).toEqual(["Eins", "2"]);
+  expect(await store.readCollectionForShopper("sale", shopper)).toMatchObject({ title: "sale" });
+
+  await store.changeDefaultLocale("fr");
+  expect(await titles(), "after a second change").toEqual(["Eins", "2"]);
+  await store.saveCollections([{ ...list("sale", ["1"]), title: { fr: "Soldes" } }]);
+  expect(await store.readCollectionForShopper("sale", shopper)).toMatchObject({ title: "Soldes" });
+
+  expect(await other.readDefaultLocale()).toBe("en");
+  expect((await readLocales(other)).map(([, locale]) => locale)).toEqual(["en", "en"]);
+});
+
 it("keeps the order of variants and collection items when a save changes it", async () => {
   const store = await newStore();
   const variants = ["c", "a", "b"].map((id) => variant(id));
