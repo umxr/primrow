@@ -8,6 +8,7 @@ import {
   IRREGULAR_WORDS,
   isEnglish,
   joinNumber,
+  type NeededWord,
   type SearchWord,
   splitNumber,
   typeKeysIn,
@@ -218,21 +219,11 @@ export function wordQueries(
   });
 }
 
-/** Less than a necessary word, because "on" in "slip on shoes" tells little about the product. */
-const SMALL_WORD = 0.25;
-
-/** Gives a little more to a product with the small words, such as "Vitamin A" for "vitamin a". */
-export const smallWordQueries = (words: string[], locales: Locale[]): Query[] =>
-  wordQueries(
-    words.map((word) => ({ word, isLast: false })),
-    locales,
-  ).map((query) => ({ dis_max: { queries: [query], boost: SMALL_WORD } }));
-
 /**
- * For each word of the type as much as for a word in a title, so that the length of a title is less
- * important than the type.
+ * For each word of the type a little more than for a word in a short title. The engine gives a word
+ * in a very short text almost its full value, but less than half of it in a field without a length.
  */
-const TYPE = 8;
+const TYPE = 2 * WEIGHTS.title;
 /** A type has few similar ones, and each of them is a part of the search. */
 const MAX_SIMILAR_TYPES = 3;
 /** The engine needs much time to find similar types for each group of words of a longer text. */
@@ -240,7 +231,7 @@ const MAX_WORDS_WITH_SIMILAR_TYPE = 2;
 
 /** Gives more to a product whose type is in the search, such as "Boots" for "winter boots". */
 export function typeQueries(
-  words: SearchWord[],
+  words: NeededWord[],
   locale: Locale,
   locales: Locale[],
   { withErrors }: { withErrors: boolean },

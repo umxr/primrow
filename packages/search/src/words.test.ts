@@ -201,10 +201,11 @@ describe("the type of a product in a search", () => {
   });
 
   it("has a number of words", () => {
-    const keys = typeKeysIn(wordsOf("bags for the gym", "en").needed, "en");
-    expect(Object.fromEntries(keys)).toEqual({ bag: 1, baggym: 2, gym: 1 });
-    const { needed } = wordsOf("slip-on shoes", "en");
-    expect([...typeKeysIn(needed, "en").values()]).toEqual([2, 3, 1]);
+    const countsIn = (text: string) => [...typeKeysIn(wordsOf(text, "en").needed, "en").values()];
+    expect(countsIn("winter boots")).toEqual([1, 2, 1]);
+    // The type has the words of the title "Slip on shoes polish", also the small one.
+    expect(countsIn("slip on shoes")).toEqual([1, 3, 1]);
+    expect(countsIn("slip-on shoes")).toEqual([2, 3, 1]);
   });
 
   it("is not in a long text", () => {
