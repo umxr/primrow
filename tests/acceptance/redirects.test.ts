@@ -1,6 +1,6 @@
 // UMA-350: for some search texts, a merchant shows a page and not a list of products.
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Parameters, type Results, type Shop } from "./shop.ts";
@@ -15,7 +15,7 @@ type Redirect = { queries: string[]; url: string };
 type RedirectResults = Results & { redirect?: string };
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let shop: Shop;
@@ -23,7 +23,7 @@ let shop: Shop;
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   const settings = { TRUSTED_PROXIES: "1" };
@@ -42,7 +42,7 @@ beforeAll(async () => {
 }, 300_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop()]);
+  await database?.stop();
 });
 it("has an index of the store", { timeout: 60_000 }, async () => {
   const total = async () => ((await (await shop.search("search")).json()) as Results).total;
