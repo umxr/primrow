@@ -41,6 +41,8 @@ type FileState = Counts & {
   /** The part of the file that is in the catalog, in bytes and in lines. */
   offset: number;
   lines: number;
+  /** The items of the catalog that the end of the import removes, because Primrow cannot save them. */
+  lost?: number;
 };
 
 /** The database keeps it, so that a different server process can continue. */
@@ -51,7 +53,7 @@ type State =
 
 const NOTHING: ImportCount = { imported: 0, skipped: 0 };
 export const START: State = { step: "prepare", products: NOTHING, collections: NOTHING };
-const START_OF_FILE = { polls: 0, offset: 0, lines: 0 };
+const START_OF_FILE = { polls: 0, offset: 0, lines: 0, lost: 0 };
 
 /** The import of one shop while this process has its lock. */
 interface Run {
@@ -79,6 +81,14 @@ const MAX_GROUPS = 500;
 const MAX_ROWS = 20_000;
 /** An error that we do not know can be a fault of ours, so we do not try again without an end. */
 const MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR = 10;
+
+/**
+ * One item that changed to something that Primrow cannot save must go, because its old data is wrong.
+ * When many items change to that at the same time, the cause is probably a fault of ours.
+ */
+const losesMany = ({ lost = 0 }: FileState, items: number) => lost > Math.max(1, items / 100);
+/** The import removes all other items at the end, so a fault must not empty the catalog. */
+const unusableFile = () => new ImportError("unusable_file", "The file is not usable");
 
 /** The wait is always about one sixth of the time that the operation already took. */
 const pollDelay = (polls: number) => Math.min(FIRST_POLL_MS * 1.2 ** polls, MAX_POLL_MS);
@@ -205,6 +215,11 @@ async function findRefreshed({ client, shop }: Run, groups: Group[]): Promise<Se
   return new Set(rows.map(({ id }) => id));
 }
 
+async function isInCatalog({ store }: Run, { step }: FileState, id: string) {
+  if (step === "collections") return (await store.readCollectionForMerchant(id)) !== undefined;
+  return (await store.readProductsForMerchant([id])).length > 0;
+}
+
 /**
  * Saves the items together with the position in the file, so that a crash cannot separate them.
  * When the database refuses an item, two smaller batches find it, and the import continues.
@@ -236,27 +251,44 @@ async function saveBatch(run: Run, state: FileState, groups: Group[]): Promise<F
       const next = await saveBatch(run, state, groups.slice(0, middle));
       return saveBatch(run, next, groups.slice(middle));
     }
-    run.log(`skips ${groups[0]?.id}: ${describeError(error)}`);
-    const next = after(0, 1);
+    const id = groups[0]?.id ?? "";
+    run.log(`skips ${id}: ${describeError(error)}`);
+    const { lost = 0 } = state;
+    const next = { ...after(0, 1), lost: (await isInCatalog(run, state, id)) ? lost + 1 : lost };
     await saveProgress(run, next);
     return next;
   }
 }
 
-async function saveFile(run: Run, state: FileState, url: string): Promise<FileState> {
+async function saveFile(
+  run: Run,
+  state: FileState,
+  { url, lines }: { url: string; lines: number },
+): Promise<FileState> {
   const rowsOfLine = 1 + state.plan.markets.length;
   let saved = state;
   let batch: Group[] = [];
   let rows = 0;
-  for await (const group of readGroups(download(url, state.offset, run.signal), state.offset)) {
-    batch.push(group);
-    rows += (1 + group.children.length) * rowsOfLine;
-    if (batch.length < MAX_GROUPS && rows < MAX_ROWS) continue;
-    saved = await saveBatch(run, saved, batch);
-    batch = [];
-    rows = 0;
+  let failure: ShopifyError | undefined;
+  try {
+    for await (const group of readGroups(download(url, state.offset, run.signal), state.offset)) {
+      batch.push(group);
+      rows += (1 + group.children.length) * rowsOfLine;
+      if (batch.length < MAX_GROUPS && rows < MAX_ROWS) continue;
+      saved = await saveBatch(run, saved, batch);
+      // The search for each bad item is slow. A file never has more items than lines.
+      if (losesMany(saved, lines)) throw unusableFile();
+      batch = [];
+      rows = 0;
+    }
+  } catch (error) {
+    // Without a save of the last items, a connection that always breaks early makes no progress.
+    if (!(error instanceof ShopifyError) || run.signal.aborted) throw error;
+    failure = error;
   }
-  return batch.length > 0 ? saveBatch(run, saved, batch) : saved;
+  if (batch.length > 0) saved = await saveBatch(run, saved, batch);
+  if (failure) throw failure;
+  return saved;
 }
 
 /** Gives undefined when the file is not ready. */
@@ -290,13 +322,12 @@ async function importFile(run: Run, state: FileState): Promise<State | undefined
   }
 
   const { url, lines } = operation;
-  const saved = url && state.lines < lines ? await saveFile(run, state, url) : state;
+  const saved = url && state.lines < lines ? await saveFile(run, state, { url, lines }) : state;
   const { products, collections } = saved;
-  const isRefused = products.imported === 0 && products.skipped > 0;
-  // The import removes all other items at the end, so a fault here must not empty the catalog.
-  if (saved.lines !== lines || isRefused) {
-    throw new ImportError("unusable_file", "The file is not usable");
-  }
+  const { imported, skipped } = saved[step];
+  const isRefused =
+    (products.imported === 0 && products.skipped > 0) || losesMany(saved, imported + skipped);
+  if (saved.lines !== lines || isRefused) throw unusableFile();
   const next: State =
     step === "products"
       ? { step: "collections", plan, products, collections, ...START_OF_FILE }
