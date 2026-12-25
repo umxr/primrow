@@ -11,9 +11,22 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type Entity, execute, executeBulk, Refusal } from "./shopify-graphql.ts";
 import { gid, type TestStore, toRoot } from "./shopify-store.ts";
 
+/** A person who can sign in to the Shopify admin of a store. */
+export interface StaffMember {
+  first_name: string;
+  last_name: string;
+  email: string;
+  email_verified: boolean;
+  account_owner: boolean;
+}
+
 /** One store on the false Shopify, with the faults that a test wants. */
 export interface FalseShop {
   store: TestStore;
+  /** By user ID. The user "1" owns the account. */
+  staff: Record<string, StaffMember>;
+  /** While it is true, Shopify does not tell who a person is. */
+  hidesStaff: boolean;
   /** The owner of an app must ask Shopify for access to bulk operations. */
   hasBulkAccess: boolean;
   /** Error codes for the next requests that ask for the progress of a bulk operation. */
@@ -192,6 +205,20 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     const shop = shops.get(String(request.headers["x-test-shop"]));
     if (!shop) return reply(404, { errors: "Not Found" });
     if (path.pathname === "/admin/oauth/access_token") {
+      const wanted = new URLSearchParams(text);
+      if (wanted.get("requested_token_type")?.endsWith(":online-access-token")) {
+        if (shop.hidesStaff) return reply(503, {});
+        const claims = Buffer.from(wanted.get("subject_token")?.split(".")[1] ?? "", "base64url");
+        const id = String(JSON.parse(claims.toString()).sub);
+        const scope = "read_products";
+        return reply(200, {
+          access_token: secret("shpat_"),
+          scope,
+          expires_in: 86_399,
+          associated_user_scope: scope,
+          associated_user: { id: Number(id), locale: "en", collaborator: false, ...shop.staff[id] },
+        });
+      }
       return reply(200, {
         access_token: secret("shpat_"),
         refresh_token: secret("shprt_"),
@@ -245,6 +272,16 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     addShop(domain, store) {
       const shop: FalseShop = {
         store,
+        staff: {
+          "1": {
+            first_name: "Olive",
+            last_name: "Owner",
+            email: "olive@example.com",
+            email_verified: true,
+            account_owner: true,
+          },
+        },
+        hidesStaff: false,
         hasBulkAccess: true,
         refusals: [],
         throttled: 0,

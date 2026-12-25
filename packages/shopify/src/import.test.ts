@@ -87,7 +87,14 @@ function addShop(store: TestStore) {
 function openApp(shop: string) {
   const now = Math.floor(Date.now() / 1000);
   const dest = `https://${shop}`;
-  const claims = { iss: `${dest}/admin`, dest, aud: app.clientId, nbf: now, exp: now + 60 };
+  const claims = {
+    iss: `${dest}/admin`,
+    dest,
+    aud: app.clientId,
+    sub: "1",
+    nbf: now,
+    exp: now + 60,
+  };
   const content = [{ alg: "HS256" }, claims]
     .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
     .join(".");

@@ -24,7 +24,10 @@ import { inTransaction } from "./transaction.ts";
 /** With a client, `createStore` and `deleteStore` are part of the transaction of that client. */
 export interface Catalog {
   createStore(store: { defaultLocale: Locale }, client?: PoolClient): Promise<StoreId>;
-  /** Deletes the store and all its data. You can repeat it. */
+  /**
+   * Deletes the store and all its data. The database then deletes the people who have no other store.
+   * You can repeat it.
+   */
   deleteStore(storeId: StoreId, client?: PoolClient): Promise<void>;
   listStores(): Promise<{ id: StoreId; defaultLocale: Locale }[]>;
   /** For the search index. The stores that `forgetDeletedStore` did not remove from this list. */

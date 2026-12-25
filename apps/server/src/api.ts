@@ -3,12 +3,18 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
   hasKeyFormat,
+  hasRole,
   KeyLimitError,
   type KeyOwner,
   type Keys,
+  LastOwnerError,
   MAX_VERSIONS,
   type Markets,
+  NotOwnerError,
+  type People,
   type PublishedVersion,
+  ROLES,
+  type Role,
   type RuleSets,
   StaleVersionError,
   type StoreFilters,
@@ -70,11 +76,12 @@ export interface MerchantLogin {
   /** The name of the security scheme in the API description. */
   scheme: string;
   /** Gives undefined when the token is not valid. */
-  findStore(token: string): Promise<StoreId | undefined>;
+  findPerson(token: string): Promise<{ id: string; storeId: StoreId } | undefined>;
 }
 
 export interface ApiDependencies {
   keys: Keys;
+  people: People;
   storeFilters: StoreFilters;
   markets: Markets;
   ruleSets: RuleSets;
@@ -88,9 +95,11 @@ export interface ApiDependencies {
   log?: ((message: string) => void) | undefined;
 }
 
-/** A merchant can do the same as a secret key, but cannot search. */
+/** A person can do what the role permits, but cannot search. */
 type Caller = Omit<KeyOwner, "type"> & {
-  type: KeyOwner["type"] | "merchant";
+  type: KeyOwner["type"] | "person";
+  /** Only a person has a role. */
+  role?: Role;
   /** One of the many shoppers who use the same public key. Absent when the server cannot know it. */
   shopper?: string | undefined;
 };
@@ -340,6 +349,19 @@ const AllStoreFilters = z
       .openapi({ description: "The storefront gets them in this order" }),
   })
   .openapi("StoreFilters");
+const RoleName = z.enum(ROLES).openapi({
+  description:
+    "A viewer reads all. An editor also changes the filters and the rules. An owner also changes the keys and the roles",
+});
+const PersonAnswer = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    email: z.string().optional().openapi({ description: "Only a verified address" }),
+    role: RoleName,
+    isYou: z.boolean().openapi({ description: "True for the person who asks" }),
+  })
+  .openapi("Person");
 /** The largest number that the database accepts. */
 const versionNumber = z.number().int().min(0).max(2_147_483_647);
 const NewDraft = z
@@ -389,7 +411,9 @@ const refusals = {
   ),
   503: failure("The service is not available now. Wait for the seconds in Retry-After"),
 };
-const notForPublicKeys = failure("A public key cannot use this endpoint");
+const notPermitted = failure(
+  "A public key cannot use this endpoint, or the role of the person does not permit it",
+);
 
 function unavailable(c: Context) {
   c.header("Retry-After", String(RETRY_AFTER_S));
@@ -400,6 +424,7 @@ export function addApi(
   app: OpenAPIHono,
   {
     keys,
+    people,
     storeFilters,
     markets,
     ruleSets,
@@ -440,10 +465,14 @@ export function addApi(
 
   async function findCaller(token: string, types: Caller["type"][]): Promise<Caller | undefined> {
     const owner = await findOwner(token);
-    if (owner || !login || !types.includes("merchant")) return owner;
-    const storeId = await login.findStore(token);
-    return storeId && { id: storeId, type: "merchant", storeId };
+    if (owner || !login || !types.includes("person")) return owner;
+    const person = await login.findPerson(token);
+    const role = person && (await people.findRole(person.storeId, person.id));
+    return role && { ...person, type: "person", role };
   }
+
+  const refuseRole = (c: Context, least: Role) =>
+    c.json({ error: `Your role does not permit this. You need the role "${least}"` }, 403);
 
   /** The server of a merchant has one address and searches for many shoppers. */
   function shopperOf(c: Context, { type }: Caller) {
@@ -452,8 +481,11 @@ export function addApi(
     return clientOf({ socket, forwardedFor: c.req.header("x-forwarded-for") }, trustedProxies);
   }
 
-  /** The only place that gives a request its store. It also limits the requests of the caller. */
-  const allow = (...types: Caller["type"][]) =>
+  /**
+   * The only place that gives a request its store. It also limits the requests of the caller. A
+   * person needs the role `least` or a higher one.
+   */
+  const allow = (types: Caller["type"][], least: Role = "viewer") =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
       const inAddress = c.req.query("key");
       if (inAddress?.startsWith("sk_")) {
@@ -477,14 +509,26 @@ export function addApi(
         return c.json({ error: "Too many requests" }, 429);
       }
       if (!types.includes(caller.type)) {
-        return c.json({ error: "A public key cannot use this endpoint" }, 403);
+        return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
+      if (caller.role && !hasRole(caller.role, least)) return refuseRole(c, least);
+      // A client can hold the body until an owner deletes the key or changes the role. Thus the last
+      // check comes after the full body.
+      const hasBody = ["POST", "PUT"].includes(c.req.method);
+      // The handler tells the client about a broken body.
+      if (hasBody) await c.req.arrayBuffer().catch(() => {});
       // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
       const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
-      if (caller.type === "secret" && isPrivate) {
-        const owner = await keys.findOwner(token).catch((error: Error) => error);
-        if (owner instanceof Error) return databaseFailed(c, owner);
-        if (!owner) return c.json({ error: "The key is not valid" }, 401);
+      try {
+        if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
+        if (caller.role && hasBody) {
+          const role = await people.findRole(caller.storeId, caller.id);
+          if (!role || !hasRole(role, least)) return refuseRole(c, least);
+        }
+      } catch (error) {
+        return databaseFailed(c, error);
       }
       c.set("caller", { ...caller, shopper });
       return next();
@@ -502,7 +546,12 @@ export function addApi(
     scheme: "bearer",
     description: "A public key (pk_) or a secret key (sk_). Keep a secret key on your server",
   });
-  const keySecurity = [{ apiKey: [] }, ...(login ? [{ [login.scheme]: [] }] : [])];
+  /** For the endpoints that only a person or a server of the merchant can use. */
+  const forMerchants = (least: Role) => ({
+    security: [{ apiKey: [] }, ...(login ? [{ [login.scheme]: [] }] : [])],
+    middleware: allow(["secret", "person"], least),
+  });
+  const merchantRefusals = { 403: notPermitted, ...refusals };
 
   // A storefront is on a different origin. The keys have no such header, because no page of a
   // different site must change them.
@@ -611,7 +660,7 @@ export function addApi(
     });
   }
   const security = [{ publicKey: [] }, { apiKey: [] }];
-  const allowShoppers = allow("public", "secret");
+  const allowShoppers = allow(["public", "secret"]);
   const failures = {
     400: failure("A parameter is not valid"),
     403: failure("Only a secret key can search with the draft of the rules"),
@@ -697,6 +746,7 @@ export function addApi(
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
     ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
     ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
   ] as const) {
     app.use(path, limitBody(maxSize));
   }
@@ -706,12 +756,10 @@ export function addApi(
       method: "get",
       path: "/v1/filters",
       summary: "Read the filters of the storefront",
-      security: keySecurity,
-      middleware: allow("secret", "merchant"),
+      ...forMerchants("viewer"),
       responses: {
         200: { description: "The filters of the merchant", content: content(AllStoreFilters) },
-        403: notForPublicKeys,
-        ...refusals,
+        ...merchantRefusals,
       },
     }),
     async (c) => {
@@ -730,16 +778,14 @@ export function addApi(
       summary: "Replace the filters of the storefront",
       description:
         'A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.',
-      security: keySecurity,
-      middleware: allow("secret", "merchant"),
+      ...forMerchants("editor"),
       request: { body: { content: content(AllStoreFilters), required: true } },
       responses: {
         200: { description: "The new filters", content: content(AllStoreFilters) },
         400: failure("The request is not valid. The old filters stay"),
-        403: notForPublicKeys,
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
-        ...refusals,
+        ...merchantRefusals,
       },
     }),
     async (c) => {
@@ -757,12 +803,6 @@ export function addApi(
     },
   );
 
-  /** Only a person or a server of the merchant can use the endpoints below. */
-  const forMerchants = {
-    security: keySecurity,
-    middleware: allow("secret", "merchant"),
-  };
-  const merchantRefusals = { 403: notForPublicKeys, ...refusals };
   const bodyRefusals = {
     400: failure("The request is not valid. The old rules stay"),
     409: failure("The draft now has a different version. Read it again"),
@@ -782,7 +822,7 @@ export function addApi(
       method: "get",
       path: "/v1/rules/draft",
       summary: "Read the rules that the merchant saved last",
-      ...forMerchants,
+      ...forMerchants("viewer"),
       responses: {
         200: { description: "The draft", content: content(Draft) },
         ...merchantRefusals,
@@ -803,7 +843,7 @@ export function addApi(
       path: "/v1/rules/draft",
       summary: "Replace the draft of the rules",
       description: `The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. ${RULES_DESCRIPTION}`,
-      ...forMerchants,
+      ...forMerchants("editor"),
       request: { body: { content: content(NewDraft), required: true } },
       responses: {
         200: { description: "The new draft", content: content(Draft) },
@@ -828,7 +868,7 @@ export function addApi(
       summary: "Give the draft to the shoppers",
       description:
         "The change is visible after 10 seconds at most. To bring an old version back, save its rules as the draft and publish it.",
-      ...forMerchants,
+      ...forMerchants("editor"),
       request: {
         body: {
           content: content(
@@ -863,7 +903,7 @@ export function addApi(
       method: "get",
       path: "/v1/rules/versions",
       summary: "List the published versions of the rules",
-      ...forMerchants,
+      ...forMerchants("viewer"),
       responses: {
         200: {
           description: `The version that the shoppers have is first. The server keeps the last ${MAX_VERSIONS}`,
@@ -887,7 +927,7 @@ export function addApi(
       method: "get",
       path: "/v1/rules/versions/{version}",
       summary: "Read a published version of the rules",
-      ...forMerchants,
+      ...forMerchants("viewer"),
       request: { params: z.object({ version: z.coerce.number().pipe(versionNumber) }) },
       responses: {
         200: {
@@ -917,15 +957,13 @@ export function addApi(
       method: "get",
       path: "/v1/keys",
       summary: "List the API keys of the store",
-      security: keySecurity,
-      middleware: allow("secret", "merchant"),
+      ...forMerchants("viewer"),
       responses: {
         200: {
           description: "All keys. The oldest one is first",
           content: content(z.object({ keys: z.array(Key) })),
         },
-        403: notForPublicKeys,
-        ...refusals,
+        ...merchantRefusals,
       },
     }),
     async (c) => {
@@ -943,27 +981,26 @@ export function addApi(
       path: "/v1/keys",
       summary: "Make a new API key",
       description: "The server cannot show a secret key again, so save it immediately.",
-      security: keySecurity,
-      middleware: allow("secret", "merchant"),
+      ...forMerchants("owner"),
       request: { body: { content: content(NewKey), required: true } },
       responses: {
         201: { description: "The new key", content: content(Key.required()) },
         400: failure("The request is not valid"),
-        403: notForPublicKeys,
         409: failure("The store has too many keys. Delete one first"),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
-        ...refusals,
+        ...merchantRefusals,
       },
     }),
     async (c) => {
       try {
         const { id, type, storeId } = c.var.caller;
-        const madeBy = type === "merchant" ? undefined : id;
+        const madeBy = type === "person" ? { person: id } : { key: id };
         const key = await keys.create(storeId, { ...c.req.valid("json"), madeBy });
         return c.json(toKeyAnswer(key), 201);
       } catch (error) {
         if (error instanceof KeyLimitError) return c.json({ error: error.message }, 409);
+        if (error instanceof NotOwnerError) return refuseRole(c, "owner");
         // The key or the store went away after the check.
         if (error instanceof UnknownKeyError || error instanceof UnknownStoreError) {
           return c.json({ error: "The key is not valid" }, 401);
@@ -979,14 +1016,12 @@ export function addApi(
       path: "/v1/keys/{id}",
       summary: "Delete an API key",
       description: "The servers refuse the key after some seconds.",
-      security: keySecurity,
-      middleware: allow("secret", "merchant"),
+      ...forMerchants("owner"),
       request: { params: z.object({ id: z.string() }) },
       responses: {
         204: { description: "The key is deleted" },
-        403: notForPublicKeys,
         404: failure("The store has no key with this ID"),
-        ...refusals,
+        ...merchantRefusals,
       },
     }),
     async (c) => {
@@ -995,6 +1030,87 @@ export function addApi(
           ? c.body(null, 204)
           : c.json({ error: "The store has no key with this ID" }, 404);
       } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  // Without a platform, no person can sign in. A key belongs to a server, and it must not read the
+  // names of people or give a person more rights.
+  if (!login) return;
+  const forPeople = (least: Role) => ({
+    security: [{ [login.scheme]: [] }],
+    middleware: allow(["person"], least),
+  });
+  const peopleRefusals = {
+    ...refusals,
+    403: failure("A key cannot use this endpoint, or the role of the person does not permit it"),
+  };
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/people",
+      summary: "List the people who can change the store",
+      ...forPeople("viewer"),
+      responses: {
+        200: {
+          description: "The person who came first is first",
+          content: content(z.object({ people: z.array(PersonAnswer) })),
+        },
+        ...peopleRefusals,
+      },
+    }),
+    async (c) => {
+      const { id, storeId } = c.var.caller;
+      try {
+        const all = await people.list(storeId);
+        return c.json({ people: all.map((each) => ({ ...each, isYou: each.id === id })) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/v1/people/{id}",
+      summary: "Change the role of a person",
+      description: "The new role operates immediately.",
+      ...forPeople("owner"),
+      request: {
+        params: z.object({ id: z.string() }),
+        body: {
+          content: content(z.strictObject({ role: RoleName }).openapi("NewRole")),
+          required: true,
+        },
+      },
+      responses: {
+        200: { description: "The person", content: content(PersonAnswer) },
+        400: failure("The request is not valid. The old role stays"),
+        404: failure("The store has no person with this ID"),
+        409: failure("The person is the last owner. Make a different person an owner first"),
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+        ...peopleRefusals,
+      },
+    }),
+    async (c) => {
+      const { id, storeId } = c.var.caller;
+      try {
+        const { role } = c.req.valid("json");
+        const person = await people.changeRole(storeId, c.req.valid("param").id, role, id);
+        return person
+          ? c.json({ ...person, isYou: person.id === id }, 200)
+          : c.json({ error: "The store has no person with this ID" }, 404);
+      } catch (error) {
+        if (error instanceof NotOwnerError) return refuseRole(c, "owner");
+        if (error instanceof LastOwnerError) return c.json({ error: error.message }, 409);
+        // The store went away after the check of the person.
+        if (error instanceof UnknownStoreError) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
         return databaseFailed(c, error);
       }
     },

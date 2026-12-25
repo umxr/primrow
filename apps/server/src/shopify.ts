@@ -63,8 +63,8 @@ const idTokenOf = (c: Context) => bearerTokenOf(c) ?? "";
 
 export const merchantLogin = (shopify: Shopify): MerchantLogin => ({
   scheme: ID_TOKEN,
-  findStore: (token) =>
-    shopify.findStore(token).catch((error) => {
+  findPerson: (token) =>
+    shopify.findPerson(token).catch((error) => {
       if (error instanceof InvalidIdTokenError) return undefined;
       throw error;
     }),

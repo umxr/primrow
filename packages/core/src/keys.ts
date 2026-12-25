@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import type { StoreId } from "./model.ts";
+import { type StoreId, UnknownStoreError } from "./model.ts";
+import { requireOwner } from "./people.ts";
 import { inTransaction } from "./transaction.ts";
 
 /** The pages of a storefront show a public key to all people. A secret key can change the store. */
@@ -25,13 +26,14 @@ export interface KeyOwner {
 
 export interface Keys {
   /**
-   * Only this answer contains a secret key. `madeBy` is the ID of the key that asks for the new one,
-   * and a merchant has none. Throws a KeyLimitError when the store has too many keys, an
-   * UnknownKeyError when `madeBy` does not exist now, and an UnknownStoreError without a store.
+   * Only this answer contains a secret key. `madeBy` is the ID of the key or the person that asks for
+   * the new one. Throws a KeyLimitError when the store has too many keys, an UnknownKeyError when
+   * the key does not exist now, a NotOwnerError when the person is not an owner now, and an
+   * UnknownStoreError without a store.
    */
   create(
     storeId: StoreId,
-    key: Pick<ApiKey, "type" | "name"> & { madeBy?: string | undefined },
+    key: Pick<ApiKey, "type" | "name"> & { madeBy?: { key: string } | { person: string } },
   ): Promise<Required<ApiKey>>;
   /** The oldest key is first. */
   list(storeId: StoreId): Promise<ApiKey[]>;
@@ -48,9 +50,6 @@ export class KeyLimitError extends Error {
 }
 export class UnknownKeyError extends Error {
   override name = "UnknownKeyError";
-}
-export class UnknownStoreError extends Error {
-  override name = "UnknownStoreError";
 }
 
 const PREFIXES = { public: "pk_", secret: "sk_" };
@@ -72,14 +71,15 @@ export function createKeys(pool: Pool): Keys {
           storeId,
         ]);
         if (store.rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
-        if (madeBy !== undefined) {
+        if (madeBy && "person" in madeBy) await requireOwner(client, storeId, madeBy.person);
+        if (madeBy && "key" in madeBy) {
           // A person can hold a request until the merchant deletes the key. The lock makes such a
           // deletion wait for this key.
           const maker = await client.query(
             "select from api_key where store_id = $1 and id = $2 for key share",
-            [storeId, madeBy],
+            [storeId, madeBy.key],
           );
-          if (maker.rowCount === 0) throw new UnknownKeyError(`Key ${madeBy} does not exist`);
+          if (maker.rowCount === 0) throw new UnknownKeyError(`Key ${madeBy.key} does not exist`);
         }
         const key = PREFIXES[type] + randomBytes(24).toString("base64url");
         const { rows } = await client.query<{ id: string; createdAt: Date }>(

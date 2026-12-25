@@ -80,6 +80,22 @@ Did you make your app with an older version of Primrow? Do step 3 again, because
 
 After a change to `apps/admin`, start `shopify app dev` again, because the server uses the built page.
 
+## Give each person a role
+
+Each person who opens the app in the Shopify admin gets a role:
+
+| Role   | Permitted actions                                                       |
+| ------ | ----------------------------------------------------------------------- |
+| Viewer | Read the filters, the rules, the API keys and the list of people        |
+| Editor | Also change the filters and the rules, and publish the rules            |
+| Owner  | Also make and delete API keys, and change the role of each other person |
+
+- The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor.
+- An owner changes a role with `PUT /v1/people/{id}` and `{ "role": "viewer" }`. `GET /v1/people` lists the people. The app has no page for this yet.
+- A store always keeps one owner.
+- Primrow asks Shopify for the name and the email address of a person one time, when the person opens the app for the first time. It deletes them together with the data of the store.
+- A secret key has no role. It can do all that an owner can do, but it cannot read or change the people.
+
 ## Search with the API
 
 Do you use JavaScript or TypeScript? [`@primrow/sdk`](packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository.
