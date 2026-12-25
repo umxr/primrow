@@ -159,7 +159,8 @@ it("makes a new index only when the rules for the default language change", asyn
   startIndexer();
   await soon(() => find(store.id, "hat"), ["1"]);
   expect((await liveIndex(store.id))?.name).not.toBe(german?.name);
-  expect((await engine.readIndexes(store.id)).get(store.id)?.others).toEqual([]);
+  // The searches use the new index a short time before the server deletes the old one.
+  await soon(async () => (await engine.readIndexes(store.id)).get(store.id)?.others, []);
 });
 
 it("skips only the product that the engine refuses, and logs no text", async () => {
