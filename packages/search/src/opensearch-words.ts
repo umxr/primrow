@@ -7,9 +7,10 @@ import {
   ENGLISH,
   IRREGULAR_WORDS,
   isEnglish,
+  isNumberThenWord,
   joinNumber,
   type NeededWord,
-  NUMBER,
+  numberThenWord,
   type SearchWord,
   splitNumber,
   typeKeysIn,
@@ -32,8 +33,6 @@ const EXACT_WORD = 1000;
 /** The longest start of a word in the index. A longer one finds the words with the same start. */
 const MAX_START = 20;
 const ALL_LANGUAGES = ["lowercase_all", "asciifolding"];
-/** Also "men's", but not a code such as "b07x9". */
-const WORD = "[\\p{L}\\p{M}][^|\\p{Nd}]*";
 
 export const ANALYSIS: Analysis = {
   filter: {
@@ -45,16 +44,15 @@ export const ANALYSIS: Analysis = {
     plural: { type: "stemmer", language: "plural_english" },
     // The stemmer makes "hoody" of "hoodies", but does not change "hoodie".
     singular_ie: { type: "pattern_replace", pattern: "(..)ie$", replacement: "$1y" },
-    // Adds "16kg" for "16 kg", so that the autocomplete finds it for "16k".
-    pairs: { type: "shingle", token_separator: "|" },
+    starts: { type: "edge_ngram", min_gram: 1, max_gram: MAX_START },
+    // "16kg" for "16 kg", and an empty text for all other pairs of words.
+    pairs: { type: "shingle", output_unigrams: false, token_separator: "|" },
     joined_number: {
       type: "pattern_replace",
-      pattern: `^(?:(${NUMBER})\\|(${WORD})|(${WORD})\\|(${NUMBER}))$`,
-      replacement: "$1$2$3$4",
+      pattern: `^(?:${numberThenWord("\\|")}|.*)$`,
+      replacement: "$1$2",
     },
-    other_pair: { type: "pattern_replace", pattern: "^.*\\|.*$", replacement: "" },
     not_empty: { type: "length", min: 1 },
-    starts: { type: "edge_ngram", min_gram: 1, max_gram: MAX_START },
     longest_start: { type: "truncate", length: MAX_START },
   },
   analyzer: {
@@ -64,10 +62,11 @@ export const ANALYSIS: Analysis = {
       tokenizer: "standard",
       filter: ["possessive", ...ALL_LANGUAGES, "irregular", "plural", "singular_ie"],
     },
-    starts: {
+    starts: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "starts"] },
+    number_starts: {
       type: "custom",
       tokenizer: "standard",
-      filter: [...ALL_LANGUAGES, "pairs", "joined_number", "other_pair", "not_empty", "starts"],
+      filter: [...ALL_LANGUAGES, "pairs", "joined_number", "not_empty", "starts"],
     },
     start: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "longest_start"] },
   },
@@ -82,6 +81,13 @@ const STARTS = {
   index_options: "docs",
   norms: false,
 } as const;
+/** The autocomplete finds "16 kg" here for "16k". */
+const NUMBER_STARTS = { ...STARTS, analyzer: "number_starts" } as const;
+/**
+ * The part of the weight that such a product gets. It is almost nothing, so that these products come
+ * after the ones that have the text of the shopper.
+ */
+const NUMBER_START = 1 / 1000;
 
 /** The engine makes a field for each locale when the first product has it. The first match counts. */
 export function textTemplates(defaultLocale: Locale): Templates {
@@ -95,7 +101,9 @@ export function textTemplates(defaultLocale: Locale): Templates {
         mapping: {
           type: "text",
           analyzer,
-          ...(START_FIELDS.includes(field) && { fields: { starts: STARTS } }),
+          ...(START_FIELDS.includes(field) && {
+            fields: { starts: STARTS, number_starts: NUMBER_STARTS },
+          }),
         },
       },
     })),
@@ -107,6 +115,18 @@ const find = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "cross_fields", operator: "and", fields },
 });
 const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
+/** Without `constant_score`, the engine gives much to a rare number. */
+const findNumberStart = (query: string, locales: string[]): Query[] =>
+  START_FIELDS.map((field) => ({
+    constant_score: {
+      filter: anyOf(
+        locales.map((locale) => ({
+          match: { [`text.${field}.${locale}.number_starts`]: { query } },
+        })),
+      ),
+      boost: WEIGHTS[field] * NUMBER_START,
+    },
+  }));
 /** Each word that the last part can become is a part of the search for the engine. */
 const startOfPhrase = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "phrase_prefix", max_expansions: 10, fields },
@@ -199,8 +219,7 @@ export function wordQueries(
   );
   const joinedOf = withBothSpellings ? joinedWords(words) : [];
   const exactQueries = words.map((own, index): Query[] => {
-    // The index has the start "16k" for "16 kg", but it has no such start for a word with a hyphen.
-    const isStart = isIncomplete && own.isLast && withoutHyphens(own.word) !== own.word;
+    const isStart = isIncomplete && own.isLast;
     return [
       ...[own, ...(joinedOf[index] ?? [])].flatMap(({ word, isLast }) => {
         const joined = withoutHyphens(word);
@@ -210,6 +229,9 @@ export function wordQueries(
         { multi_match: { query, type: "phrase", fields: all } },
         ...(isStart ? [startOfPhrase(query, inFields(START_FIELDS))] : []),
       ]),
+      ...(isStart && isNumberThenWord(withoutHyphens(own.word))
+        ? findNumberStart(withoutHyphens(own.word), locales)
+        : []),
     ];
   });
   if (!withErrors) return exactQueries.map(anyOf);

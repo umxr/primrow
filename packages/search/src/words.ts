@@ -54,9 +54,12 @@ export function toSearchable(text: string): string[] {
   return [cleaned, ...(cleaned.match(WORDS_WITH_HYPHEN) ?? []).map(withoutHyphens)];
 }
 
-/** A regular expression for the engine and for this file. */
-export const NUMBER = "\\p{Nd}+(?:[.,]\\p{Nd}+)*";
-const LETTERS = "[\\p{L}\\p{M}]+";
+const [NUMBER, LETTERS] = ["\\p{Nd}+(?:[.,]\\p{Nd}+)*", "[\\p{L}\\p{M}]+"];
+/** A number and the word after it, for this file and for the engine. */
+export const numberThenWord = (between: string) => `(${NUMBER})${between}([\\p{L}\\p{M}].*)`;
+const NUMBER_THEN_WORD = new RegExp(`^${numberThenWord("")}$`, "u");
+/** True for "16k", which can be the start of "16 kg". */
+export const isNumberThenWord = (word: string) => NUMBER_THEN_WORD.test(word);
 const NUMBER_ONLY = new RegExp(`^${NUMBER}$`, "u");
 const LETTERS_ONLY = new RegExp(`^${LETTERS}$`, "u");
 /** For example "16kg" or "spf50". A code such as "B07X9" has more than one border. */

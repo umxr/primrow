@@ -1215,6 +1215,29 @@ describe("with the real engine", () => {
     expect(await complete("wat")).toEqual([]);
   });
 
+  it("completes a number with its unit, after the products with the text itself", async () => {
+    // In each field, the engine tries only 10 words for the start of a word. These words come before
+    // "kg", "mm" and "b07x9".
+    const others = ["ka", "ma", "b00"].flatMap((start) =>
+      Array.from("abcdefghijkl", (letter) => `${start}${letter}`),
+    );
+    const { find, complete } = await newStore([
+      named("Chalk", { tags: ["16 kg"] }),
+      named("Kettlebell 16 kg"),
+      named("Rope 16kg"),
+      named("Tube 10.5 mm"),
+      named("Lamp 9 b07x9"),
+      named("Poster 7", { description: { en: "Weighs 16 kg" } }),
+      ...others.map((word) => named(`Poster ${word}`, { tags: [word] })),
+    ]);
+    expect(await complete("16k")).toEqual(["Rope 16kg", "Kettlebell 16 kg", "Chalk"]);
+    expect(await complete("chalk 16k")).toEqual(["Chalk"]);
+    expect(await complete("10.5m")).toEqual(["Tube 10.5 mm"]);
+    expect(await complete("9b")).toEqual(["Lamp 9 b07x9"]);
+    expect(await complete("6k")).toEqual([]);
+    expect(await find("16k")).toEqual([]);
+  });
+
   it("answers each strange text", async () => {
     const { find, complete } = await newStore([named("Hat 🧦")]);
     const nothing = ["\0", '"', "- -", "*", "&", "™", "½", "\u0301", "\ud800", "a".repeat(200)];
