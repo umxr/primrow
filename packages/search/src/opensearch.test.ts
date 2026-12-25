@@ -83,7 +83,8 @@ describe("with a false engine", () => {
     const search = engine.search(randomUUID() as StoreId, query);
     await expect(search).rejects.toMatchObject({ name: "SearchEngineError" });
     expect(performance.now() - start).toBeLessThan(800);
-    expect(requests).toBe(2);
+    // The search counts the exact and the similar words at the same time.
+    expect(requests).toBe(3);
   });
 
   it("asks again without the synonyms only when the refused search has one", async () => {

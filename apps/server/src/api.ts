@@ -221,7 +221,7 @@ const SearchResults = z
     page: z.number().int(),
     partial: z.literal(true).optional().openapi({
       description:
-        "Only in a search. No product has all words of `q`, so these products have only some of them. Tell the shopper",
+        "Only in a search. No product has all words of `q`, so these products have only some of them, and a product that the merchant pinned can have none. Tell the shopper",
     }),
     redirect: z.string().optional().openapi({
       description:
