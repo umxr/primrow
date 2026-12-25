@@ -512,12 +512,23 @@ export function addApi(
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
       if (caller.role && !hasRole(caller.role, least)) return refuseRole(c, least);
+      // A client can hold the body until an owner deletes the key or changes the role. Thus the last
+      // check comes after the full body.
+      const hasBody = ["POST", "PUT"].includes(c.req.method);
+      // The handler tells the client about a broken body.
+      if (hasBody) await c.req.arrayBuffer().catch(() => {});
       // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
       const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
-      if (caller.type === "secret" && isPrivate) {
-        const owner = await keys.findOwner(token).catch((error: Error) => error);
-        if (owner instanceof Error) return databaseFailed(c, owner);
-        if (!owner) return c.json({ error: "The key is not valid" }, 401);
+      try {
+        if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
+        if (caller.role && hasBody) {
+          const role = await people.findRole(caller.storeId, caller.id);
+          if (!role || !hasRole(role, least)) return refuseRole(c, least);
+        }
+      } catch (error) {
+        return databaseFailed(c, error);
       }
       c.set("caller", { ...caller, shopper });
       return next();
