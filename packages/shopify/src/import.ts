@@ -183,6 +183,7 @@ async function prepare(run: Run, { products, collections }: State): Promise<Stat
   await inTransactionOf(run.client, async () => {
     await lockRun(run);
     const markets = plan.markets.map(({ country: _, ...market }) => market);
+    await run.store.changeDefaultLocale(plan.locale);
     await run.store.saveMarkets(markets, plan.backupCountry);
     await update(run.client, run, "plan = $3", plan);
     await saveProgress(run, next);

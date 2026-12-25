@@ -141,7 +141,7 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     },
   },
   mappings: {
-    _meta: { version: DOCUMENT_VERSION },
+    _meta: { version: DOCUMENT_VERSION, defaultLocale },
     // An index from before a new version of the document ignores the new fields.
     dynamic: false,
     // Without this, a title such as "2026-01-01" makes a date field, which refuses other titles.
@@ -676,7 +676,12 @@ export function createOpenSearchEngine({
         if (!owner) continue;
         const indexes = stores.get(owner) ?? { others: [] };
         if (aliases?.[aliasOf(owner)]) {
-          indexes.live = { name, version: Number(mappings?._meta?.version ?? 0) };
+          const { version = 0, defaultLocale } = mappings?._meta ?? {};
+          indexes.live = {
+            name,
+            version: Number(version),
+            ...(defaultLocale !== undefined && { defaultLocale: String(defaultLocale) }),
+          };
         } else {
           indexes.others.push(name);
         }

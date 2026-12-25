@@ -26,7 +26,7 @@ export interface Catalog {
   createStore(store: { defaultLocale: Locale }, client?: PoolClient): Promise<StoreId>;
   /** Deletes the store and all its data. You can repeat it. */
   deleteStore(storeId: StoreId, client?: PoolClient): Promise<void>;
-  listStores(): Promise<StoreId[]>;
+  listStores(): Promise<{ id: StoreId; defaultLocale: Locale }[]>;
   /** For the search index. The stores that `forgetDeletedStore` did not remove from this list. */
   listDeletedStores(): Promise<StoreId[]>;
   forgetDeletedStore(storeId: StoreId): Promise<void>;
@@ -44,7 +44,10 @@ export interface ProductState {
   id: string;
   /** A later save or removal of the product, or a later place in a collection, has a higher number. */
   revision: number;
+  /** Each text of the product has it. */
   defaultLocale: Locale;
+  /** A different one after a merchant changed it, until the import saves the product again. */
+  storeLocale: Locale;
   /** Null when the store removed the product. */
   product: Product | null;
   /** The collections of the product. In each collection, the product with the lowest rank is first. */
@@ -53,11 +56,16 @@ export interface ProductState {
 
 /**
  * Each save adds the item, or replaces the whole item that has the same ID. You can repeat it.
- * It rejects a text that does not have the default locale of the store.
+ * It rejects a text that does not have the default locale of the store at that time.
  */
 export interface StoreCatalog {
   /** Gives undefined when the store does not exist. */
   readDefaultLocale(): Promise<Locale | undefined>;
+  /**
+   * Changes only the items of the next saves. The others keep the previous default locale, because
+   * their texts possibly do not have the new one.
+   */
+  changeDefaultLocale(locale: Locale): Promise<void>;
   /**
    * Replaces the list of markets. The shoppers from a country without a market get the market of the
    * `fallback` country. A market that is not in the list stays until `removeNotSavedSince`.
@@ -153,8 +161,10 @@ const productJson = (onlyPrices = "") => `
     )
   ))`;
 
+const LOCALE_OF_PRODUCT = "coalesce(product.default_locale, store.default_locale)";
+
 const READ_PRODUCTS = `
-  select store.default_locale,
+  select ${LOCALE_OF_PRODUCT} as default_locale,
     ${productJson("and ($3::text is null or price.market_id = $3)")} as product
   from unnest($2::text[]) with ordinality as wanted (id, position)
   join product on product.store_id = $1 and product.id = wanted.id
@@ -181,7 +191,8 @@ const readStates = (candidates: string) => `
     )) over (order by position rows between unbounded preceding and 1 preceding) as rows_before
     from candidate
   )
-  select wanted.id, wanted.revision::float8 as revision, store.default_locale as "defaultLocale",
+  select wanted.id, wanted.revision::float8 as revision, ${LOCALE_OF_PRODUCT} as "defaultLocale",
+    store.default_locale as "storeLocale",
     case when product.id is not null then ${productJson()} end as product,
     (
       select coalesce(json_agg(json_build_object(
@@ -204,7 +215,8 @@ const READ_CHANGED_PRODUCTS = readStates(`
   where store_id = $1 order by revision`);
 
 const readCollection = (onlyPublished: string) => `
-  select store.default_locale, json_strip_nulls(json_build_object(
+  select coalesce(collection.default_locale, store.default_locale) as default_locale,
+    json_strip_nulls(json_build_object(
     'id', collection.id,
     'handle', collection.handle,
     'title', collection.title,
@@ -250,7 +262,7 @@ const addChanges = (changed: string) => `
 const SAVE_PRODUCTS = addChanges(`
   ${insert(
     "product",
-    "id, handle, title, description, vendor, product_type, tags, images, metafields",
+    "id, handle, title, description, vendor, product_type, tags, images, metafields, default_locale",
   )}
   order by id
   on conflict (store_id, id) do update set
@@ -262,6 +274,7 @@ const SAVE_PRODUCTS = addChanges(`
     tags = excluded.tags,
     images = excluded.images,
     metafields = excluded.metafields,
+    default_locale = excluded.default_locale,
     saved_at = clock_timestamp(),
     revision = nextval('product_revision')
   returning id, revision`);
@@ -294,12 +307,13 @@ const ADD_PRICES = insert(
 );
 
 const SAVE_COLLECTIONS = `
-  ${insert("collection", "id, handle, title, description")}
+  ${insert("collection", "id, handle, title, description, default_locale")}
   order by id
   on conflict (store_id, id) do update set
     handle = excluded.handle,
     title = excluded.title,
     description = excluded.description,
+    default_locale = excluded.default_locale,
     saved_at = clock_timestamp()`;
 const READ_ITEMS = `
   select collection_id, product_id, position::float8 as position from collection_product
@@ -314,10 +328,11 @@ const REMOVE_ITEMS = `
     and item.product_id = removed.product_id`;
 
 /** Gives the rows of each table, with the column names as keys. */
-function toRows(products: readonly Product[]) {
+function toRows(products: readonly Product[], default_locale: Locale) {
   return {
     products: products.map(({ productType, variants, publishedIn, ...product }) => ({
       ...product,
+      default_locale,
       product_type: productType,
     })),
     publications: products.flatMap(({ id: product_id, publishedIn }) =>
@@ -381,8 +396,10 @@ export function createCatalog(pool: Pool): Catalog {
       );
     },
     async listStores() {
-      const { rows } = await pool.query<{ id: StoreId }>("select id from store");
-      return rows.map(({ id }) => id);
+      const { rows } = await pool.query<{ id: StoreId; defaultLocale: Locale }>(
+        'select id, default_locale as "defaultLocale" from store',
+      );
+      return rows;
     },
     async listDeletedStores() {
       const { rows } = await pool.query<{ id: StoreId }>("select id from deleted_store");
@@ -478,6 +495,25 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       return rows[0]?.locale;
     },
 
+    async changeDefaultLocale(locale) {
+      await inOneTransaction(async (client) => {
+        await lockSaves(client, "exclusive"); // The change locks the products in any order.
+        const { rows } = await client.query<{ previous: Locale }>(
+          `select default_locale as previous from store
+           where id = $1 and default_locale <> $2 for no key update`,
+          [storeId, locale],
+        );
+        if (!rows[0]) return;
+        for (const table of ["product", "collection"]) {
+          await client.query(
+            `update ${table} set default_locale = $2 where store_id = $1 and default_locale is null`,
+            [storeId, rows[0].previous],
+          );
+        }
+        await client.query("update store set default_locale = $2 where id = $1", [storeId, locale]);
+      });
+    },
+
     async saveMarkets(markets, fallback) {
       await inOneTransaction(async (client) => {
         const { byCountry, fallback: others } = await readMarkets(client, storeId);
@@ -510,7 +546,7 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
         await lockSaves(client, "shared");
         const defaultLocale = await defaultLocaleOf(client);
         for (const product of products) checkProduct(product, defaultLocale);
-        const rows = toRows(products);
+        const rows = toRows(products, defaultLocale);
 
         const save = (sql: string, rows: object[]) =>
           client.query(sql, [storeId, JSON.stringify(rows)]);
@@ -536,7 +572,12 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
         for (const collection of collections) checkCollection(collection, defaultLocale);
         await client.query(SAVE_COLLECTIONS, [
           storeId,
-          JSON.stringify(collections.map(({ productIds, ...collection }) => collection)),
+          JSON.stringify(
+            collections.map(({ productIds, ...collection }) => ({
+              ...collection,
+              default_locale: defaultLocale,
+            })),
+          ),
         ]);
         const { rows } = await client.query<ItemRow>(READ_ITEMS, [
           storeId,
