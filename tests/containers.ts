@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { TEST_RUN_LABEL } from "./acceptance/docker.ts";
+import { OPENSEARCH_IMAGE } from "./acceptance/opensearch.ts";
+import { POSTGRES_IMAGE } from "./acceptance/postgres.ts";
 
 const docker = async (...args: string[]) => (await promisify(execFile)("docker", args)).stdout;
 
@@ -31,6 +33,10 @@ async function removeContainers(isSelected: (pid: number) => boolean) {
   if (ids.length > 0) await docker("rm", "--force", "--volumes", ...ids);
 }
 
+/** Without this, many test files download the same image at the same time, which is much slower. */
+const download = (image: string) =>
+  docker("image", "inspect", image).catch(() => docker("pull", "--quiet", image));
+
 /**
  * A test file removes its containers itself, but not when somebody stops the run or when its setup
  * is too slow. One engine that stays uses about 1 GB of memory.
@@ -41,5 +47,6 @@ export default async function setup() {
   const isOld = (pid: number) => pid === process.pid || !isActive(pid);
   // Without Docker there are no containers, and many tests do not need it.
   await removeContainers(isOld).catch(() => {});
+  await Promise.all([OPENSEARCH_IMAGE, POSTGRES_IMAGE].map(download)).catch(() => {});
   return () => removeContainers((pid) => pid === process.pid).catch(() => {});
 }
