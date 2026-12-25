@@ -1,7 +1,7 @@
 // UMA-306: `pnpm speed` fails when a type of request is too slow in a store with 250,000 products.
 import { createRequire } from "node:module";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createCatalog, createKeys, type Product } from "../../packages/core/src/index.ts";
+import { createCatalog, createKeys, migrate, type Product } from "../../packages/core/src/index.ts";
 import { startOpenSearch } from "../acceptance/opensearch.ts";
 import { startPostgres } from "../acceptance/postgres.ts";
 import { createPrimrowServer } from "../acceptance/primrow-server.ts";
@@ -132,35 +132,26 @@ function stopAll() {
   })();
   return end;
 }
-async function startAll() {
-  const keep = async <T extends { stop(): Promise<void> }>(start: Promise<T>) => {
-    const started = await start;
-    stops.push(started.stop);
-    return started;
-  };
-  const starts = [keep(startPostgres()), keep(startOpenSearch())] as const;
-  // When one start fails, the other container must also have its ID before the stop.
-  await Promise.allSettled(starts);
-  const [database, engine] = await Promise.all(starts);
-  const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
-    TRUSTED_PROXIES: "1",
-  });
-  stops.push(server.crash);
-  const pool = new Pool({ connectionString: database.url });
-  stops.push(() => pool.end());
-  await server.start();
-  return { server, pool };
+async function keep<T extends { stop(): Promise<void> }>(start: Promise<T>) {
+  const started = await start;
+  stops.push(started.stop);
+  return started;
 }
 
-const started = startAll();
-// A container without its start has no ID yet, so its start must end first.
+const containers = [keep(startPostgres()), keep(startOpenSearch())] as const;
+// A container without its start has no ID yet, so all starts must end before the stop.
+const started = Promise.allSettled(containers);
 process.once("SIGINT", async () => {
-  await started.catch(() => {});
+  await started;
   await stopAll();
   process.exit(130);
 });
 try {
-  const { server, pool } = await started;
+  // The engine starts slowly, and the save does not need it.
+  const database = await containers[0];
+  const pool = new Pool({ connectionString: database.url });
+  stops.push(() => pool.end());
+  await migrate(pool);
   const catalog = createCatalog(pool);
   const storeId = await catalog.createStore({ defaultLocale: "en" });
   const store = catalog.forStore(storeId);
@@ -168,12 +159,28 @@ try {
 
   let start = performance.now();
   const BATCH = 1000;
-  for (let first = 0; first < PRODUCTS; first += BATCH) {
-    await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
+  let next = 0;
+  /** Makes its products before it waits, so that each run has the same products. */
+  async function saveBatches() {
+    while (next < PRODUCTS) {
+      const first = next;
+      next += BATCH;
+      await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
+    }
   }
+  await Promise.all(Array.from({ length: 4 }, saveBatches));
   const productIds = Array.from({ length: PRODUCTS / 10 }, (_, i) => `gid://shopify/Product/${i}`);
   await store.saveCollections([{ id: COLLECTION, title: { en: "All" }, productIds }]);
   console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
+
+  start = performance.now();
+  const engine = await containers[1];
+  const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
+    TRUSTED_PROXIES: "1",
+  });
+  stops.push(server.crash);
+  await server.start();
+  console.log(`The server started after ${seconds(start)}`);
 
   start = performance.now();
   const { key } = await createKeys(pool).create(storeId, { type: "public", name: "Speed" });
@@ -238,5 +245,6 @@ try {
     process.exitCode = 1;
   }
 } finally {
+  await started;
   await stopAll();
 }
