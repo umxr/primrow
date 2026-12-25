@@ -222,6 +222,8 @@ export function wordQueries(
 const TYPE = 8;
 /** A type has few similar ones, and each of them is a part of the search. */
 const MAX_SIMILAR_TYPES = 3;
+/** The engine needs much time to find similar types for each group of words of a longer text. */
+const MAX_WORDS_WITH_SIMILAR_TYPE = 2;
 
 /** Gives more to a product whose type is in the search, such as "Boots" for "winter boots". */
 export function typeQueries(
@@ -230,10 +232,11 @@ export function typeQueries(
   locales: Locale[],
   { withErrors }: { withErrors: boolean },
 ): Query[] {
+  const canBeSimilar = withErrors && words.length <= MAX_WORDS_WITH_SIMILAR_TYPE;
   const queries = typeKeysIn(words, locale).flatMap((value) =>
     locales.map((name): Query => {
       const field = `types.${name}`;
-      return withErrors && canHaveError(value)
+      return canBeSimilar && canHaveError(value)
         ? {
             fuzzy: { [field]: { value, fuzziness: "AUTO:4,8", max_expansions: MAX_SIMILAR_TYPES } },
           }
