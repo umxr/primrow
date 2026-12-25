@@ -105,7 +105,7 @@ it.each([
 });
 
 it("does not complete a different number, a different unit or two words without a number", async () => {
-  for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "redt"]) {
+  for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "casewi"]) {
     expect(await titlesOf("autocomplete", q), q).toEqual([]);
   }
 });
