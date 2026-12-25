@@ -104,8 +104,8 @@ it.each([
   expect(await titlesOf("autocomplete", q)).toContain(title);
 });
 
-it("does not complete a different number or a different unit", async () => {
-  for (const q of ["6k", "16m", "50m", "kettlebell 1 6k"]) {
+it("does not complete a different number, a different unit or two words without a number", async () => {
+  for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "redt"]) {
     expect(await titlesOf("autocomplete", q), q).toEqual([]);
   }
 });
