@@ -97,8 +97,6 @@ const searchAliasOf = (storeId: StoreId) => `${aliasOf(storeId)}-v${DOCUMENT_VER
 const writeAliasOf = (index: string) => `${index}-write`;
 
 const EXACT = { type: "keyword", ignore_above: MAX_EXACT_LENGTH } as const;
-/** The engine then gives a score to the value as to a word in a text: more when it is rare. */
-const TYPE_KEYS = { ...EXACT, use_similarity: true } as const;
 const BY_NAME = { type: "object", dynamic: true } as const;
 const VARIANT_VALUES = { properties: { options: EXACT, prices: BY_NAME } };
 const LIMITED_VALUES = {
@@ -152,8 +150,7 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
       ...NUMBER_FIELDS.map((path) => ({
         [path]: { path_match: path, mapping: { type: "double" as const } },
       })),
-      { "types.*": { path_match: "types.*", mapping: TYPE_KEYS } },
-      ...["metafields.*", "labels.*"].map((path) => ({
+      ...["types.*", "metafields.*", "labels.*"].map((path) => ({
         [path]: { path_match: path, mapping: EXACT },
       })),
     ],
