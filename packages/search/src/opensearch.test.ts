@@ -1221,16 +1221,33 @@ describe("with the real engine", () => {
     const others = ["ka", "ma", "b00"].flatMap((start) =>
       Array.from("abcdefghijkl", (letter) => `${start}${letter}`),
     );
-    const { find, complete } = await newStore([
+    const { index, find, complete } = await newStore([
       named("Chalk", { tags: ["16 kg"] }),
       named("Kettlebell 16 kg"),
       named("Rope 16kg"),
+      named("Rack", { tags: ["16kg"] }),
+      named("Bench", { title: { en: "Bench", fr: "Banc 25 kg" } }),
+      // The engine makes two words of "5กก".
+      named("ข้าว 5 กก"),
+      named("ข้าว 50 กรัม"),
       named("Tube 10.5 mm"),
       named("Lamp 9 b07x9"),
       named("Poster 7", { description: { en: "Weighs 16 kg" } }),
-      ...others.map((word) => named(`Poster ${word}`, { tags: [word] })),
+      ...others.map((word) =>
+        product(word, {}, { title: { en: `Poster ${word}`, fr: `Affiche ${word}` }, tags: [word] }),
+      ),
     ]);
-    expect(await complete("16k")).toEqual(["Rope 16kg", "Kettlebell 16 kg", "Chalk"]);
+    // The limit is for each segment, and a refresh during the write can make two of them.
+    for (const path of ["_forcemerge?max_num_segments=1", "_refresh"]) {
+      await fetch(`${openSearch.url}/${index}/${path}`, { method: "POST" });
+    }
+    const sixteen = ["Rope 16kg", "Rack", "Kettlebell 16 kg", "Chalk"];
+    expect(await complete("16k")).toEqual(sixteen);
+    expect(await complete("16-k")).toEqual(sixteen);
+    // The rack and the others with "16" have no French text.
+    expect(await complete("16k", { locale: "fr" })).toEqual(sixteen);
+    expect(await complete("25k", { locale: "fr" })).toEqual(["Bench"]);
+    expect(await complete("ข้าว 5กก")).toEqual(["ข้าว 5 กก"]);
     expect(await complete("chalk 16k")).toEqual(["Chalk"]);
     expect(await complete("10.5m")).toEqual(["Tube 10.5 mm"]);
     expect(await complete("9b")).toEqual(["Lamp 9 b07x9"]);

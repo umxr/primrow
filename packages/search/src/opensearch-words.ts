@@ -84,8 +84,8 @@ const STARTS = {
 /** The autocomplete finds "16 kg" here for "16k". */
 const NUMBER_STARTS = { ...STARTS, analyzer: "number_starts" } as const;
 /**
- * The part of the weight that such a product gets. It is almost nothing, so that these products come
- * after the ones that have the text of the shopper.
+ * The part of the weight that such a word gets. It is almost nothing, so that the word itself is
+ * worth more. The other words of the text have their usual value.
  */
 const NUMBER_START = 1 / 1000;
 
@@ -115,13 +115,16 @@ const find = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "cross_fields", operator: "and", fields },
 });
 const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
-/** Without `constant_score`, the engine gives much to a rare number. */
+/**
+ * Without `constant_score`, the engine gives much to a rare number. The engine cuts some words, such
+ * as "5กก" in Thai, and a product with only the "5" is not correct.
+ */
 const findNumberStart = (query: string, locales: string[]): Query[] =>
   START_FIELDS.map((field) => ({
     constant_score: {
       filter: anyOf(
         locales.map((locale) => ({
-          match: { [`text.${field}.${locale}.number_starts`]: { query } },
+          match: { [`text.${field}.${locale}.number_starts`]: { query, operator: "and" } },
         })),
       ),
       boost: WEIGHTS[field] * NUMBER_START,
