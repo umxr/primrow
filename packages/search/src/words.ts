@@ -183,17 +183,29 @@ function countWords(words: NeededWord[]): number {
 }
 
 /**
+ * In English, the last word tells what the shopper wants: a "phone case" is a case. A small word ends
+ * this part, as in "bag for the gym". A size such as in "snowboard 158cm" is not the main word.
+ */
+function mainWordOf(words: NeededWord[]): NeededWord | undefined {
+  const end = words.findIndex(({ place }, index) => words[index + 1]?.place !== place + 1);
+  const first = words.slice(0, end + 1);
+  return first.findLast(({ word }) => !/\p{N}/u.test(word)) ?? first.at(-1);
+}
+
+/**
  * The keys of the types that a text can name, each with its number of words in the text. "Winter
- * boots" can name "Boots" and "Winter Boots".
+ * boots" can name "Boots" and "Winter Boots". In languages other than English, it is the full text,
+ * because we do not know the main word.
  */
 export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, number> {
   if (words.length > MAX_WORDS_WITH_TYPE) return new Map();
   const lengths = Array.from({ length: MAX_TYPE_WORDS }, (_, index) => index + 1);
-  const groups = words.flatMap((_, start) =>
-    lengths
-      .filter((length) => start + length <= words.length)
-      .map((length) => words.slice(start, start + length)),
-  );
+  const main = mainWordOf(words);
+  const groups = words
+    .flatMap((_, start) => lengths.map((length) => words.slice(start, start + length)))
+    .filter((group) =>
+      main && isEnglish(locale) ? group.includes(main) : group.length === words.length,
+    );
   return new Map(groups.map((group) => [typeKey(group, locale), countWords(group)]));
 }
 
