@@ -528,14 +528,22 @@ it(
   async () => {
     const products = simpleProducts(1200);
     const { domain, shop, storeId } = await importStore(newStore({ products }));
-    shop.store = newStore({ products: products.map(refused) });
-    expect((await server.uninstall(domain)).status).toBe(200);
-    await openApp(domain);
+    const importAgain = async (refusedProducts: number) => {
+      const changed = products.map((p, i) => (i < refusedProducts ? refused(p) : p));
+      shop.store = newStore({ products: changed });
+      expect((await server.uninstall(domain)).status).toBe(200);
+      await openApp(domain);
+    };
+    await importAgain(1200);
     const { products: count, reason } = await waitForEnd(domain, "failed");
     expect(reason).toBe("unusable_file");
     // The database gets the products in groups of 500, and the search for each bad one is slow.
     expect(count).toEqual({ imported: 0, skipped: 500 });
     expect(await listProductIds(storeId)).toHaveLength(1200);
+
+    // 1 % of the full file, but more than 1 % of the first group
+    await importAgain(12);
+    expect((await waitForEnd(domain)).products).toEqual({ imported: 1188, skipped: 12 });
   },
   2 * IMPORT_MS,
 );
