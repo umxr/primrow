@@ -18,11 +18,14 @@ export interface PrimrowServer {
   crash(): Promise<void>;
   /** Asks the server to stop, as a new release does, and gives its exit code. */
   stop(): Promise<number | null>;
-  /** The admin page does this when a merchant opens the app. The first time installs it. */
-  openApp(shop: string): Promise<Response>;
+  /**
+   * The admin page does this when a merchant opens the app. The first time installs it. The user is
+   * the ID of a person in the Shopify admin, and "1" owns the account.
+   */
+  openApp(shop: string, user?: string): Promise<Response>;
   readImport(shop: string): Promise<Response>;
   /** Sends a request to the API as the admin page of this merchant does. */
-  asMerchant(shop: string, path: string, init?: RequestInit): Promise<Response>;
+  asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
   uninstall(shop: string): Promise<Response>;
   /** Sends a webhook as Shopify does. */
   sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
@@ -64,13 +67,13 @@ export async function createPrimrowServer(
     return code as number | null;
   }
 
-  function idToken(shop: string) {
+  function idToken(shop: string, user = "1") {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       iss: `https://${shop}/admin`,
       dest: `https://${shop}`,
       aud: app.id,
-      sub: "1",
+      sub: user,
       nbf: now - 5,
       iat: now - 5,
       exp: now + 60,
@@ -131,17 +134,20 @@ export async function createPrimrowServer(
     },
     crash: async () => void (await end("SIGKILL")),
     stop: () => end("SIGTERM"),
-    openApp: (shop) =>
+    openApp: (shop, user) =>
       fetch(`${url}/shopify/session`, {
         method: "POST",
-        headers: { authorization: `Bearer ${idToken(shop)}` },
+        headers: { authorization: `Bearer ${idToken(shop, user)}` },
       }),
     readImport: (shop) =>
       fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
-    asMerchant: (shop, path, init = {}) =>
+    asMerchant: (shop, path, init = {}, user) =>
       fetch(`${url}${path}`, {
         ...init,
-        headers: { "content-type": "application/json", authorization: `Bearer ${idToken(shop)}` },
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${idToken(shop, user)}`,
+        },
       }),
     uninstall: (shop) => sendWebhook(shop, "app/uninstalled", { shop_domain: shop }),
     sendWebhook,
