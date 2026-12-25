@@ -11,6 +11,8 @@ export interface TestDatabase {
   schema(): Promise<string[]>;
   /** All data as text, with binary data in hexadecimal. */
   dump(): Promise<string>;
+  /** Runs SQL, for example to make the database refuse some data. */
+  run(sql: string): Promise<string>;
   stop(): Promise<void>;
 }
 
@@ -41,6 +43,7 @@ export async function startPostgres(): Promise<TestDatabase> {
     ...["--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_PASSWORD=test", "postgres:18"],
   );
   const stop = async () => void (await docker("rm", "--force", "--volumes", id));
+  const psql = (sql: string) => docker("exec", id, "psql", "-U", "postgres", "-tAc", sql);
   try {
     for (let tries = 0; ; tries++) {
       try {
@@ -55,8 +58,8 @@ export async function startPostgres(): Promise<TestDatabase> {
     const address = await docker("port", id, "5432/tcp");
     return {
       url: `postgres://postgres:test@${address}/postgres`,
-      schema: async () =>
-        (await docker("exec", id, "psql", "-U", "postgres", "-tAc", SCHEMA_QUERY)).split("\n"),
+      schema: async () => (await psql(SCHEMA_QUERY)).split("\n"),
+      run: psql,
       dump: () =>
         docker(
           "exec",
