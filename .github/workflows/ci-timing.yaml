@@ -5,57 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
-  engine:
+  bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3]
-    steps:
-      - run: |
-          now() { date +%s.%N; }
-          since() { echo "TIMES $1: $(echo "$(now) - $2" | bc) s"; }
-          docker info --format 'TIMES docker {{.ServerVersion}} {{.Driver}} {{.NCPU}} {{.MemTotal}}'
-          t=$(now); docker pull -q opensearchproject/opensearch:3.10.1 & docker pull -q postgres:18; since "pull postgres" $t; wait; since "pull both" $t
-          start() { docker run -d --rm --publish 127.0.0.1::9200 --env discovery.type=single-node --env DISABLE_SECURITY_PLUGIN=true --env DISABLE_INSTALL_DEMO_CONFIG=true --env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m -XX:G1HeapRegionSize=4m $2" $3 opensearchproject/opensearch:3.10.1 >/tmp/id$1; }
-          ready() { until curl -fs "http://$(docker port $(cat /tmp/id$1) 9200/tcp)/_cluster/health?wait_for_status=yellow&timeout=1s" >/dev/null; do sleep 0.2; done; }
-          one() { t=$(now); start 1 "$2" "$3"; ready 1; since "$1" $t; docker rm -f $(cat /tmp/id1) >/dev/null; }
-          one "first engine"
-          one "second engine"
-          one "engine tmpfs" "" "--tmpfs /usr/share/opensearch/data:uid=1000,gid=1000"
-          one "engine C1" "-XX:TieredStopAtLevel=1"
-          t=$(now); for i in 1 2 3; do (start $i; ready $i) & done; wait; since "3 engines together" $t; docker rm -f $(cat /tmp/id[1-3]) >/dev/null
-          t=$(now); for i in 1 2 3 4 5 6; do (start $i; ready $i) & done; wait; since "6 engines together" $t
-  pull:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
         run: [1, 2]
-        processes: [1, 5]
-    steps:
-      - run: |
-          t=$(date +%s.%N)
-          for i in $(seq ${{ matrix.processes }}); do docker run --rm --entrypoint true opensearchproject/opensearch:3.10.1 >/dev/null 2>&1 & done; wait
-          echo "TIMES pull by ${{ matrix.processes }} processes: $(echo "$(date +%s.%N) - $t" | bc) s"
-  speed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { parts: 1, saves: 1 }
-          - { parts: 4, saves: 1 }
-          - { parts: 4, saves: 2 }
-          - { parts: 8, saves: 4 }
-    env: { INDEX_PARTS: "${{ matrix.parts }}", SAVES: "${{ matrix.saves }}" }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: node tests/speed/speed.ts
+      - run: node tests/speed/bench.ts
