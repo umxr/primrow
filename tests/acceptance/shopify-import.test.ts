@@ -311,6 +311,19 @@ it(
 );
 
 it(
+  "keeps the first products of a download that breaks early",
+  async () => {
+    const { domain, shop } = addShop(newStore({ products: simpleProducts(300) }));
+    shop.fault = { after: 0.2, type: "close" };
+    await openApp(domain);
+    expect((await waitForEnd(domain)).products).toEqual({ imported: 300, skipped: 0 });
+    expectOneOperationPerQuery(shop);
+    expect(shop.downloads[1]?.start, "the second download starts again").toBeGreaterThan(0);
+  },
+  IMPORT_MS,
+);
+
+it(
   "continues after the server stops, with a crash or a new release",
   async () => {
     for (const end of ["crash", "stop"] as const) {
@@ -426,6 +439,122 @@ it(
 
     const empty = await importStore(newStore());
     expect(empty.status.products).toEqual({ imported: 0, skipped: 0 });
+  },
+  IMPORT_MS,
+);
+
+/** PostgreSQL refuses a negative price. */
+const refused = (product: TestProduct): TestProduct => ({
+  ...product,
+  variants: [{ value: "Red", price: -1 }],
+});
+
+it(
+  "does not remove many products because of a new fault in their data",
+  async () => {
+    const products = simpleProducts(100);
+    const { domain, shop, storeId } = await importStore(newStore({ products }));
+    const importAgain = async (state: ImportStatus["state"]) => {
+      expect((await server.uninstall(domain)).status).toBe(200);
+      await openApp(domain);
+      return waitForEnd(domain, state);
+    };
+
+    // Shopify does not have product 100 now, and the database refuses almost all others.
+    shop.store = newStore({ products: products.slice(0, 99).map((p, i) => (i ? refused(p) : p)) });
+    expect(await importAgain("failed")).toMatchObject({
+      reason: "unusable_file",
+      products: { imported: 1, skipped: 98 },
+    });
+    expect(await listProductIds(storeId)).toEqual(ids(products));
+
+    // One product that Primrow cannot save is not a reason to stop, and its old data is wrong.
+    shop.store = newStore({ products: products.slice(0, 99).map((p, i) => (i ? p : refused(p))) });
+    expect((await importAgain("done")).products).toEqual({ imported: 98, skipped: 1 });
+    expect(await listProductIds(storeId)).toEqual(ids(products.slice(1, 99)));
+  },
+  2 * IMPORT_MS,
+);
+
+it(
+  "removes 1 % of the items that Primrow cannot save, but not more",
+  async () => {
+    const products = simpleProducts(201);
+    const collections = [1, 2, 3].map((id) => ({ id, title: `Collection ${id}`, productIds: [1] }));
+    // No collection of Shopify can break a rule of the database now, so this test adds a rule.
+    await database.run(
+      "alter table collection add constraint test check (title->>'en' <> 'Refused')",
+    );
+    const { domain, shop, storeId } = await importStore(newStore({ products, collections }));
+    const importAgain = async (refusedProducts: number, refusedCollections: number) => {
+      shop.store = newStore({
+        products: products.slice(0, 200).map((p, i) => (i < refusedProducts ? refused(p) : p)),
+        collections: collections.map((c, i) =>
+          i < refusedCollections ? { ...c, title: "Refused" } : c,
+        ),
+      });
+      expect((await server.uninstall(domain)).status).toBe(200);
+      await openApp(domain);
+    };
+    const context = { locale: "en", market: britain };
+    const hasCollection = async (id: number) =>
+      (await catalog.readCollection(storeId, gid("Collection", id), context)) !== undefined;
+
+    await importAgain(3, 0);
+    expect(await waitForEnd(domain, "failed")).toMatchObject({ reason: "unusable_file" });
+    expect(await listProductIds(storeId)).toEqual(ids(products));
+
+    await importAgain(0, 2);
+    expect(await waitForEnd(domain, "failed")).toMatchObject({
+      reason: "unusable_file",
+      collections: { imported: 1, skipped: 2 },
+    });
+    expect(await listProductIds(storeId)).toEqual(ids(products));
+    expect(await Promise.all([1, 2, 3].map(hasCollection))).toEqual([true, true, true]);
+
+    await importAgain(2, 1);
+    expect(await waitForEnd(domain)).toMatchObject({
+      products: { imported: 198, skipped: 2 },
+      collections: { imported: 2, skipped: 1 },
+    });
+    expect(await listProductIds(storeId)).toEqual(ids(products.slice(2, 200)));
+    expect(await Promise.all([1, 2, 3].map(hasCollection))).toEqual([false, true, true]);
+  },
+  2 * IMPORT_MS,
+);
+
+it(
+  "stops early when it cannot save the products of a large store",
+  async () => {
+    const products = simpleProducts(1200);
+    const { domain, shop, storeId } = await importStore(newStore({ products }));
+    const importAgain = async (refusedProducts: number) => {
+      const changed = products.map((p, i) => (i < refusedProducts ? refused(p) : p));
+      shop.store = newStore({ products: changed });
+      expect((await server.uninstall(domain)).status).toBe(200);
+      await openApp(domain);
+    };
+    await importAgain(1200);
+    const { products: count, reason } = await waitForEnd(domain, "failed");
+    expect(reason).toBe("unusable_file");
+    // The database gets the products in groups of 500, and the search for each bad one is slow.
+    expect(count).toEqual({ imported: 0, skipped: 500 });
+    expect(await listProductIds(storeId)).toHaveLength(1200);
+
+    // 1 % of the full file, but more than 1 % of the first group
+    await importAgain(12);
+    expect((await waitForEnd(domain)).products).toEqual({ imported: 1188, skipped: 12 });
+  },
+  2 * IMPORT_MS,
+);
+
+it(
+  "completes the first import of a store with many products that Primrow cannot save",
+  async () => {
+    const products = simpleProducts(6).map((p, i) => (i % 2 ? refused(p) : p));
+    const { status, storeId } = await importStore(newStore({ products }));
+    expect(status.products).toEqual({ imported: 3, skipped: 3 });
+    expect(await listProductIds(storeId)).toHaveLength(3);
   },
   IMPORT_MS,
 );
