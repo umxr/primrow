@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,16 @@ export interface PrimrowServer {
   readImport(shop: string): Promise<Response>;
   /** Sends a request to the API as the admin page of this merchant does. */
   asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
+  /**
+   * Sends the headers and the first byte of the body, and gives a function that sends the other
+   * bytes and gives the status. Without a key, the request comes from the user in the Shopify admin.
+   */
+  hold(
+    path: string,
+    method: string,
+    body: object,
+    from: { shop: string; user: string } | { key: string },
+  ): Promise<() => Promise<number>>;
   uninstall(shop: string): Promise<Response>;
   /** Sends a webhook as Shopify does. */
   sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
@@ -134,6 +144,28 @@ export async function createPrimrowServer(
     },
     crash: async () => void (await end("SIGKILL")),
     stop: () => end("SIGTERM"),
+    async hold(path, method, body, from) {
+      const text = JSON.stringify(body);
+      const token = "key" in from ? from.key : idToken(from.shop, from.user);
+      const held = request(url + path, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(text),
+        },
+      });
+      const answer = once(held, "response") as Promise<[IncomingMessage]>;
+      held.write(text.slice(0, 1));
+      // The server must complete its first check of the person or the key.
+      await sleep(300);
+      return async () => {
+        held.end(text.slice(1));
+        const [response] = await answer;
+        response.resume();
+        return response.statusCode ?? 0;
+      };
+    },
     openApp: (shop, user) =>
       fetch(`${url}/shopify/session`, {
         method: "POST",

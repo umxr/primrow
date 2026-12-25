@@ -131,3 +131,34 @@ it("keeps one owner when two stores of the organization remove the owners at the
   expect(await change).toBeInstanceOf(LastOwnerError);
   expect(await people.findRole(store, second)).toBe("owner");
 });
+
+it("leaves no person of a deleted store, also when a different version or two servers delete", async () => {
+  const store = await newStore();
+  const person = await add(store, "First");
+  // The previous version knows no people.
+  await pool.query("delete from store where id = $1", [store]);
+  expect(await countOf("person", person)).toBe(0);
+
+  const one = await newStore();
+  const last = await add(one, "Last");
+  const { next } = await newStoreBeside(one);
+  let second: Promise<void> | undefined;
+  await inTransaction(pool, async (client) => {
+    await catalog.deleteStore(one, client);
+    second = catalog.deleteStore(next);
+    await sleep(200);
+  });
+  await second;
+  expect(await countOf("person", last)).toBe(0);
+
+  const late = await newStore();
+  let deletion: Promise<void> | undefined;
+  const first = await inTransaction(pool, async (client) => {
+    const id = await people.add(late, { name: "Late", ownsAccount: false }, client);
+    deletion = catalog.deleteStore(late);
+    await sleep(200);
+    return id;
+  });
+  await deletion;
+  expect(await countOf("person", first)).toBe(0);
+});

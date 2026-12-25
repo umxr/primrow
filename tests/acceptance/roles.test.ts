@@ -151,6 +151,7 @@ describe("the permitted actions", () => {
     ["GET", "/v1/filters", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/draft", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions", undefined, ["owner", "editor", "viewer"]],
+    ["GET", "/v1/rules/versions/1", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/keys", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/people", undefined, ["owner", "editor", "viewer"]],
     ["PUT", "/v1/filters", { filters: [] }, ["owner", "editor"]],
@@ -188,14 +189,11 @@ describe("the permitted actions", () => {
         .map(([method]) => `${method.toUpperCase()} ${path}`),
     );
     const tested = ACTIONS.map(
-      ([method, path]) => `${method} ${path.replace(/[\da-f-]{36}/, "{id}")}`,
+      ([method, path]) =>
+        `${method} ${path.replace(/[\da-f-]{36}/, "{id}").replace("versions/1", "versions/{version}")}`,
     );
-    // These two tell only the state of the app, and an old version has the rights of the list.
-    const others = [
-      "POST /shopify/session",
-      "GET /shopify/import",
-      "GET /v1/rules/versions/{version}",
-    ];
+    // These two tell only the state of the app.
+    const others = ["POST /shopify/session", "GET /shopify/import"];
     expect(ofPeople.toSorted()).toEqual([...tested, ...others].toSorted());
   });
 });
@@ -209,6 +207,20 @@ describe("a change of a role", () => {
     expect(await save()).toBe(200);
     expect((await setRole(OWNER, "Vic", "viewer")).status).toBe(200);
     expect(await save()).toBe(403);
+  });
+
+  it.each([
+    ["PUT", "/v1/filters", { filters: [{ name: "vendor" }] }],
+    ["PUT", "/v1/rules/draft", { rules: [] }],
+    ["POST", "/v1/rules/publish", { version: 1 }],
+  ])("also stops a request that the person started before: %s %s", async (method, path, body) => {
+    const { domain, send, setRole } = await shopWithRoles();
+    expect((await send(EDA, "PUT", "/v1/rules/draft", { rules: [] })).status).toBe(200);
+    const inTime = await server.hold(path, method, body, { shop: domain, user: EDA });
+    expect(await inTime(), "without a change of the role").toBe(200);
+    const late = await server.hold(path, method, body, { shop: domain, user: EDA });
+    expect((await setRole(OWNER, "Eda", "viewer")).status).toBe(200);
+    expect(await late()).toBe(403);
   });
 
   it("refuses an unknown role, and keeps one owner", async () => {
@@ -249,6 +261,16 @@ it("shows the people to no API key", async () => {
     const headers = { authorization: `Bearer ${key}` };
     expect((await fetch(`${server.url}/v1/people`, { headers })).status, type).toBe(403);
   }
+});
+
+it("stops a request that a server started before the owner deleted its key", async () => {
+  const { open, send } = await newShop();
+  expect(await open(OWNER)).toBe(200);
+  const made = await send(OWNER, "POST", "/v1/keys", { type: "secret", name: "Test" });
+  const { id, key } = (await made.json()) as { id: string; key: string };
+  const late = await server.hold("/v1/filters", "PUT", { filters: [] }, { key });
+  expect((await send(OWNER, "DELETE", `/v1/keys/${id}`)).status).toBe(204);
+  expect(await late()).toBe(401);
 });
 
 it("writes no name and no email address to the log", () => {

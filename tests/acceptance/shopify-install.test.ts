@@ -20,6 +20,10 @@ let serverUrl: string;
 let log = "";
 /** Each request for an access token that the false Shopify received. */
 let exchanges: { shop: string; body: Record<string, string> }[] = [];
+/** The server asks for an online token only to know who the user is. */
+const isOnline = (body: Record<string, string>) =>
+  body.requested_token_type?.endsWith(":online-access-token") ?? false;
+const offlineExchanges = () => exchanges.filter(({ body }) => !isOnline(body));
 /** Each token that the false Shopify gave. */
 const tokens: string[] = [];
 
@@ -39,16 +43,14 @@ function createShopify() {
     if (request.url === "/admin/oauth/access_token") {
       const isJson = request.headers["content-type"]?.includes("json");
       const body = isJson ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text));
-      const isOnline = body.requested_token_type?.endsWith(":online-access-token");
-      // The server asks for an online token only to know who the user is.
-      if (!isOnline) exchanges.push({ shop: String(request.headers["x-test-shop"]), body });
+      exchanges.push({ shop: String(request.headers["x-test-shop"]), body });
       const app = [publicApp, customApp].find(({ id }) => id === body.client_id);
       if (app?.secret !== body.client_secret) return reply(401, { error: "invalid_client" });
       const [access_token, refresh_token] = ["shpat_", "shprt_"].map(
         (prefix) => prefix + randomBytes(16).toString("hex"),
       ) as [string, string];
       tokens.push(access_token, refresh_token);
-      if (isOnline) return reply(200, { access_token, associated_user: { id: 1 } });
+      if (isOnline(body)) return reply(200, { access_token, associated_user: { id: 1 } });
       return reply(200, {
         access_token,
         refresh_token,
@@ -183,7 +185,7 @@ it("installs each app registration with its own secret", async () => {
   ] as const) {
     const token = idToken(app, shop);
     expect((await openApp(token)).ok).toBe(true);
-    expect(exchanges.at(-1)).toMatchObject({
+    expect(offlineExchanges().at(-1)).toMatchObject({
       shop,
       // Without "expiring", Shopify refuses the token of a new app.
       body: { client_id: app.id, client_secret: app.secret, subject_token: token, expiring: "1" },
@@ -268,7 +270,7 @@ it("deletes the data of a store after the uninstall, but not after a new install
   }
   exchanges = [];
   expect((await openApp(idToken(publicApp, returned))).ok).toBe(true);
-  expect(exchanges, "a new installation needs a new token").toHaveLength(1);
+  expect(offlineExchanges(), "a new installation needs a new token").toHaveLength(1);
 
   // Shopify sends shop/redact 48 hours after the uninstall, also when the merchant came back.
   for (const shop of [gone, returned]) {
