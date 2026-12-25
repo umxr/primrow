@@ -40,3 +40,22 @@ jobs:
           t=$(date +%s.%N)
           for i in $(seq ${{ matrix.processes }}); do docker run --rm --entrypoint true opensearchproject/opensearch:3.10.1 >/dev/null 2>&1 & done; wait
           echo "TIMES pull by ${{ matrix.processes }} processes: $(echo "$(date +%s.%N) - $t" | bc) s"
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { parts: 1, saves: 1 }
+          - { parts: 4, saves: 1 }
+          - { parts: 4, saves: 2 }
+          - { parts: 8, saves: 4 }
+    env: { INDEX_PARTS: "${{ matrix.parts }}", SAVES: "${{ matrix.saves }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: node tests/speed/speed.ts

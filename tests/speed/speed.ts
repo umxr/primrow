@@ -120,7 +120,8 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
 };
 
 /** Runs the same work some times at the same time. The computers of GitHub have 4 processors. */
-const atTheSameTime = (work: () => Promise<void>) => Promise.all(Array.from({ length: 4 }, work));
+const atTheSameTime = (work: () => Promise<void>, count = 4) =>
+  Promise.all(Array.from({ length: count }, work));
 
 const seconds = (start: number) => `${((performance.now() - start) / 1000).toFixed(0)} s`;
 const percentile = (sorted: number[], part: number) =>
@@ -142,6 +143,7 @@ async function startAll() {
   stops.push(engine.stop);
   const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
     TRUSTED_PROXIES: "1",
+    INDEX_PARTS: process.env.INDEX_PARTS ?? "1",
   });
   stops.push(server.crash);
   const pool = new Pool({ connectionString: database.url });
@@ -168,13 +170,16 @@ try {
   const BATCH = 1000;
   let next = 0;
   // Each batch gets its products before the next batch starts, so they are the same in each run.
-  await atTheSameTime(async () => {
-    while (next < PRODUCTS) {
-      const first = next;
-      next += BATCH;
-      await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
-    }
-  });
+  await atTheSameTime(
+    async () => {
+      while (next < PRODUCTS) {
+        const first = next;
+        next += BATCH;
+        await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
+      }
+    },
+    Number(process.env.SAVES ?? 1),
+  );
   const productIds = Array.from({ length: PRODUCTS / 10 }, (_, i) => `gid://shopify/Product/${i}`);
   await store.saveCollections([{ id: COLLECTION, title: { en: "All" }, productIds }]);
   console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
@@ -207,6 +212,12 @@ try {
     await waitUntil(async () => (await request(path, [])).body.total === total);
   }
   console.log(`The index has them after ${seconds(start)}`);
+  console.log(
+    server.log
+      .split("\n")
+      .filter((line) => line.includes("SPENT"))
+      .at(-1),
+  );
 
   async function measure(make: () => [string, Pairs]) {
     const times: number[] = [];

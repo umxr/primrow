@@ -96,7 +96,23 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     return found;
   }
 
+  const spent: Record<string, number> = { read: 0, document: 0, engine: 0, forget: 0, batches: 0 };
+  const PARTS = Number(process.env.INDEX_PARTS ?? 1);
+  async function timed<T>(name: string, work: () => Promise<T>): Promise<T> {
+    const start = performance.now();
+    const result = await work();
+    spent[name] = (spent[name] ?? 0) + performance.now() - start;
+    return result;
+  }
   async function write(storeId: StoreId, targets: string[], states: ProductState[]) {
+    const size = Math.ceil(states.length / PARTS);
+    const parts = Array.from({ length: PARTS }, (_, i) => states.slice(i * size, (i + 1) * size));
+    await timed("engine", () =>
+      Promise.all(parts.filter((p) => p.length > 0).map((p) => writePart(storeId, targets, p))),
+    );
+  }
+  async function writePart(storeId: StoreId, targets: string[], states: ProductState[]) {
+    const start = performance.now();
     const writes = states.map(({ id, revision, product, ...state }) => ({
       id,
       revision,
@@ -104,6 +120,7 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
         document: toDocument(product, state.defaultLocale, state.collections, state.storeLocale),
       }),
     }));
+    spent.document = (spent.document ?? 0) + performance.now() - start;
     await Promise.all(
       targets.map(async (index) => {
         const refused = await engine.write(index, writes);
@@ -123,10 +140,12 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
 
   /** Gives the number of changes. A crash before the end only repeats the same writes. */
   async function writeNextChanges(store: StoreCatalog, storeId: StoreId, targets: string[]) {
-    const changes = await store.readChangedProducts();
+    const changes = await timed("read", () => store.readChangedProducts());
     if (changes.length === 0) return 0;
     await write(storeId, targets, changes);
-    await store.forgetChanges(changes);
+    await timed("forget", () => store.forgetChanges(changes));
+    spent.batches = (spent.batches ?? 0) + 1;
+    if (spent.batches % 100 === 0) log(`SPENT ${JSON.stringify(spent)}`);
     return changes.length;
   }
 
