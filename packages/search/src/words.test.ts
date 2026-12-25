@@ -194,23 +194,43 @@ describe("the type of a product in a search", () => {
     expect(typesIn(type, "fr")).toContainEqual(expect.toBeOneOf(typeKeysOf(type)));
   });
 
-  it("can be each group of words", () => {
-    expect(typesIn("winter boots")).toEqual(["winter", "winterboot", "boot"]);
-    expect(typesIn("bags for the gym")).toEqual(["bag", "baggym", "gym"]);
+  it("has the main word of the text", () => {
+    expect(typesIn("winter boots")).toEqual(["winterboot", "boot"]);
     expect(typesIn("jeans", "fr")).toEqual(["jeans"]);
+  });
+
+  it.each([
+    ["leather phone case", ["leatherphonecase", "phonecase", "case"]],
+    ["bags for the gym", ["bag", "baggym"]],
+    [
+      "backpack with laptop compartment",
+      ["backpack", "backpacklaptop", "backpacklaptopcompartment"],
+    ],
+    ["the winter boots", ["winterboot", "boot"]],
+    // A size or a model is not the main word.
+    ["snowboard 158cm", ["snowboard", "snowboard158cm"]],
+    ["usb cable 2 m", ["usbcable2m", "cable2m", "2m", "m"]],
+    ["501", ["501"]],
+  ])("finds the main word of %s", (text, keys) => {
+    expect(typesIn(text)).toEqual(keys);
+  });
+
+  it("is the full text in a language with a different order of the words", () => {
+    // The boots are the main word of the French text, and the winter is the last one.
+    expect(typesIn("bottes hiver", "fr")).toEqual(["botteshiver"]);
   });
 
   it("has a number of words", () => {
     const countsIn = (text: string) => [...typeKeysIn(wordsOf(text, "en").needed, "en").values()];
-    expect(countsIn("winter boots")).toEqual([1, 2, 1]);
+    expect(countsIn("winter boots")).toEqual([2, 1]);
     // The type has the words of the title "Slip on shoes polish", also the small one.
-    expect(countsIn("slip on shoes")).toEqual([1, 3, 1]);
-    expect(countsIn("slip-on shoes")).toEqual([2, 3, 1]);
+    expect(countsIn("slip on shoes")).toEqual([1, 3]);
+    expect(countsIn("slip-on shoes")).toEqual([3, 1]);
   });
 
   it("is not in a long text", () => {
     const text = (length: number) => Array.from({ length }, (_, i) => `word${i}`).join(" ");
-    expect(typesIn(text(8))).toHaveLength(8 + 7 + 6 + 5 + 4);
+    expect(typesIn(text(8))).toHaveLength(5);
     expect(typesIn(text(9))).toEqual([]);
   });
 });
