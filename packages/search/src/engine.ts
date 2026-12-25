@@ -148,6 +148,8 @@ export interface SearchResult {
   products: ProductCard[];
   /** The number of products on all pages. */
   total: number;
+  /** No product has all words of the text, so these products have only the most of them. */
+  partial?: true;
   /** Only when the query asks for them. */
   counts?: FilterCounts[];
 }

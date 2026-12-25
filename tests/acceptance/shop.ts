@@ -8,6 +8,8 @@ export type Parameters = Record<string, string | string[]>;
 export type Results = {
   products: { id: string }[];
   total: number;
+  /** The products have only some of the words. */
+  partial?: true;
   filters?: { filter: string; values?: { value: string; count: number }[] }[];
 };
 
