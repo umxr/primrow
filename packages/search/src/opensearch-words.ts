@@ -8,7 +8,6 @@ import {
   IRREGULAR_WORDS,
   isEnglish,
   joinNumber,
-  LETTERS,
   type NeededWord,
   NUMBER,
   type SearchWord,
@@ -33,6 +32,8 @@ const EXACT_WORD = 1000;
 /** The longest start of a word in the index. A longer one finds the words with the same start. */
 const MAX_START = 20;
 const ALL_LANGUAGES = ["lowercase_all", "asciifolding"];
+/** Also "men's", but not a code such as "b07x9". */
+const WORD = "[\\p{L}\\p{M}][^|\\p{Nd}]*";
 
 export const ANALYSIS: Analysis = {
   filter: {
@@ -48,7 +49,7 @@ export const ANALYSIS: Analysis = {
     pairs: { type: "shingle", token_separator: "|" },
     joined_number: {
       type: "pattern_replace",
-      pattern: `^(?:(${NUMBER})\\|(${LETTERS})|(${LETTERS})\\|(${NUMBER}))$`,
+      pattern: `^(?:(${NUMBER})\\|(${WORD})|(${WORD})\\|(${NUMBER}))$`,
       replacement: "$1$2$3$4",
     },
     other_pair: { type: "pattern_replace", pattern: "^.*\\|.*$", replacement: "" },
@@ -105,7 +106,7 @@ export function textTemplates(defaultLocale: Locale): Templates {
 const find = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "cross_fields", operator: "and", fields },
 });
-const anyOf = (queries: Query[], boost = 1): Query => ({ dis_max: { queries, boost } });
+const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
 /** Each word that the last part can become is a part of the search for the engine. */
 const startOfPhrase = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "phrase_prefix", max_expansions: 10, fields },
@@ -120,13 +121,6 @@ const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
  */
 const MAX_SIMILAR_BYTES = 60;
 const MAX_PHRASE_BYTES = 40;
-/**
- * The value of "iphone15" for "iphone 15". The engine gives much to a rare word, and this word counts
- * for both words of the shopper. With the full value, a cable for the "iPhone15" comes first.
- */
-const JOINED_WORD = 1 / 3;
-/** The value of a number and its unit that are together. A pack of 10 is not a rope of 10 mm. */
-const TOGETHER = WEIGHTS.title;
 /** The first pairs of a text can also be one word, such as "16kg" for "16 kg". */
 const MAX_JOINED_PAIRS = 5;
 /**
@@ -205,23 +199,20 @@ export function wordQueries(
   );
   const joinedOf = withBothSpellings ? joinedWords(words) : [];
   const exactQueries = words.map((own, index): Query[] => {
-    const findWord = ({ word, isLast }: SearchWord): Query[] => {
-      const joined = withoutHyphens(word);
-      return [find(joined, all), ...(isIncomplete && isLast ? [find(joined, starts)] : [])];
-    };
-    const otherWords = (joinedOf[index] ?? []).flatMap(findWord);
     // The index has the start "16k" for "16 kg", but it has no such start for a word with a hyphen.
     const isStart = isIncomplete && own.isLast && withoutHyphens(own.word) !== own.word;
     return [
-      ...findWord(own),
-      ...(otherWords.length > 0 ? [anyOf(otherWords, JOINED_WORD)] : []),
+      ...[own, ...(joinedOf[index] ?? [])].flatMap(({ word, isLast }) => {
+        const joined = withoutHyphens(word);
+        return [find(joined, all), ...(isIncomplete && isLast ? [find(joined, starts)] : [])];
+      }),
       ...(phrases[index] ?? []).flatMap(({ query }): Query[] => [
         { multi_match: { query, type: "phrase", fields: all } },
         ...(isStart ? [startOfPhrase(query, inFields(START_FIELDS))] : []),
       ]),
     ];
   });
-  if (!withErrors) return exactQueries.map((queries) => anyOf(queries));
+  if (!withErrors) return exactQueries.map(anyOf);
 
   const similarForms = limitBytes(
     words.map(({ word }) => formsOf(word)),
@@ -281,22 +272,6 @@ export function typeQueries(
     }),
   );
   return queries.length > 0 ? [{ dis_max: { queries, boost: TYPE } }] : [];
-}
-
-/** Gives more to a product that has the number and its unit together, in one of the two spellings. */
-export function numberQueries(words: SearchWord[], locales: Locale[]): Query[] {
-  const fields = TEXT_FIELDS.flatMap((field) => locales.map((name) => `text.${field}.${name}`));
-  const pairs = words.flatMap(({ word }, index) => {
-    const before = words[index - 1]?.word ?? "";
-    const joined = joinNumber(before, word);
-    return joined ? [[`${before} ${word}`, joined]] : [];
-  });
-  return pairs.slice(0, MAX_JOINED_PAIRS).map((spellings) => ({
-    constant_score: {
-      filter: anyOf(spellings.map((query) => ({ multi_match: { query, type: "phrase", fields } }))),
-      boost: TOGETHER,
-    },
-  }));
 }
 
 /**

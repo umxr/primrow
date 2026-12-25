@@ -43,7 +43,6 @@ import {
 import {
   ANALYSIS,
   MAX_WORDS_WITH_TWO_ERRORS,
-  numberQueries,
   phraseQueries,
   type Query,
   textTemplates,
@@ -483,11 +482,7 @@ export function createOpenSearchEngine({
     );
     const matchesWith = (withErrors: boolean): WordMatches => ({
       words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
-      better: [
-        ...smallWords,
-        ...typeQueries(needed, query.locale, locales, { withErrors }),
-        ...numberQueries(needed, locales),
-      ],
+      better: [...smallWords, ...typeQueries(needed, query.locale, locales, { withErrors })],
     });
     const options = { withTotal: !isIncomplete };
     // A pinned product tells nothing about the words, because it does not need them.
