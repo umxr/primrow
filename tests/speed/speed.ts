@@ -211,20 +211,31 @@ try {
   }
   console.log(`The index has them after ${seconds(start)}`);
 
+  async function search(one: [string, Pairs]) {
+    const answer = await request(...one);
+    if (answer.status !== 200) throw new Error(`The server gave the status ${answer.status}`);
+    return answer;
+  }
   async function measure(make: () => [string, Pairs]) {
     const times: number[] = [];
     const totals: number[] = [];
     for (let count = 0; count < REQUESTS; count++) {
-      const { status, body, ms } = await request(...make());
-      if (status !== 200) throw new Error(`The server gave the status ${status}`);
+      const { body, ms } = await search(make());
       times.push(ms);
       totals.push(body.total ?? body.products?.length ?? 0);
     }
     for (const all of [times, totals]) all.sort((a, b) => a - b);
     return { times, totals };
   }
-  // The first requests of a new process are slow.
-  for (const make of Object.values(TYPES)) await measure(make);
+  start = performance.now();
+  // The first requests of a new process are slow. The list is complete before the first request, so
+  // that each run has the same requests.
+  const first = Object.values(TYPES).flatMap((make) => Array.from({ length: REQUESTS }, make));
+  const warmUp = async () => {
+    for (let one = first.shift(); one; one = first.shift()) await search(one);
+  };
+  await Promise.all(Array.from({ length: 4 }, warmUp));
+  console.log(`The server is warm after ${seconds(start)}`);
 
   const slow: string[] = [];
   for (const [type, make] of Object.entries(TYPES)) {
