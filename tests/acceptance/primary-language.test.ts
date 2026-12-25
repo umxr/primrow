@@ -55,6 +55,15 @@ async function install(domain: string, store: TestStore) {
     .toMatchObject({ total: store.products.length });
   return shop;
 }
+/** Gives the primary language of each index in the engine. */
+async function languagesOfIndexes() {
+  const response = await fetch(`${engine.url}/primrow-*/_mapping`);
+  const indexes = (await response.json()) as Record<
+    string,
+    { mappings: { _meta: { defaultLocale?: string } } }
+  >;
+  return Object.values(indexes).map(({ mappings }) => mappings._meta.defaultLocale);
+}
 /** The next import starts when the merchant opens the app again. */
 async function importAgain({ domain }: Shop) {
   expect((await server.uninstall(domain)).status).toBe(200);
@@ -70,12 +79,15 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
       [
         { id: 1, title: "Boots", translations: { de: { title: "Stiefel" } } },
         { id: 2, title: "Scarf" },
+        { id: 3, title: "Hats", translations: { de: { title: "Hüte" } } },
       ],
       [{ ...collection, title: "Winter", translations: { de: { title: "Kälte" } } }],
     ),
   );
   const expectCorrectTexts = async (moment: string) => {
     expect(await titles(shop, "boots", "en"), moment).toEqual(["Boots"]);
+    // The rules for the English plural. The search accepts no typing error in a word of 3 letters.
+    expect(await titles(shop, "hat", "en"), moment).toEqual(["Hats"]);
     expect(await titles(shop, "stiefel", "de"), moment).toEqual(["Stiefel"]);
     expect(await titles(shop, "scarf", "de"), moment).toEqual(["Scarf"]);
   };
@@ -86,6 +98,7 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
     [
       { id: 1, title: "Stiefel", translations: { en: { title: "Boots" } } },
       { id: 2, title: "Schal", translations: { en: { title: "Scarf" } } },
+      { id: 3, title: "Hüte", translations: { en: { title: "Hats" } } },
     ],
     [{ ...collection, title: "Kälte", translations: { en: { title: "Winter" } } }],
   );
@@ -94,11 +107,13 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
   await importAgain(shop);
   await expect.poll(() => shop.source.operations.length, TIMEOUT).toBeGreaterThan(length);
   await expectCorrectTexts("while the import reads the products");
+  await expect.poll(languagesOfIndexes, TIMEOUT).toEqual(["de"]);
+  await expectCorrectTexts("in the new index, before the import saves the products");
 
   shop.source.isHeld = false;
   await expect.poll(() => stateOf(shop), TIMEOUT).toBe("done");
   await expect.poll(() => titles(shop, "schal", "de"), TIMEOUT).toEqual(["Schal"]);
-  expect(await titles(shop, "boot", "en")).toEqual(["Boots"]);
+  expect(await titles(shop, "hat", "en")).toEqual(["Hats"]);
   // A shopper with a language that the store does not have gets the primary one.
   expect(await titles(shop, "stiefel", "fr")).toEqual(["Stiefel"]);
 });
