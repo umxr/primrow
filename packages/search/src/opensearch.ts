@@ -518,14 +518,19 @@ export function createOpenSearchEngine({
       const all = similar ? [exactMatches, similarMatches] : [exactMatches];
       const matches = await limitToMostWords(shopper, query.market, all).catch(ignoreRefusal);
       const some = matches && (await findWith(matches).catch(ignoreRefusal));
-      if (some && isFound(some)) return { ...(await withCounts(some, matches)), partial: true };
+      if (some) {
+        // Without a product, a filter excludes them all, and the counts tell which one.
+        const isEmpty = some.total === 0;
+        return { ...(await withCounts(some, matches)), ...(!isEmpty && { partial: true }) };
+      }
     }
     return similar ? withCounts(similar, similarMatches) : withCounts(exact, exactMatches);
   }
 
   /**
-   * Needs only as many words as the best product has, but half of them or more. Gives undefined when
-   * a product has all words, because the filters or the rules then exclude it.
+   * Needs only as many words as the best product has, but half of them or more. For the same number,
+   * the first of the matches is better. Gives undefined when a product has all words, because the
+   * filters or the rules then exclude it.
    */
   async function limitToMostWords(
     shopper: Shopper,
@@ -550,12 +555,11 @@ export function createOpenSearchEngine({
       }),
     );
     if (all.some(({ words }, index) => most[index] === words.length)) return undefined;
-    for (const [index, { words, ...others }] of all.entries()) {
-      const minimum_should_match = most[index] ?? 0;
-      if (minimum_should_match < words.length / 2) continue;
-      return { ...others, words: [{ bool: { should: words, minimum_should_match } }] };
-    }
-    return undefined;
+    const minimum_should_match = Math.max(...most);
+    const best = all[most.indexOf(minimum_should_match)];
+    if (!best || minimum_should_match < best.words.length / 2) return undefined;
+    const { words, ...others } = best;
+    return { ...others, words: [{ bool: { should: words, minimum_should_match } }] };
   }
 
   async function write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]> {
