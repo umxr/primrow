@@ -1,0 +1,101 @@
+import { Pool } from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import {
+  type Catalog,
+  createCatalog,
+  createKeys,
+  createPeople,
+  inTransaction,
+  type Keys,
+  LastOwnerError,
+  migrate,
+  NotOwnerError,
+  type People,
+  type StoreId,
+  UnknownStoreError,
+} from "./index.ts";
+
+let database: TestDatabase;
+let pool: Pool;
+let catalog: Catalog;
+let keys: Keys;
+let people: People;
+
+beforeAll(async () => {
+  database = await startPostgres();
+  pool = new Pool({ connectionString: database.url });
+  await migrate(pool);
+  catalog = createCatalog(pool);
+  keys = createKeys(pool);
+  people = createPeople(pool);
+}, 120_000);
+
+afterAll(async () => {
+  await pool?.end();
+  await database?.stop();
+});
+
+const newStore = () => catalog.createStore({ defaultLocale: "en" });
+const add = (store: StoreId, name: string, ownsAccount = false) =>
+  inTransaction(pool, (client) => people.add(store, { name, ownsAccount }, client));
+const countOf = async (table: "organization" | "person", id: string) =>
+  (await pool.query(`select from ${table} where id = $1`, [id])).rowCount;
+/** Puts a store in the organization of a different one. No product code does this yet. */
+async function newStoreBeside(store: StoreId) {
+  const next = await newStore();
+  const { rows } = await pool.query(
+    `update store set organization_id = (select organization_id from store where id = $1)
+     where id = $2 returning organization_id as id`,
+    [store, next],
+  );
+  return { next, organization: rows[0].id as string };
+}
+
+it("gives a person one role for all stores of the organization, and none for other stores", async () => {
+  const store = await newStore();
+  const [owner, editor] = [await add(store, "First"), await add(store, "Second")];
+  const { next } = await newStoreBeside(store);
+  const other = await newStore();
+  await add(other, "Other");
+  await people.changeRole(next, editor, "viewer", owner);
+  for (const each of [store, next]) {
+    expect(await people.findRole(each, owner)).toBe("owner");
+    expect(await people.findRole(each, editor)).toBe("viewer");
+    expect(await people.list(each)).toEqual([
+      { id: owner, name: "First", role: "owner" },
+      { id: editor, name: "Second", role: "viewer" },
+    ]);
+  }
+  expect(await people.findRole(other, owner)).toBeUndefined();
+  await expect(people.changeRole(other, owner, "viewer", owner)).rejects.toThrow(NotOwnerError);
+});
+
+it("deletes the people together with the last store of their organization", async () => {
+  const store = await newStore();
+  const person = await add(store, "First");
+  const { next, organization } = await newStoreBeside(store);
+  await catalog.deleteStore(store);
+  expect(await people.findRole(next, person)).toBe("owner");
+  await catalog.deleteStore(next);
+  expect(await countOf("person", person)).toBe(0);
+  expect(await countOf("organization", organization)).toBe(0);
+  expect(await catalog.listDeletedStores()).toEqual(expect.arrayContaining([store, next]));
+  await expect(add(store, "Late")).rejects.toThrow(UnknownStoreError);
+});
+
+it("makes a request that an owner held do nothing after the owner lost the role", async () => {
+  const store = await newStore();
+  const [first, second] = [await add(store, "First"), await add(store, "Second", true)];
+  const third = await add(store, "Third");
+  const key = { type: "secret", name: "Server", madeBy: { person: first } } as const;
+  await keys.create(store, key);
+  await people.changeRole(store, first, "editor", second);
+  await expect(keys.create(store, key)).rejects.toThrow(NotOwnerError);
+  await expect(people.changeRole(store, third, "owner", first)).rejects.toThrow(NotOwnerError);
+  expect(await keys.list(store)).toHaveLength(1);
+  await expect(people.changeRole(store, second, "editor", second)).rejects.toThrow(LastOwnerError);
+  for (const wrong of ["not an ID", "\0", ""]) {
+    expect(await people.changeRole(store, wrong, "editor", second)).toBeUndefined();
+  }
+});

@@ -2,6 +2,10 @@ declare const storeIdBrand: unique symbol;
 /** The brand prevents the use of an ID from a platform as the ID of a store. */
 export type StoreId = string & { readonly [storeIdBrand]: true };
 
+export class UnknownStoreError extends Error {
+  override name = "UnknownStoreError";
+}
+
 /** A language tag, such as "de" or "pt-BR". The model compares the full tag, with its case. */
 export type Locale = string;
 

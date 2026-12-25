@@ -67,13 +67,13 @@ it("removes only a key of the same store, and all keys of a deleted store", asyn
 
 it("lets only a key that exists make a different key", async () => {
   const store = await newStore();
-  const { id: madeBy } = await keys.create(store, { type: "secret", name: "Server" });
-  const next = { type: "secret", name: "Next", madeBy } as const;
+  const { id } = await keys.create(store, { type: "secret", name: "Server" });
+  const next = { type: "secret", name: "Next", madeBy: { key: id } } as const;
   await keys.create(store, next);
   await expect(keys.create(await newStore(), next), "a different store").rejects.toMatchObject({
     name: "UnknownKeyError",
   });
-  await keys.remove(store, madeBy);
+  await keys.remove(store, id);
   await expect(keys.create(store, next)).rejects.toMatchObject({ name: "UnknownKeyError" });
   expect(await keys.list(store)).toHaveLength(1);
 });

@@ -1,10 +1,17 @@
-import { createCatalog, inTransaction, type Migrations, type StoreId } from "@primrow/core";
+import {
+  createCatalog,
+  createPeople,
+  inTransaction,
+  type Migrations,
+  type StoreId,
+} from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
 import {
   exchangeIdToken,
   type Grant,
   type Graphql,
   NoAccessError,
+  readUser,
   refreshGrant,
   requestGraphql,
   ShopifyError,
@@ -57,13 +64,13 @@ export interface Shopify {
    */
   verifyIdToken(idToken: string, options?: { acceptExpired?: boolean }): Installation;
   /**
-   * Gives the store of the merchant who has this ID token, and undefined when the app is not
-   * installed on the shop. Throws an InvalidIdTokenError as `verifyIdToken` does.
+   * Gives the person who has this ID token, and undefined when the app is not installed on the shop
+   * or the person never opened it. Throws an InvalidIdTokenError as `verifyIdToken` does.
    */
-  findStore(idToken: string): Promise<StoreId | undefined>;
+  findPerson(idToken: string): Promise<{ id: string; storeId: StoreId } | undefined>;
   /**
-   * Makes sure that we have a store and valid tokens. The first time installs the app and starts
-   * the import of the catalog.
+   * Makes sure that we have a store and valid tokens, and that we know the person. The first time
+   * installs the app and starts the import of the catalog.
    */
   openApp(idToken: string): Promise<Installation>;
   /**
@@ -152,6 +159,7 @@ async function readAccess(
 
 export function createShopify({ pool, webhookPool, apps, encryptionKey }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
+  const people = createPeople(pool);
   const vault = createVault(encryptionKey);
   const imports = createImports(pool, catalog, connectApi);
 
@@ -309,6 +317,30 @@ export function createShopify({ pool, webhookPool, apps, encryptionKey }: Shopif
     return installation;
   }
 
+  const selectStaff = (database: Pool | PoolClient, shop: ShopDomain, userId: string) =>
+    database.query("select from shopify_staff where shop = $1 and user_id = $2", [shop, userId]);
+
+  /** Shopify tells the name of the user only for a new person. The app must be installed. */
+  async function welcome(idToken: string) {
+    const { app, shop, userId } = verifyIdToken(idToken, apps);
+    if ((await selectStaff(pool, shop, userId)).rowCount) return;
+    const user = await readUser(shop, app, idToken, userId);
+    await withShopLock(shop, async (client) => {
+      // The person can open the app two times at the same time.
+      if ((await selectStaff(client, shop, userId)).rowCount) return;
+      const { rows } = await client.query<{ storeId: StoreId }>(
+        'select store_id as "storeId" from shopify_shop where domain = $1',
+        [shop],
+      );
+      if (!rows[0]) throw new NoAccessError("The merchant must open the app again");
+      const personId = await people.add(rows[0].storeId, user, client);
+      await client.query(
+        "insert into shopify_staff (shop, user_id, person_id) values ($1, $2, $3)",
+        [shop, userId, personId],
+      );
+    });
+  }
+
   /** `refused` is an access token that Shopify did not accept, although it did not expire. */
   async function validAccess(installation: Installation, refused?: string) {
     const open = (access: StoredAccess) => ({
@@ -442,17 +474,20 @@ export function createShopify({ pool, webhookPool, apps, encryptionKey }: Shopif
       const { app, shop } = verifyIdToken(idToken, apps, options);
       return { clientId: app.clientId, shop };
     },
-    async findStore(idToken) {
-      const { app, shop } = verifyIdToken(idToken, apps);
-      const { rows } = await pool.query<{ store_id: StoreId }>(
-        `select store_id from shopify_shop join shopify_installation on shop = domain
-         where domain = $1 and client_id = $2 and tokens is not null`,
-        [shop, app.clientId],
+    async findPerson(idToken) {
+      const { app, shop, userId } = verifyIdToken(idToken, apps);
+      const { rows } = await pool.query<{ id: string; storeId: StoreId }>(
+        `select person_id as id, store_id as "storeId" from shopify_shop
+         join shopify_installation on shopify_installation.shop = domain
+         join shopify_staff on shopify_staff.shop = domain
+         where domain = $1 and client_id = $2 and tokens is not null and user_id = $3`,
+        [shop, app.clientId, userId],
       );
-      return rows[0]?.store_id;
+      return rows[0];
     },
     async openApp(idToken) {
       const installation = await connect(idToken);
+      await welcome(idToken);
       await queueImportAfterFailure(pool, installation);
       return installation;
     },

@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { NewPerson } from "@primrow/core";
 import {
   type AppRegistration,
   InvalidIdTokenError,
@@ -102,32 +103,40 @@ async function post(
   }
 }
 
-async function requestGrant(
+async function requestToken(
   shop: ShopDomain,
   { clientId, secret }: AppRegistration,
   parameters: Record<string, string>,
-): Promise<Grant> {
+): Promise<Record<string, unknown>> {
   const { status, body } = await post(
     shop,
     "/admin/oauth/access_token",
     new URLSearchParams({ client_id: clientId, client_secret: secret, ...parameters }),
   );
-  const { access_token, refresh_token, expires_in, scope, error } = (body ?? {}) as Record<
-    string,
-    unknown
-  >;
+  const answer = (body ?? {}) as Record<string, unknown>;
   if (status !== 200) {
+    const { error } = answer;
     const reason = /^\w{1,50}$/.exec(typeof error === "string" ? error : "")?.[0];
     const message = `Shopify refused a token with ${status}: ${reason ?? "no reason"}`;
     throw new ShopifyError(message, status, reason);
   }
+  return answer;
+}
+
+async function requestGrant(
+  shop: ShopDomain,
+  app: AppRegistration,
+  parameters: Record<string, string>,
+): Promise<Grant> {
+  const answer = await requestToken(shop, app, parameters);
+  const { access_token, refresh_token, expires_in, scope } = answer;
   if (
     typeof access_token !== "string" ||
     typeof refresh_token !== "string" ||
     typeof expires_in !== "number" ||
     typeof scope !== "string"
   ) {
-    throw new ShopifyError("Shopify gave a token without a necessary field", status);
+    throw new ShopifyError("Shopify gave a token without a necessary field", 200);
   }
   return {
     accessToken: access_token,
@@ -153,19 +162,19 @@ async function withRetries<T>(request: () => Promise<T>): Promise<T> {
 /** Shopify gives these for a wrong secret and a wrong client ID. A new ID token cannot help. */
 const WRONG_SETTINGS = ["invalid_request", "application_cannot_be_found"];
 
-export async function exchangeIdToken(
-  shop: ShopDomain,
-  app: AppRegistration,
+/** Gives an InvalidIdTokenError when a new ID token can help. */
+async function exchange<T>(
   idToken: string,
-): Promise<Grant> {
+  type: "offline" | "online",
+  request: (parameters: Record<string, string>) => Promise<T>,
+): Promise<T> {
   try {
     return await withRetries(() =>
-      requestGrant(shop, app, {
+      request({
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
         subject_token: idToken,
         subject_token_type: "urn:ietf:params:oauth:token-type:id_token",
-        requested_token_type: "urn:shopify:params:oauth:token-type:offline-access-token",
-        expiring: "1",
+        requested_token_type: `urn:shopify:params:oauth:token-type:${type}-access-token`,
       }),
     );
   } catch (error) {
@@ -178,6 +187,40 @@ export async function exchangeIdToken(
     }
     throw error;
   }
+}
+
+export const exchangeIdToken = (
+  shop: ShopDomain,
+  app: AppRegistration,
+  idToken: string,
+): Promise<Grant> =>
+  exchange(idToken, "offline", (parameters) =>
+    requestGrant(shop, app, { ...parameters, expiring: "1" }),
+  );
+
+/**
+ * Tells who the user of the ID token is. Only the answer with an online access token has this data.
+ * We have no use for the token, so it goes nowhere.
+ */
+export async function readUser(
+  shop: ShopDomain,
+  app: AppRegistration,
+  idToken: string,
+  userId: string,
+): Promise<NewPerson> {
+  const { associated_user } = await exchange(idToken, "online", (parameters) =>
+    requestToken(shop, app, parameters),
+  );
+  const user = (associated_user ?? {}) as Record<string, unknown>;
+  if (String(user.id) !== userId) {
+    throw new ShopifyError("Shopify did not tell who the user is", 200);
+  }
+  const name = [user.first_name, user.last_name].filter((part) => typeof part === "string");
+  return {
+    name: name.join(" ").trim() || "Staff member",
+    email: user.email_verified === true && typeof user.email === "string" ? user.email : undefined,
+    ownsAccount: user.account_owner === true,
+  };
 }
 
 export function refreshGrant(
