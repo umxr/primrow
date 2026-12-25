@@ -76,11 +76,19 @@ it.each([
   ["scholo backpack", [1, "some"]],
   // The hat has three of the words, two of them with an error. The gloves have two exact ones.
   ["warm gloves cald dasy", [2, "some"]],
+  // The backpack has one word with an error, but the lamp has one exact word.
+  ["red backpak", [5, "some"]],
   // These words are too short for an error.
   ["tan bag 15", [7, "some"]],
 ])("%s", async (q, expected) => {
   expect(await search(q)).toEqual(expected);
   expect(await search(q, { sort: "price_asc" })).toEqual(expected);
+});
+
+it("accepts two errors in a word only when the text is short", async () => {
+  expect(await search("laptop bakcpakc")).toEqual([1]);
+  expect(await search("red laptop bakcpack qwzx")).toEqual([1, "some"]);
+  expect(await search("red laptop bakcpakc qwzx")).toEqual([]);
 });
 
 it("says nothing when the products have all words", async () => {
