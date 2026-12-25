@@ -218,7 +218,20 @@ export function wordQueries(
   });
 }
 
-/** As much as a word in a title, so that the length of a title is less important than the type. */
+/** Less than a necessary word, because "on" in "slip on shoes" tells little about the product. */
+const SMALL_WORD = 0.25;
+
+/** Gives a little more to a product with the small words, such as "Vitamin A" for "vitamin a". */
+export const smallWordQueries = (words: string[], locales: Locale[]): Query[] =>
+  wordQueries(
+    words.map((word) => ({ word, isLast: false })),
+    locales,
+  ).map((query) => ({ dis_max: { queries: [query], boost: SMALL_WORD } }));
+
+/**
+ * For each word of the type as much as for a word in a title, so that the length of a title is less
+ * important than the type.
+ */
 const TYPE = 8;
 /** A type has few similar ones, and each of them is a part of the search. */
 const MAX_SIMILAR_TYPES = 3;
@@ -233,14 +246,16 @@ export function typeQueries(
   { withErrors }: { withErrors: boolean },
 ): Query[] {
   const canBeSimilar = withErrors && words.length <= MAX_WORDS_WITH_SIMILAR_TYPE;
-  const queries = typeKeysIn(words, locale).flatMap((value) =>
+  const queries = [...typeKeysIn(words, locale)].flatMap(([value, boost]) =>
     locales.map((name): Query => {
       const field = `types.${name}`;
       return canBeSimilar && canHaveError(value)
         ? {
-            fuzzy: { [field]: { value, fuzziness: "AUTO:4,8", max_expansions: MAX_SIMILAR_TYPES } },
+            fuzzy: {
+              [field]: { value, boost, fuzziness: "AUTO:4,8", max_expansions: MAX_SIMILAR_TYPES },
+            },
           }
-        : { term: { [field]: { value } } };
+        : { term: { [field]: { value, boost } } };
     }),
   );
   return queries.length > 0 ? [{ dis_max: { queries, boost: TYPE } }] : [];

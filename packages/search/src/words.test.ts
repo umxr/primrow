@@ -167,7 +167,9 @@ describe("a number with letters", () => {
 });
 
 describe("the type of a product in a search", () => {
-  const typesIn = (text: string, locale = "en") => typeKeysIn(wordsOf(text, locale).needed, locale);
+  const typesIn = (text: string, locale = "en") => [
+    ...typeKeysIn(wordsOf(text, locale).needed, locale).keys(),
+  ];
 
   it("has one key for all spellings", () => {
     const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type)[0]);
@@ -196,6 +198,13 @@ describe("the type of a product in a search", () => {
     expect(typesIn("winter boots")).toEqual(["winter", "winterboot", "boot"]);
     expect(typesIn("bags for the gym")).toEqual(["bag", "baggym", "gym"]);
     expect(typesIn("jeans", "fr")).toEqual(["jeans"]);
+  });
+
+  it("has a number of words", () => {
+    const keys = typeKeysIn(wordsOf("bags for the gym", "en").needed, "en");
+    expect(Object.fromEntries(keys)).toEqual({ bag: 1, baggym: 2, gym: 1 });
+    const { needed } = wordsOf("slip-on shoes", "en");
+    expect([...typeKeysIn(needed, "en").values()]).toEqual([2, 3, 1]);
   });
 
   it("is not in a long text", () => {
