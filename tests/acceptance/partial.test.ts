@@ -76,11 +76,20 @@ it.each([
   ["scholo backpack", [1, "some"]],
   // The hat has three of the words, two of them with an error. The gloves have two exact ones.
   ["warm gloves cald dasy", [2, "some"]],
+  // The backpack has one word with an error, but the lamp has one exact word.
+  ["red backpak", [5, "some"]],
   // These words are too short for an error.
   ["tan bag 15", [7, "some"]],
 ])("%s", async (q, expected) => {
   expect(await search(q)).toEqual(expected);
   expect(await search(q, { sort: "price_asc" })).toEqual(expected);
+});
+
+it("accepts two errors in a word only when the text is short", async () => {
+  expect(await search("laptop bakcpakc")).toEqual([1]);
+  expect(await search("red laptop bakcpakc")).toEqual([1, "some"]);
+  expect(await search("red laptop bakcpack qwzx")).toEqual([1, "some"]);
+  expect(await search("red laptop bakcpakc qwzx")).toEqual([]);
 });
 
 it("says nothing when the products have all words", async () => {
@@ -90,7 +99,7 @@ it("says nothing when the products have all words", async () => {
 });
 
 it("finds nothing when less than half of the words are in a product", async () => {
-  for (const q of ["qwerty", "red carpet made of silk", "winter school"]) {
+  for (const q of ["qwerty", "red carpet made of silk", "winter school", "red silk carpet"]) {
     expect(await search(q), q).toEqual([]);
   }
 });
@@ -151,4 +160,10 @@ it("does not count the pinned products as products with the words", async () => 
 it("does not change the autocomplete", async () => {
   const answer = await shop.get("autocomplete", { q: "backpack for school" });
   expect(answer).toEqual({ products: [] });
+  // A rule for the text does not change this.
+  const rules = [{ queries: ["backpack for school"], pin: [gid("Product", 99)] }];
+  const saved = await shop.send("PUT", "rules/draft", { rules });
+  expect(saved.status, await saved.clone().text()).toBe(200);
+  const q = { q: "backpack for school", rules: "draft" };
+  expect(await shop.get("autocomplete", q, shop.secretKey)).toEqual({ products: [] });
 });

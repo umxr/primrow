@@ -42,6 +42,7 @@ import {
 } from "./opensearch-rules.ts";
 import {
   ANALYSIS,
+  MAX_WORDS_WITH_TWO_ERRORS,
   phraseQueries,
   type Query,
   textTemplates,
@@ -432,9 +433,10 @@ export function createOpenSearchEngine({
     query: ListQuery,
     matches: Matches,
     order: Order,
+    options?: { withTotal: boolean },
   ): Promise<SearchResult> {
     const [page, counted] = await Promise.all([
-      list(shopper, query, matches, order),
+      list(shopper, query, matches, order, options),
       count(shopper, query, matches),
     ]);
     return { ...page, ...counted };
@@ -482,84 +484,89 @@ export function createOpenSearchEngine({
       words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
       better: [...smallWords, ...typeQueries(needed, query.locale, locales, { withErrors })],
     });
-    const findWith = (matches: Matches) =>
-      list(shopper, query, matches, order, { withTotal: !isIncomplete });
-    // The counts come last, so that only the correct words need them.
-    const withCounts = async (result: SearchResult, matches: Matches) => ({
-      ...result,
-      ...(await count(shopper, query, matches)),
-    });
-    const { filters = [], rules } = query;
+    const options = { withTotal: !isIncomplete };
     // A pinned product tells nothing about the words, because it does not need them.
     const isFound = ({ total, products }: SearchResult) =>
-      Math.max(total, products.length) > (rules?.pin.length ?? 0);
-
+      Math.max(total, products.length) > (query.rules?.pin.length ?? 0);
     const exactMatches = matchesWith(false);
-    const exact = await findWith(exactMatches);
-    if (isFound(exact)) return withCounts(exact, exactMatches);
-    const canHaveErrors = needed.some(({ word }) => canHaveError(word));
-    if (canHaveErrors && (filters.length > 0 || rules)) {
-      // The filters or the rules can be the reason that there is no product. The words are then
-      // correct.
-      const one = { ...query, filters: [], rules: undefined, page: 1, limit: 1 };
-      const options = { withTotal: false };
-      const all = await list(shopper, one, exactMatches, order, options);
-      if (all.products.length > 0) return withCounts(exact, exactMatches);
+    const exact = await list(shopper, query, exactMatches, order, options);
+    const other = isFound(exact) ? undefined : await findOther();
+    // The counts come last, so that only the correct words need them.
+    return other ?? { ...exact, ...(await count(shopper, query, exactMatches)) };
+
+    /** The engine knows the text, but a long text has too many similar words. */
+    function ignoreRefusal(error: unknown) {
+      if (!(error instanceof RefusedError) || synonyms) throw error;
+      return undefined;
     }
-    const similarMatches = matchesWith(true);
-    // The engine knows the text, but a long text has too many similar words.
-    const ignoreRefusal = (error: unknown) => {
-      if (error instanceof RefusedError && !synonyms) return undefined;
-      throw error;
-    };
-    const similar = canHaveErrors ? await findWith(similarMatches).catch(ignoreRefusal) : undefined;
-    if (similar && isFound(similar)) return withCounts(similar, similarMatches);
-    if (!isIncomplete) {
-      const all = similar ? [exactMatches, similarMatches] : [exactMatches];
-      const matches = await limitToMostWords(shopper, query.market, all).catch(ignoreRefusal);
-      const some = matches && (await findWith(matches).catch(ignoreRefusal));
-      if (some) {
-        // Without a product, a filter excludes them all, and the counts tell which one.
-        const isEmpty = some.total === 0;
-        return { ...(await withCounts(some, matches)), ...(!isEmpty && { partial: true }) };
+
+    /** Gives undefined when the engine refuses the words. */
+    function listWith(matches: Matches) {
+      return listAndCount(shopper, query, matches, order, options).catch(ignoreRefusal);
+    }
+
+    async function countWords(matches: WordMatches) {
+      const most = await findMostWords(shopper, query.market, matches.words).catch(ignoreRefusal);
+      return { matches, most: most ?? 0, isComplete: most === matches.words.length };
+    }
+
+    /**
+     * Gives the products with typing errors or with the most words. Gives undefined when only the
+     * filters or the rules exclude the products with the exact words.
+     */
+    async function findOther(): Promise<SearchResult | undefined> {
+      const canHaveErrors = needed.some(({ word }) => canHaveError(word));
+      const similarMatches = canHaveErrors ? matchesWith(true) : undefined;
+      // The number of words is of no use here, and the autocomplete must be fast.
+      if (isIncomplete && !query.rules) return similarMatches && listWith(similarMatches);
+
+      // The words of a short text can have two errors, and the engine needs much time to find them.
+      // Most of these texts have a product with all words, so the count is only for the others.
+      const isShort = needed.length <= MAX_WORDS_WITH_TWO_ERRORS;
+      const [exactCount, longCount] = await Promise.all([
+        countWords(exactMatches),
+        similarMatches && !isShort ? countWords(similarMatches) : undefined,
+      ]);
+      if (exactCount.isComplete) return undefined;
+      const similar = similarMatches && isShort ? await listWith(similarMatches) : undefined;
+      if (similar && isFound(similar)) return similar;
+      const similarCount = longCount ?? (similarMatches && (await countWords(similarMatches)));
+      // Without a product, a filter excludes them all, and the counts tell which one.
+      if (similarCount?.isComplete) {
+        const result = similar ?? (await listWith(similarCount.matches));
+        if (result) return result;
       }
+      if (isIncomplete) return undefined;
+
+      const partial = [exactCount, ...(similarCount ? [similarCount] : [])]
+        .filter(({ most, isComplete }) => most > 0 && !isComplete)
+        // For the same number of words, the exact ones are better and stay first.
+        .sort((one, other) => other.most - one.most);
+      for (const { matches, most } of partial) {
+        const words = [{ bool: { should: matches.words, minimum_should_match: most } }];
+        const result = await listWith({ ...matches, words });
+        // The next words are for a refusal of the engine.
+        if (result) return { ...result, ...(result.total > 0 && { partial: true }) };
+      }
+      return undefined;
     }
-    return similar ? withCounts(similar, similarMatches) : withCounts(exact, exactMatches);
   }
 
-  /**
-   * Needs only as many words as the best product has, but half of them or more. For the same number,
-   * the first of the matches is better. Gives undefined when a product has all words, because the
-   * filters or the rules then exclude it.
-   */
-  async function limitToMostWords(
-    shopper: Shopper,
-    market: string,
-    all: WordMatches[],
-  ): Promise<Matches | undefined> {
-    const most = await Promise.all(
-      all.map(async ({ words }) => {
-        if (words.length < 2) return words.length;
-        const { hits } = await find(shopper, {
-          size: 1,
-          _source: false,
-          track_total_hits: false,
-          query: {
-            bool: {
-              filter: isPublished(market),
-              should: words.map((filter) => ({ constant_score: { filter, boost: 1 } })),
-            },
-          },
-        });
-        return Number(hits.hits[0]?._score ?? 0);
-      }),
-    );
-    if (all.some(({ words }, index) => most[index] === words.length)) return undefined;
-    const minimum_should_match = Math.max(...most);
-    const best = all[most.indexOf(minimum_should_match)];
-    if (!best || minimum_should_match < best.words.length / 2) return undefined;
-    const { words, ...others } = best;
-    return { ...others, words: [{ bool: { should: words, minimum_should_match } }] };
+  /** Gives how many of the words the best product has, or 0 when each product has less than half. */
+  async function findMostWords(shopper: Shopper, market: string, words: Query[]): Promise<number> {
+    const { hits } = await find(shopper, {
+      size: 1,
+      _source: false,
+      track_total_hits: false,
+      query: {
+        bool: {
+          filter: isPublished(market),
+          should: words.map((filter) => ({ constant_score: { filter, boost: 1 } })),
+          minimum_should_match: Math.ceil(words.length / 2),
+        },
+      },
+    });
+    return Number(hits.hits[0]?._score ?? 0);
   }
 
   async function write(index: string, writes: readonly IndexWrite[]): Promise<Refusal[]> {
