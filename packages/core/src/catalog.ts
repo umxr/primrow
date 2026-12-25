@@ -44,8 +44,10 @@ export interface ProductState {
   id: string;
   /** A later save or removal of the product, or a later place in a collection, has a higher number. */
   revision: number;
-  /** Each text of the product has it. The store can have a new one. */
+  /** Each text of the product has it. */
   defaultLocale: Locale;
+  /** A different one after a merchant changed it, until the import saves the product again. */
+  storeLocale: Locale;
   /** Null when the store removed the product. */
   product: Product | null;
   /** The collections of the product. In each collection, the product with the lowest rank is first. */
@@ -190,6 +192,7 @@ const readStates = (candidates: string) => `
     from candidate
   )
   select wanted.id, wanted.revision::float8 as revision, ${LOCALE_OF_PRODUCT} as "defaultLocale",
+    store.default_locale as "storeLocale",
     case when product.id is not null then ${productJson()} end as product,
     (
       select coalesce(json_agg(json_build_object(

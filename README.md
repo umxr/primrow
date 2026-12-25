@@ -148,7 +148,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 
 - Repeat a filter to accept more than one value: `filter.option.Color=Red&filter.option.Color=Blue`. A product must match all different filters.
 - One variant must match all filters for options, price and availability. With `Color=Red` and `Size=M`, a product with a red S and a blue M is not in the answer.
-- A value is the exact text in the default language of the store, also when `locale` is a different language. Thus one address operates in each language. When the merchant changes the default language of the store, the next import changes these values. Then change the filters in your links and in the rules.
+- A value is the exact text in the default language of the store, also when `locale` is a different language. Thus one address operates in each language. When the merchant changes the default language of the store, the next import changes these values. Then change the filters in your links, in the rules, and in the list and the groups that you saved with `PUT /v1/filters`.
 - A request can have 10 filters and 50 values. A filter that does not exist gives the status 400.
 - `sort` by price uses the lowest price of the product, not the price of the variant that the filters found.
 

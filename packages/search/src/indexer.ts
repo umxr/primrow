@@ -97,10 +97,12 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
   }
 
   async function write(storeId: StoreId, targets: string[], states: ProductState[]) {
-    const writes = states.map(({ id, revision, defaultLocale, product, collections }) => ({
+    const writes = states.map(({ id, revision, product, ...state }) => ({
       id,
       revision,
-      ...(product && { document: toDocument(product, defaultLocale, collections) }),
+      ...(product && {
+        document: toDocument(product, state.defaultLocale, state.collections, state.storeLocale),
+      }),
     }));
     await Promise.all(
       targets.map(async (index) => {
