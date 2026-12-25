@@ -1,13 +1,13 @@
 import type { Locale, Localized, LocalizedText, Price, Product, ProductState } from "@primrow/core";
 import { decodeHTML } from "entities";
 import type { PriceRange } from "./engine.ts";
-import { toSearchable } from "./words.ts";
+import { toSearchable, typeKeysOf } from "./words.ts";
 
 /**
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 6;
+export const DOCUMENT_VERSION = 7;
 
 /** Each word has the same importance in one field. Fewer fields make each search faster. */
 export const TEXT_FIELDS = [
@@ -59,6 +59,8 @@ export interface ProductDocument {
   id: string;
   /** For the words of a shopper. */
   text: Record<TextField, Texts>;
+  /** See `typeKeysOf`. A product whose type is in the search comes before its accessories. */
+  types: Texts;
 
   // The other fields are for filters and sort orders. A text has its value in the default locale,
   // because each product has that value, and a filter must find the same products in each language.
@@ -291,6 +293,12 @@ export function toDocument(
         }),
       ]),
     },
+    types: byLocale(
+      Object.entries(productType ?? {}).map(([locale, type]) => ({
+        [locale]: typeKeysOf(type),
+      })),
+      (keys) => keys.flat(),
+    ),
     publishedIn: product.publishedIn,
     available: variants.some(({ available }) => available),
     ...(vendor !== undefined && { vendor }),

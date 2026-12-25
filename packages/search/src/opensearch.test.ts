@@ -996,6 +996,69 @@ describe("with the real engine", () => {
     expect(await find("on shoes")).toEqual(["4", "3"]);
   });
 
+  /** The engine gives a rare word a higher score, so a small store does not show each fault. */
+  const others = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      product(
+        `other ${i}`,
+        {},
+        {
+          title: { en: `Large blue mug with two handles for coffee and tea ${i}` },
+          productType: { en: "Mugs" },
+        },
+      ),
+    );
+
+  it("puts a product with the small word first in a store with many similar ones", async () => {
+    // The titles with the correct letter are the longest ones.
+    const vitamins = [..."ABCDEFGHIJ"].flatMap((letter) =>
+      [1, 2, 3].map((each) => {
+        const use =
+          " for good skin and strong eyes in one daily dose of small green vegan capsules";
+        const more = letter === "A" ? use : "";
+        const title = { en: `Vitamin ${letter}${more} ${each}` };
+        return product(`${letter}${each}`, {}, { title, productType: { en: "Vitamins" } });
+      }),
+    );
+    const { find } = await newStore([...vitamins, ...others(110)]);
+    const found = await find("vitamin a");
+    expect(found.slice(0, 3).sort()).toEqual(["A1", "A2", "A3"]);
+  });
+
+  it("puts the products of a type first in a store with many products", async () => {
+    // Only the type has the word "snowboard", and the titles of the boots are short.
+    const typed = (id: string, title: string, type: string) =>
+      product(id, {}, { title: { en: title }, productType: { en: type } });
+    const boards = [1, 2, 3].map((each) => {
+      const title = `All mountain freestyle ride with a soft nose for deep snow ${each}`;
+      return typed(`board ${each}`, title, "Snowboards");
+    });
+    const boots = [1, 2, 3].map((each) =>
+      typed(`boot ${each}`, "Snowboard boots", "Snowboard Boots"),
+    );
+    const { find } = await newStore([...boots, ...boards, ...others(1000)]);
+    for (const text of ["snowboard", "snowbord"]) {
+      const found = await find(text);
+      expect(found.slice(0, 3).sort(), text).toEqual(boards.map(({ id }) => id));
+    }
+  });
+
+  it("does not prefer the rare type when each word of the text is a type", async () => {
+    const typed = (id: string, title: string, type: string) =>
+      product(id, {}, { title: { en: title }, productType: { en: type } });
+    const lamps = Array.from({ length: 200 }, (_, i) =>
+      typed(`lamp ${i}`, `Table lamp with a brass foot ${i}`, "Lamps"),
+    );
+    const tables = Array.from({ length: 8 }, (_, i) =>
+      typed(`table ${i}`, `Oak side table with a small lamp ${i}`, "Tables"),
+    );
+    const { find } = await newStore([...tables, ...lamps, ...others(300)]);
+    for (const text of ["table lamp", "tabel lamp", "table lapm"]) {
+      const found = await find(text);
+      expect(new Set(found.map((id) => id.split(" ")[0])), text).toEqual(new Set(["lamp"]));
+    }
+  });
+
   it("needs the exact parts of a code in their order", async () => {
     const variant = (sku: string) => ({
       ...{ id: sku, sku, available: true, options: [], prices: {} },
