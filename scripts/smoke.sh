@@ -3,13 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-export PRIMROW_PORT="${SMOKE_PORT:-13000}"
-url="http://127.0.0.1:$PRIMROW_PORT"
-compose() { docker compose -p primrow-smoke -f compose.yaml "$@"; }
+# Each folder has its own project, and Docker selects a free port. Two agents can thus run this script
+# at the same time, and a new run in the same folder removes what a stopped run left.
+project="primrow-smoke-$(pwd -P | cksum | cut -d' ' -f1)"
+export PRIMROW_PORT=0
+compose() { docker compose -p "$project" -f compose.yaml "$@"; }
 cleanup() {
   code=$?
   if [ "$code" -ne 0 ]; then compose logs --tail 40 || true; fi
-  compose down --volumes --timeout 5 >/dev/null 2>&1 || true
+  compose down --volumes --rmi local --timeout 5 >/dev/null 2>&1 || true
   exit "$code"
 }
 trap cleanup EXIT
@@ -21,6 +23,7 @@ expect() {
 }
 
 compose up --build --detach --wait --wait-timeout 180
+url="http://$(compose port server 3000)"
 expect "the system is ready" 200 "$(status "$url/readyz")"
 expect "the admin page loads" 200 "$(status "$url/")"
 expect "the API description loads" 200 "$(status "$url/openapi.json")"
