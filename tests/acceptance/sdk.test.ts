@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { createPrimrow, PrimrowError } from "../../packages/sdk/src/index.ts";
-import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Results, type Shop } from "./shop.ts";
@@ -36,7 +36,7 @@ const STORE: TestStore = {
 };
 
 let database: TestDatabase;
-let engine: TestEngine;
+let engine: { url: string };
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let shop: Shop;
@@ -53,7 +53,7 @@ beforeAll(async () => {
 
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    startOpenSearch(),
+    shareOpenSearch(),
     startFalseShopify(),
   ]);
   const settings = { TRUSTED_PROXIES: "1" };
@@ -63,7 +63,7 @@ beforeAll(async () => {
 }, 300_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
-  await Promise.all([database?.stop(), engine?.stop(), folder && rm(folder, { recursive: true })]);
+  await Promise.all([database?.stop(), folder && rm(folder, { recursive: true })]);
 });
 it("has an index of the store", { timeout: 60_000 }, async () => {
   const total = async () => ((await (await shop.search("search")).json()) as Results).total;
