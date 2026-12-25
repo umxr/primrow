@@ -119,6 +119,9 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
   autocomplete: () => ["autocomplete", [["q", pick(NAMES).slice(0, 2 + random(5))]]],
 };
 
+/** Runs the same work some times at the same time. The computers of GitHub have 4 processors. */
+const atTheSameTime = (work: () => Promise<void>) => Promise.all(Array.from({ length: 4 }, work));
+
 const seconds = (start: number) => `${((performance.now() - start) / 1000).toFixed(0)} s`;
 const percentile = (sorted: number[], part: number) =>
   sorted[Math.ceil(sorted.length * part) - 1] ?? Number.NaN;
@@ -163,9 +166,15 @@ try {
 
   let start = performance.now();
   const BATCH = 1000;
-  for (let first = 0; first < PRODUCTS; first += BATCH) {
-    await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
-  }
+  let next = 0;
+  // Each batch gets its products before the next batch starts, so they are the same in each run.
+  await atTheSameTime(async () => {
+    while (next < PRODUCTS) {
+      const first = next;
+      next += BATCH;
+      await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
+    }
+  });
   const productIds = Array.from({ length: PRODUCTS / 10 }, (_, i) => `gid://shopify/Product/${i}`);
   await store.saveCollections([{ id: COLLECTION, title: { en: "All" }, productIds }]);
   console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
@@ -212,7 +221,14 @@ try {
     return { times, totals };
   }
   // The first requests of a new process are slow.
-  for (const make of Object.values(TYPES)) await measure(make);
+  const first = Object.values(TYPES).flatMap((make) => Array.from({ length: REQUESTS }, make));
+  await atTheSameTime(async () => {
+    for (let one = first.shift(); one; one = first.shift()) {
+      const { status } = await request(...one);
+      if (status !== 200) throw new Error(`The server gave the status ${status}`);
+    }
+  });
+  console.log(`The server is warm after ${seconds(start)}`);
 
   const slow: string[] = [];
   for (const [type, make] of Object.entries(TYPES)) {

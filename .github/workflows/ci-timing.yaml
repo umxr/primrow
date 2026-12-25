@@ -1,0 +1,44 @@
+name: Timing
+on:
+  push:
+    branches: [measure-ci-time]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: 1/1, workers: 3 }
+          - { shard: 1/1, workers: 6 }
+          - { shard: 1/3, workers: 6 }
+          - { shard: 2/3, workers: 6 }
+          - { shard: 3/3, workers: 6 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }} --maxWorkers=${{ matrix.workers }} --reporter=json --outputFile=times.json || true
+      - run: echo "TIMES $(node -e 'const d=require("./times.json");const s=Math.min(...d.testResults.map(f=>f.startTime));console.log(JSON.stringify({failed:d.numFailedTests,files:d.testResults.map(f=>[f.name.split("/").slice(-1)[0],f.startTime-s,f.endTime-s,f.assertionResults.map(t=>[t.title.slice(0,60),Math.round(t.duration||0),t.status])])}))')"
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [speed-old, speed]
+        run: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          (while sleep 10; do echo "TOP $(date +%T) $(top -bn1 -w 200 | awk 'NR==3{print} NR>7 && $9>15{printf "%s=%s ", $12, $9}' | tr '\n' ' ')"; done) &
+          node tests/speed/${{ matrix.file }}.ts
