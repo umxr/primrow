@@ -1,9 +1,5 @@
-import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
-
-const run = promisify(execFile);
-const docker = async (...args: string[]) => (await run("docker", args)).stdout.trim();
+import { docker, startContainer } from "./docker.ts";
 
 export interface TestEngine {
   url: string;
@@ -16,8 +12,8 @@ export interface TestEngine {
 }
 
 const runEngine = (heap: string, ...options: string[]) =>
-  docker(
-    ...["run", "--detach", "--rm", "--publish", "127.0.0.1::9200", ...options],
+  startContainer(
+    ...["--publish", "127.0.0.1::9200", ...options],
     ...["--env", "discovery.type=single-node", "--env", "DISABLE_SECURITY_PLUGIN=true"],
     ...["--env", "DISABLE_INSTALL_DEMO_CONFIG=true"],
     // As in compose.yaml. These statistics also write documents, which a test can count.
@@ -46,8 +42,9 @@ async function waitUntilReady(url: string) {
  * indexes, stops the engine, changes its settings, or makes an index that has no place.
  */
 export async function shareOpenSearch(): Promise<Pick<TestEngine, "url">> {
-  const name = process.env.SHARED_TEST_ENGINE;
-  if (!name) throw new Error("Only a test of Vitest can share an engine");
+  const run = process.env.TEST_RUN_PID;
+  if (!run) throw new Error("Only a test of Vitest can share an engine");
+  const name = `primrow-test-${run}`;
   // Docker accepts a name one time, so only the first test file starts the engine. The heap is
   // larger than in compose.yaml, because many test files use the engine at the same time.
   await runEngine("1g", "--name", name).catch((error) => {
