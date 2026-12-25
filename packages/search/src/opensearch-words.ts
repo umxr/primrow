@@ -112,6 +112,11 @@ const MAX_JOINED_PAIRS = 5;
  * field. The other parts are for the exact words.
  */
 const MAX_SIMILAR_PARTS = 700;
+/**
+ * The engine needs 4 times as long to find the words with two errors. A longer text does not need
+ * them, because its other words also find the product.
+ */
+export const MAX_WORDS_WITH_TWO_ERRORS = 3;
 /** The engine itself does not use more similar words than this. */
 const MAX_SIMILAR_WORDS = 50;
 
@@ -200,11 +205,12 @@ export function wordQueries(
   // A part of a word that has fewer than 4 letters has no similar words.
   const share = Math.floor(MAX_SIMILAR_PARTS / (Math.ceil(bytes / 4) * similar.length));
   const max_expansions = Math.min(share, MAX_SIMILAR_WORDS);
+  const fuzziness = words.length > MAX_WORDS_WITH_TWO_ERRORS ? "AUTO:4,99" : "AUTO:4,8";
   return exactQueries.map((exact, index) => {
     const forms = similarForms[index] ?? [];
     if (forms.length === 0) return anyOf(exact);
     // The engine counts a swap of two letters as one error.
-    const errors: Partial<TextQuery> = { operator: "and", fuzziness: "AUTO:4,8", max_expansions };
+    const errors: Partial<TextQuery> = { operator: "and", fuzziness, max_expansions };
     const findSimilar = (form: TextQuery): Query => ({
       multi_match: { ...form, ...errors, fields: similar },
     });

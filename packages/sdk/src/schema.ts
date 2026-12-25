@@ -1541,7 +1541,7 @@ export interface components {
             filters?: components["schemas"]["FilterValues"][];
             page: number;
             /**
-             * @description Only in a search. No product has all words of `q`, so these products have only some of them. Tell the shopper
+             * @description Only in a search. No product has all words of `q`, so these products have only some of them, and a product that the merchant pinned can have none. Tell the shopper
              * @enum {boolean}
              */
             partial?: true;

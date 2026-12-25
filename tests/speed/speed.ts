@@ -92,6 +92,10 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
     "search",
     [["q", `${pick(STYLES)} ${pick(KINDS)} ${word(random(8000), 5)}`]],
   ],
+  "8 words of different products": () => [
+    "search",
+    [["q", Array.from({ length: 8 }, () => pick(random(2) ? STYLES : NAMES)).join(" ")]],
+  ],
   "number with a unit": () => [
     "search",
     [["q", `${1 + random(40)}${pick(["kg", " kg"])} ${pick(KINDS)}`]],
