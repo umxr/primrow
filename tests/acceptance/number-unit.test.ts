@@ -15,12 +15,20 @@ const others = ["k", "m", "s"].flatMap((first) =>
     ["ora", "ine", "utu"].map((end): Item => ({ title: `Poster ${first}${second}${end}` })),
   ),
 );
+const same = (count: number, item: Item) => Array.from({ length: count }, () => item);
 const PRODUCTS: Item[] = [
   { title: "Kettlebell 16 kg" },
   { title: "Bottle 750 ml" },
   { title: "Red T-Shirt" },
   { title: "Rope 16kg" },
   { title: "Pack of 3 men's shirts" },
+  { title: "Tube 10.5 mm" },
+  { title: "Vitamin D 1000iu" },
+  { title: "Case for iPhone 15Pro" },
+  ...same(6, { title: "Pack of 4 socks" }),
+  ...same(3, { title: "Pack 46 clips" }),
+  ...same(6, { title: "Hiking Boots", productType: "Boots", tags: ["10"] }),
+  ...same(3, { title: "Box for 10 boots", productType: "Storage" }),
   ...others,
 ];
 
@@ -81,6 +89,10 @@ it.each([
   ["t-s", "Red T-Shirt"],
   ["3m", "Pack of 3 men's shirts"],
   ["3men", "Pack of 3 men's shirts"],
+  ["10.5m", "Tube 10.5 mm"],
+  // The number of these products has letters.
+  ["d1000", "Vitamin D 1000iu"],
+  ["iphone15", "Case for iPhone 15Pro"],
 ])("completes %s", async (q, title) => {
   expect(await titlesOf("autocomplete", q)).toContain(title);
 });
@@ -88,5 +100,14 @@ it.each([
 it("does not complete a different number, a different unit or two words without a number", async () => {
   for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "posterkaora"]) {
     expect(await titlesOf("autocomplete", q), q).toEqual([]);
+  }
+});
+
+it("keeps the products with the exact number first", async () => {
+  for (const [q, title] of [
+    ["pack of 4", "Pack of 4 socks"],
+    ["10 boots", "Hiking Boots"],
+  ] as const) {
+    expect((await titlesOf("autocomplete", q)).slice(0, 6), q).toEqual(Array(6).fill(title));
   }
 });
