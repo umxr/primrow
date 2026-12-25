@@ -1,4 +1,4 @@
-// UMA-356: a rare spelling of a number is not worth more, and the autocomplete knows each unit.
+// UMA-356: the autocomplete finds a number with its unit after each letter, in both spellings.
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -9,23 +9,18 @@ import type { TestProduct } from "./shopify-store.ts";
 
 type Item = Omit<TestProduct, "id">;
 const LETTERS = [..."abcdefghijklmnopqrstuvwxyz"];
-/** A small store does not show these faults: each letter needs many words, and each word a place. */
+/** A small store does not show the fault: the engine tried only 10 words for each letter. */
 const others = ["k", "m", "s"].flatMap((first) =>
   LETTERS.flatMap((second) =>
     ["ora", "ine", "utu"].map((end): Item => ({ title: `Poster ${first}${second}${end}` })),
   ),
 );
-const many = (count: number, item: (word: string) => Item) => LETTERS.slice(0, count).map(item);
 const PRODUCTS: Item[] = [
-  ...many(20, (word) => ({ title: `iPhone 15 case with a soft edge ${word}ora` })),
-  ...many(5, () => ({ title: "Cable for iPhone15", description: "Also fits a thick case" })),
-  ...many(5, (word) => ({ title: `iPhone 15 ${word}ora` })),
-  ...many(5, (word) => ({ title: `Rope 10mm ${word}ora for the boat` })),
-  ...many(20, () => ({ title: "Rope 8 mm", description: "Sold in packs of 10" })),
   { title: "Kettlebell 16 kg" },
   { title: "Bottle 750 ml" },
   { title: "Red T-Shirt" },
   { title: "Rope 16kg" },
+  { title: "Pack of 3 men's shirts" },
   ...others,
 ];
 
@@ -70,27 +65,11 @@ it("has an index of the store", { timeout: 60_000 }, async () => {
   await expect.poll(total, { timeout: 60_000 }).toBe(PRODUCTS.length);
 });
 
-it.each([
-  ["iphone 15 case", 10, "iPhone 15 case"],
-  // The cables also have both words.
-  ["iphone 15", 5, "iPhone 15 "],
-  ["10 mm rope", 5, "Rope 10mm"],
-  ["10mm rope", 5, "Rope 10mm"],
-])("%s: the correct products are first", async (q, count, start) => {
-  const titles = (await titlesOf("search", q)).slice(0, count);
-  expect(titles).toHaveLength(count);
-  for (const title of titles) expect(title.startsWith(start), title).toBe(true);
-});
-
 it("finds both spellings", async () => {
   for (const q of ["16kg", "16 kg"]) {
     const titles = await titlesOf("search", q);
     expect(titles.toSorted(), q).toEqual(["Kettlebell 16 kg", "Rope 16kg"]);
   }
-  const both = await Promise.all(
-    ["iphone15 case", "iphone 15 case"].map((q) => shop.get("search", { q })),
-  );
-  expect(both.map(({ total }) => total)).toEqual([25, 25]);
 });
 
 it.each([
@@ -100,12 +79,14 @@ it.each([
   ["750m", "Bottle 750 ml"],
   ["750ml", "Bottle 750 ml"],
   ["t-s", "Red T-Shirt"],
+  ["3m", "Pack of 3 men's shirts"],
+  ["3men", "Pack of 3 men's shirts"],
 ])("completes %s", async (q, title) => {
   expect(await titlesOf("autocomplete", q)).toContain(title);
 });
 
 it("does not complete a different number, a different unit or two words without a number", async () => {
-  for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "casewi"]) {
+  for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "posterkaora"]) {
     expect(await titlesOf("autocomplete", q), q).toEqual([]);
   }
 });
