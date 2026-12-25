@@ -1063,6 +1063,22 @@ describe("with the real engine", () => {
     }
   });
 
+  it("does not prefer the rare type when each word of the text is a type", async () => {
+    const typed = (id: string, title: string, type: string) =>
+      product(id, {}, { title: { en: title }, productType: { en: type } });
+    const lamps = Array.from({ length: 200 }, (_, i) =>
+      typed(`lamp ${i}`, `Table lamp with a brass foot ${i}`, "Lamps"),
+    );
+    const tables = Array.from({ length: 8 }, (_, i) =>
+      typed(`table ${i}`, `Oak side table with a small lamp ${i}`, "Tables"),
+    );
+    const { find } = await newStore([...tables, ...lamps, ...others(300)]);
+    for (const text of ["table lamp", "tabel lamp", "table lapm"]) {
+      const found = await find(text);
+      expect(new Set(found.map((id) => id.split(" ")[0])), text).toEqual(new Set(["lamp"]));
+    }
+  });
+
   it("needs the exact parts of a code in their order", async () => {
     const variant = (sku: string) => ({
       ...{ id: sku, sku, available: true, options: [], prices: {} },

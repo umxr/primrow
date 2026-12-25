@@ -226,11 +226,12 @@ export function wordQueries(
 }
 
 /**
- * For each word of the type a little more than for a word in a short title. The engine gives a word
- * in a very short text almost its full value, but less than half of it in a field without a length.
+ * The value for each word of the type. It is large, so that a type is more important than a short
+ * title. It is the same for a rare type. If not, "table lamp" gives the tables first in a store with
+ * few tables.
  */
-const TYPE = 2 * WEIGHTS.title;
-/** A type has few similar ones, and each of them is a part of the search. */
+const TYPE = 3 * WEIGHTS.title;
+/** With all similar types, an autocomplete needs three times as long. */
 const MAX_SIMILAR_TYPES = 3;
 /** The engine needs much time to find similar types for each group of words of a longer text. */
 const MAX_WORDS_WITH_SIMILAR_TYPE = 2;
@@ -246,13 +247,11 @@ export function typeQueries(
   const queries = [...typeKeysIn(words, locale)].flatMap(([value, boost]) =>
     locales.map((name): Query => {
       const field = `types.${name}`;
-      return canBeSimilar && canHaveError(value)
-        ? {
-            fuzzy: {
-              [field]: { value, boost, fuzziness: "AUTO:4,8", max_expansions: MAX_SIMILAR_TYPES },
-            },
-          }
-        : { term: { [field]: { value, boost } } };
+      if (!canBeSimilar || !canHaveError(value)) return { term: { [field]: { value, boost } } };
+      const max_expansions = MAX_SIMILAR_TYPES;
+      const filter = { fuzzy: { [field]: { value, fuzziness: "AUTO:4,8", max_expansions } } };
+      // Without this, the engine gives more to a rare type.
+      return { constant_score: { filter, boost } };
     }),
   );
   return queries.length > 0 ? [{ dis_max: { queries, boost: TYPE } }] : [];
