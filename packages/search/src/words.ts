@@ -154,27 +154,47 @@ export function textKey(text: string, locale: Locale): string {
   return keysOf(splitWords(cleaned) ?? [cleaned.trim()], locale).join(" ");
 }
 
-/** One key for "T-Shirts", "t shirt" and "tshirt". */
-const typeKey = (words: string[]) => words.join("");
-/** The keys of a product type. The second one is for a shopper with a different language. */
-export const typeKeysOf = (type: string, locale: Locale): string[] => [
-  ...new Set([locale, ""].map((each) => typeKey(textKey(type, each).split(" ")))),
-];
-const MAX_TYPE_WORDS = 3;
+const MAX_TYPE_WORDS = 5;
 /** The engine refuses a long text when it also has the parts for the types. */
 const MAX_WORDS_WITH_TYPE = 8;
-/** The keys of the types that a text can name. "Winter boots" can name "Boots" and "Winter Boots". */
-export function typeKeysIn(words: SearchWord[], locale: Locale): string[] {
-  if (words.length > MAX_WORDS_WITH_TYPE) return [];
-  const keys = keysOf(
+/** One key for "T-Shirts", "t shirt" and "tshirt". */
+const typeKey = (words: SearchWord[], locale: Locale) =>
+  keysOf(
     words.map(({ word }) => word),
     locale,
+  ).join("");
+
+/**
+ * The keys of a product type. Each shopper can use its name, so they do not depend on the language of
+ * the type: the English ones are for shoppers in English, and the last one is for all others.
+ */
+export function typeKeysOf(type: string): string[] {
+  // "Slip-On Shoes" is also "slip on shoes", and a search in English does not need the "on".
+  const english = [type, type.replace(HYPHEN, " ")].map((text) =>
+    typeKey(wordsOf(text, "en").needed, "en"),
   );
+  return [...new Set([...english, typeKey(wordsOf(type, "").needed, "")])];
+}
+
+/**
+ * The keys of the types that a text can name, each with its number of words. "Winter boots" can name
+ * "Boots" and "Winter Boots". The words are the necessary ones of `wordsOf`.
+ */
+export function typeKeysIn(words: SearchWord[], locale: Locale): Map<string, number> {
+  if (words.length > MAX_WORDS_WITH_TYPE) return new Map();
   const lengths = Array.from({ length: MAX_TYPE_WORDS }, (_, index) => index + 1);
-  const groups = keys.flatMap((_, start) =>
-    lengths.map((length) => typeKey(keys.slice(start, start + length))),
+  const groups = words.flatMap((_, start) =>
+    lengths
+      .filter((length) => start + length <= words.length)
+      .map((length) => words.slice(start, start + length)),
   );
-  return [...new Set(groups)];
+  return new Map(
+    groups.map((group) => [
+      typeKey(group, locale),
+      // The engine also counts "slip-on" as two words.
+      group.reduce((sum, { word }) => sum + countParts(word), 0),
+    ]),
+  );
 }
 
 /** False for a text of signs only. */

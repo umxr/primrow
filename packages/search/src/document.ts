@@ -291,7 +291,7 @@ export function toDocument(
     },
     types: byLocale(
       Object.entries(productType ?? {}).map(([locale, type]) => ({
-        [locale]: typeKeysOf(type, locale),
+        [locale]: typeKeysOf(type),
       })),
       (keys) => keys.flat(),
     ),

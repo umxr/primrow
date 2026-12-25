@@ -28,12 +28,27 @@ const PRODUCTS: Omit<TestProduct, "id">[] = [
   { title: "Long organic cotton t-shirt with a round neck", ...typeOf("T-Shirts", "Hemden") },
   { title: "Bretter Reiniger", ...typeOf("Care", "Pflege") },
 ];
+/** The merchant writes English types, but French is the default language. The accessories are first. */
+const FRENCH_PRODUCTS: Omit<TestProduct, "id">[] = [
+  { title: "Jeans patch", productType: "Patches" },
+  { title: "Pantalon long en denim bleu avec cinq poches", productType: "Jeans" },
+  { title: "Food and drink bag", productType: "Bags" },
+  { title: "Boisson au citron de Sicile dans une bouteille", productType: "Food and Drink" },
+  { title: "Slip on shoes polish", productType: "Care" },
+  { title: "Chaussures noires en toile avec une semelle souple", productType: "Slip-On Shoes" },
+  { title: "Long sleeve running shirts hanger", productType: "Hangers" },
+  {
+    title: "Haut technique respirant pour les sports en hiver",
+    productType: "Long Sleeve Running Shirts",
+  },
+];
 
 let database: TestDatabase;
 let engine: TestEngine;
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let shop: Shop;
+let frenchShop: Shop;
 
 beforeAll(async () => {
   [database, engine, shopify] = await Promise.all([
@@ -54,6 +69,16 @@ beforeAll(async () => {
     products: PRODUCTS.map((product, index) => ({ id: index + 1, ...product })),
     collections: [],
   });
+  frenchShop = await installShop(server, shopify, "french-type.myshopify.com", {
+    locales: [
+      { locale: "fr", published: true },
+      { locale: "en", published: true },
+    ],
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: FRENCH_PRODUCTS.map((product, index) => ({ id: index + 1, ...product })),
+    collections: [],
+  });
 }, 120_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
@@ -61,12 +86,14 @@ afterAll(async () => {
 });
 
 const idsOf = ({ products }: Results) => products.map(({ id }) => Number(id.split("/").at(-1)));
-it("has an index of the store", { timeout: 60_000 }, async () => {
-  const total = async () => {
-    const response = await shop.search("search");
+it("has an index of each store", { timeout: 60_000 }, async () => {
+  const totalOf = async (each: Shop) => {
+    const response = await each.search("search");
     return response.ok ? ((await response.json()) as Results).total : 0;
   };
-  await expect.poll(total, { timeout: 60_000 }).toBe(PRODUCTS.length);
+  const totals = () => Promise.all([shop, frenchShop].map(totalOf));
+  const expected = [PRODUCTS.length, FRENCH_PRODUCTS.length];
+  await expect.poll(totals, { timeout: 60_000 }).toEqual(expected);
 });
 
 it.each([
@@ -90,6 +117,23 @@ it("uses the type in the language of the shopper", async () => {
   // A shopper can also use the words of the default language.
   expect(idsOf(await shop.get("search", { q: "snowboards", locale: "de" }))[0]).toBe(3);
 });
+
+it.each([
+  ["jeans", "en", [2, 1]],
+  ["jeans", "fr", [2, 1]],
+  // A small word in the type
+  ["food and drink", "en", [4, 3]],
+  ["food & drink", "en", [4, 3]],
+  ["food and drink", "fr", [4, 3]],
+  ["slip on shoes", "en", [6, 5]],
+  ["slip-on shoes", "en", [6, 5]],
+  ["long sleeve running shirts", "en", [8, 7]],
+])(
+  "finds the type of a store with a different default language: %s (%s)",
+  async (q, locale, expected) => {
+    expect(idsOf(await frenchShop.get("search", { q, locale }))).toEqual(expected);
+  },
+);
 
 it("gives the same order in the autocomplete", async () => {
   expect(idsOf(await shop.get("autocomplete", { q: "snowboard" }))[0]).toBe(3);

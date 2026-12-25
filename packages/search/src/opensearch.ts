@@ -44,9 +44,9 @@ import {
   ANALYSIS,
   phraseQueries,
   type Query,
+  smallWordQueries,
   textTemplates,
   typeQueries,
-  wordQueries,
 } from "./opensearch-words.ts";
 import { canHaveError, wordsOf } from "./words.ts";
 
@@ -475,10 +475,7 @@ export function createOpenSearchEngine({
   ): Promise<SearchResult> {
     const { needed, small } = wordsOf(text, query.locale);
     const locales = localesOf(query.locale);
-    const smallWords = wordQueries(
-      small.map((word) => ({ word, isLast: false })),
-      locales,
-    );
+    const smallWords = smallWordQueries(small, locales);
     const matchesWith = (withErrors: boolean): WordMatches => ({
       words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
       better: [...smallWords, ...typeQueries(needed, query.locale, locales, { withErrors })],
