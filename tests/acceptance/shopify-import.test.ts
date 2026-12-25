@@ -135,7 +135,8 @@ async function importStore(store: TestStore) {
 
 const listProductIds = async (storeId: string) => (await catalog.listProductIds(storeId)).sort();
 
-it(
+// Each `it.concurrent` test has its own shop and waits most of the time, so they run together.
+it.concurrent(
   "imports products, variants, prices, translations, metafields and collections",
   async () => {
     const shirt: TestProduct = {
@@ -223,7 +224,7 @@ it(
   IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "shows a product only where the Online Store shows it",
   async () => {
     const products: TestProduct[] = [
@@ -261,6 +262,7 @@ it(
   IMPORT_MS,
 );
 
+// This test reads the full database, so it runs alone.
 it(
   "keeps private metafields out of the database, and secrets out of the log and the download",
   async () => {
@@ -294,7 +296,7 @@ it(
 const expectOneOperationPerQuery = ({ operations }: FalseShop) =>
   expect(new Set(operations.map(({ query }) => query)).size).toBe(operations.length);
 
-it(
+it.concurrent(
   "continues after a download that breaks",
   async () => {
     const { domain, shop } = addShop(newStore({ products: simpleProducts(3000) }));
@@ -310,7 +312,7 @@ it(
   IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "keeps the first products of a download that breaks early",
   async () => {
     const { domain, shop } = addShop(newStore({ products: simpleProducts(300) }));
@@ -323,6 +325,7 @@ it(
   IMPORT_MS,
 );
 
+// This test stops the server, so it runs alone.
 it(
   "continues after the server stops, with a crash or a new release",
   async () => {
@@ -353,7 +356,7 @@ it(
   2 * IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "tries again when Shopify is busy or cannot make the file",
   async () => {
     const { domain, shop } = addShop(newStore({ products: simpleProducts(5) }));
@@ -367,7 +370,7 @@ it(
   IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "tells the merchant when Shopify does not permit the import, and starts again after the correction",
   async () => {
     const { domain, shop } = addShop(newStore({ products: simpleProducts(1) }));
@@ -381,7 +384,7 @@ it(
   IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "imports again after a new installation, and removes what is not on Shopify now",
   async () => {
     const store = () =>
@@ -426,7 +429,7 @@ it(
   IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "imports a store with text that PostgreSQL does not accept, and a store without products",
   async () => {
     const products = [
@@ -449,7 +452,7 @@ const refused = (product: TestProduct): TestProduct => ({
   variants: [{ value: "Red", price: -1 }],
 });
 
-it(
+it.concurrent(
   "does not remove many products because of a new fault in their data",
   async () => {
     const products = simpleProducts(100);
@@ -476,7 +479,7 @@ it(
   2 * IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "removes 1 % of the items that Primrow cannot save, but not more",
   async () => {
     const products = simpleProducts(201);
@@ -523,7 +526,7 @@ it(
   2 * IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "stops early when it cannot save the products of a large store",
   async () => {
     const products = simpleProducts(1200);
@@ -548,7 +551,7 @@ it(
   2 * IMPORT_MS,
 );
 
-it(
+it.concurrent(
   "completes the first import of a store with many products that Primrow cannot save",
   async () => {
     const products = simpleProducts(6).map((p, i) => (i % 2 ? refused(p) : p));
