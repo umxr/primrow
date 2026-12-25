@@ -1,6 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { UnknownStoreError } from "./keys.ts";
-import type { StoreId } from "./model.ts";
+import { type StoreId, UnknownStoreError } from "./model.ts";
 import { inTransaction } from "./transaction.ts";
 
 /** The products of a rule: these IDs, or each product with one of the values. */

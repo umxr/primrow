@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import {
   createKeys,
   createMarkets,
+  createPeople,
   createRuleSets,
   createStoreFilters,
   migrate,
@@ -68,6 +69,7 @@ const app = createApp({
   api: {
     engine: search,
     keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
+    people: createPeople(database),
     markets: createMarkets(keyDatabase),
     storeFilters: {
       ...createStoreFilters(database),

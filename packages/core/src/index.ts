@@ -8,7 +8,6 @@ export {
   type Keys,
   type KeyType,
   UnknownKeyError,
-  UnknownStoreError,
 } from "./keys.ts";
 export { tryLock } from "./lock.ts";
 export { createMarkets, type Markets, type StoreMarkets } from "./markets.ts";
@@ -31,6 +30,18 @@ export type {
   StoreId,
   Variant,
 } from "./model.ts";
+export { UnknownStoreError } from "./model.ts";
+export {
+  createPeople,
+  hasRole,
+  LastOwnerError,
+  type NewPerson,
+  NotOwnerError,
+  type People,
+  type Person,
+  ROLES,
+  type Role,
+} from "./people.ts";
 export {
   createRuleSets,
   type Draft,

@@ -75,6 +75,7 @@ describe("with Shopify", () => {
       iss: "https://example.myshopify.com/admin",
       dest: "https://example.myshopify.com",
       aud: registration.clientId,
+      sub: "1",
       nbf: now - 100,
       exp: now + expiresInS,
     };

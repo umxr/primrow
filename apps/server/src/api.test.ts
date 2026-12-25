@@ -1,5 +1,13 @@
 import { setTimeout } from "node:timers/promises";
-import type { KeyOwner, Keys, Markets, RuleSets, StoreFilters, StoreId } from "@primrow/core";
+import type {
+  KeyOwner,
+  Keys,
+  Markets,
+  People,
+  RuleSets,
+  StoreFilters,
+  StoreId,
+} from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
@@ -44,7 +52,9 @@ function start({
   const storeFilters = { read: readStoreFilters, save: async () => {} };
   const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets };
-  const api = { keys, storeFilters, markets, ruleSets, engine, turns };
+  // Without a platform, the server has no people.
+  const people = {} as People;
+  const api = { keys, people, storeFilters, markets, ruleSets, engine, turns };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(

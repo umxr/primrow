@@ -1,6 +1,5 @@
 import type { Pool } from "pg";
-import { UnknownStoreError } from "./keys.ts";
-import type { Locale, StoreId } from "./model.ts";
+import { type Locale, type StoreId, UnknownStoreError } from "./model.ts";
 
 /** Values that a shopper sees as one value, for example "navy" and "sky" as "blue". */
 export interface ValueGroup {
