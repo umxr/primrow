@@ -1,5 +1,5 @@
 {
-  "mean": 0.918,
+  "mean": 0.959,
   "searches": {
     "linen shirt": 1,
     "jeans": 1,
@@ -69,10 +69,10 @@
     "hand luggage": 1,
     "wedding": 1,
     "gift for men": 1,
-    "a warm hat for winter": 0,
-    "shoes to run on the road": 0,
+    "a warm hat for winter": 1,
+    "shoes to run on the road": 1,
     "couch": 0,
     "pullover": 0,
-    "backpack for school": 0
+    "backpack for school": 1
   }
 }

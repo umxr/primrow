@@ -151,7 +151,7 @@ const SearchParameters = z
   .object({
     q: z.string().trim().max(200).optional().openapi({
       description:
-        "The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Without words, the answer has all products",
+        "The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products",
       example: "linen shirt",
     }),
     sort: z.enum(SORT_ORDERS).default("relevance").openapi({ description: PRICE_SORT }),
@@ -219,6 +219,10 @@ const SearchResults = z
     products: Products,
     total: z.number().int().openapi({ description: "The products on all pages" }),
     page: z.number().int(),
+    partial: z.literal(true).optional().openapi({
+      description:
+        "Only in a search. No product has all words of `q`, so these products have only some of them. Tell the shopper",
+    }),
     redirect: z.string().optional().openapi({
       description:
         "Only in a search. The page that the merchant wants to show for this text, and not the products",
