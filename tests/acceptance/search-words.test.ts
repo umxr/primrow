@@ -35,7 +35,7 @@ const PRODUCTS: Omit<TestProduct, "id">[] = [
   { title: "Fleece top", variants: [{ value: "2XL", price: 5 }] },
 ];
 
-type Results = { products: { id: string; title: string }[]; total: number };
+type Results = { products: { id: string; title: string }[]; total: number; partial?: true };
 
 let database: TestDatabase;
 let engine: TestEngine;
@@ -50,8 +50,9 @@ const read = (endpoint: string, parameters: Record<string, string>) =>
 async function idsOf(endpoint: string, parameters: Record<string, string>) {
   const response = await read(endpoint, parameters);
   expect(response.status, JSON.stringify(parameters)).toBe(200);
-  const { products } = (await response.json()) as Results;
-  return products.map(({ id }) => Number(id.split("/").at(-1)));
+  const { products, partial } = (await response.json()) as Results;
+  // Products with only some of the words are in partial.test.ts.
+  return partial ? [] : products.map(({ id }) => Number(id.split("/").at(-1)));
 }
 /** The best product is first. */
 const search = (q: string, more: Record<string, string> = {}) => idsOf("search", { q, ...more });

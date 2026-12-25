@@ -62,7 +62,9 @@ it("has an index of the store", { timeout: 60_000 }, async () => {
   await expect.poll(total, { timeout: 30_000 }).toBe(PRODUCTS.length);
 });
 
-const idsOf = ({ products }: Results) => products.map(({ id }) => Number(id.split("/").pop()));
+/** Products with only some of the words are in partial.test.ts. */
+const idsOf = ({ products, partial }: Results) =>
+  partial ? [] : products.map(({ id }) => Number(id.split("/").pop()));
 
 async function save(content: RuleSet): Promise<number> {
   const saved = await shop.send("PUT", "rules/draft", { rules: [], ...content });

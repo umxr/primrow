@@ -201,9 +201,11 @@ describe("with the real engine", () => {
         limit: 10,
         ...query,
       });
-    /** Gives the IDs. The best product is first. */
-    const find = async (text: string, locale = "en", more: Partial<SearchQuery> = {}) =>
-      (await search({ text, locale, ...more })).products.map(({ id }) => id);
+    /** Gives the IDs of the products with all words. The best product is first. */
+    const find = async (text: string, locale = "en", more: Partial<SearchQuery> = {}) => {
+      const { products, partial } = await search({ text, locale, ...more });
+      return partial ? [] : products.map(({ id }) => id);
+    };
     const complete = async (text: string, more: Partial<CompletionQuery> = {}) =>
       (await engine.complete(id, { text, locale: "en", market: "uk", limit: 10, ...more })).map(
         ({ id }) => id,
@@ -970,6 +972,12 @@ describe("with the real engine", () => {
     const { find } = await newStore([named("Kettlebell 16kg"), named("Kettlebell 16 kg")]);
     expect(await find("16 kg", "en", { synonyms })).toHaveLength(2);
     expect(await find("weight", "en", { synonyms })).toEqual(["Kettlebell 16 kg"]);
+  });
+
+  it("joins only the first 5 pairs of a number and a word", async () => {
+    const { complete } = await newStore([named("Weights 1kg 2kg 3kg 4kg")]);
+    expect(await complete("1 kg 2 kg 3 kg")).toEqual(["Weights 1kg 2kg 3kg 4kg"]);
+    expect(await complete("1 kg 2 kg 3 kg 4 kg")).toEqual([]);
   });
 
   it("does not need a small word, but puts a product that has it first", async () => {

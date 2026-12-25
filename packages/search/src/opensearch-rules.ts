@@ -12,6 +12,8 @@ export interface Matches {
   small?: Query[];
 }
 
+export type WordMatches = Matches & Required<Pick<Matches, "words">>;
+
 /**
  * A score has only 24 bits. When we add a large number to it, two almost equal scores become equal,
  * and the products change places. When we multiply it by a power of two, it keeps all of its bits.
