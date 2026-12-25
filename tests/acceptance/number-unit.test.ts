@@ -25,6 +25,9 @@ const PRODUCTS: Item[] = [
   { title: "Tube 10.5 mm" },
   { title: "Vitamin D 1000iu" },
   { title: "Case for iPhone 15Pro" },
+  { title: "ข้าว 5 กก" },
+  { title: "ข้าว 50 กรัม" },
+  { title: "หมวก 50 มล" },
   ...same(6, { title: "Pack of 4 socks" }),
   ...same(3, { title: "Pack 46 clips" }),
   ...same(6, { title: "Hiking Boots", productType: "Boots", tags: ["10"] }),
@@ -101,6 +104,11 @@ it("does not complete a different number, a different unit or two words without 
   for (const q of ["6k", "16m", "50m", "kettlebell 1 6k", "posterkaora"]) {
     expect(await titlesOf("autocomplete", q), q).toEqual([]);
   }
+});
+
+it("needs each part of a word that the engine cuts, for example in Thai", async () => {
+  expect(await titlesOf("autocomplete", "ข้าว 5กก")).toEqual(["ข้าว 5 กก"]);
+  expect(await titlesOf("autocomplete", "หมวก 5กก")).toEqual([]);
 });
 
 it("keeps the products with the exact number first", async () => {
