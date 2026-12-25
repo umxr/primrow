@@ -1,14 +1,10 @@
 // UMA-306: `pnpm speed` fails when a type of request is too slow in a store with 250,000 products.
-import { createRequire } from "node:module";
 import { setTimeout as sleep } from "node:timers/promises";
+import { connectDatabase } from "../../apps/server/src/database.ts";
 import { createCatalog, createKeys, migrate, type Product } from "../../packages/core/src/index.ts";
 import { startOpenSearch } from "../acceptance/opensearch.ts";
 import { startPostgres } from "../acceptance/postgres.ts";
 import { createPrimrowServer } from "../acceptance/primrow-server.ts";
-
-const { Pool } = createRequire(new URL("../../packages/core/package.json", import.meta.url))(
-  "pg",
-) as { Pool: new (settings: { connectionString: string }) => Parameters<typeof createCatalog>[0] };
 
 const PRODUCTS = Number(process.env.PRODUCTS ?? 250_000);
 /** The 95th percentile on the server. */
@@ -149,7 +145,7 @@ process.once("SIGINT", async () => {
 try {
   // The engine starts slowly, and the save does not need it.
   const database = await containers[0];
-  const pool = new Pool({ connectionString: database.url });
+  const pool = connectDatabase(database.url);
   stops.push(() => pool.end());
   await migrate(pool);
   const catalog = createCatalog(pool);
