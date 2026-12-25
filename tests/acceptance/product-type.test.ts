@@ -27,6 +27,12 @@ const PRODUCTS: Omit<TestProduct, "id">[] = [
   { title: "T-shirt bag", ...typeOf("Bags", "Taschen") },
   { title: "Long organic cotton t-shirt with a round neck", ...typeOf("T-Shirts", "Hemden") },
   { title: "Bretter Reiniger", ...typeOf("Care", "Pflege") },
+  {
+    title: "Nova phone",
+    ...typeOf("Phones", "Telefone"),
+    description: "A fast phone with a case.",
+  },
+  { title: "Leather phone case", ...typeOf("Accessories", "Zubehör") },
 ];
 /** The merchant writes English types, but French is the default language. The accessories are first. */
 const FRENCH_PRODUCTS: Omit<TestProduct, "id">[] = [
@@ -105,7 +111,10 @@ it.each([
   ["t-shirt", [6, 5]],
   ["t shirt", [6, 5]],
   ["tshirt", [6, 5]],
+  // The text names a case, and the type of the case is a general one.
+  ["phone case", [9, 8]],
   // Typing errors
+  ["phone caes", [9, 8]],
   ["snowbord", [3, 1, 2]],
   ["wintr boots", [4, 1]],
 ])("%s", async (q, expected) => {
