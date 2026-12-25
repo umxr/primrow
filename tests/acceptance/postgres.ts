@@ -1,9 +1,5 @@
-import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
-
-const run = promisify(execFile);
-const docker = async (...args: string[]) => (await run("docker", args)).stdout.trim();
+import { docker, startContainer } from "./docker.ts";
 
 export interface TestDatabase {
   url: string;
@@ -38,8 +34,8 @@ const SCHEMA_QUERY = `
 
 /** Starts an empty PostgreSQL of the version that Primrow uses. It keeps its data in memory. */
 export async function startPostgres(): Promise<TestDatabase> {
-  const id = await docker(
-    ...["run", "--detach", "--rm", "--publish", "127.0.0.1::5432"],
+  const id = await startContainer(
+    ...["--publish", "127.0.0.1::5432"],
     ...["--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_PASSWORD=test", "postgres:18"],
   );
   const stop = async () => void (await docker("rm", "--force", "--volumes", id));
