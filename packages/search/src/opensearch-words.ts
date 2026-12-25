@@ -116,7 +116,7 @@ const MAX_SIMILAR_PARTS = 700;
  * The engine needs 4 times as long to find the words with two errors. A longer text does not need
  * them, because its other words also find the product.
  */
-const MAX_WORDS_WITH_TWO_ERRORS = 3;
+export const MAX_WORDS_WITH_TWO_ERRORS = 3;
 /** The engine itself does not use more similar words than this. */
 const MAX_SIMILAR_WORDS = 50;
 

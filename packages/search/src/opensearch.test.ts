@@ -83,8 +83,7 @@ describe("with a false engine", () => {
     const search = engine.search(randomUUID() as StoreId, query);
     await expect(search).rejects.toMatchObject({ name: "SearchEngineError" });
     expect(performance.now() - start).toBeLessThan(800);
-    // The search counts the exact and the similar words at the same time.
-    expect(requests).toBe(3);
+    expect(requests).toBe(2);
   });
 
   it("asks again without the synonyms only when the refused search has one", async () => {
@@ -106,23 +105,51 @@ describe("with a false engine", () => {
     expect(await requestsFor("sofa")).toBe(2);
   });
 
-  it("gives the products with the exact words when it cannot list the similar ones", async () => {
+  /** The engine refuses some searches. The others count 2 exact words or 3 similar ones. */
+  async function startRefusingEngine(isRefused: (body: string, isCount: boolean) => boolean) {
     const engine = await startEngine(async (request, response) => {
       const body = Buffer.concat(await request.toArray()).toString();
-      const isSimilar = body.includes("fuzziness");
       const isCount = body.includes('"track_total_hits":false');
       const isPartial = body.includes('"minimum_should_match":2');
-      const refusal = { error: { type: "too_many_clauses" }, status: 400 };
       const hits = isCount
-        ? { hits: [{ _id: "1", _score: isSimilar ? 3 : 2 }] }
+        ? { hits: [{ _id: "1", _score: body.includes("fuzziness") ? 3 : 2 }] }
         : { total: { value: isPartial ? 7 : 0 }, hits: [] };
-      const isRefused = isSimilar && !isCount;
-      response.writeHead(isRefused ? 400 : 200, { "content-type": "application/json" });
-      response.end(JSON.stringify(isRefused ? refusal : { hits }));
+      const refusal = { error: { type: "too_many_clauses" }, status: 400 };
+      const status = isRefused(body, isCount) ? 400 : 200;
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(status === 400 ? refusal : { hits }));
     });
-    const query = { text: "blue cotton shrit xyzzy", locale: "en", market: "uk", limit: 1 };
-    const result = await engine.search(randomUUID() as StoreId, query);
-    expect(result).toMatchObject({ total: 7, partial: true });
+    return (text: string, synonyms?: Synonyms) => {
+      const query = { text, synonyms, locale: "en", market: "uk", limit: 1 };
+      return engine.search(randomUUID() as StoreId, query);
+    };
+  }
+
+  it.each([
+    ["list", false],
+    ["count", true],
+  ])(
+    "gives the products with the exact words when it cannot %s the similar ones",
+    async (_, no) => {
+      const search = await startRefusingEngine(
+        (body, isCount) => body.includes("fuzziness") && isCount === no,
+      );
+      for (const text of ["blue cotton shrit xyzzy", "cotton shrit xyzzy"]) {
+        expect(await search(text), text).toMatchObject({ total: 7, partial: true });
+      }
+    },
+  );
+
+  it("leaves out the synonyms before the similar words", async () => {
+    const bodies: string[] = [];
+    const search = await startRefusingEngine((body) => {
+      bodies.push(body);
+      return body.includes("fuzziness") && body.includes("couch");
+    });
+    const synonyms = createSynonyms([{ from: ["sofa"], to: ["couch"] }]);
+    await search("blue cotton shrit sofa", synonyms);
+    const similar = bodies.filter((body) => body.includes("fuzziness"));
+    expect(similar.some((body) => !body.includes("couch"))).toBe(true);
   });
 
   it("starts each of its searches in a turn, and fails when one of them gets no turn", async () => {
@@ -1014,6 +1041,31 @@ describe("with the real engine", () => {
     expect(await find("vitamin a")).toEqual(["2", "1"]);
     expect(await find("vitamni a")).toEqual(["2", "1"]);
     expect(await find("on shoes")).toEqual(["4", "3"]);
+  });
+
+  it("shows no similar or partial products when a filter excludes the correct ones", async () => {
+    const typed = (title: string, type: string) =>
+      product(title, {}, { title: { en: title }, productType: { en: type } });
+    const { find, search } = await newStore([
+      typed("Warm hat for long winter days", "Hats"),
+      typed("Worm hat for long winter days", "Toys"),
+      typed("Hat for long winter nights", "Toys"),
+      typed("Hat", "Bags"),
+    ]);
+    const types = (type: string): Partial<SearchQuery> => ({
+      filters: [{ by: "productType", values: [type] }],
+    });
+    // The first text is short, and the second one is long.
+    for (const [exact, similar] of [
+      ["warm hat", "wrarm hat"],
+      ["warm hat for long winter days", "wrarm hat for long winter days"],
+    ] as const) {
+      expect(await find(exact, "en", types("Toys")), exact).toEqual([]);
+      expect(await find(similar), similar).toEqual(["Warm hat for long winter days"]);
+      expect(await search({ text: similar, ...types("Bags") }), similar).toMatchObject({
+        products: [],
+      });
+    }
   });
 
   /** The engine gives a rare word a higher score, so a small store does not show each fault. */
