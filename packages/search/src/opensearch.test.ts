@@ -106,6 +106,25 @@ describe("with a false engine", () => {
     expect(await requestsFor("sofa")).toBe(2);
   });
 
+  it("gives the products with the exact words when it cannot list the similar ones", async () => {
+    const engine = await startEngine(async (request, response) => {
+      const body = Buffer.concat(await request.toArray()).toString();
+      const isSimilar = body.includes("fuzziness");
+      const isCount = body.includes('"track_total_hits":false');
+      const isPartial = body.includes('"minimum_should_match":2');
+      const refusal = { error: { type: "too_many_clauses" }, status: 400 };
+      const hits = isCount
+        ? { hits: [{ _id: "1", _score: isSimilar ? 3 : 2 }] }
+        : { total: { value: isPartial ? 7 : 0 }, hits: [] };
+      const isRefused = isSimilar && !isCount;
+      response.writeHead(isRefused ? 400 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify(isRefused ? refusal : { hits }));
+    });
+    const query = { text: "blue cotton shrit xyzzy", locale: "en", market: "uk", limit: 1 };
+    const result = await engine.search(randomUUID() as StoreId, query);
+    expect(result).toMatchObject({ total: 7, partial: true });
+  });
+
   it("starts each of its searches in a turn, and fails when one of them gets no turn", async () => {
     let requests = 0;
     const engine = await startEngine((_request, response) => {

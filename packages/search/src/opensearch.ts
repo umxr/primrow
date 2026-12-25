@@ -485,9 +485,7 @@ export function createOpenSearchEngine({
     const exact = await list(shopper, query, exactMatches, order, options);
     // A pinned product tells nothing about the words, because it does not need them.
     const isFound = Math.max(exact.total, exact.products.length) > (query.rules?.pin.length ?? 0);
-    const others = isFound ? undefined : await findOtherMatches();
-    if (others) {
-      const { matches, isPartial } = others;
+    for (const { matches, isPartial } of isFound ? [] : await findOtherMatches()) {
       const result = await listAndCount(shopper, query, matches, order, options).catch(
         ignoreRefusal,
       );
@@ -503,27 +501,37 @@ export function createOpenSearchEngine({
       return undefined;
     }
 
-    /** Gives undefined when only the filters or the rules exclude the products with the exact words. */
+    /**
+     * Gives the best matches first. The next ones are for a refusal of the engine. Gives none when
+     * only the filters or the rules exclude the products with the exact words.
+     */
     async function findOtherMatches() {
       const canHaveErrors = needed.some(({ word }) => canHaveError(word));
-      const similarMatches = canHaveErrors ? matchesWith(true) : undefined;
+      const similarMatches = canHaveErrors ? [matchesWith(true)] : [];
       // The number of words is of no use here, and the autocomplete must be fast.
       if (isIncomplete && !query.rules) {
-        return similarMatches && { matches: similarMatches, isPartial: false };
+        return similarMatches.map((matches) => ({ matches, isPartial: false }));
       }
-      const all = similarMatches ? [exactMatches, similarMatches] : [exactMatches];
-      const most = await Promise.all(
-        all.map(({ words }) => findMostWords(shopper, query.market, words).catch(ignoreRefusal)),
+      const all = await Promise.all(
+        [exactMatches, ...similarMatches].map(async (matches) => {
+          const most = await findMostWords(shopper, query.market, matches.words).catch(
+            ignoreRefusal,
+          );
+          return { matches, most: most ?? 0, isPartial: most !== matches.words.length };
+        }),
       );
-      const complete = all.find(({ words }, index) => most[index] === words.length);
-      if (complete === exactMatches) return undefined;
-      if (complete) return { matches: complete, isPartial: false };
-      const minimum_should_match = Math.max(...most.map((count = 0) => count));
-      // For the same number of words, the exact ones are better.
-      const best = all[most.indexOf(minimum_should_match)];
-      if (isIncomplete || !best || minimum_should_match === 0) return undefined;
-      const words = [{ bool: { should: best.words, minimum_should_match } }];
-      return { matches: { ...best, words }, isPartial: true };
+      if (!all[0]?.isPartial) return [];
+      return (
+        all
+          .filter(({ most, isPartial }) => most > 0 && !(isPartial && isIncomplete))
+          // For the same number of words, the exact ones are better and stay first.
+          .sort((one, other) => other.most - one.most)
+          .map(({ matches, most, isPartial }) => {
+            if (!isPartial) return { matches, isPartial };
+            const words = [{ bool: { should: matches.words, minimum_should_match: most } }];
+            return { matches: { ...matches, words }, isPartial };
+          })
+      );
     }
   }
 
