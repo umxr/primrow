@@ -39,13 +39,16 @@ function createShopify() {
     if (request.url === "/admin/oauth/access_token") {
       const isJson = request.headers["content-type"]?.includes("json");
       const body = isJson ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text));
-      exchanges.push({ shop: String(request.headers["x-test-shop"]), body });
+      const isOnline = body.requested_token_type?.endsWith(":online-access-token");
+      // The server asks for an online token only to know who the user is.
+      if (!isOnline) exchanges.push({ shop: String(request.headers["x-test-shop"]), body });
       const app = [publicApp, customApp].find(({ id }) => id === body.client_id);
       if (app?.secret !== body.client_secret) return reply(401, { error: "invalid_client" });
       const [access_token, refresh_token] = ["shpat_", "shprt_"].map(
         (prefix) => prefix + randomBytes(16).toString("hex"),
       ) as [string, string];
       tokens.push(access_token, refresh_token);
+      if (isOnline) return reply(200, { access_token, associated_user: { id: 1 } });
       return reply(200, {
         access_token,
         refresh_token,
