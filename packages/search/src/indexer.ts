@@ -196,10 +196,14 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
         signal.throwIfAborted();
         await write(storeId, [next], page);
         // The shoppers continue to see each change. The new index can also have an older page.
-        await writeNextChanges(store, storeId, live ? [live, next] : [next]);
+        if (live) await writeNextChanges(store, storeId, [live, next]);
+        // No shopper waits for these changes, and the new index has them. Without this, the engine
+        // gets each product of a new store two times.
+        else await store.forgetChanges(page);
         count += page.length;
         page = await store.readProductsAfter(page.at(-1)?.id ?? "");
       }
+      if (!live) await writeChangesTo(next, storeId, store);
       await engine.makeLive(storeId, next, live);
       log(`The index of store ${storeId} is new and has ${count} products`);
     }

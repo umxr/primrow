@@ -47,6 +47,7 @@ export default async function setup() {
   const isOld = (pid: number) => pid === process.pid || !isActive(pid);
   // Without Docker there are no containers, and many tests do not need it.
   await removeContainers(isOld).catch(() => {});
-  await Promise.all([OPENSEARCH_IMAGE, POSTGRES_IMAGE].map(download)).catch(() => {});
+  // A test that needs a missing image shows the error.
+  await Promise.allSettled([OPENSEARCH_IMAGE, POSTGRES_IMAGE].map(download));
   return () => removeContainers((pid) => pid === process.pid).catch(() => {});
 }

@@ -133,10 +133,15 @@ function stopAll() {
   return end;
 }
 async function startAll() {
-  const database = await startPostgres();
-  stops.push(database.stop);
-  const engine = await startOpenSearch();
-  stops.push(engine.stop);
+  const keep = async <T extends { stop(): Promise<void> }>(start: Promise<T>) => {
+    const started = await start;
+    stops.push(started.stop);
+    return started;
+  };
+  const starts = [keep(startPostgres()), keep(startOpenSearch())] as const;
+  // When one start fails, the other container must also have its ID before the stop.
+  await Promise.allSettled(starts);
+  const [database, engine] = await Promise.all(starts);
   const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
     TRUSTED_PROXIES: "1",
   });
