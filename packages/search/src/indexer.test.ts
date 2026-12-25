@@ -331,6 +331,24 @@ it("has each change from the time of the copy in the old and in the new index", 
   expect([await find(store.id, "blue"), await find(store.id, "red")]).toEqual([["a"], []]);
 }, 40_000);
 
+it("writes each product of a new store one time, and also a change during the build", async () => {
+  // The build reads the products by their ID, but the oldest change is the highest ID here.
+  const ids = Array.from({ length: 1200 }, (_, i) => String(9999 - i));
+  const store = await newStore(ids.map((id) => product(id, "Hat")));
+  const written: string[] = [];
+  startIndexer({
+    async write(index, writes) {
+      // This change comes after the build read the product.
+      if (written.length === 0) await store.saveProducts([product("8800", "Glove")]);
+      written.push(...writes.map(({ id }) => id));
+      return engine.write(index, writes);
+    },
+  });
+  await soon(() => find(store.id, "glove"), ["8800"]);
+  await soon(() => store.readChangedProducts(), []);
+  expect(written.toSorted()).toEqual([...ids, "8800"].toSorted());
+});
+
 it("deletes the index of a store that disappears during a build, and continues", async () => {
   const store = await newStore([product("1", "Hat")]);
   startIndexer({
