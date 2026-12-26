@@ -162,6 +162,30 @@ describe("the sign-in page", () => {
     expect([...hosts]).toEqual([server.url]);
   });
 
+  it("operates by keyboard only", async () => {
+    const { address, change, find } = await newShop();
+    await change("Olive", { signIn: true });
+    await page.goto(server.url);
+    await button("Send the link").waitFor();
+    await page.keyboard.type(address("olive"));
+    await page.keyboard.press("Enter");
+    const received = () => mail.mails.at(-1);
+    await vi.waitUntil(() => received()?.to.includes(address("olive")), WAIT);
+    await page.goto(/http:\S+#sign-in=[\w-]+/.exec(received()?.text ?? "")?.[0] ?? "");
+    await button("Sign in").waitFor();
+    // The second key press must not sign the person out.
+    await page.keyboard.press("Enter");
+    await row("Olive Example").waitFor();
+    await page.keyboard.press("Enter");
+    await page.getByLabel("Eda Example can sign in without Shopify").focus();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await told("status", "Eda Example");
+    expect(await find("Eda")).toMatchObject({ signIn: true });
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("People");
+  });
+
   it("does not use the link before the person selects the button", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
@@ -231,7 +255,7 @@ describe("the sign-in page", () => {
     await page.goto(link);
     await button("Sign in").click();
     await button("Sign out").waitFor();
-    await vi.waitUntil(() => late, WAIT);
+    await vi.waitUntil(() => late !== undefined, WAIT);
     await late;
     await page.waitForTimeout(200);
     expect(await button("Sign out").count()).toBe(1);
