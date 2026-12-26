@@ -1,0 +1,239 @@
+import { type FormEvent, useRef, useState } from "react";
+import type { CallServer } from "./server.ts";
+
+const ROLES = ["owner", "editor", "viewer"] as const;
+export type Role = (typeof ROLES)[number];
+
+export interface Person {
+  id: string;
+  name: string;
+  /** Only a verified address. */
+  email?: string;
+  role: Role;
+  signIn: boolean;
+  isInvited: boolean;
+  isYou: boolean;
+}
+
+const roleOptions = ROLES.map((role) => (
+  <option key={role} value={role}>
+    {role}
+  </option>
+));
+
+interface RowProps {
+  person: Person;
+  isOwner: boolean;
+  hasSignIn: boolean;
+  isBusy: boolean;
+  onSave: (person: Person) => Promise<boolean>;
+  onRemove: (person: Person) => void;
+  onUndo: () => void;
+}
+
+function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUndo }: RowProps) {
+  /** The changes that the owner did not save yet. */
+  const [draft, setDraft] = useState<Partial<Person>>({});
+  /** The second click removes the person. */
+  const [isSelected, setIsSelected] = useState(false);
+  const { name, email, role, signIn } = { ...person, ...draft };
+  const isChanged = role !== person.role || signIn !== person.signIn;
+
+  return (
+    <tr>
+      <th scope="row">
+        {name} {person.isYou && <span className="tag">You</span>}
+        {person.isInvited && <span className="tag">Invited</span>}
+        {email !== name && <div className="detail">{email ?? "No verified email address"}</div>}
+      </th>
+      <td>
+        {isOwner ? (
+          <select
+            aria-label={`Role of ${name}`}
+            value={role}
+            onChange={(event) => setDraft({ ...draft, role: event.target.value as Role })}
+          >
+            {roleOptions}
+          </select>
+        ) : (
+          role
+        )}
+      </td>
+      {hasSignIn && (
+        <td>
+          {isOwner && email && !person.isInvited ? (
+            <input
+              type="checkbox"
+              aria-label={`${name} can sign in without Shopify`}
+              checked={signIn}
+              onChange={(event) => setDraft({ ...draft, signIn: event.target.checked })}
+            />
+          ) : signIn ? (
+            "Yes"
+          ) : (
+            "No"
+          )}
+        </td>
+      )}
+      {isOwner && (
+        <td className="actions">
+          {isChanged && (
+            <>
+              <button
+                type="button"
+                className="main"
+                aria-label={`Save ${name}`}
+                disabled={isBusy}
+                onClick={async () => {
+                  if (await onSave({ ...person, role, signIn })) setDraft({});
+                }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                aria-label={`Undo ${name}`}
+                onClick={() => {
+                  setDraft({});
+                  onUndo();
+                }}
+              >
+                Undo
+              </button>
+            </>
+          )}
+          {person.isInvited && !isChanged && (
+            <button
+              type="button"
+              aria-label={`${isSelected ? "Confirm: remove" : "Remove"} ${name}`}
+              disabled={isBusy}
+              onClick={() => (isSelected ? onRemove(person) : setIsSelected(true))}
+              onBlur={() => setIsSelected(false)}
+            >
+              {isSelected ? "Confirm: remove" : "Remove"}
+            </button>
+          )}
+        </td>
+      )}
+    </tr>
+  );
+}
+
+interface PeopleProps {
+  callServer: CallServer;
+  people: Person[];
+  isOwner: boolean;
+  /** The server has a sign-in outside of Shopify. */
+  hasSignIn: boolean;
+  /** Reads the people again. */
+  onChange: () => Promise<void>;
+}
+
+export function People({ callServer, people, isOwner, hasSignIn, onChange }: PeopleProps) {
+  const [error, setError] = useState<string>();
+  const [message, setMessage] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  /** Gives false when the server refused the work. */
+  async function run(work: () => Promise<string>) {
+    setIsBusy(true);
+    setError(undefined);
+    setMessage(undefined);
+    try {
+      const done = await work();
+      await onChange();
+      setMessage(done);
+      // The button with the focus goes away.
+      heading.current?.focus();
+      return true;
+    } catch (error) {
+      setError((error as Error).message);
+      return false;
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  const save = ({ id, name, role, signIn, isInvited }: Person) =>
+    run(async () => {
+      // The sign-in of an invited person is always on.
+      const changes = isInvited ? { role } : { role, signIn };
+      await callServer("PUT", `/v1/people/${id}`, changes);
+      return `Saved: ${name}.`;
+    });
+  const remove = ({ id, name }: Person) =>
+    run(async () => {
+      await callServer("DELETE", `/v1/people/${id}`);
+      return `${name} has no access now.`;
+    });
+  async function invite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const isDone = await run(async () => {
+      const data = Object.fromEntries(new FormData(form));
+      const { email } = await callServer<Person>("POST", "/v1/people", data);
+      return `${email} can now sign in at ${location.origin}. Tell this person, because Primrow sends no invitation.`;
+    });
+    if (isDone) form.reset();
+  }
+
+  return (
+    <section aria-labelledby="people">
+      <h2 id="people" ref={heading} tabIndex={-1}>
+        People
+      </h2>
+      <p className="detail">
+        A viewer reads all. An editor also changes the filters and the rules. An owner also changes
+        the people and the API keys.
+      </p>
+      {isOwner && hasSignIn && (
+        <p className="detail">
+          Shopify does not tell Primrow when a person leaves your company. Then also remove the
+          sign-in without Shopify here.
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <p role="status">{message}</p>
+      <div className="wide">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Role</th>
+              {hasSignIn && <th scope="col">Sign-in without Shopify</th>}
+              {isOwner && <td />}
+            </tr>
+          </thead>
+          <tbody>
+            {people.map((person) => (
+              <PersonRow
+                key={person.id}
+                {...{ person, isOwner, hasSignIn, isBusy }}
+                onSave={save}
+                onRemove={remove}
+                onUndo={() => setError(undefined)}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {isOwner && hasSignIn && (
+        <form onSubmit={invite}>
+          <label>
+            Email <input name="email" type="email" required maxLength={254} />
+          </label>
+          <label>
+            Role{" "}
+            <select name="role" defaultValue="editor">
+              {roleOptions}
+            </select>
+          </label>
+          <button type="submit" disabled={isBusy}>
+            Invite
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
