@@ -20,6 +20,8 @@ export interface FalseGoogle {
   exchanges: number;
   /** Google does not answer. */
   isDown: boolean;
+  /** Google accepts the connection, but gives no answer. */
+  isSilent: boolean;
   /** Does what the page of Google does after the person selected an account. Gives the next address. */
   select(authorizationUrl: string, account: GoogleAccount): string;
   /** The account for each browser that opens the page of Google. */
@@ -37,6 +39,7 @@ export async function startFalseGoogle(): Promise<FalseGoogle> {
 
   const server = createServer(async (request, response) => {
     if (google.isDown) return void request.socket.destroy();
+    if (google.isSilent) return;
     const answer = (status: number, body: object) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
@@ -114,6 +117,7 @@ export async function startFalseGoogle(): Promise<FalseGoogle> {
     clientSecret: "google-secret",
     exchanges: 0,
     isDown: false,
+    isSilent: false,
     account: { email: "", email_verified: false },
     select(authorizationUrl, account) {
       const { searchParams: request } = new URL(authorizationUrl);

@@ -227,6 +227,14 @@ describe("the sign-in page", () => {
     await button("Send the link").waitFor();
     expect(await page.getByRole("alert").count()).toBe(0);
 
+    // The next try starts without the old message.
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await told("alert", "Google cannot prove");
+    await askForLink(address("olive"));
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await page.goto(`${server.url}/#sign-in-problem=busy`);
+    await told("alert", "Wait");
+
     hd = "example.com";
     await page.getByRole("link", { name: "Continue with Google" }).click();
     await row("Olive Example").waitFor();
@@ -296,6 +304,18 @@ describe("the sign-in page", () => {
     await page.goto(link);
     await button("Sign in").click();
     await told("alert", /used or too old/);
+    await button("Send the link").waitFor();
+  });
+
+  it("offers a new link also when the server gives no answer after a refusal", async () => {
+    await page.goto(server.url);
+    await button("Send the link").waitFor();
+    await page.route("**/auth/session", (route) =>
+      route.request().method() === "GET" ? route.abort() : route.continue(),
+    );
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await told("alert", "The server does not answer");
     await button("Send the link").waitFor();
   });
 
