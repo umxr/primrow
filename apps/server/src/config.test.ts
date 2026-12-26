@@ -74,6 +74,32 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the sign-in with Google", () => {
+    const settings = {
+      PUBLIC_URL: "https://search.example.com",
+      SMTP_URL: "smtps://mail.example.com",
+      EMAIL_FROM: "primrow@example.com",
+      GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: "hidden",
+    };
+    const load = (changes: object) => loadConfig({ ...valid, ...settings, ...changes });
+
+    it("is optional", () => {
+      expect(load({}).GOOGLE_CLIENT_ID).toBe(settings.GOOGLE_CLIENT_ID);
+      const empty = { GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "" };
+      expect(load(empty).GOOGLE_CLIENT_ID).toBeUndefined();
+    });
+
+    it.each([
+      ["GOOGLE_CLIENT_ID", { GOOGLE_CLIENT_ID: "" }],
+      ["GOOGLE_CLIENT_SECRET", { GOOGLE_CLIENT_SECRET: "" }],
+      ["PUBLIC_URL", { PUBLIC_URL: "", SMTP_URL: "", EMAIL_FROM: "" }],
+    ])("tells that %s is missing, and shows no value", (name, changes) => {
+      expect(() => load(changes)).toThrow(name);
+      expect(() => load(changes)).not.toThrow("hidden");
+    });
+  });
+
   it("starts without Shopify, also when Docker Compose gives empty settings", () => {
     const config = loadConfig({ ...valid, SHOPIFY_APPS: "", ENCRYPTION_KEY: "" });
     expect([config.SHOPIFY_APPS, config.ENCRYPTION_KEY]).toEqual([undefined, undefined]);

@@ -38,6 +38,7 @@ section {
 }
 
 button,
+.button,
 input,
 select {
   padding: 0.35rem 0.7rem;
@@ -47,12 +48,22 @@ select {
   border-radius: 0.5rem;
   font: inherit;
 }
-button {
+button,
+.button {
   font-weight: 550;
   cursor: pointer;
 }
-button:hover {
+:is(button, .button):hover {
   background: #f1f1f1;
+}
+.button {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  text-decoration: none;
+}
+.button svg {
+  width: 1.1rem;
 }
 button.main {
   color: #fff;

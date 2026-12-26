@@ -112,6 +112,18 @@ A person can also sign in at the address of your server, with a link in an email
 - With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.
 - One client can ask for 30 links at once, and then for one each 5 seconds. Behind a proxy, this needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, all people share the limit.
 
+#### Sign in with Google
+
+People can also use a Google account. This is optional, and it needs the three settings above.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of the type **Web application**.
+2. Add the redirect URI `https://search.example.com/auth/google/callback`, with your `PUBLIC_URL` at the start.
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and start the server again.
+
+- An owner must permit the address first, as for the link.
+- Primrow asks Google only for the email address. It stores no token of Google.
+- It accepts a Gmail address, and an address of a company that uses Google Workspace. For each other address, [Google cannot prove who owns it now](https://developers.google.com/identity/sign-in/web/backend-auth), so the person must use the link by email.
+
 ## Search with the API
 
 Do you use JavaScript or TypeScript? [`@primrow/sdk`](packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository.
