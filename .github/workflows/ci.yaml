@@ -55,6 +55,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      # The downloads continue while the next steps run. PostgreSQL is small and the first that the test needs.
+      - run: (docker compose pull --quiet postgres; docker compose pull --quiet opensearch) >/dev/null 2>&1 &
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
