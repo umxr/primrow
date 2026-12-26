@@ -1,5 +1,5 @@
 // UMA-307: the pages for the sign-in and for the people, in a real browser.
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPages, startBrowser } from "./browser.ts";
 import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
@@ -127,6 +127,9 @@ const row = (name: string) => section("People").getByRole("row").filter({ hasTex
 /** Waits for a text that a screen reader also tells. */
 const told = (role: "alert" | "status", text: string | RegExp) =>
   page.getByRole(role).filter({ hasText: text }).waitFor();
+
+/** The page tells that it saved, and then it reads the list again. A button stays until the end. */
+const gone = (locator: Locator) => vi.waitUntil(async () => (await locator.count()) === 0, WAIT);
 
 async function askForLink(email: string) {
   const count = mail.mails.length;
@@ -518,7 +521,7 @@ describe("the people", () => {
     await button("Save Eda Example").click();
     await told("status", "Eda Example");
     expect(await find("Eda")).toMatchObject({ role: "viewer", signIn: true });
-    expect(await button("Save Eda Example").count()).toBe(0);
+    await gone(button("Save Eda Example"));
   });
 
   it("keep a change that a different owner made after this page came", async () => {
@@ -551,7 +554,7 @@ describe("the people", () => {
     await page.getByLabel("Role of Vic Example").selectOption("editor");
     await button("Save Vic Example").click();
     await vi.waitUntil(async () => !(await box.isChecked()), WAIT);
-    expect(await button(/^Save/).count()).toBe(0);
+    await gone(button(/^Save/));
     await page.getByLabel("Role of Eda Example").selectOption("viewer");
     await button("Save Eda Example").click();
     await told("status", "Eda Example");
