@@ -8,7 +8,7 @@ import type { CookieOptions } from "hono/utils/cookie";
 import type { PersonLogin } from "./api.ts";
 import { limitBody } from "./body-limit.ts";
 import { clientOf } from "./client-address.ts";
-import type { SendEmail } from "./email.ts";
+import { isNotSent, type SendEmail } from "./email.ts";
 import { content, failure } from "./http.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 
@@ -122,7 +122,8 @@ export function addSignInRoutes(
       const { code, name } = error as Error & { code?: string };
       log(`The server did not send an email for a sign-in: ${code ?? name}`);
       // Without the database, the link stays until it is too old.
-      if (token) await signIn.dropLink(token).catch(() => {});
+      if (token && isNotSent(error as { code?: string }))
+        await signIn.dropLink(token).catch(() => {});
     }
   }
 

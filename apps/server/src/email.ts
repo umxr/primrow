@@ -8,6 +8,16 @@ export interface Email {
 /** The message of an error can contain the address, but its code cannot. */
 export type SendEmail = (email: Email) => Promise<void>;
 
+/** These errors occur only before the text of the email. */
+const BEFORE_TEXT = ["EDNS", "EAUTH", "EENVELOPE"];
+
+/**
+ * After each other error, for example a slow answer, the person can have the email. A server that
+ * refuses the connection has no code of its own in this library.
+ */
+export const isNotSent = (error: { code?: string; originalCode?: string }) =>
+  BEFORE_TEXT.includes(error.code ?? "") || error.originalCode === "ECONNREFUSED";
+
 const TIMEOUT_MS = 10_000;
 
 export function createEmailSender(url: string, from: string): SendEmail {
