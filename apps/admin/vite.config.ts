@@ -3,5 +3,9 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
-  server: { proxy: { "/readyz": "http://localhost:3000" } },
+  server: {
+    proxy: Object.fromEntries(
+      ["/readyz", "/auth", "/v1", "/shopify"].map((path) => [path, "http://localhost:3000"]),
+    ),
+  },
 });

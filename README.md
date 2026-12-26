@@ -91,14 +91,14 @@ Each person who opens the app in the Shopify admin gets a role:
 | Owner  | Also make and delete API keys, and change the role of each other person |
 
 - The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor.
-- An owner changes a role with `PUT /v1/people/{id}` and `{ "role": "viewer" }`. `GET /v1/people` lists the people. The app has no page for this yet.
+- An owner changes a role on the page of the app, or with `PUT /v1/people/{id}` and `{ "role": "viewer" }`. `GET /v1/people` lists the people.
 - A store always keeps one owner who came from Shopify.
 - Primrow asks Shopify for the name and the email address of a person one time, when the person opens the app for the first time. It deletes them together with the data of the store.
 - A secret key has no role. It can do all that an owner can do, but it cannot read or change the people.
 
 ### Sign in without Shopify
 
-A person can also sign in at the address of your server, with a link in an email. The app has no page for this yet, only the API. Set these three settings together:
+A person can also sign in at the address of your server, with a link in an email. The page there shows the people and the API keys of each store that gave access. Set these three settings together:
 
 | Setting      | Value                                                                         |
 | ------------ | ----------------------------------------------------------------------------- |
@@ -106,8 +106,8 @@ A person can also sign in at the address of your server, with a link in an email
 | `SMTP_URL`   | Your email server, such as `smtps://user:password@mail.example.com`           |
 | `EMAIL_FROM` | The sender of the emails, such as `Primrow <primrow@example.com>`             |
 
-- **An owner must permit it for each person:** `PUT /v1/people/{id}` with `{ "role": "editor", "signIn": true }`. Shopify does not tell Primrow when a person leaves your company, so also send `"signIn": false` when this occurs. It operates immediately. The sessions of the person also end, but not while a different merchant on your server permits the same address.
-- **An owner can invite an address:** `POST /v1/people` with `{ "email": "...", "role": "viewer" }`. Primrow does not send an invitation, so tell the person the address of your server. `DELETE /v1/people/{id}` removes an invited person.
+- **An owner must permit it for each person** on the page of the app, or with `PUT /v1/people/{id}` with `{ "signIn": true }`. Shopify does not tell Primrow when a person leaves your company, so also send `"signIn": false` when this occurs. It operates immediately. The sessions of the person also end, but not while a different merchant on your server permits the same address.
+- **An owner can invite an address** on the page of the app, or with `POST /v1/people` with `{ "email": "...", "role": "viewer" }`. Primrow does not send an invitation, so tell the person the address of your server. `DELETE /v1/people/{id}` removes an invited person.
 - `POST /auth/link` sends the link. It operates one time, for 15 minutes. `POST /auth/session` uses it and sets a cookie for 14 days.
 - With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.
 - One client can ask for 30 links at once, and then for one each 5 seconds. Behind a proxy, this needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, all people share the limit.
@@ -314,7 +314,7 @@ Shoppers do not see a draft. Do these steps to give it to them:
 
 ## Develop
 
-You need Node.js 24, pnpm and Docker.
+You need Node.js 24, pnpm, Docker and Google Chrome. The tests of the pages use Chrome. Set `CHROME_PATH` if it is not in its usual place.
 
 ```sh
 pnpm install

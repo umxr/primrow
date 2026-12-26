@@ -1,0 +1,185 @@
+/* Looks like the Shopify admin around it, but loads nothing from Shopify: the same page has the
+   sign-in outside of Shopify, and a script of a different company could read its token. */
+:root {
+  color: #303030;
+  background: #f1f1f1;
+  font:
+    14px / 1.45 system-ui,
+    sans-serif;
+  accent-color: #303030;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.25rem 1rem 3rem;
+}
+h1 {
+  font-size: 1.25rem;
+}
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+p {
+  margin: 0.5rem 0;
+  max-width: 45rem;
+}
+section {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: #fff;
+  border-radius: 0.75rem;
+  box-shadow:
+    0 1px 2px #0002,
+    0 0 0 1px #0000000f;
+}
+
+button,
+input,
+select {
+  padding: 0.35rem 0.7rem;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #8a8a8a;
+  border-radius: 0.5rem;
+  font: inherit;
+}
+button {
+  font-weight: 550;
+  cursor: pointer;
+}
+button:hover {
+  background: #f1f1f1;
+}
+button.main {
+  color: #fff;
+  background: #303030;
+  border-color: #303030;
+}
+button.main:hover {
+  background: #1a1a1a;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:is(button, input, select, a):focus-visible {
+  outline: 2px solid #005bd3;
+  outline-offset: 1px;
+}
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+[role="alert"] {
+  padding: 0.6rem 0.8rem;
+  background: #fee8e7;
+  border-radius: 0.5rem;
+}
+p[role="status"] {
+  padding: 0.6rem 0.8rem;
+  background: #e3f6e8;
+  border-radius: 0.5rem;
+}
+[role="status"]:empty {
+  padding: 0;
+  margin: 0;
+}
+
+.detail {
+  color: #616161;
+  font-weight: 400;
+}
+.tag {
+  margin-left: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  background: #e3e3e3;
+  border-radius: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.bar button {
+  margin-left: auto;
+}
+.wide {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 0.6rem 0.75rem 0.6rem 0;
+  border-bottom: 1px solid #ebebeb;
+  text-align: left;
+}
+tbody th {
+  /* A long address must not push the other columns out of view on a phone. */
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+}
+thead th {
+  color: #616161;
+  font-weight: 550;
+}
+.actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.actions button + button {
+  margin-left: 0.4rem;
+}
+ul {
+  padding: 0;
+  list-style: none;
+}
+li {
+  padding: 0.35rem 0;
+}
+.facts {
+  display: flex;
+  gap: 1.25rem;
+  color: #616161;
+}
+code {
+  padding: 0.1rem 0.3rem;
+  background: #f1f1f1;
+  border-radius: 0.3rem;
+  overflow-wrap: anywhere;
+}
+
+/* The table is wider than a phone. The buttons for a change must stay visible. */
+@media (max-width: 40rem) {
+  .actions {
+    position: sticky;
+    right: 0;
+    padding-right: 0;
+    background: #fff;
+  }
+  .actions button {
+    display: block;
+    width: 100%;
+  }
+  .actions button + button {
+    margin: 0.4rem 0 0;
+  }
+}
+
+/* Only a script moves the focus to these. */
+[tabindex="-1"]:focus {
+  outline: none;
+}

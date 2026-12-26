@@ -155,8 +155,8 @@ async function newShop() {
   const find = async (email: string) =>
     (await people()).find((person) => person.email?.toLowerCase() === email.toLowerCase());
   const change = async (email: string, changes: object) => {
-    const { id, role } = (await find(email)) ?? {};
-    return (await inShopify(OWNER, "PUT", `/v1/people/${id}`, { role, ...changes })).status;
+    const { id } = (await find(email)) ?? {};
+    return (await inShopify(OWNER, "PUT", `/v1/people/${id}`, changes)).status;
   };
   const invite = (email: string, role = "editor") =>
     inShopify(OWNER, "POST", "/v1/people", { email, role });

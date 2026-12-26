@@ -24,6 +24,8 @@ export interface PrimrowServer {
    */
   openApp(shop: string, user?: string): Promise<Response>;
   readImport(shop: string): Promise<Response>;
+  /** The token that App Bridge gives to the admin page. */
+  idToken(shop: string, user?: string): string;
   /** Sends a request to the API as the admin page of this merchant does. */
   asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
   /**
@@ -48,7 +50,8 @@ export async function createPrimrowServer(
   shopifyUrl: string,
   /** The default address has no search engine. */
   engineUrl = "http://127.0.0.1:1",
-  settings: Record<string, string> = {},
+  /** Some settings contain the address of the server. */
+  settings: Record<string, string> | ((url: string) => Record<string, string>) = {},
 ): Promise<PrimrowServer> {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -66,7 +69,7 @@ export async function createPrimrowServer(
     SHOPIFY_APPS: `${app.id}:${app.secret}`,
     ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     FAKE_SHOPIFY_URL: shopifyUrl,
-    ...settings,
+    ...(typeof settings === "function" ? settings(url) : settings),
   };
   let server: ChildProcess | undefined;
   let log = "";
@@ -113,6 +116,7 @@ export async function createPrimrowServer(
 
   return {
     url,
+    idToken,
     get pid() {
       return server?.pid;
     },

@@ -236,6 +236,11 @@ describe("a change of a role", () => {
     const { open, setRole, people, send, rolesFor } = await newShop();
     for (const user of [AGENCY, EDA]) expect(await open(user)).toBe(200);
     expect((await setRole(AGENCY, "Eda", "admin")).status).toBe(400);
+    const noChange = await send(AGENCY, "PUT", "/v1/people/any", {});
+    expect([noChange.status, await noChange.json()]).toEqual([
+      400,
+      { error: "Send a role or signIn" },
+    ]);
     expect((await setRole(AGENCY, "Agnes", "viewer")).status).toBe(409);
     expect((await setRole(AGENCY, "Eda", "owner")).status).toBe(200);
     // Two owners who remove each other at the same time cannot leave the store without one.
