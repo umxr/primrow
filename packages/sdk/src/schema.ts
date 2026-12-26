@@ -173,6 +173,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find the collections of the store */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    page?: number;
+                    /** @description A part of the title. Without it, the answer has all collections */
+                    q?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page, in the order of the titles */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Collections"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/collections/{id}/products": {
         parameters: {
             query?: never;
@@ -734,6 +820,358 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/preview/collections/{id}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the products of a collection with the draft of the rules
+         * @description Shows what the shoppers get after the draft is published, and why. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
+                     * @example [
+                     *       "vendor",
+                     *       "option.Color",
+                     *       "price"
+                     *     ]
+                     */
+                    count?: string[];
+                    /** @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries */
+                    country?: string;
+                    /** @description Only products that a shopper can buy */
+                    "filter.available"?: true;
+                    /** @description The highest price, in the market */
+                    "filter.price.max"?: number;
+                    /** @description The lowest price, in the market */
+                    "filter.price.min"?: number;
+                    /** @description One of these tags */
+                    "filter.tag"?: string[];
+                    /** @description One of these product types */
+                    "filter.type"?: string[];
+                    /** @description One of these vendors */
+                    "filter.vendor"?: string[];
+                    /**
+                     * @description The filters with a name of the merchant: filter.option.<name>, filter.metafield.<key>, filter.number.<key>.min and filter.number.<key>.max
+                     * @example {
+                     *       "filter.option.Color": [
+                     *         "Red",
+                     *         "Blue"
+                     *       ],
+                     *       "filter.number.custom.weight.max": 200
+                     *     }
+                     */
+                    filters?: {
+                        [key: string]: string[] | number;
+                    };
+                    /** @description The products on each page. page * limit can be 10000 at most */
+                    limit?: number;
+                    /** @description The language. A text without a translation is in the default language */
+                    locale: string;
+                    /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+                    market?: string;
+                    page?: number;
+                    /** @description "collection" is the order of the merchant. The price is the lowest price of a product. Products without a price are last */
+                    sort?: "collection" | "price_asc" | "price_desc";
+                };
+                header?: never;
+                path: {
+                    /** @description The ID of the collection. Encode it, because it can contain a slash */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Preview"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/preview/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search with the draft of the rules
+         * @description Shows what the shoppers get after the draft is published, and why. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /**
+                     * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
+                     * @example [
+                     *       "vendor",
+                     *       "option.Color",
+                     *       "price"
+                     *     ]
+                     */
+                    count?: string[];
+                    /** @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries */
+                    country?: string;
+                    /** @description Only products that a shopper can buy */
+                    "filter.available"?: true;
+                    /** @description The highest price, in the market */
+                    "filter.price.max"?: number;
+                    /** @description The lowest price, in the market */
+                    "filter.price.min"?: number;
+                    /** @description One of these tags */
+                    "filter.tag"?: string[];
+                    /** @description One of these product types */
+                    "filter.type"?: string[];
+                    /** @description One of these vendors */
+                    "filter.vendor"?: string[];
+                    /**
+                     * @description The filters with a name of the merchant: filter.option.<name>, filter.metafield.<key>, filter.number.<key>.min and filter.number.<key>.max
+                     * @example {
+                     *       "filter.option.Color": [
+                     *         "Red",
+                     *         "Blue"
+                     *       ],
+                     *       "filter.number.custom.weight.max": 200
+                     *     }
+                     */
+                    filters?: {
+                        [key: string]: string[] | number;
+                    };
+                    /** @description The products on each page. page * limit can be 10000 at most */
+                    limit?: number;
+                    /** @description The language. A text without a translation is in the default language */
+                    locale: string;
+                    /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+                    market?: string;
+                    page?: number;
+                    /** @description The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
+                    q?: string;
+                    /** @description The price is the lowest price of a product. Products without a price are last */
+                    sort?: "relevance" | "price_asc" | "price_desc";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Preview"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the names of some products
+         * @description For the products of a rule, because a draft of a product is in no search. The answer has the order of the request, and no entry for a product that does not exist.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Repeat the parameter for more products. 100 at most */
+                    id: string[];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NamedProducts"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1325,6 +1763,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the language and the markets of the store */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The store */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Store"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1341,6 +1851,19 @@ export interface components {
              * @enum {string}
              */
             type: "public" | "secret";
+        };
+        Collection: {
+            id: string;
+            /** @description Also counts the drafts */
+            products: number;
+            /** @description In the default language of the store */
+            title: string;
+        };
+        Collections: {
+            collections: components["schemas"]["Collection"][];
+            page: number;
+            /** @description The collections on all pages */
+            total: number;
         };
         Completions: {
             products: components["schemas"]["Product"][];
@@ -1399,6 +1922,19 @@ export interface components {
                 value: string;
             }[];
         };
+        NamedProduct: {
+            id: string;
+            image?: {
+                url: string;
+            };
+            /** @description False when no market has the product, such as a draft */
+            isPublished: boolean;
+            /** @description In the default language of the store */
+            title: string;
+        };
+        NamedProducts: {
+            products: components["schemas"]["NamedProduct"][];
+        };
         NewApiKey: {
             /**
              * @description Only for you
@@ -1419,6 +1955,16 @@ export interface components {
             rules: components["schemas"]["Rule"][];
             /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
             synonyms?: components["schemas"]["Synonym"][];
+        };
+        Preview: components["schemas"]["SearchResults"] & {
+            products?: components["schemas"]["PreviewProduct"][];
+        };
+        PreviewProduct: components["schemas"]["Product"] & {
+            /**
+             * @description The action of the draft that gives the product its place. Absent when it has none
+             * @enum {string}
+             */
+            rule?: "pin" | "bury" | "boost";
         };
         Product: {
             /** @description True when a shopper can buy one or more variants */
@@ -1553,6 +2099,26 @@ export interface components {
             redirect?: string;
             /** @description The products on all pages */
             total: number;
+        };
+        Store: {
+            /**
+             * @description The default language
+             * @example en
+             */
+            locale: string;
+            /** @description The first market also has the shoppers from all countries that are in no market */
+            markets: {
+                /**
+                 * @example [
+                 *       "GB",
+                 *       "IE"
+                 *     ]
+                 */
+                countries: string[];
+                /** @example GBP */
+                currency: string;
+                id: string;
+            }[];
         };
         StoreFilter: {
             groups?: components["schemas"]["FilterGroup"][];

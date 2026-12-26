@@ -79,6 +79,9 @@ export interface ListRules {
   boost: RuleTarget[];
 }
 
+/** The action that decided the level of a product. */
+export type RuleMark = "pin" | "bury" | "boost";
+
 /** What each list of products needs. */
 export interface ListQuery {
   locale: Locale;
@@ -225,6 +228,15 @@ export interface SearchEngine {
    * the same request can operate later.
    */
   listCollection(storeId: StoreId, query: CollectionQuery, inTurn?: InTurn): Promise<SearchResult>;
+  /**
+   * Tells which action of the rules each of these products has. A product without an action is not in
+   * the answer. Has the errors of `listCollection`.
+   */
+  markRules(
+    storeId: StoreId,
+    query: { ids: string[]; rules: ListRules },
+    inTurn?: InTurn,
+  ): Promise<Map<string, RuleMark>>;
   /** Asks the servers to make a new index of all products. Does not wait for it. */
   requestRebuild(storeId: StoreId): Promise<void>;
 

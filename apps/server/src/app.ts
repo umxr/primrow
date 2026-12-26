@@ -23,6 +23,7 @@ export interface AppDependencies {
     | "people"
     | "storeFilters"
     | "markets"
+    | "catalog"
     | "ruleSets"
     | "engine"
     | "turns"

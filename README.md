@@ -304,11 +304,20 @@ For some search texts, a page is better than a list of products. The same draft 
 
 Shoppers do not see a draft. Do these steps to give it to them:
 
-1. Search with `rules=draft` and your secret key to examine the draft.
+1. Search with `/v1/preview/search` or `/v1/preview/collections/{id}/products` and your secret key to examine the draft.
 2. Send `{ "version": 3 }` to `POST /v1/rules/publish`, with the `version` that the answer to the draft gave you. The change is visible in less than 10 seconds and needs no new index.
 
 - When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
 - `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. To bring it back, save its `rules`, `synonyms` and `redirects` as the draft and publish it. A save replaces the full set, so it removes the parts that you do not send.
+
+#### Build your own screen for the rules
+
+These endpoints give a screen what it needs. They accept a secret key, and each person who can open the page of the app. A public key gets status 403, and a page of a different site gets no access.
+
+- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`.
+- `/v1/store` gives the default language and the markets. The first market also has the shoppers from all other countries.
+- `/v1/collections` finds collections by a part of the title in `q`. It has `page` and `limit`, as a search.
+- `/v1/products?id=...&id=...` gives the titles of 100 products at most, also of drafts, because a rule contains only their IDs.
 
 `/openapi.json` describes all endpoints, also those for the keys.
 

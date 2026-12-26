@@ -257,7 +257,9 @@ describe("with the real engine", () => {
       (await engine.complete(id, { text, locale: "en", market: "uk", limit: 10, ...more })).map(
         ({ id }) => id,
       );
-    return { id, index, search, find, complete, listCollection };
+    const mark = async (rules: ListRules, ids: string[]) =>
+      Object.fromEntries(await engine.markRules(id, { ids, rules }));
+    return { id, index, search, find, complete, listCollection, mark };
   }
   /** The ID is the title. */
   const named = (title: string, changes: Partial<Product> = {}) =>
@@ -383,8 +385,26 @@ describe("with the real engine", () => {
     expect((await find("bekt", "en", { rules: pin })).slice(0, 2)).toEqual(["Hat", "Belt"]);
   });
 
+  it("tells the action of each product, and the same one that the list used", async () => {
+    const ids = ["Belt", "Bell", "Hat", "Coat"];
+    const { mark } = await newStore(ids.map((id) => named(id)));
+    const byId = (...values: string[]) => [{ by: "id" as const, values }];
+    const boost = byId("Belt", "Bell", "Hat");
+    const rules = rulesWith({ pin: ["Belt", "Missing"], bury: byId("Belt", "Bell"), boost });
+    expect(await mark(rules, ids)).toEqual({ Belt: "pin", Bell: "bury", Hat: "boost" });
+    expect(await mark(rules, ["Hat"]), "only the products of the page").toEqual({ Hat: "boost" });
+    expect(await mark(rules, [])).toEqual({});
+    expect(await mark(rulesWith({}), ids)).toEqual({});
+    expect(await mark(rulesWith({ bury: byId("Coat") }), ids)).toEqual({ Coat: "bury" });
+
+    const page = Array.from({ length: 100 }, (_, index) => `Product ${index}`);
+    const large = await newStore(page.map((id) => named(id)));
+    const marks = await large.mark(rulesWith({ boost: byId(...page) }), page);
+    expect(Object.keys(marks)).toHaveLength(100);
+  });
+
   it("accepts the largest rules together with a long text", async () => {
-    const { find } = await newStore([named("Hat"), named("Coat")]);
+    const { find, mark } = await newStore([named("Hat"), named("Coat")]);
     const many = (length: number) => Array.from({ length }, (_, index) => `Product ${index}`);
     // 5 rules can have 250 parts together, and each metafield is a different field of the engine.
     const targets = many(84).map((name) => ({ by: "metafield" as const, name, values: many(10) }));
@@ -401,6 +421,8 @@ describe("with the real engine", () => {
         text === "hat" ? ["Coat", "Hat"] : ["Coat"],
       );
     }
+    const page = [...many(99), "Hat"];
+    expect(await mark(rulesWith({ boost: targets, bury: targets }), page)).toEqual({});
     // Without a product, the engine also looks for typing errors.
     const missing = rulesWith({ ...rules, pin: many(250) });
     for (const locale of ["en", "fr"]) {
