@@ -299,6 +299,53 @@ describe("the sign-in page", () => {
     await button("Send the link").waitFor();
   });
 
+  it("shows the session of a good link when the refusal of an older link comes late", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await page.goto(server.url);
+    const good = await askForLink(address("olive"));
+    const late = Promise.withResolvers<void>();
+    let isFirst = true;
+    await page.route("**/auth/session", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const wait = isFirst ? late.promise : new Promise((resolve) => setTimeout(resolve, 500));
+      isFirst = false;
+      await wait;
+      await route.continue();
+    });
+    const signedIn = page.waitForResponse(
+      (response) => response.request().method() === "POST" && response.status() === 200,
+    );
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await page.goto(good);
+    await button("Sign in").click();
+    late.resolve();
+    await signedIn;
+    await button("Sign out").waitFor();
+    await page.waitForTimeout(200);
+    expect(await button("Sign out").count()).toBe(1);
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
+  it("tells that a link is used also when the old session ended", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await signIn(address("olive"));
+    await row("Olive Example").waitFor();
+    await context.clearCookies();
+    await page.route("**/auth/session", async (route) => {
+      if (route.request().method() === "POST") {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      await route.continue();
+    });
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await button("Send the link").waitFor();
+    await told("alert", /used or too old/);
+  });
+
   it("forgets an old error when the person signs out", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
@@ -521,6 +568,8 @@ describe("the people", () => {
     await told("alert", "Your role does not permit this");
     await vi.waitUntil(async () => (await page.getByRole("combobox").count()) === 0, WAIT);
     expect(await button("Create key").count()).toBe(0);
+    // The page must not show a value that it did not save.
+    expect(await row("Vic Example").getByRole("cell").first().textContent()).toBe("viewer");
   });
 
   it("tell a saved change also when the page cannot read the list again", async () => {
@@ -610,6 +659,24 @@ describe("the people", () => {
     await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
     expect(await find("guest")).toBeUndefined();
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
+  });
+
+  it("let a held Tab key go past the buttons", async () => {
+    const { domain, address, invite, ask } = await newShop();
+    await invite(address("guest"), "viewer");
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    await button(/^Delete/).waitFor();
+    for (const name of [`Remove ${address("guest")}`, /^Delete/]) {
+      await button(name).focus();
+      await page.keyboard.press("Shift+Tab");
+      const isFocused = () => button(name).evaluate((one) => one === document.activeElement);
+      await page.keyboard.down("Tab");
+      expect(await isFocused()).toBe(true);
+      await page.keyboard.down("Tab");
+      await page.keyboard.up("Tab");
+      expect(await isFocused()).toBe(false);
+    }
   });
 
   it.each([
