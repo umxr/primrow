@@ -41,6 +41,7 @@ beforeAll(async () => {
   server = await createPrimrowServer(database.url, shopify.url, undefined, (url) => ({
     PUBLIC_URL: url,
     SMTP_URL: mail.url,
+    TRUSTED_PROXIES: "1",
     EMAIL_FROM: "Primrow <primrow@example.com>",
     ADMIN_DIR: pages.folder,
     GOOGLE_CLIENT_ID: google.clientId,
@@ -58,8 +59,11 @@ afterAll(async () => {
 let context: BrowserContext;
 let page: Page;
 let errors: string[];
+let client = 0;
 beforeEach(async () => {
-  context = await browser.newContext();
+  // Each test comes from its own network, because the server limits the sign-ins of one client.
+  const headers = { "x-forwarded-for": `10.2.0.${++client}` };
+  context = await browser.newContext({ extraHTTPHeaders: headers });
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];
