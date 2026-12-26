@@ -36,6 +36,9 @@ const publicUrl = z.url({ protocol: /^https?$/ }).transform((text, context) => {
   return origin;
 });
 
+/** An address, or a name with an address in "<" and ">". */
+const EMAIL_FROM = /^([^<>\r\n]*<[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/;
+
 /** All of these settings are necessary for the sign-in without a platform. */
 const SIGN_IN = ["PUBLIC_URL", "SMTP_URL", "EMAIL_FROM"] as const;
 
@@ -53,9 +56,9 @@ const schema = z
     TRUSTED_PROXIES: optional(z.coerce.number().int().min(0).max(10)),
     /** The address of this server in a browser. */
     PUBLIC_URL: optional(publicUrl),
-    SMTP_URL: optional(z.url({ protocol: /^smtps?$/ })),
+    SMTP_URL: optional(z.url({ protocol: /^smtps?$/, hostname: /./ })),
     /** For example "Primrow <primrow@example.com>". */
-    EMAIL_FROM: optional(z.string().regex(/^[^<>\r\n]*<?[^\s<>@]+@[^\s<>@]+>?$/, "Use an address")),
+    EMAIL_FROM: optional(z.string().regex(EMAIL_FROM, "Use an address")),
   })
   .superRefine((settings, context) => {
     const present = SIGN_IN.filter((name) => settings[name] !== undefined);

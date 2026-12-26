@@ -21,6 +21,12 @@ export interface Person {
   isInvited: boolean;
 }
 
+/** A person who sends a request. An owner must permit each login outside of the platform. */
+export interface Login {
+  id: string;
+  isOutsidePlatform: boolean;
+}
+
 export interface NewPerson {
   name: string;
   email?: string | undefined;
@@ -39,29 +45,29 @@ export interface People {
   /** The person who came first is first. */
   list(storeId: StoreId): Promise<Person[]>;
   /**
-   * Gives undefined when the person does not belong to the organization of the store. With
-   * `signIn`, also when the person cannot sign in without the platform.
+   * Gives undefined when the person does not belong to the organization of the store, and when an
+   * owner does not permit this login now.
    */
-  findRole(storeId: StoreId, personId: string, signIn: boolean): Promise<Role | undefined>;
+  findRole(storeId: StoreId, person: Login): Promise<Role | undefined>;
 
-  // `changedBy` is the ID of the person who asks. The functions below throw a NotOwnerError when this
-  // person is not an owner now, and a PeopleConflictError when the change is not possible.
+  // `changedBy` is the person who asks. The functions below throw a NotOwnerError when this person is
+  // not an owner now or lost the login, and a PeopleConflictError when the change is not possible.
 
   /** Permits the sign-in of an address that is not in the organization. */
   invite(
     storeId: StoreId,
     person: { email: string; role: Role },
-    changedBy: string,
+    changedBy: Login,
   ): Promise<Person>;
   /** Gives undefined when the organization has no such person. Without `signIn`, it stays. */
   change(
     storeId: StoreId,
     personId: string,
     changes: { role: Role; signIn?: boolean | undefined },
-    changedBy: string,
+    changedBy: Login,
   ): Promise<Person | undefined>;
   /** Only for an invited person. Gives false when the organization has no such person. */
-  remove(storeId: StoreId, personId: string, changedBy: string): Promise<boolean>;
+  remove(storeId: StoreId, personId: string, changedBy: Login): Promise<boolean>;
 }
 
 export const MAX_PEOPLE = 500;
@@ -80,20 +86,30 @@ const toPerson = ({ email, ...person }: PersonRow): Person => ({
   ...(email !== null && { email }),
 });
 const COLUMNS = 'person.id, name, email, role, signs_in as "signIn", is_invited as "isInvited"';
+/**
+ * Makes small letters of A to Z only. With other letters, the address of a different person could
+ * look the same. In SQL, use `lower(email collate "C")`.
+ */
+export const toAddress = (email: string) =>
+  email.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 const isSameAddress = (one: string | null, other: string) =>
-  one?.toLowerCase() === other.toLowerCase();
+  one !== null && toAddress(one) === toAddress(other);
 
 /**
- * A person can hold a request until an owner takes the role away. The lock makes such a change wait
- * for the end of this transaction.
+ * A person can hold a request until an owner takes the role or the login away. The lock makes such a
+ * change wait for the end of this transaction.
  */
-export async function requireOwner(client: PoolClient, storeId: StoreId, personId: string) {
+export async function requireOwner(
+  client: PoolClient,
+  storeId: StoreId,
+  { id, isOutsidePlatform }: Login,
+) {
   const { rowCount } = await client.query(
     `select from person
-     where id = $2 and role = 'owner'
+     where id = $2 and role = 'owner' and (signs_in or not $3)
        and organization_id = (select organization_id from store where id = $1)
      for share`,
-    [storeId, personId],
+    [storeId, id, isOutsidePlatform],
   );
   if (rowCount === 0) throw new NotOwnerError("Only an owner can do this");
 }
@@ -117,7 +133,7 @@ export function createPeople(pool: Pool): People {
   /** Gives the people who the owner `changedBy` can change until the end of the transaction. */
   const inOrganization = <T>(
     storeId: StoreId,
-    changedBy: string,
+    changedBy: Login,
     work: (people: PersonRow[], client: PoolClient, organizationId: string | null) => Promise<T>,
   ) =>
     inTransaction(pool, async (client) => {
@@ -145,7 +161,8 @@ export function createPeople(pool: Pool): People {
       const invited = await client.query<{ id: string }>(
         `update person
          set is_invited = false, name = $3, role = case when $4 then 'owner' else role end
-         where organization_id = $1 and is_invited and lower(email) = lower($2)
+         where organization_id = $1 and is_invited
+           and lower(email collate "C") = lower($2 collate "C")
          returning id`,
         [organizationId, email ?? null, name, ownsAccount],
       );
@@ -170,11 +187,11 @@ export function createPeople(pool: Pool): People {
       return rows.map(toPerson);
     },
 
-    async findRole(storeId, personId, signIn) {
+    async findRole(storeId, { id, isOutsidePlatform }) {
       const { rows } = await pool.query<{ role: Role }>(
         `select role from person join store using (organization_id)
          where store.id = $1 and person.id = $2 and (signs_in or not $3)`,
-        [storeId, personId, signIn],
+        [storeId, id, isOutsidePlatform],
       );
       return rows[0]?.role;
     },

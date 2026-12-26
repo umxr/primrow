@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { type StoreId, UnknownStoreError } from "./model.ts";
-import { requireOwner } from "./people.ts";
+import { type Login, requireOwner } from "./people.ts";
 import { inTransaction } from "./transaction.ts";
 
 /** The pages of a storefront show a public key to all people. A secret key can change the store. */
@@ -33,7 +33,7 @@ export interface Keys {
    */
   create(
     storeId: StoreId,
-    key: Pick<ApiKey, "type" | "name"> & { madeBy?: { key: string } | { person: string } },
+    key: Pick<ApiKey, "type" | "name"> & { madeBy?: { key: string } | { person: Login } },
   ): Promise<Required<ApiKey>>;
   /** The oldest key is first. */
   list(storeId: StoreId): Promise<ApiKey[]>;

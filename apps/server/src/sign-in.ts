@@ -110,22 +110,26 @@ export function addSignInRoutes(
 
   /** After the answer, so that its time does not tell if the address has access. */
   async function sendLink(email: string) {
+    let token: string | undefined;
     try {
       const link = await signIn.createLink(email);
       if (!link) return;
+      token = link.token;
       // A browser does not send the part after "#" to a server, so the token is in no log.
-      const text = emailText(`${publicUrl}/#sign-in=${link.token}`);
+      const text = emailText(`${publicUrl}/#sign-in=${token}`);
       await sendEmail({ to: link.email, subject: "Sign in to Primrow", text });
     } catch (error) {
       const { code, name } = error as Error & { code?: string };
       log(`The server did not send an email for a sign-in: ${code ?? name}`);
+      // Without the database, the link stays until it is too old.
+      if (token) await signIn.dropLink(token).catch(() => {});
     }
   }
 
   app.openAPIRegistry.registerComponent("securitySchemes", SESSION, {
     type: "apiKey",
     in: "cookie",
-    name: COOKIE,
+    name: isSecure(publicUrl) ? `__Host-${COOKIE}` : COOKIE,
     description: `The cookie of a person who signed in at this address. Also send the ID of the store in the header ${STORE_HEADER}`,
   });
 

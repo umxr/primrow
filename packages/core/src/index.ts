@@ -34,6 +34,7 @@ export { UnknownStoreError } from "./model.ts";
 export {
   createPeople,
   hasRole,
+  type Login,
   type NewPerson,
   NotOwnerError,
   type People,
