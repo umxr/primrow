@@ -27,12 +27,13 @@ let server: PrimrowServer;
 let shops = 0;
 
 beforeAll(async () => {
-  [database, shopify, mail, pages, browser] = await Promise.all([
+  // On a computer without Chrome, this fails before the others make folders and containers.
+  browser = await startBrowser();
+  [database, shopify, mail, pages] = await Promise.all([
     startPostgres(),
     startFalseShopify(),
     startMailServer(),
     buildPages(),
-    startBrowser(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, undefined, (url) => ({
     PUBLIC_URL: url,
@@ -87,8 +88,8 @@ async function newShop() {
   const find = async (name: string) =>
     (await list()).find(({ email }) => email === address(name.toLowerCase()));
   const change = async (name: string, changes: object) => {
-    const { id, role } = (await find(name)) ?? {};
-    expect((await ask("PUT", `/v1/people/${id}`, { role, ...changes })).status).toBe(200);
+    const { id } = (await find(name)) ?? {};
+    expect((await ask("PUT", `/v1/people/${id}`, changes)).status).toBe(200);
   };
   await change("Vic", { role: "viewer" });
   const invite = async (email: string, role: string) =>
@@ -145,7 +146,7 @@ describe("the sign-in page", () => {
     const link = await askForLink(address("olive"));
     await page.goto(link);
     await button("Sign in").waitFor();
-    // The history of the browser and a copy of the address must not contain the token.
+    // A copy of the address and the "back" button must not contain the token.
     expect(page.url()).toBe(`${server.url}/`);
     await button("Sign in").click();
     await page.getByText(domain).first().waitFor();
@@ -189,6 +190,59 @@ describe("the sign-in page", () => {
     await button("Sign in").click();
     await told("alert", /used or too old/);
     await askForLink(address("olive"));
+  });
+
+  it("shows the person of the newest link", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await change("Vic", { signIn: true });
+    await signIn(address("olive"));
+    await button("Invite").waitFor();
+    const { url } = server;
+    await fetch(`${url}/auth/link`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: url },
+      body: JSON.stringify({ email: address("vic") }),
+    });
+    const newest = () => mail.mails.at(-1);
+    await vi.waitUntil(() => newest()?.to.includes(address("vic")), WAIT);
+    await page.goto(/http:\S+#sign-in=[\w-]+/.exec(newest()?.text ?? "")?.[0] ?? "");
+    await button("Sign in").click();
+    await row("Vic Example").getByText("You").waitFor();
+    expect(await button("Invite").count()).toBe(0);
+  });
+
+  it("keeps a new session when an old answer comes late", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await page.goto(server.url);
+    const link = await askForLink(address("olive"));
+    await page.goto("about:blank");
+    let isFirst = true;
+    let late: Promise<void> | undefined;
+    await page.route("**/auth/session", async (route) => {
+      if (route.request().method() !== "GET" || !isFirst) return route.continue();
+      isFirst = false;
+      const response = await route.fetch();
+      late = new Promise((resolve) => setTimeout(resolve, 1000)).then(() =>
+        route.fulfill({ response }),
+      );
+    });
+    await page.goto(link);
+    await button("Sign in").click();
+    await button("Sign out").waitFor();
+    await vi.waitUntil(() => late, WAIT);
+    await late;
+    await page.waitForTimeout(200);
+    expect(await button("Sign out").count()).toBe(1);
+  });
+
+  it("tells it when a different program answers in place of the server", async () => {
+    await page.route("**/auth/session", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html><p>Hello" }),
+    );
+    await page.goto(server.url);
+    await told("alert", "The server gave no answer");
   });
 
   it("lets a person with many stores select one", async () => {
@@ -277,6 +331,48 @@ describe("the people", () => {
     expect(await button("Save Eda Example").count()).toBe(0);
   });
 
+  it("keep a change that a different owner made after this page came", async () => {
+    const { domain, change, find } = await newShop();
+    await change("Eda", { signIn: true });
+    await openInShopify(domain, OLIVE);
+    await change("Eda", { signIn: false });
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("status", "Eda Example");
+    expect(await find("Eda")).toMatchObject({ role: "viewer", signIn: false });
+
+    await change("Vic", { role: "editor" });
+    await page.getByLabel("Vic Example can sign in without Shopify").check();
+    await button("Save Vic Example").click();
+    await told("status", "Vic Example");
+    expect(await find("Vic")).toMatchObject({ role: "editor", signIn: true });
+  });
+
+  it("show the new state after a refusal", async () => {
+    const { domain, change } = await newShop();
+    await change("Eda", { role: "owner" });
+    await openInShopify(domain, EDA);
+    await page.getByLabel("Role of Vic Example").selectOption("editor");
+    await change("Eda", { role: "viewer" });
+    await button("Save Vic Example").click();
+    await told("alert", "Your role does not permit this");
+    await vi.waitUntil(async () => (await page.getByRole("combobox").count()) === 0, WAIT);
+    expect(await button("Create key").count()).toBe(0);
+  });
+
+  it("tell a saved change also when the page cannot read the list again", async () => {
+    const { domain, address, find } = await newShop();
+    await openInShopify(domain, OLIVE);
+    await page.route("**/v1/people", (route) =>
+      route.request().method() === "GET" ? route.abort() : route.continue(),
+    );
+    await section("People").getByLabel("Email").fill(address("guest"));
+    await button("Invite").click();
+    await told("status", address("guest"));
+    await told("alert", "Load this page again");
+    expect(await find("guest")).toBeDefined();
+  });
+
   it("stay as they are when the server refuses a change", async () => {
     const { domain, find } = await newShop();
     await openInShopify(domain, OLIVE);
@@ -284,6 +380,8 @@ describe("the people", () => {
     await button("Save Olive Example").click();
     await told("alert", "must keep one owner");
     expect(await find("Olive")).toMatchObject({ role: "owner" });
+    // The person sees the error also when the row is far down.
+    expect(await page.evaluate(() => document.activeElement?.role)).toBe("alert");
     await button("Undo").click();
     expect(await page.getByLabel("Role of Olive Example").inputValue()).toBe("owner");
   });
@@ -314,7 +412,9 @@ describe("the people", () => {
     await row(address("guest")).getByText("Invited").waitFor();
     expect(await find("guest")).toMatchObject({ role: "viewer", isInvited: true });
 
-    await button(`Remove ${address("guest")}`).click();
+    // The second click of a double click is not a decision.
+    await button(`Remove ${address("guest")}`).dblclick();
+    await page.waitForTimeout(300);
     expect(await find("guest")).toBeDefined();
     await button(`Confirm: remove ${address("guest")}`).click();
     await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
@@ -334,6 +434,25 @@ describe("the people", () => {
     for (const role of ["button", "combobox", "checkbox", "textbox"] as const) {
       expect(await page.getByRole(role).count(), role).toBe(0);
     }
+  });
+
+  it("wait for a new token of Shopify when the old one is too old", async () => {
+    const { domain } = await newShop();
+    let refusals = 0;
+    await page.route("**/v1/people", (route) =>
+      refusals++ === 0 ? route.fulfill({ status: 401, body: "{}" }) : route.continue(),
+    );
+    await openInShopify(domain, OLIVE);
+    expect(refusals).toBeGreaterThan(1);
+  });
+
+  it("do not hide the API keys when their list does not come", async () => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await page.route("**/v1/people", (route) => route.abort());
+    const opened = openInShopify(domain, OLIVE).catch(() => {});
+    await section("API keys").getByText("Theme").waitFor();
+    await opened;
   });
 
   it("have no sign-in on a server without its settings", async () => {
