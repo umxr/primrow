@@ -1,4 +1,5 @@
 // UMA-307: a person signs in with a Google account, without the Shopify admin.
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type FalseGoogle, type GoogleAccount, ISSUER, startFalseGoogle } from "./google-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -165,6 +166,28 @@ describe("the sign-in with Google", () => {
     expect(answer.status).toBe(204);
     expect((await sessionOf(back))[0]).toBe(401);
     expect(locationOf(await signIn(company(email)))).toBe(problem("no-access"));
+  });
+
+  it("leaves no session when the owner removes the person at the same time", async () => {
+    const { url, cookie } = await start();
+    const remove = database.run(
+      `delete from person where email = '${address}'; select pg_sleep(1.5)`,
+    );
+    await sleep(500);
+    expect(locationOf(await open(google.select(url, company()), cookie))).toBe(
+      problem("no-access"),
+    );
+    await remove;
+    // A session that stays would operate again after a new invitation.
+    expect(
+      await database.run(`select email from session where email = '${address}'`),
+    ).not.toContain(address);
+  });
+
+  it("is not for a different address that only looks the same", async () => {
+    await invite(`kim${client}@example.com`);
+    const back = await signIn(company(`\u212Aim${client}@example.com`));
+    expect(locationOf(back)).toBe(problem("no-access"));
   });
 });
 
