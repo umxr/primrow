@@ -142,6 +142,45 @@ it("keeps the session of an address while a different store permits it", async (
   expect(rows).not.toContainEqual({ email: "both@example.com" });
 });
 
+it("brings no old session or link back, also when two stores end the access at the same time", async () => {
+  const { store, owner, guest } = await storeWithGuest("back@example.com");
+  const session = await start("back@example.com");
+  const link = await signIn.createLink("back@example.com");
+  /** Two transactions at the same time each see the permission of the other one, and keep the rows. */
+  const keep = async (table: string, work: () => Promise<unknown>) => {
+    await pool.query(
+      `create table kept_${table} as select * from ${table} where email = 'back@example.com'`,
+    );
+    await work();
+    await pool.query(`insert into ${table} select * from kept_${table}`);
+    await pool.query(`drop table kept_${table}`);
+  };
+  await keep("session", () =>
+    keep("sign_in_link", () => people.remove(store, guest.id, inApp(owner))),
+  );
+  expect(await signIn.read(session)).toBeUndefined();
+
+  const invitation = { email: "Back@example.com", role: "editor" } as const;
+  const again = await people.invite(store, invitation, inApp(owner));
+  expect(await signIn.read(session)).toBeUndefined();
+  expect(await signIn.useLink(link?.token ?? "")).toBeUndefined();
+
+  const next = await start("back@example.com");
+  const change = (signIn: boolean) =>
+    people.change(store, again.id, { role: "editor", signIn }, inApp(owner));
+  await keep("session", () => change(false));
+  await change(true);
+  expect(await signIn.read(next)).toBeUndefined();
+
+  // The cleanup deletes the addresses that no store permits.
+  await start("back@example.com");
+  await keep("session", () => change(false));
+  await signIn.forgetExpired();
+  expect((await pool.query("select from session where email = 'back@example.com'")).rowCount).toBe(
+    0,
+  );
+});
+
 it("limits the number of people", async () => {
   const { store, owner } = await storeWithGuest("first@example.com");
   await pool.query(

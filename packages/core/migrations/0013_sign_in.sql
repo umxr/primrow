@@ -27,18 +27,28 @@ create table session (
 );
 create index on session (email);
 
--- When no organization permits the sign-in of an address, its sessions end, and we do not keep the
--- address. A trigger does this, so that it also occurs when a store goes away.
+-- The access of an address starts or ends here. When no different person has the address and the
+-- sign-in, its links and sessions go away, and we do not keep the address. Two transactions that end
+-- the access at the same time each see the other person, and keep the rows. Thus we also do this at
+-- the start, and no old session comes back. A trigger also operates when a store goes away.
 create function forget_address() returns trigger language plpgsql as $$
 declare
-  address text := lower(old.email collate "C");
+  person_id uuid := coalesce(new.id, old.id);
+  address text := lower(coalesce(new.email, old.email) collate "C");
 begin
-  if not exists (select from person where lower(email collate "C") = address and signs_in) then
-    delete from session where email = address;
+  if not exists (
+    select from person
+    where lower(email collate "C") = address and signs_in and id <> person_id
+  ) then
+    -- A sign-in makes a session from a link. With the links first, this waits for such a sign-in.
     delete from sign_in_link where email = address;
+    delete from session where email = address;
   end if;
   return null;
 end $$;
-create trigger forget_address after delete or update of signs_in on person
-  for each row when (old.signs_in)
-  execute function forget_address();
+create trigger forget_address_of_new after insert on person
+  for each row when (new.signs_in) execute function forget_address();
+create trigger forget_address_of_old after delete on person
+  for each row when (old.signs_in) execute function forget_address();
+create trigger forget_address after update on person
+  for each row when (old.signs_in <> new.signs_in) execute function forget_address();

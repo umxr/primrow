@@ -30,7 +30,7 @@ export interface SignIn {
     storeId: string,
   ): Promise<{ id: string; storeId: StoreId } | undefined>;
   end(session: string): Promise<void>;
-  /** The addresses must not stay after they have no more use. */
+  /** Deletes the addresses that are too old, and the ones that no owner permits now. */
   forgetExpired(): Promise<void>;
 }
 
@@ -110,8 +110,13 @@ export function createSignIn(pool: Pool): SignIn {
     },
 
     async forgetExpired() {
-      await pool.query("delete from session where expires_at <= now()");
-      await pool.query("delete from sign_in_link where expires_at <= now()");
+      for (const table of ["sign_in_link", "session"]) {
+        await pool.query(
+          `delete from ${table} where expires_at <= now() or not exists (
+             select from person where lower(person.email collate "C") = ${table}.email and signs_in
+           )`,
+        );
+      }
     },
   };
 }
