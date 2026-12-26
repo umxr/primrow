@@ -64,6 +64,7 @@ export async function readSession(): Promise<Session | "none" | "off"> {
   return response.status === 401 ? "none" : read<Session>(response);
 }
 
+export const readMethods = async () => read<{ google: boolean }>(await ask("/auth/methods"));
 export const startSession = async (token: string) =>
   read<Session>(await ask(SESSION, request("POST", { token })));
 export const endSession = async () => read<void>(await ask(SESSION, request("DELETE")));

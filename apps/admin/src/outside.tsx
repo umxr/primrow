@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusOn } from "./focus.ts";
+import { GoogleSignIn, takeProblem } from "./google.tsx";
 import {
   askForLink,
   callFromSession,
@@ -63,6 +64,7 @@ function AskForLink() {
         </button>
       </form>
       <p role="status">{message}</p>
+      <GoogleSignIn />
     </section>
   );
 }
@@ -121,7 +123,7 @@ export function OutsideShopify() {
   /** Only the newest question about the session counts, because an old answer can come late. */
   const newest = useRef(0);
 
-  /** Gives false when the server refused, or gave no answer. */
+  /** Gives false when the server refused the newest question, or gave no answer to it. */
   const show = useCallback(async (question: Promise<Session | "none" | "off">) => {
     const number = ++newest.current;
     try {
@@ -129,7 +131,8 @@ export function OutsideShopify() {
       if (number === newest.current) setSession(answer);
       return true;
     } catch (error) {
-      if (number === newest.current) setError((error as Error).message);
+      if (number !== newest.current) return true;
+      setError((error as Error).message);
       return false;
     }
   }, []);
@@ -143,6 +146,8 @@ export function OutsideShopify() {
     const read = () => {
       const token = takeToken();
       if (token) setToken(token);
+      const problem = takeProblem();
+      if (problem) setError(problem);
     };
     read();
     // The person can open the link in a tab that already shows this page.
@@ -153,6 +158,8 @@ export function OutsideShopify() {
   async function useLink(token: string) {
     setError(undefined);
     setToken(undefined);
+    // The earlier session can be at its end, and its page would then hide the answer for the link.
+    setSession(undefined);
     // After a refusal, an earlier session can still be there. The page also ignored its late answer.
     if (!(await show(startSession(token)))) update();
   }
