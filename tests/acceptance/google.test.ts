@@ -271,6 +271,30 @@ describe("an answer that does not belong to this browser", () => {
     expect(await sessionOf(second)).toEqual([200, address]);
   });
 
+  it("does not fill the browser with cookies", async () => {
+    // A page of a different site can start very many sign-ins in the browser of a person.
+    const jar = new Map<string, string>();
+    let last = { url: "", cookie: "" };
+    for (let count = 0; count < 12; count++) {
+      const all = [...jar].map((pair) => pair.join("=")).join("; ");
+      const response = await open(`${PUBLIC_URL}/auth/google`, `other=1; ${all}`);
+      for (const text of response.headers.getSetCookie()) {
+        const [, name = "", value = ""] = /^([^=]+)=([^;]*)/.exec(text) ?? [];
+        if (/Max-Age=0/.test(text)) jar.delete(name);
+        else jar.set(name, value);
+      }
+      last = {
+        url: locationOf(response),
+        cookie: [...jar].map((pair) => pair.join("=")).join("; "),
+      };
+    }
+    expect(jar.size).toBe(5);
+    expect(await sessionOf(await open(google.select(last.url, company()), last.cookie))).toEqual([
+      200,
+      address,
+    ]);
+  });
+
   it("is refused the second time", async () => {
     const { url, cookie } = await start();
     const answer = google.select(url, company());
@@ -349,14 +373,24 @@ describe("a problem", () => {
 
   it("is a page, also when the server cannot start the session", async () => {
     const { url, cookie } = await start();
+    const before = server.log.length;
     await database.run("alter table session rename to session_away");
     try {
       const back = await open(google.select(url, company()), cookie);
       expect([back.status, locationOf(back)]).toEqual([302, problem("failed")]);
       expect(cookiesOf(back)).toBe("");
+      // The merchant must not look for the fault at Google.
+      expect(server.log.slice(before)).toMatch(/did not start a session: 42P01/);
+      expect(server.log.slice(before)).not.toMatch(/Google/);
     } finally {
       await database.run("alter table session_away rename to session");
     }
+  });
+
+  it("is a page, also for a cookie with a name that no server makes", async () => {
+    const cookie = "__Host-primrow_google_a/b(c=1.2.3";
+    const back = await open(`${CALLBACK}?code=x&state=${encodeURIComponent("a/b(c")}`, cookie);
+    expect([back.status, locationOf(back)]).toEqual([302, problem("failed")]);
   });
 
   it("comes to a client that starts very many times", async () => {
