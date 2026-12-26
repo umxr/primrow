@@ -1,5 +1,6 @@
 // UMA-307: a person signs in at the address of the server, without the Shopify admin.
 import { request } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type MailServer, startMailServer } from "./mail-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -273,6 +274,16 @@ describe("a link by email", () => {
     await vi.waitUntil(() => server.log.length > before, { timeout: 5000 });
     expect(server.log.slice(before)).toMatch(/email/i);
     expect(server.log.slice(before)).not.toContain("example.com");
+
+    // An email that did not go away does not count for the limit.
+    for (let failures = 2; failures <= 4; failures++) {
+      expect((await askForLink(olive)).status).toBe(202);
+      const lines = () => server.log.slice(before).match(/email/gi)?.length ?? 0;
+      await vi.waitUntil(() => lines() >= failures, { timeout: 5000 });
+    }
+    mail.refuses = false;
+    await askForLink(olive);
+    expect(await readToken(olive)).not.toBe("no link");
   });
 });
 
@@ -380,8 +391,12 @@ describe("the access of a person", () => {
     expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
     expect(await change(eda, { signIn: false })).toBe(200);
     expect((await send("/v1/filters", { cookie, store })).status).toBe(401);
-    expect(await readSession(cookie)).toEqual({ email: eda, stores: [] });
+    expect((await send("/auth/session", { cookie })).status).toBe(401);
     expect((await inShopify(EDA, "GET", "/v1/filters")).status, "in Shopify").toBe(200);
+    // A person who took the cookie must not come back together with the permission.
+    expect(await change(eda, { signIn: true })).toBe(200);
+    expect((await send("/v1/filters", { cookie, store })).status, "the old session").toBe(401);
+    expect(await signIn(eda)).toMatch(/primrow_session/);
 
     expect(await open(VIC)).toBe(200);
     expect(await find(address("vic"))).toMatchObject({ signIn: false, isInvited: false });
@@ -403,6 +418,64 @@ describe("the access of a person", () => {
     });
     expect(await change(eda, { signIn: false })).toBe(200);
     expect([401, 403]).toContain(await late());
+  });
+
+  it("ends also when the same person sends changes at that time", async () => {
+    const { eda, change } = await shopWithSignIn();
+    expect(await change(eda, { role: "owner" })).toBe(200);
+    const cookie = await signIn(eda);
+    const store = (await readSession(cookie)).stores[0]?.id as string;
+    const list = (await (await send("/v1/people", { cookie, store })).json()) as {
+      people: Person[];
+    };
+    const own = list.people.find(({ isYou }) => isYou)?.id;
+
+    // The changes wait for this lock. The change of the other owner is the first one.
+    const lock = database.run(
+      `select from store where id = '${store}' for update; select pg_sleep(1.5)`,
+    );
+    await sleep(500);
+    const revoke = change(eda, { signIn: false });
+    await sleep(300);
+    const from = { method: "POST", cookie, store };
+    const late = Promise.all([
+      send(`/v1/people/${own}`, { ...from, method: "PUT", body: { role: "owner", signIn: true } }),
+      send("/v1/keys", { ...from, body: { type: "secret", name: "Late" } }),
+      send("/v1/people", { ...from, body: { email: "late@example.com", role: "owner" } }),
+    ]);
+    await lock;
+    expect(await revoke).toBe(200);
+    expect((await late).map(({ status }) => status)).toEqual([403, 403, 403]);
+    expect((await send("/v1/filters", { cookie, store })).status).toBe(401);
+  });
+
+  it("is not for a different address that only looks the same", async () => {
+    // Some databases change both of these letters to "i" and "k" when they make small letters.
+    for (const [name, similar] of [
+      ["victim", "v\u0130ctim"],
+      ["kim", "\u212Aim"],
+    ] as const) {
+      const [evil, shop] = [await newShop(), await newShop()];
+      const address = shop.address(name);
+      evil.source.staff[EDA] = evil.staff("Eda", { email: address.replace(name, similar) });
+      shop.source.staff[EDA] = shop.staff("Eda", { email: address });
+      for (const { open, people, inShopify } of [evil, shop]) {
+        expect(await open(EDA)).toBe(200);
+        const eda = (await people()).find((person) => person.name === "Eda Example");
+        const changes = { role: "owner", signIn: true };
+        const answer = await inShopify(OWNER, "PUT", `/v1/people/${eda?.id}`, changes);
+        expect(answer.status).toBe(200);
+      }
+      const { stores } = await readSession(await signIn(address));
+      expect(stores.map((store) => store.name)).toEqual([shop.domain]);
+
+      const guests = await newShop();
+      const guest = guests.address(name);
+      expect((await guests.invite(guest, "owner")).status).toBe(201);
+      guests.source.staff[EDA] = guests.staff("Eda", { email: guest.replace(name, similar) });
+      expect(await guests.open(EDA)).toBe(200);
+      expect(await guests.find(guest)).toMatchObject({ isInvited: true });
+    }
   });
 
   it("needs an address that Shopify verified", async () => {
@@ -516,6 +589,20 @@ it("stores no token, and writes no token and no address to the log", async () =>
     }
   }
   expect(server.log).not.toContain("@example.com");
+});
+
+it("keeps no address after the merchant leaves", async () => {
+  const { domain, address, invite } = await newShop();
+  const guest = address("leaver");
+  expect((await invite(guest)).status).toBe(201);
+  await signIn(guest);
+  await askForLink(guest);
+  await readToken(guest, 2);
+  expect(await database.dump()).toContain(guest);
+  await server.uninstall(domain);
+  const redact = await server.sendWebhook(domain, "shop/redact", { shop_domain: domain });
+  expect(redact.status).toBe(200);
+  expect(await database.dump()).not.toContain(guest);
 });
 
 it("does not exist without its settings", async () => {
