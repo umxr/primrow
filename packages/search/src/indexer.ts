@@ -9,7 +9,12 @@ import {
 } from "@primrow/core";
 import type { Pool } from "pg";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
-import { type SearchEngine, SearchEngineError, type StoreIndexes } from "./engine.ts";
+import {
+  type IndexWrite,
+  type SearchEngine,
+  SearchEngineError,
+  type StoreIndexes,
+} from "./engine.ts";
 import { isEnglish } from "./words.ts";
 
 export interface IndexerOptions {
@@ -23,6 +28,8 @@ export interface IndexerOptions {
 
 /** The builds can use only some of the places, so that the changes of other stores continue. */
 const MAX_BUILDS = 2;
+/** The engine uses one processor for each write. */
+const PARTS_OF_PAGE = 4;
 const MAX_JOBS = 4;
 const LOOK_FOR_CHANGES_MS = 500;
 const COMPARE_MS = 3000;
@@ -46,6 +53,15 @@ const needsBuild = (indexes: StoreIndexes, defaultLocale: Locale) => {
 /** A higher version belongs to a newer server, which does all work for that store. */
 const acceptsChanges = ({ live }: StoreIndexes) =>
   live !== undefined && live.version <= DOCUMENT_VERSION;
+
+const toWrites = (states: ProductState[]): IndexWrite[] =>
+  states.map(({ id, revision, product, ...state }) => ({
+    id,
+    revision,
+    ...(product && {
+      document: toDocument(product, state.defaultLocale, state.collections, state.storeLocale),
+    }),
+  }));
 
 /** Each failure makes the wait longer and the messages in the log more rare. */
 function createRetries(log: (message: string) => void) {
@@ -96,14 +112,7 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     return found;
   }
 
-  async function write(storeId: StoreId, targets: string[], states: ProductState[]) {
-    const writes = states.map(({ id, revision, product, ...state }) => ({
-      id,
-      revision,
-      ...(product && {
-        document: toDocument(product, state.defaultLocale, state.collections, state.storeLocale),
-      }),
-    }));
+  async function write(storeId: StoreId, targets: string[], writes: IndexWrite[]) {
     await Promise.all(
       targets.map(async (index) => {
         const refused = await engine.write(index, writes);
@@ -121,11 +130,20 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     );
   }
 
+  /** The writes of a build take processors from the searches, but only a live index has searches. */
+  function divide(page: IndexWrite[]) {
+    const isSearched = [...indexes.values()].some(({ live }) => live !== undefined);
+    const size = isSearched ? page.length : Math.ceil(page.length / PARTS_OF_PAGE);
+    return Array.from({ length: Math.ceil(page.length / size) }, (_, part) =>
+      page.slice(part * size, (part + 1) * size),
+    );
+  }
+
   /** Gives the number of changes. A crash before the end only repeats the same writes. */
   async function writeNextChanges(store: StoreCatalog, storeId: StoreId, targets: string[]) {
     const changes = await store.readChangedProducts();
     if (changes.length === 0) return 0;
-    await write(storeId, targets, changes);
+    await write(storeId, targets, toWrites(changes));
     await store.forgetChanges(changes);
     return changes.length;
   }
@@ -191,14 +209,15 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     if (found.live?.version !== DOCUMENT_VERSION || !hasRulesOf(defaultLocale, found)) {
       const next = await createIndex(storeId, defaultLocale, store, live);
       let count = 0;
-      let page = await store.readProductsAfter("");
+      const read = async (after: string) => toWrites(await store.readProductsAfter(after));
+      let page = await read("");
       while (page.length > 0) {
         signal.throwIfAborted();
-        // The database reads while the engine writes. A product can change after this read, but the
-        // engine refuses a page that is older than the change.
+        // The next page becomes ready while the engine writes. A product can change after this read,
+        // but the engine refuses a page that is older than the change.
         const [following] = await Promise.all([
-          store.readProductsAfter(page.at(-1)?.id ?? ""),
-          write(storeId, [next], page),
+          read(page.at(-1)?.id ?? ""),
+          ...divide(page).map((part) => write(storeId, [next], part)),
         ]);
         // The shoppers continue to see each change.
         if (live) await writeNextChanges(store, storeId, [live, next]);
