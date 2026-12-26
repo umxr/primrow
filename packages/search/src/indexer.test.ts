@@ -396,7 +396,8 @@ it("sends several writes at the same time only while no shopper can search", asy
   url.pathname = "/empty";
   const own = new Pool({ connectionString: url.href });
   await migrate(own);
-  const products = Array.from({ length: 600 }, (_, i) => product(String(i), "Hat"));
+  // The last page has 103 products, which do not divide into equal parts.
+  const products = Array.from({ length: 603 }, (_, i) => product(String(i), "Hat"));
   const ids = new Set<StoreId>();
   /** Gives the highest number of active writes during the build of a new store. */
   async function build() {
@@ -415,7 +416,7 @@ it("sends several writes at the same time only while no shopper can search", asy
       },
       url.href,
     );
-    await soon(async () => (await engine.search(id, HATS)).total, 600);
+    await soon(async () => (await engine.search(id, HATS)).total, products.length);
     await stopIndexers();
     return highest;
   }
