@@ -97,11 +97,7 @@ function SignedIn({ session, onEnd }: { session: Session; onEnd: () => void }) {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {callServer ? (
-        <Store key={storeId} callServer={callServer} hasSignIn />
-      ) : (
-        <p>You have no access to a store now. Ask an owner of the store.</p>
-      )}
+      {callServer && <Store key={storeId} callServer={callServer} hasSignIn />}
     </>
   );
 }
