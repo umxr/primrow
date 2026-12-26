@@ -10,6 +10,7 @@ const PRODUCTS = Number(process.env.PRODUCTS ?? 250_000);
 /** The 95th percentile on the server. */
 const LIMIT_MS = 50;
 const REQUESTS = 300;
+const WARM_UP_REQUESTS = 100;
 const MAX_WAIT_MS = 5 * 60_000;
 /** Other work on the computer can make one round slow, but not each round. */
 const ROUNDS = 3;
@@ -134,17 +135,18 @@ async function keep<T extends { stop(): Promise<void> }>(start: Promise<T>) {
   return started;
 }
 
-const containers = [keep(startPostgres()), keep(startOpenSearch())] as const;
+const postgres = keep(startPostgres());
+// The save needs only the database, and two downloads at the same time make both slower.
+const opensearch = postgres.then(() => keep(startOpenSearch()));
 // A container without its start has no ID yet, so all starts must end before the stop.
-const started = Promise.allSettled(containers);
+const started = Promise.allSettled([postgres, opensearch]);
 process.once("SIGINT", async () => {
   await started;
   await stopAll();
   process.exit(130);
 });
 try {
-  // The engine starts slowly, and the save does not need it.
-  const database = await containers[0];
+  const database = await postgres;
   const pool = connectDatabase(database.url);
   stops.push(() => pool.end());
   await migrate(pool);
@@ -170,7 +172,7 @@ try {
   console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
 
   start = performance.now();
-  const engine = await containers[1];
+  const engine = await opensearch;
   const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
     TRUSTED_PROXIES: "1",
   });
@@ -226,7 +228,9 @@ try {
   start = performance.now();
   // The first requests of a new process are slow. The list is complete before the first request, so
   // that each run has the same requests.
-  const first = Object.values(TYPES).flatMap((make) => Array.from({ length: REQUESTS }, make));
+  const first = Object.values(TYPES).flatMap((make) =>
+    Array.from({ length: WARM_UP_REQUESTS }, make),
+  );
   const warmUp = async () => {
     for (let one = first.shift(); one; one = first.shift()) await search(one);
   };
