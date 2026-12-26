@@ -207,9 +207,23 @@ describe("the sign-in page", () => {
       expect(await section("API keys").getByRole("listitem").count()).toBe(1);
       expect(await button("Create key").count()).toBe(domain === one.domain ? 1 : 0);
     }
+    const keyOf = (domain: string) =>
+      section("API keys").getByRole("listitem").filter({ hasText: domain });
+    // The browser remembers the last store, also when it is not the first one of the list.
+    for (const { domain } of [two, one]) {
+      await select.selectOption({ label: domain });
+      await page.reload();
+      await keyOf(domain).waitFor();
+    }
+
+    // A secret key of one store must not stay on the page of a different store.
+    await section("API keys").getByLabel("Name").fill("Server");
+    await section("API keys").getByRole("combobox", { name: "Type" }).selectOption("secret");
+    await button("Create key").click();
+    await button("I saved the key").waitFor();
     await select.selectOption({ label: two.domain });
-    await page.reload();
-    await section("API keys").getByRole("listitem").filter({ hasText: two.domain }).waitFor();
+    await keyOf(two.domain).waitFor();
+    expect(await button("I saved the key").count()).toBe(0);
   });
 
   it("goes back to the sign-in after an owner stops the access", async () => {
