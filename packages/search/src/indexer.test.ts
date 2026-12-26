@@ -36,8 +36,8 @@ afterAll(async () => {
 });
 
 /** Each server process has its own connections. */
-function startIndexer(changes: Partial<SearchEngine> = {}) {
-  const pool = new Pool({ connectionString: database.url, max: 8 });
+function startIndexer(changes: Partial<SearchEngine> = {}, url = database.url) {
+  const pool = new Pool({ connectionString: url, max: 8 });
   pool.on("error", () => {});
   const controller = new AbortController();
   const running = runIndexer({
@@ -66,9 +66,14 @@ const product = (id: string, title: string, changes: Partial<Product> = {}): Pro
   ...changes,
 });
 
-async function newStore(products: Product[], market = "eu", defaultLocale = "en") {
-  const id = await catalog.createStore({ defaultLocale });
-  const store = catalog.forStore(id);
+async function newStore(
+  products: Product[],
+  market = "eu",
+  defaultLocale = "en",
+  { createStore, forStore } = catalog,
+) {
+  const id = await createStore({ defaultLocale });
+  const store = forStore(id);
   await store.saveMarkets([{ id: market, currency: "EUR" }]);
   await store.saveProducts(products);
   return { ...store, id };
@@ -78,6 +83,7 @@ const find = async (id: StoreId, text: string, { locale = "en", market = "eu" } 
   (await engine.search(id, { text, locale, market, limit: 100 })).products
     .map(({ id }) => id)
     .sort();
+const HATS = { text: "hat", locale: "en", market: "eu", limit: 1 };
 const liveIndex = async (id: StoreId) => (await engine.readIndexes(id)).get(id)?.live;
 const soon = <T>(read: () => Promise<T>, expected: T) =>
   expect.poll(() => read().catch(String), { timeout: 15_000, interval: 50 }).toEqual(expected);
@@ -372,8 +378,7 @@ it("keeps a change of a product that the build read before and writes later", as
     await soon(() => store.readChangedProducts(), []);
     await stopIndexers();
   }
-  const countHats = async () =>
-    (await engine.search(store.id, { text: "hat", locale: "en", market: "eu", limit: 1 })).total;
+  const countHats = async () => (await engine.search(store.id, HATS)).total;
 
   await build("1600", "1601");
   await soon(() => find(store.id, "glove"), ["1600"]);
@@ -382,6 +387,42 @@ it("keeps a change of a product that the build read before and writes later", as
   await build("1700", "1701");
   await soon(() => find(store.id, "glove"), ["1600", "1700"]);
   await soon(countHats, 1196);
+}, 40_000);
+
+it("sends several writes at the same time only while no shopper can search", async () => {
+  // In the usual database, the stores of the other tests have an index.
+  await pool.query("create database empty");
+  const url = new URL(database.url);
+  url.pathname = "/empty";
+  const own = new Pool({ connectionString: url.href });
+  await migrate(own);
+  // The last page has 103 products, which do not divide into equal parts.
+  const products = Array.from({ length: 603 }, (_, i) => product(String(i), "Hat"));
+  const ids = new Set<StoreId>();
+  /** Gives the highest number of active writes during the build of a new store. */
+  async function build() {
+    let [active, highest] = [0, 0];
+    const { id } = await newStore(products, "eu", "en", createCatalog(own));
+    ids.add(id);
+    startIndexer(
+      {
+        readIndexes: async (id) =>
+          new Map([...(await engine.readIndexes(id))].filter(([id]) => ids.has(id))),
+        async write(index, writes) {
+          highest = Math.max(highest, ++active);
+          await sleep(50);
+          return engine.write(index, writes).finally(() => active--);
+        },
+      },
+      url.href,
+    );
+    await soon(async () => (await engine.search(id, HATS)).total, products.length);
+    await stopIndexers();
+    return highest;
+  }
+  expect(await build()).toBeGreaterThan(1);
+  expect(await build()).toBe(1);
+  await own.end();
 }, 40_000);
 
 it("deletes the index of a store that disappears during a build, and continues", async () => {
