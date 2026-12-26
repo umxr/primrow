@@ -174,7 +174,7 @@ it("brings no old session or link back, also when two stores end the access at t
 
   // The cleanup deletes the addresses that no store permits.
   await start("back@example.com");
-  await keep("session", () => people.remove(store, again.id, inApp(owner)));
+  await keep("session", () => change(false));
   await signIn.forgetExpired();
   expect((await pool.query("select from session where email = 'back@example.com'")).rowCount).toBe(
     0,
