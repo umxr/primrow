@@ -1,4 +1,5 @@
 import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { CallServer } from "./server.ts";
 
@@ -48,10 +49,9 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
     });
   }
 
-  function remove({ id }: ApiKey, { detail }: MouseEvent) {
+  function remove({ id }: ApiKey, event: MouseEvent) {
     if (selectedId !== id) return setSelectedId(id);
-    // The second click of a double click is not a decision.
-    if (detail > 1) return;
+    if (!isDecision(event)) return;
     run(async () => {
       await callServer("DELETE", `/v1/keys/${id}`);
       // A person who had the key can have made more keys, and the merchant must see them.
@@ -72,7 +72,11 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
           <li key={key.id}>
             {key.name} ({key.type}) {key.key && <code>{key.key}</code>}{" "}
             {isOwner && (
-              <button type="button" onClick={(event) => remove(key, event)}>
+              <button
+                type="button"
+                onKeyDown={ignoreHeldKey}
+                onClick={(event) => remove(key, event)}
+              >
                 {selectedId === key.id ? "Confirm: delete" : "Delete"} “{key.name}”
               </button>
             )}
