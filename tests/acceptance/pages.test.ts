@@ -198,12 +198,13 @@ describe("the sign-in page", () => {
   it("signs a person in with Google, and tells a problem", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
-    // The page of Google, where the person selects an account.
+    // Does what the person does on the page of Google. The browser must not open the real page.
     let hd: string | undefined;
-    await page.route("https://accounts.google.com/**", (route) => {
-      const account = { email: address("olive"), email_verified: true, ...(hd && { hd }) };
-      const location = google.select(route.request().url(), account);
-      return route.fulfill({ status: 302, headers: { location } });
+    await page.route("**/auth/google", async (route) => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      const account = { email: address("olive"), email_verified: true, hd };
+      const location = google.select(response.headers().location ?? "", account);
+      return route.fulfill({ response, headers: { ...response.headers(), location } });
     });
     await page.goto(server.url);
     await page.getByRole("link", { name: "Continue with Google" }).click();

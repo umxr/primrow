@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusOn } from "./focus.ts";
+import { GoogleSignIn, takeProblem } from "./google.tsx";
 import {
   askForLink,
   callFromSession,
@@ -63,6 +64,7 @@ function AskForLink() {
         </button>
       </form>
       <p role="status">{message}</p>
+      <GoogleSignIn />
     </section>
   );
 }
@@ -136,6 +138,8 @@ export function OutsideShopify() {
     const read = () => {
       const token = takeToken();
       if (token) setToken(token);
+      const problem = takeProblem();
+      if (problem) setError(problem);
     };
     read();
     // The person can open the link in a tab that already shows this page.

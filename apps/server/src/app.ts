@@ -29,7 +29,7 @@ export interface AppDependencies {
     | "trustedProxies"
   >;
   /** For people who come without a platform. */
-  signIn?: Pick<SignInDependencies, "signIn" | "sendEmail" | "publicUrl"> | undefined;
+  signIn?: Pick<SignInDependencies, "signIn" | "sendEmail" | "google" | "publicUrl"> | undefined;
   log?: (message: string) => void;
   onError?: (error: Error) => void;
 }
