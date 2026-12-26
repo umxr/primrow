@@ -93,6 +93,8 @@ export interface Shopify {
     variables?: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<T>;
+  /** Gives the domains of the shops. A store without a shop is absent. */
+  nameStores(ids: StoreId[]): Promise<Map<StoreId, string>>;
   /** Gives undefined when the shop never had an import. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
@@ -498,6 +500,13 @@ export function createShopify({ pool, webhookPool, apps, encryptionKey }: Shopif
     },
     accessToken: async (installation) => (await validAccess(installation)).accessToken,
     graphql,
+    async nameStores(ids) {
+      const { rows } = await pool.query<{ id: StoreId; domain: string }>(
+        "select store_id as id, domain from shopify_shop where store_id = any($1)",
+        [ids],
+      );
+      return new Map(rows.map(({ id, domain }) => [id, domain]));
+    },
     readImport: ({ shop }) => imports.readStatus(shop),
     async runJobs(options) {
       await Promise.all([

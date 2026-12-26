@@ -1,0 +1,251 @@
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { LINK_MINUTES, ROLES, SESSION_DAYS, type SignIn, type StoreId } from "@primrow/core";
+import type { Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { HTTPException } from "hono/http-exception";
+import type { CookieOptions } from "hono/utils/cookie";
+import type { PersonLogin } from "./api.ts";
+import { limitBody } from "./body-limit.ts";
+import { clientOf } from "./client-address.ts";
+import { isNotSent, type SendEmail } from "./email.ts";
+import { content, failure } from "./http.ts";
+import { createRateLimiter } from "./rate-limiter.ts";
+
+export interface SignInDependencies {
+  signIn: SignIn;
+  sendEmail: SendEmail;
+  /** The origin that people write in their browser. */
+  publicUrl: string;
+  /** Tells the names of the stores that a platform knows. */
+  nameStores: (ids: StoreId[]) => Promise<Map<StoreId, string>>;
+  trustedProxies?: number | undefined;
+  /** Gets only error codes. */
+  log?: ((message: string) => void) | undefined;
+}
+
+/** The name in the API description. */
+const SESSION = "session";
+const COOKIE = "primrow_session";
+export const STORE_HEADER = "Primrow-Store";
+const MAX_BYTES = 10_000;
+/** For the links and the sessions of one client. A person needs only some of them. */
+const RATE = { perSecond: 0.2, burst: 30 };
+
+const SessionAnswer = z
+  .object({
+    email: z.string(),
+    stores: z.array(
+      z.object({
+        id: z.string().openapi({ description: `Send it in the header ${STORE_HEADER}` }),
+        name: z.string(),
+        role: z.enum(ROLES),
+      }),
+    ),
+  })
+  .openapi("Session");
+
+/**
+ * A page of a different site can make the browser send the cookie, but the browser then also tells
+ * the origin of that page.
+ */
+function requireOrigin(c: Context, publicUrl: string) {
+  if (["GET", "HEAD"].includes(c.req.method) || c.req.header("origin") === publicUrl) return;
+  throw new HTTPException(403, { message: "This request comes from a different site" });
+}
+
+/** Without HTTPS, a browser refuses the prefix. Only a server on the same computer has no HTTPS. */
+const isSecure = (publicUrl: string) => publicUrl.startsWith("https:");
+const readCookie = (c: Context, publicUrl: string) =>
+  isSecure(publicUrl) ? getCookie(c, COOKIE, "host") : getCookie(c, COOKIE);
+
+export const sessionLogin = ({
+  signIn,
+  publicUrl,
+}: Pick<SignInDependencies, "signIn" | "publicUrl">): PersonLogin => ({
+  scheme: SESSION,
+  isOutsidePlatform: true,
+  async findPerson(c) {
+    const session = readCookie(c, publicUrl);
+    // The page in the admin of a platform sends its own token, and a browser can add the cookie.
+    if (!session || c.req.header("authorization")) return undefined;
+    requireOrigin(c, publicUrl);
+    return signIn.findPerson(session, c.req.header(STORE_HEADER) ?? "");
+  },
+});
+
+const emailText = (link: string) => `Use this link to sign in to Primrow:
+
+${link}
+
+The link operates one time, for ${LINK_MINUTES} minutes. If you did not ask for it, ignore this email. Do not send the link to a different person.
+`;
+
+export function addSignInRoutes(
+  app: OpenAPIHono,
+  {
+    signIn,
+    sendEmail,
+    publicUrl,
+    nameStores,
+    trustedProxies = 0,
+    log = () => {},
+  }: SignInDependencies,
+) {
+  const limitClient = createRateLimiter(RATE);
+  const cookie: CookieOptions = {
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    ...(isSecure(publicUrl) && { secure: true, prefix: "host" as const }),
+  };
+
+  async function describe(session: string) {
+    const found = await signIn.read(session);
+    if (!found) return undefined;
+    const names = await nameStores(found.stores.map(({ id }) => id));
+    const stores = found.stores.map(({ id, role }) => ({ id, name: names.get(id) ?? id, role }));
+    return { email: found.email, stores };
+  }
+
+  /** After the answer, so that its time does not tell if the address has access. */
+  async function sendLink(email: string) {
+    let token: string | undefined;
+    try {
+      const link = await signIn.createLink(email);
+      if (!link) return;
+      token = link.token;
+      // A browser does not send the part after "#" to a server, so the token is in no log.
+      const text = emailText(`${publicUrl}/#sign-in=${token}`);
+      await sendEmail({ to: link.email, subject: "Sign in to Primrow", text });
+    } catch (error) {
+      const { code, name } = error as Error & { code?: string };
+      log(`The server did not send an email for a sign-in: ${code ?? name}`);
+      // Without the database, the link stays until it is too old.
+      if (token && isNotSent(error as { code?: string }))
+        await signIn.dropLink(token).catch(() => {});
+    }
+  }
+
+  app.openAPIRegistry.registerComponent("securitySchemes", SESSION, {
+    type: "apiKey",
+    in: "cookie",
+    name: isSecure(publicUrl) ? `__Host-${COOKIE}` : COOKIE,
+    description: `The cookie of a person who signed in at this address. Also send the ID of the store in the header ${STORE_HEADER}`,
+  });
+
+  app.use("/auth/*", async (c, next) => {
+    requireOrigin(c, publicUrl);
+    c.header("Cache-Control", "no-store");
+    if (c.req.method === "POST") {
+      const socket = getConnInfo(c).remote.address;
+      const forwardedFor = c.req.header("x-forwarded-for");
+      const waitS = limitClient(clientOf({ socket, forwardedFor }, trustedProxies));
+      if (waitS > 0) {
+        c.header("Retry-After", String(Math.ceil(waitS)));
+        return c.json({ error: "Too many requests" }, 429);
+      }
+    }
+    return next();
+  });
+  app.use("/auth/*", limitBody(MAX_BYTES));
+
+  const refusals = {
+    400: failure("The request is not valid"),
+    403: failure("The request comes from a different site"),
+    413: failure("The request is too large"),
+    415: failure("The content type is not application/json"),
+    429: failure("Too many requests. Wait for the seconds in Retry-After"),
+  };
+  const noSession = failure("There is no session, or it is too old. Sign in again");
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/auth/link",
+      summary: "Send an email with a link for the sign-in",
+      description:
+        "The answer is always the same, so it does not tell if the address has access to a store.",
+      request: {
+        body: {
+          content: content(z.object({ email: z.email().max(254) }).openapi("SignInAddress")),
+          required: true,
+        },
+      },
+      responses: {
+        202: {
+          description: "The server sends the email if the address has access",
+          content: content(z.object({ minutes: z.number() }).openapi("SignInLink")),
+        },
+        ...refusals,
+      },
+    }),
+    (c) => {
+      void sendLink(c.req.valid("json").email);
+      return c.json({ minutes: LINK_MINUTES }, 202);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/auth/session",
+      summary: "Use a link to start a session",
+      request: {
+        body: {
+          content: content(z.object({ token: z.string().min(1).max(100) }).openapi("SignInToken")),
+          required: true,
+        },
+      },
+      responses: {
+        200: {
+          description: "The session starts. The answer sets the cookie",
+          content: content(SessionAnswer),
+        },
+        401: failure("The link is used, too old or wrong. Ask for a new one"),
+        ...refusals,
+      },
+    }),
+    async (c) => {
+      const session = await signIn.useLink(c.req.valid("json").token);
+      const answer = session && (await describe(session));
+      if (!answer) {
+        return c.json({ error: "This link is used or too old. Ask for a new one" }, 401);
+      }
+      setCookie(c, COOKIE, session, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
+      return c.json(answer, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/auth/session",
+      summary: "Read who signed in, and the stores of this person",
+      responses: {
+        200: { description: "The session", content: content(SessionAnswer) },
+        401: noSession,
+      },
+    }),
+    async (c) => {
+      const session = readCookie(c, publicUrl);
+      const answer = session && (await describe(session));
+      return answer ? c.json(answer, 200) : c.json({ error: "Sign in again" }, 401);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/auth/session",
+      summary: "Sign out on this device",
+      responses: { 204: { description: "The session does not exist now" }, 403: refusals[403] },
+    }),
+    async (c) => {
+      const session = readCookie(c, publicUrl);
+      if (session) await signIn.end(session);
+      deleteCookie(c, COOKIE, cookie);
+      return c.body(null, 204);
+    },
+  );
+}

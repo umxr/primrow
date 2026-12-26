@@ -4,7 +4,8 @@ import { type Shopify, ShopifyError } from "@primrow/shopify";
 import { HTTPException } from "hono/http-exception";
 import { type ApiDependencies, addApi } from "./api.ts";
 import { refuseInput } from "./http.ts";
-import { addEmbeddedPage, addShopifyRoutes, merchantLogin } from "./shopify.ts";
+import { addEmbeddedPage, addShopifyRoutes, shopifyLogin } from "./shopify.ts";
+import { addSignInRoutes, type SignInDependencies, sessionLogin } from "./sign-in.ts";
 
 /** Resolves when the dependency is available. Rejects when it is not. */
 export type DependencyCheck = () => Promise<void>;
@@ -27,6 +28,8 @@ export interface AppDependencies {
     | "turns"
     | "trustedProxies"
   >;
+  /** For people who come without a platform. */
+  signIn?: Pick<SignInDependencies, "signIn" | "sendEmail" | "publicUrl"> | undefined;
   log?: (message: string) => void;
   onError?: (error: Error) => void;
 }
@@ -70,6 +73,7 @@ export function createApp({
   adminDir,
   shopify,
   api,
+  signIn,
   log,
   onError,
 }: AppDependencies) {
@@ -111,7 +115,18 @@ export function createApp({
   });
 
   if (shopify) addShopifyRoutes(app, shopify, log);
-  if (api) addApi(app, { ...api, login: shopify && merchantLogin(shopify), log });
+  if (signIn) {
+    const nameStores: SignInDependencies["nameStores"] = async (ids) =>
+      shopify?.nameStores(ids) ?? new Map();
+    addSignInRoutes(app, { ...signIn, nameStores, trustedProxies: api?.trustedProxies, log });
+  }
+  if (api) {
+    const logins = [
+      ...(shopify ? [shopifyLogin(shopify)] : []),
+      ...(signIn ? [sessionLogin(signIn)] : []),
+    ];
+    addApi(app, { ...api, logins, log });
+  }
 
   app.doc31("/openapi.json", {
     openapi: "3.1.0",

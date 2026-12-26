@@ -34,10 +34,11 @@ export { UnknownStoreError } from "./model.ts";
 export {
   createPeople,
   hasRole,
-  LastOwnerError,
+  type Login,
   type NewPerson,
   NotOwnerError,
   type People,
+  PeopleConflictError,
   type Person,
   ROLES,
   type Role,
@@ -55,6 +56,13 @@ export {
   StaleVersionError,
   type SynonymTexts,
 } from "./rule-sets.ts";
+export {
+  createSignIn,
+  LINK_MINUTES,
+  SESSION_DAYS,
+  type Session,
+  type SignIn,
+} from "./sign-in.ts";
 export {
   createStoreFilters,
   type StoreFilter,

@@ -9,7 +9,7 @@ import {
   type Shopify,
 } from "@primrow/shopify";
 import type { Context } from "hono";
-import type { MerchantLogin } from "./api.ts";
+import type { PersonLogin } from "./api.ts";
 import { limitBody } from "./body-limit.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
 
@@ -61,10 +61,11 @@ const importRoute = createRoute({
 
 const idTokenOf = (c: Context) => bearerTokenOf(c) ?? "";
 
-export const merchantLogin = (shopify: Shopify): MerchantLogin => ({
+export const shopifyLogin = (shopify: Shopify): PersonLogin => ({
   scheme: ID_TOKEN,
-  findPerson: (token) =>
-    shopify.findPerson(token).catch((error) => {
+  isOutsidePlatform: false,
+  findPerson: (c) =>
+    shopify.findPerson(idTokenOf(c)).catch((error) => {
       if (error instanceof InvalidIdTokenError) return undefined;
       throw error;
     }),

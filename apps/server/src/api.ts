@@ -7,11 +7,12 @@ import {
   KeyLimitError,
   type KeyOwner,
   type Keys,
-  LastOwnerError,
+  type Login,
   MAX_VERSIONS,
   type Markets,
   NotOwnerError,
   type People,
+  PeopleConflictError,
   type PublishedVersion,
   ROLES,
   type Role,
@@ -38,6 +39,7 @@ import {
 import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
+import { HTTPException } from "hono/http-exception";
 import { limitBody } from "./body-limit.ts";
 import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
@@ -71,12 +73,17 @@ const MAX_STORE_GROUPS = 100;
 /** The groups of one filter have so many values together, because a search can select them all. */
 const MAX_GROUPED_VALUES = 500;
 
-/** The login of the platform, for a merchant who has no secret key yet. */
-export interface MerchantLogin {
+/** One way to know which person sends a request, for example the token of a platform. */
+export interface PersonLogin {
   /** The name of the security scheme in the API description. */
   scheme: string;
-  /** Gives undefined when the token is not valid. */
-  findPerson(token: string): Promise<{ id: string; storeId: StoreId } | undefined>;
+  /** An owner must permit such a login for each person. */
+  isOutsidePlatform: boolean;
+  /**
+   * Gives undefined when the request does not contain a valid login of this type. Throws an
+   * HTTPException when a different site sent the request.
+   */
+  findPerson(c: Context): Promise<{ id: string; storeId: StoreId } | undefined>;
 }
 
 export interface ApiDependencies {
@@ -90,7 +97,7 @@ export interface ApiDependencies {
   turns: Turns;
   /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
   trustedProxies?: number | undefined;
-  login: MerchantLogin | undefined;
+  logins: PersonLogin[];
   /** Gets only IDs and error codes. */
   log?: ((message: string) => void) | undefined;
 }
@@ -100,9 +107,13 @@ type Caller = Omit<KeyOwner, "type"> & {
   type: KeyOwner["type"] | "person";
   /** Only a person has a role. */
   role?: Role;
+  isOutsidePlatform?: boolean;
   /** One of the many shoppers who use the same public key. Absent when the server cannot know it. */
   shopper?: string | undefined;
 };
+
+/** Without the information, the stricter check applies. */
+const loginOf = ({ id, isOutsidePlatform = true }: Caller): Login => ({ id, isOutsidePlatform });
 
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
@@ -359,6 +370,12 @@ const PersonAnswer = z
     name: z.string(),
     email: z.string().optional().openapi({ description: "Only a verified address" }),
     role: RoleName,
+    signIn: z.boolean().openapi({
+      description: "The person can also sign in with the email address, without the platform",
+    }),
+    isInvited: z.boolean().openapi({
+      description: "An owner invited the email address, and no platform knows the person yet",
+    }),
     isYou: z.boolean().openapi({ description: "True for the person who asks" }),
   })
   .openapi("Person");
@@ -431,7 +448,7 @@ export function addApi(
     engine,
     turns,
     trustedProxies,
-    login,
+    logins,
     log = () => {},
   }: ApiDependencies,
 ): void {
@@ -463,12 +480,20 @@ export function addApi(
     return unavailable(c);
   }
 
-  async function findCaller(token: string, types: Caller["type"][]): Promise<Caller | undefined> {
+  async function findCaller(
+    c: Context,
+    token: string,
+    types: Caller["type"][],
+  ): Promise<Caller | undefined> {
     const owner = await findOwner(token);
-    if (owner || !login || !types.includes("person")) return owner;
-    const person = await login.findPerson(token);
-    const role = person && (await people.findRole(person.storeId, person.id));
-    return role && { ...person, type: "person", role };
+    if (owner || !types.includes("person")) return owner;
+    for (const { findPerson, isOutsidePlatform } of logins) {
+      const person = await findPerson(c);
+      if (!person) continue;
+      const role = await people.findRole(person.storeId, { id: person.id, isOutsidePlatform });
+      return role && { ...person, type: "person", role, isOutsidePlatform };
+    }
+    return undefined;
   }
 
   const refuseRole = (c: Context, least: Role) =>
@@ -496,8 +521,9 @@ export function addApi(
       const token = bearerTokenOf(c) ?? (types.includes("public") ? inAddress : undefined) ?? "";
       let caller: Caller | undefined;
       try {
-        caller = await findCaller(token, types);
+        caller = await findCaller(c, token, types);
       } catch (error) {
+        if (error instanceof HTTPException) throw error;
         return databaseFailed(c, error);
       }
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
@@ -512,8 +538,8 @@ export function addApi(
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
       if (caller.role && !hasRole(caller.role, least)) return refuseRole(c, least);
-      // A client can hold the body until an owner deletes the key or changes the role. Thus the last
-      // check comes after the full body.
+      // A client can hold the body until an owner deletes the key or changes the role, or until the
+      // person signs out. Thus the last check comes after the full body.
       const hasBody = ["POST", "PUT"].includes(c.req.method);
       // The handler tells the client about a broken body.
       if (hasBody) await c.req.arrayBuffer().catch(() => {});
@@ -524,8 +550,9 @@ export function addApi(
           return c.json({ error: "The key is not valid" }, 401);
         }
         if (caller.role && hasBody) {
-          const role = await people.findRole(caller.storeId, caller.id);
-          if (!role || !hasRole(role, least)) return refuseRole(c, least);
+          const now = await findCaller(c, token, types);
+          if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
+          if (!hasRole(now.role, least)) return refuseRole(c, least);
         }
       } catch (error) {
         return databaseFailed(c, error);
@@ -546,9 +573,10 @@ export function addApi(
     scheme: "bearer",
     description: "A public key (pk_) or a secret key (sk_). Keep a secret key on your server",
   });
+  const personSecurity = logins.map(({ scheme }) => ({ [scheme]: [] }));
   /** For the endpoints that only a person or a server of the merchant can use. */
   const forMerchants = (least: Role) => ({
-    security: [{ apiKey: [] }, ...(login ? [{ [login.scheme]: [] }] : [])],
+    security: [{ apiKey: [] }, ...personSecurity],
     middleware: allow(["secret", "person"], least),
   });
   const merchantRefusals = { 403: notPermitted, ...refusals };
@@ -746,6 +774,7 @@ export function addApi(
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
     ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
     ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/people", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
   ] as const) {
     app.use(path, limitBody(maxSize));
@@ -995,7 +1024,7 @@ export function addApi(
     async (c) => {
       try {
         const { id, type, storeId } = c.var.caller;
-        const madeBy = type === "person" ? { person: id } : { key: id };
+        const madeBy = type === "person" ? { person: loginOf(c.var.caller) } : { key: id };
         const key = await keys.create(storeId, { ...c.req.valid("json"), madeBy });
         return c.json(toKeyAnswer(key), 201);
       } catch (error) {
@@ -1035,17 +1064,26 @@ export function addApi(
     },
   );
 
-  // Without a platform, no person can sign in. A key belongs to a server, and it must not read the
+  // Without a login, no person can come. A key belongs to a server, and it must not read the
   // names of people or give a person more rights.
-  if (!login) return;
+  if (logins.length === 0) return;
   const forPeople = (least: Role) => ({
-    security: [{ [login.scheme]: [] }],
+    security: personSecurity,
     middleware: allow(["person"], least),
   });
   const peopleRefusals = {
     ...refusals,
     403: failure("A key cannot use this endpoint, or the role of the person does not permit it"),
   };
+
+  /** Gives the answer for each error of a change of the people. */
+  function peopleFailed(c: Context, error: unknown) {
+    if (error instanceof NotOwnerError) return refuseRole(c, "owner");
+    if (error instanceof PeopleConflictError) return c.json({ error: error.message }, 409);
+    // The store went away after the check of the person.
+    if (error instanceof UnknownStoreError) return c.json({ error: "The key is not valid" }, 401);
+    return databaseFailed(c, error);
+  }
 
   app.openapi(
     createRoute({
@@ -1076,13 +1114,24 @@ export function addApi(
     createRoute({
       method: "put",
       path: "/v1/people/{id}",
-      summary: "Change the role of a person",
-      description: "The new role operates immediately.",
+      summary: "Change the role of a person, or permit the sign-in without the platform",
+      description:
+        "The change operates immediately. No platform tells Primrow when a person leaves the merchant, so an owner must also stop the sign-in of this person.",
       ...forPeople("owner"),
       request: {
         params: z.object({ id: z.string() }),
         body: {
-          content: content(z.strictObject({ role: RoleName }).openapi("NewRole")),
+          content: content(
+            z
+              .strictObject({
+                role: RoleName,
+                signIn: z
+                  .boolean()
+                  .optional()
+                  .openapi({ description: "Without it, the permission stays as it is" }),
+              })
+              .openapi("PersonChanges"),
+          ),
           required: true,
         },
       },
@@ -1090,7 +1139,9 @@ export function addApi(
         200: { description: "The person", content: content(PersonAnswer) },
         400: failure("The request is not valid. The old role stays"),
         404: failure("The store has no person with this ID"),
-        409: failure("The person is the last owner. Make a different person an owner first"),
+        409: failure(
+          "The person is the last owner who was not invited, or has no verified email address for the sign-in",
+        ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
         ...peopleRefusals,
@@ -1099,19 +1150,80 @@ export function addApi(
     async (c) => {
       const { id, storeId } = c.var.caller;
       try {
-        const { role } = c.req.valid("json");
-        const person = await people.changeRole(storeId, c.req.valid("param").id, role, id);
+        const changes = c.req.valid("json");
+        const person = await people.change(
+          storeId,
+          c.req.valid("param").id,
+          changes,
+          loginOf(c.var.caller),
+        );
         return person
           ? c.json({ ...person, isYou: person.id === id }, 200)
           : c.json({ error: "The store has no person with this ID" }, 404);
       } catch (error) {
-        if (error instanceof NotOwnerError) return refuseRole(c, "owner");
-        if (error instanceof LastOwnerError) return c.json({ error: error.message }, 409);
-        // The store went away after the check of the person.
-        if (error instanceof UnknownStoreError) {
-          return c.json({ error: "The key is not valid" }, 401);
-        }
-        return databaseFailed(c, error);
+        return peopleFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/people",
+      summary: "Permit the sign-in of an email address",
+      description:
+        "The server sends no email. Tell the person to sign in at the address of this server.",
+      ...forPeople("owner"),
+      request: {
+        body: {
+          content: content(
+            z.strictObject({ email: z.email().max(254), role: RoleName }).openapi("Invitation"),
+          ),
+          required: true,
+        },
+      },
+      responses: {
+        201: { description: "The person", content: content(PersonAnswer) },
+        400: failure("The request is not valid"),
+        409: failure("The address is already in the list, or the list is full"),
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+        ...peopleRefusals,
+      },
+    }),
+    async (c) => {
+      const { storeId } = c.var.caller;
+      try {
+        const person = await people.invite(storeId, c.req.valid("json"), loginOf(c.var.caller));
+        return c.json({ ...person, isYou: false }, 201);
+      } catch (error) {
+        return peopleFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/v1/people/{id}",
+      summary: "Remove a person who was invited",
+      ...forPeople("owner"),
+      request: { params: z.object({ id: z.string() }) },
+      responses: {
+        204: { description: "The person has no access now" },
+        404: failure("The store has no person with this ID"),
+        409: failure("The person comes from the platform. Remove the person there"),
+        ...peopleRefusals,
+      },
+    }),
+    async (c) => {
+      const { storeId } = c.var.caller;
+      try {
+        return (await people.remove(storeId, c.req.valid("param").id, loginOf(c.var.caller)))
+          ? c.body(null, 204)
+          : c.json({ error: "The store has no person with this ID" }, 404);
+      } catch (error) {
+        return peopleFailed(c, error);
       }
     },
   );

@@ -36,6 +36,44 @@ describe("loadConfig", () => {
     expect(() => read("yes")).toThrow("TRUSTED_PROXIES");
   });
 
+  describe("the sign-in without a platform", () => {
+    const settings = {
+      PUBLIC_URL: "https://search.example.com/",
+      SMTP_URL: "smtps://user:hidden@mail.example.com",
+      EMAIL_FROM: "Primrow <primrow@example.com>",
+    };
+    const load = (changes: object) => loadConfig({ ...valid, ...settings, ...changes });
+
+    it("reads the origin of the server", () => {
+      expect(load({}).PUBLIC_URL).toBe("https://search.example.com");
+      expect(load({ PUBLIC_URL: "http://localhost:3000" }).PUBLIC_URL).toBe(
+        "http://localhost:3000",
+      );
+      const empty = { PUBLIC_URL: "", SMTP_URL: "", EMAIL_FROM: "" };
+      expect(load(empty).PUBLIC_URL).toBeUndefined();
+    });
+
+    it.each([
+      ["PUBLIC_URL", "http://search.example.com"],
+      ["PUBLIC_URL", "http://localhost.example.com"],
+      ["PUBLIC_URL", "https://search.example.com/admin"],
+      ["PUBLIC_URL", "https://user:hidden@search.example.com"],
+      ["PUBLIC_URL", ""],
+      ["SMTP_URL", "https://hidden.example.com"],
+      ["SMTP_URL", "smtp://"],
+      ["SMTP_URL", "smtp:hidden"],
+      ["SMTP_URL", ""],
+      ["EMAIL_FROM", "hidden"],
+      ["EMAIL_FROM", "<hidden@example.com"],
+      ["EMAIL_FROM", "hidden@example.com>"],
+      ["EMAIL_FROM", "a@example.com\r\nBcc: hidden@example.com"],
+      ["EMAIL_FROM", ""],
+    ])("refuses a wrong %s and shows no value: %j", (name, value) => {
+      expect(() => load({ [name]: value })).toThrow(name);
+      expect(() => load({ [name]: value })).not.toThrow("hidden");
+    });
+  });
+
   it("starts without Shopify, also when Docker Compose gives empty settings", () => {
     const config = loadConfig({ ...valid, SHOPIFY_APPS: "", ENCRYPTION_KEY: "" });
     expect([config.SHOPIFY_APPS, config.ENCRYPTION_KEY]).toEqual([undefined, undefined]);

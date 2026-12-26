@@ -28,13 +28,14 @@ export interface PrimrowServer {
   asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
   /**
    * Sends the headers and the first byte of the body, and gives a function that sends the other
-   * bytes and gives the status. Without a key, the request comes from the user in the Shopify admin.
+   * bytes and gives the status. The request comes from a user in the Shopify admin, from a server
+   * with a key, or from a client with other headers.
    */
   hold(
     path: string,
     method: string,
     body: object,
-    from: { shop: string; user: string } | { key: string },
+    from: { shop: string; user: string } | { key: string } | { headers: Record<string, string> },
   ): Promise<() => Promise<number>>;
   uninstall(shop: string): Promise<Response>;
   /** Sends a webhook as Shopify does. */
@@ -146,11 +147,15 @@ export async function createPrimrowServer(
     stop: () => end("SIGTERM"),
     async hold(path, method, body, from) {
       const text = JSON.stringify(body);
-      const token = "key" in from ? from.key : idToken(from.shop, from.user);
+      const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+      const identity =
+        "headers" in from
+          ? from.headers
+          : bearer("key" in from ? from.key : idToken(from.shop, from.user));
       const held = request(url + path, {
         method,
         headers: {
-          authorization: `Bearer ${token}`,
+          ...identity,
           "content-type": "application/json",
           "content-length": Buffer.byteLength(text),
         },

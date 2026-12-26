@@ -27,6 +27,21 @@ const encryptionKey = z.string().transform((text, context) => {
   return key;
 });
 
+/** Only the origin, because a cookie and the header Origin know nothing else. */
+const publicUrl = z.url({ protocol: /^https?$/ }).transform((text, context) => {
+  const { origin, protocol, hostname, href } = new URL(text);
+  if (href !== `${origin}/`) context.addIssue("Use only the origin, without a path");
+  const isLocal = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
+  if (protocol === "http:" && !isLocal) context.addIssue("Use https");
+  return origin;
+});
+
+/** An address, or a name with an address in "<" and ">". */
+const EMAIL_FROM = /^([^<>\r\n]*<[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/;
+
+/** All of these settings are necessary for the sign-in without a platform. */
+const SIGN_IN = ["PUBLIC_URL", "SMTP_URL", "EMAIL_FROM"] as const;
+
 const schema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -39,6 +54,19 @@ const schema = z
     ENCRYPTION_KEY: optional(encryptionKey),
     /** The number of proxies in front of the server. Absent when the owner did not tell it. */
     TRUSTED_PROXIES: optional(z.coerce.number().int().min(0).max(10)),
+    /** The address of this server in a browser. */
+    PUBLIC_URL: optional(publicUrl),
+    SMTP_URL: optional(z.url({ protocol: /^smtps?$/, hostname: /./ })),
+    /** For example "Primrow <primrow@example.com>". */
+    EMAIL_FROM: optional(z.string().regex(EMAIL_FROM, "Use an address")),
+  })
+  .superRefine((settings, context) => {
+    const present = SIGN_IN.filter((name) => settings[name] !== undefined);
+    if (present.length === 0) return;
+    for (const name of SIGN_IN.filter((name) => !present.includes(name))) {
+      const message = `Necessary, because ${present[0]} has a value`;
+      context.addIssue({ code: "custom", path: [name], message });
+    }
   })
   .superRefine(({ SHOPIFY_APPS, ENCRYPTION_KEY }, context) => {
     if (!SHOPIFY_APPS === !ENCRYPTION_KEY) return;
