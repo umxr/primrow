@@ -5,6 +5,7 @@ import {
   createMarkets,
   createPeople,
   createRuleSets,
+  createSignIn,
   createStoreFilters,
   migrate,
 } from "@primrow/core";
@@ -14,6 +15,7 @@ import type { PoolConfig } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { connectDatabase } from "./database.ts";
+import { createEmailSender } from "./email.ts";
 import { createTurns, limitsFor } from "./turns.ts";
 
 const config = loadConfig(process.env);
@@ -50,6 +52,9 @@ const shopify =
 
 const log = (message: string) => console.log(message);
 
+const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
+const signIn = createSignIn(database);
+
 /** A search that waits longer is too late for the shopper. */
 const MAX_WAIT_MS = 1000;
 /** Correct for a small engine, until the engine tells its number. */
@@ -82,6 +87,10 @@ const app = createApp({
     turns,
     trustedProxies: config.TRUSTED_PROXIES,
   },
+  signIn:
+    publicUrl && smtpUrl && emailFrom
+      ? { signIn, sendEmail: createEmailSender(smtpUrl, emailFrom), publicUrl }
+      : undefined,
   log,
   // As for a migration, the message of a database error can contain data, but its code cannot.
   onError: (error) =>
@@ -115,6 +124,12 @@ async function followEngine(signal: AbortSignal) {
   }
 }
 void followEngine(stopping.signal);
+
+const forgetSessions = () =>
+  signIn.forgetExpired().catch((error: Error & { code?: string }) => {
+    log(`The server did not delete the old sessions: ${error.code ?? error.name}`);
+  });
+setInterval(forgetSessions, 3_600_000).unref();
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;

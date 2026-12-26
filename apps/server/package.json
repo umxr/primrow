@@ -17,10 +17,12 @@
     "@primrow/search": "workspace:*",
     "@primrow/shopify": "workspace:*",
     "hono": "^5.0.5",
+    "nodemailer": "~10.6.11",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1"
   }
 }
