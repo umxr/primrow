@@ -39,8 +39,9 @@ export function codeOf(error: unknown) {
     error instanceof oidc.ResponseBodyError && /^[a-z_]{1,40}$/.test(error.error)
       ? ` ${error.error}`
       : "";
-  const { code, name } = error as Error & { code?: string };
-  return `${code ?? name}${detail}`;
+  // Without a connection, only the cause has a code.
+  const { code, cause, name } = error as Error & { code?: string; cause?: { code?: string } };
+  return `${code ?? cause?.code ?? name}${detail}`;
 }
 
 export function createGoogle(clientId: string, secret: string, publicUrl: string): Google {
