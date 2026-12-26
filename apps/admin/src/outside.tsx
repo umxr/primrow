@@ -123,17 +123,24 @@ export function OutsideShopify() {
   /** Only the newest question about the session counts, because an old answer can come late. */
   const newest = useRef(0);
 
+  /** Gives false when the server refused, or gave no answer. */
   const show = useCallback(async (question: Promise<Session | "none" | "off">) => {
     const number = ++newest.current;
     try {
       const answer = await question;
       if (number === newest.current) setSession(answer);
+      return true;
     } catch (error) {
       if (number === newest.current) setError((error as Error).message);
+      return false;
     }
   }, []);
   const update = useCallback(() => void show(readSession()), [show]);
   useEffect(update, [update]);
+  const signOut = useCallback(() => {
+    setError(undefined);
+    update();
+  }, [update]);
   useEffect(() => {
     const read = () => {
       const token = takeToken();
@@ -147,10 +154,11 @@ export function OutsideShopify() {
     return () => removeEventListener("hashchange", read);
   }, []);
 
-  function useLink(token: string) {
+  async function useLink(token: string) {
     setError(undefined);
     setToken(undefined);
-    void show(startSession(token));
+    // After a refusal, an earlier session can still be there. The page also ignored its late answer.
+    if (!(await show(startSession(token)))) update();
   }
 
   const alert = error && <p role="alert">{error}</p>;
@@ -159,7 +167,7 @@ export function OutsideShopify() {
     return (
       <section aria-labelledby="sign-in">
         <h2 id="sign-in">Your link is ready</h2>
-        <button ref={focusOn} type="button" className="main" onClick={() => useLink(token)}>
+        <button ref={focusOn} type="button" className="main" onClick={() => void useLink(token)}>
           Sign in
         </button>
       </section>
@@ -170,7 +178,7 @@ export function OutsideShopify() {
   return (
     <>
       {alert}
-      {session === "none" ? <AskForLink /> : <SignedIn session={session} onEnd={update} />}
+      {session === "none" ? <AskForLink /> : <SignedIn session={session} onEnd={signOut} />}
     </>
   );
 }
