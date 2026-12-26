@@ -126,6 +126,14 @@ async function askForLink(email: string) {
   return /http:\S+#sign-in=[\w-]+/.exec(mail.mails.at(-1)?.text ?? "")?.[0] ?? "no link";
 }
 
+/** Holds the key, as a person does for a moment too long. */
+async function holdEnter(name: string | RegExp) {
+  await button(name).focus();
+  for (let repeats = 0; repeats < 3; repeats++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await page.waitForTimeout(300);
+}
+
 async function signIn(email: string) {
   await page.goto(server.url);
   const link = await askForLink(email);
@@ -216,6 +224,46 @@ describe("the sign-in page", () => {
     await button("Sign in").click();
     await told("alert", /used or too old/);
     await askForLink(address("olive"));
+  });
+
+  it("offers a new link also when the server is slow", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await page.goto(server.url);
+    const link = await askForLink(address("olive"));
+    await page.goto(link);
+    await button("Sign in").click();
+    await button("Sign out").click();
+    await button("Send the link").waitFor();
+    await page.goto("about:blank");
+    let isFirst = true;
+    await page.route("**/auth/session", async (route) => {
+      if (route.request().method() === "GET" && isFirst) {
+        isFirst = false;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      await route.continue();
+    });
+    await page.goto(link);
+    await button("Sign in").click();
+    await told("alert", /used or too old/);
+    await button("Send the link").waitFor();
+  });
+
+  it("forgets an old error when the person signs out", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await page.goto(server.url);
+    const link = await askForLink(address("olive"));
+    await page.goto(link);
+    await button("Sign in").click();
+    await button("Sign out").waitFor();
+    await page.goto(link);
+    await button("Sign in").click();
+    await told("alert", /used or too old/);
+    await button("Sign out").click();
+    await button("Send the link").waitFor();
+    expect(await page.getByRole("alert").count()).toBe(0);
   });
 
   it("shows the person of the newest link", async () => {
@@ -374,6 +422,46 @@ describe("the people", () => {
     expect(await find("Vic")).toMatchObject({ role: "editor", signIn: true });
   });
 
+  it("do not send a value that the owner changed and then changed back", async () => {
+    const { domain, change, find } = await newShop();
+    await change("Eda", { signIn: true });
+    await openInShopify(domain, OLIVE);
+    const box = page.getByLabel("Eda Example can sign in without Shopify");
+    await box.uncheck();
+    await box.check();
+    expect(await button(/^Save/).count()).toBe(0);
+    await change("Eda", { signIn: false });
+    // The save of a different person brings the new list.
+    await page.getByLabel("Role of Vic Example").selectOption("editor");
+    await button("Save Vic Example").click();
+    await vi.waitUntil(async () => !(await box.isChecked()), WAIT);
+    expect(await button(/^Save/).count()).toBe(0);
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("status", "Eda Example");
+    expect(await find("Eda")).toMatchObject({ role: "viewer", signIn: false });
+  });
+
+  it("forget a change that a different owner also made", async () => {
+    const { domain, change } = await newShop();
+    await openInShopify(domain, OLIVE);
+    const saveVic = async (role: string) => {
+      const field = page.getByLabel("Role of Vic Example");
+      await field.selectOption(role);
+      await button("Save Vic Example").click();
+      await told("status", "Vic Example");
+      await vi.waitUntil(() => field.isEnabled(), WAIT);
+    };
+    const box = page.getByLabel("Eda Example can sign in without Shopify");
+    await box.check();
+    await change("Eda", { signIn: true });
+    await saveVic("editor");
+    await change("Eda", { signIn: false });
+    await saveVic("viewer");
+    expect(await box.isChecked()).toBe(false);
+    expect(await button("Save Eda Example").count()).toBe(0);
+  });
+
   it("show the new state after a refusal", async () => {
     const { domain, change } = await newShop();
     await change("Eda", { role: "owner" });
@@ -430,6 +518,7 @@ describe("the people", () => {
     expect(await page.getByLabel("Vic Example can sign in without Shopify").isDisabled()).toBe(
       true,
     );
+    expect(await button("Undo Eda Example").isDisabled(), "too late to undo").toBe(true);
     answer.resolve();
     await told("status", "Eda Example");
     await vi.waitUntil(() => vic.isEnabled(), WAIT);
@@ -464,6 +553,9 @@ describe("the people", () => {
     // The second click of a double click is not a decision.
     await button(`Remove ${address("guest")}`).dblclick();
     await page.waitForTimeout(300);
+    expect(await find("guest")).toBeDefined();
+    await section("People").getByLabel("Email").focus();
+    await holdEnter(`Remove ${address("guest")}`);
     expect(await find("guest")).toBeDefined();
     await button(`Confirm: remove ${address("guest")}`).click();
     await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
@@ -503,6 +595,9 @@ describe("the people", () => {
       ((await (await ask("GET", "/v1/keys")).json()) as { keys: unknown[] }).keys.length;
     await button(/^Delete/).dblclick();
     await page.waitForTimeout(300);
+    expect(await count()).toBe(1);
+    await button("Keep it").click();
+    await holdEnter(/^Delete/);
     expect(await count()).toBe(1);
     await button(/^Confirm: delete/).click();
     await vi.waitUntil(async () => (await count()) === 0, WAIT);
