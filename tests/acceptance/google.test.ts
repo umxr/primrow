@@ -157,6 +157,14 @@ describe("the sign-in with Google", () => {
     expect((await sessionOf(back))[0]).toBe(401);
   });
 
+  it("refuses a person who has access only in the Shopify admin", async () => {
+    const response = await server.asMerchant(domain, "/v1/people");
+    const { people } = (await response.json()) as { people: { email: string; isYou: boolean }[] };
+    const you = people.find(({ isYou }) => isYou);
+    expect(you).toMatchObject({ email: expect.stringContaining("@"), signIn: false });
+    expect(locationOf(await signIn(company(you?.email)))).toBe(problem("no-access"));
+  });
+
   it("stops when the owner removes the person", async () => {
     const email = `short${client}@example.com`;
     const id = await invite(email);

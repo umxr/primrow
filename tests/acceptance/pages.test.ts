@@ -221,6 +221,18 @@ describe("the sign-in page", () => {
     expect(page.url()).toBe(`${server.url}/`);
   });
 
+  it("has no button for Google on a server without its settings", async () => {
+    await page.route("**/auth/methods", (route) =>
+      route.fulfill({ json: { email: true, google: false } }),
+    );
+    const answer = page.waitForResponse("**/auth/methods");
+    await page.goto(server.url);
+    await (await answer).finished();
+    await button("Send the link").waitFor();
+    await page.waitForTimeout(200);
+    expect(await page.getByRole("link").count()).toBe(0);
+  });
+
   it("does not use the link before the person selects the button", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
