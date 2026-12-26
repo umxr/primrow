@@ -409,16 +409,39 @@ describe("the people", () => {
     // The person sees the error also when the row is far down.
     expect(await page.evaluate(() => document.activeElement?.role)).toBe("alert");
     await button("Undo").click();
-    expect(await page.getByLabel("Role of Olive Example").inputValue()).toBe("owner");
+    const role = page.getByLabel("Role of Olive Example");
+    expect(await role.inputValue()).toBe("owner");
+    expect(await role.evaluate((field) => field === document.activeElement)).toBe(true);
+  });
+
+  it("wait for the answer before the next change", async () => {
+    const { domain } = await newShop();
+    await openInShopify(domain, OLIVE);
+    const answer = Promise.withResolvers<void>();
+    await page.route("**/v1/people/*", async (route) => {
+      await answer.promise;
+      await route.continue();
+    });
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    // A selection at this time would disappear with the answer.
+    const vic = page.getByLabel("Role of Vic Example");
+    expect(await vic.isDisabled()).toBe(true);
+    expect(await page.getByLabel("Vic Example can sign in without Shopify").isDisabled()).toBe(
+      true,
+    );
+    answer.resolve();
+    await told("status", "Eda Example");
+    await vi.waitUntil(() => vic.isEnabled(), WAIT);
   });
 
   it("show the buttons for a change on a phone, and tell when the server does not answer", async () => {
     const { domain, find } = await newShop();
-    await page.setViewportSize({ width: 375, height: 740 });
+    await page.setViewportSize({ width: 320, height: 640 });
     await openInShopify(domain, OLIVE);
     await page.getByLabel("Role of Eda Example").selectOption("viewer");
     const box = await button("Save Eda Example").boundingBox();
-    expect(box && box.x + box.width).toBeLessThan(375);
+    expect(box && box.x + box.width).toBeLessThan(320);
     await page.route("**/v1/**", (route) => route.abort());
     await button("Save Eda Example").click();
     await told("alert", "The server does not answer");
@@ -472,6 +495,19 @@ describe("the people", () => {
     expect(refusals).toBeGreaterThan(1);
   });
 
+  it("keep an API key after a double click, and delete it after a decision", async () => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    const count = async () =>
+      ((await (await ask("GET", "/v1/keys")).json()) as { keys: unknown[] }).keys.length;
+    await button(/^Delete/).dblclick();
+    await page.waitForTimeout(300);
+    expect(await count()).toBe(1);
+    await button(/^Confirm: delete/).click();
+    await vi.waitUntil(async () => (await count()) === 0, WAIT);
+  });
+
   it("do not hide the API keys when their list does not come", async () => {
     const { domain, ask } = await newShop();
     expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
@@ -479,6 +515,14 @@ describe("the people", () => {
     const opened = openInShopify(domain, OLIVE).catch(() => {});
     await section("API keys").getByText("Theme").waitFor();
     await opened;
+  });
+
+  it("come also when the server does not tell if it has the sign-in", async () => {
+    const { domain } = await newShop();
+    await page.route("**/auth/session", () => {});
+    await openInShopify(domain, OLIVE);
+    await section("People").getByText("Olive Example").first().waitFor();
+    expect(await section("People").getByRole("checkbox").count()).toBe(0);
   });
 
   it("have no sign-in on a server without its settings", async () => {
