@@ -135,18 +135,17 @@ async function keep<T extends { stop(): Promise<void> }>(start: Promise<T>) {
   return started;
 }
 
-const postgres = keep(startPostgres());
-// The save needs only the database, and two downloads at the same time make both slower.
-const opensearch = postgres.then(() => keep(startOpenSearch()));
+const containers = [keep(startPostgres()), keep(startOpenSearch())] as const;
 // A container without its start has no ID yet, so all starts must end before the stop.
-const started = Promise.allSettled([postgres, opensearch]);
+const started = Promise.allSettled(containers);
 process.once("SIGINT", async () => {
   await started;
   await stopAll();
   process.exit(130);
 });
 try {
-  const database = await postgres;
+  // The engine starts slowly, and the save does not need it.
+  const database = await containers[0];
   const pool = connectDatabase(database.url);
   stops.push(() => pool.end());
   await migrate(pool);
@@ -172,7 +171,7 @@ try {
   console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
 
   start = performance.now();
-  const engine = await opensearch;
+  const engine = await containers[1];
   const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
     TRUSTED_PROXIES: "1",
   });

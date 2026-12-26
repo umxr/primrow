@@ -20,7 +20,7 @@ jobs:
       # One run shows all failures.
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     env:
       # Each job runs all of check.sh, but only its part of the test files. The number of jobs comes
       # from the list above, so the parts are always the full set.
