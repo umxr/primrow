@@ -200,7 +200,7 @@ describe("the sign-in page", () => {
       expect((await ask("POST", "/v1/keys", { type: "public", name: domain })).status).toBe(201);
     }
     await signIn(agency);
-    const select = page.getByLabel("Store", { exact: true });
+    const select = page.getByRole("combobox", { name: "Store" });
     for (const { domain } of [two, one]) {
       await select.selectOption({ label: domain });
       await section("API keys").getByRole("listitem").filter({ hasText: domain }).waitFor();
@@ -276,11 +276,26 @@ describe("the people", () => {
     expect(await page.getByLabel("Role of Olive Example").inputValue()).toBe("owner");
   });
 
+  it("show the buttons for a change on a phone, and tell when the server does not answer", async () => {
+    const { domain, find } = await newShop();
+    await page.setViewportSize({ width: 375, height: 740 });
+    await openInShopify(domain, OLIVE);
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    const box = await button("Save Eda Example").boundingBox();
+    expect(box && box.x + box.width).toBeLessThan(375);
+    await page.route("**/v1/**", (route) => route.abort());
+    await button("Save Eda Example").click();
+    await told("alert", "The server does not answer");
+    expect(await find("Eda")).toMatchObject({ role: "editor" });
+  });
+
   it("come by an invitation, and an owner removes it with a second click", async () => {
     const { domain, address, find } = await newShop();
     await openInShopify(domain, OLIVE);
     await section("People").getByLabel("Email").fill(address("guest"));
-    await section("People").getByLabel("Role", { exact: true }).selectOption("viewer");
+    await section("People")
+      .getByRole("combobox", { name: "Role", exact: true })
+      .selectOption("viewer");
     await button("Invite").click();
     // Primrow sends no email to them.
     await told("status", server.url);
