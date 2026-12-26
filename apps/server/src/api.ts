@@ -7,6 +7,7 @@ import {
   KeyLimitError,
   type KeyOwner,
   type Keys,
+  type Login,
   MAX_VERSIONS,
   type Markets,
   NotOwnerError,
@@ -110,6 +111,9 @@ type Caller = Omit<KeyOwner, "type"> & {
   /** One of the many shoppers who use the same public key. Absent when the server cannot know it. */
   shopper?: string | undefined;
 };
+
+/** Without the information, the stricter check applies. */
+const loginOf = ({ id, isOutsidePlatform = true }: Caller): Login => ({ id, isOutsidePlatform });
 
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
@@ -486,7 +490,7 @@ export function addApi(
     for (const { findPerson, isOutsidePlatform } of logins) {
       const person = await findPerson(c);
       if (!person) continue;
-      const role = await people.findRole(person.storeId, person.id, isOutsidePlatform);
+      const role = await people.findRole(person.storeId, { id: person.id, isOutsidePlatform });
       return role && { ...person, type: "person", role, isOutsidePlatform };
     }
     return undefined;
@@ -546,8 +550,7 @@ export function addApi(
           return c.json({ error: "The key is not valid" }, 401);
         }
         if (caller.role && hasBody) {
-          const { storeId, id, isOutsidePlatform = false } = caller;
-          const role = await people.findRole(storeId, id, isOutsidePlatform);
+          const role = await people.findRole(caller.storeId, loginOf(caller));
           if (!role || !hasRole(role, least)) return refuseRole(c, least);
         }
       } catch (error) {
@@ -1020,7 +1023,7 @@ export function addApi(
     async (c) => {
       try {
         const { id, type, storeId } = c.var.caller;
-        const madeBy = type === "person" ? { person: id } : { key: id };
+        const madeBy = type === "person" ? { person: loginOf(c.var.caller) } : { key: id };
         const key = await keys.create(storeId, { ...c.req.valid("json"), madeBy });
         return c.json(toKeyAnswer(key), 201);
       } catch (error) {
@@ -1147,7 +1150,12 @@ export function addApi(
       const { id, storeId } = c.var.caller;
       try {
         const changes = c.req.valid("json");
-        const person = await people.change(storeId, c.req.valid("param").id, changes, id);
+        const person = await people.change(
+          storeId,
+          c.req.valid("param").id,
+          changes,
+          loginOf(c.var.caller),
+        );
         return person
           ? c.json({ ...person, isYou: person.id === id }, 200)
           : c.json({ error: "The store has no person with this ID" }, 404);
@@ -1183,9 +1191,9 @@ export function addApi(
       },
     }),
     async (c) => {
-      const { id, storeId } = c.var.caller;
+      const { storeId } = c.var.caller;
       try {
-        const person = await people.invite(storeId, c.req.valid("json"), id);
+        const person = await people.invite(storeId, c.req.valid("json"), loginOf(c.var.caller));
         return c.json({ ...person, isYou: false }, 201);
       } catch (error) {
         return peopleFailed(c, error);
@@ -1208,9 +1216,9 @@ export function addApi(
       },
     }),
     async (c) => {
-      const { id, storeId } = c.var.caller;
+      const { storeId } = c.var.caller;
       try {
-        return (await people.remove(storeId, c.req.valid("param").id, id))
+        return (await people.remove(storeId, c.req.valid("param").id, loginOf(c.var.caller)))
           ? c.body(null, 204)
           : c.json({ error: "The store has no person with this ID" }, 404);
       } catch (error) {

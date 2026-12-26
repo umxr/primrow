@@ -60,8 +60,12 @@ describe("loadConfig", () => {
       ["PUBLIC_URL", "https://user:hidden@search.example.com"],
       ["PUBLIC_URL", ""],
       ["SMTP_URL", "https://hidden.example.com"],
+      ["SMTP_URL", "smtp://"],
+      ["SMTP_URL", "smtp:hidden"],
       ["SMTP_URL", ""],
       ["EMAIL_FROM", "hidden"],
+      ["EMAIL_FROM", "<hidden@example.com"],
+      ["EMAIL_FROM", "hidden@example.com>"],
       ["EMAIL_FROM", "a@example.com\r\nBcc: hidden@example.com"],
       ["EMAIL_FROM", ""],
     ])("refuses a wrong %s and shows no value: %j", (name, value) => {

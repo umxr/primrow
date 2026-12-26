@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import type { StoreId } from "./model.ts";
-import type { Role } from "./people.ts";
+import { type Role, toAddress } from "./people.ts";
 import { inTransaction } from "./transaction.ts";
 
 export interface Session {
   email: string;
-  /** The stores where an owner permits the sign-in of this address. */
+  /** The stores where an owner permits the sign-in of this address. There is always one. */
   stores: { id: StoreId; role: Role }[];
 }
 
@@ -18,9 +18,11 @@ export interface SignIn {
    * when it has too many links that nobody used.
    */
   createLink(email: string): Promise<{ token: string; email: string } | undefined>;
+  /** For a link that did not reach the person, so that it does not count for the limit. */
+  dropLink(token: string): Promise<void>;
   /** Gives the token of a new session, and undefined when the link is used, old or wrong. */
   useLink(token: string): Promise<string | undefined>;
-  /** Gives undefined when the session does not exist or is too old. */
+  /** Gives undefined when the session does not exist, is too old or has no store now. */
   read(session: string): Promise<Session | undefined>;
   /** The person that this session is in the organization of the store. */
   findPerson(
@@ -43,12 +45,12 @@ export function createSignIn(pool: Pool): SignIn {
   return {
     createLink: (email) =>
       inTransaction(pool, async (client) => {
-        const address = email.toLowerCase();
+        const address = toAddress(email);
         // Many requests at the same time cannot pass the limit.
         await client.query("select pg_advisory_xact_lock(hashtextextended($1, 1))", [address]);
         const token = newToken();
         const { rows } = await client.query<{ email: string }>(
-          "select email from person where lower(email) = $1 and signs_in limit 1",
+          'select email from person where lower(email collate "C") = $1 and signs_in limit 1',
           [address],
         );
         if (!rows[0]) return undefined;
@@ -61,6 +63,10 @@ export function createSignIn(pool: Pool): SignIn {
         );
         return rowCount === 1 ? { token, email: rows[0].email } : undefined;
       }),
+
+    async dropLink(token) {
+      await pool.query("delete from sign_in_link where hash = $1", [hashOf(token)]);
+    },
 
     async useLink(token) {
       const session = newToken();
@@ -76,25 +82,22 @@ export function createSignIn(pool: Pool): SignIn {
     },
 
     async read(session) {
-      const { rows } = await pool.query<{ email: string; id: StoreId | null; role: Role }>(
+      const { rows } = await pool.query<{ email: string; id: StoreId; role: Role }>(
         `select session.email, store.id, role from session
-         left join (person join store using (organization_id))
-           on lower(person.email) = session.email and signs_in
+         join person on lower(person.email collate "C") = session.email and signs_in
+         join store using (organization_id)
          where hash = $1 and expires_at > now()
          order by store.id`,
         [hashOf(session)],
       );
       if (!rows[0]) return undefined;
-      return {
-        email: rows[0].email,
-        stores: rows.flatMap(({ id, role }) => (id ? [{ id, role }] : [])),
-      };
+      return { email: rows[0].email, stores: rows.map(({ id, role }) => ({ id, role })) };
     },
 
     async findPerson(session, storeId) {
       const { rows } = await pool.query<{ id: string; storeId: StoreId }>(
         `select person.id, store.id as "storeId" from session
-         join person on lower(person.email) = session.email and signs_in
+         join person on lower(person.email collate "C") = session.email and signs_in
          join store using (organization_id)
          where hash = $1 and expires_at > now() and store.id::text = $2`,
         [hashOf(session), storeId],

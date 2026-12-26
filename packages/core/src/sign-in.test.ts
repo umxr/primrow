@@ -35,12 +35,13 @@ afterAll(async () => {
   await database?.stop();
 });
 
+const inApp = (id: string) => ({ id, isOutsidePlatform: false });
 const add = (store: StoreId, name: string, email?: string) =>
   inTransaction(pool, (client) => people.add(store, { name, email, ownsAccount: false }, client));
 async function storeWithGuest(email: string) {
   const store = await catalog.createStore({ defaultLocale: "en" });
   const owner = await add(store, "Owner");
-  const guest = await people.invite(store, { email, role: "editor" }, owner);
+  const guest = await people.invite(store, { email, role: "editor" }, inApp(owner));
   return { store, owner, guest };
 }
 const count = async (table: "session" | "sign_in_link") =>
@@ -86,26 +87,47 @@ it("does not mix two people who have the same address", async () => {
     await add(store, "One", "same@example.com"),
     await add(store, "Two", "Same@example.com"),
   ];
-  const permit = (id: string) => people.change(store, id, { role: "editor", signIn: true }, owner);
+  const permit = (id: string) =>
+    people.change(store, id, { role: "editor", signIn: true }, inApp(owner));
   expect(await permit(one)).toMatchObject({ signIn: true });
   await expect(permit(two)).rejects.toThrow(PeopleConflictError);
   const session = await start("same@example.com");
   expect(await signIn.findPerson(session, store)).toEqual({ id: one, storeId: store });
   // A change of only the role keeps the permission.
-  expect(await people.change(store, one, { role: "viewer" }, owner)).toMatchObject({
+  expect(await people.change(store, one, { role: "viewer" }, inApp(owner))).toMatchObject({
     role: "viewer",
     signIn: true,
   });
-  expect(await people.findRole(store, one, true)).toBe("viewer");
-  expect(await people.findRole(store, two, true)).toBeUndefined();
+  expect(await people.findRole(store, { id: one, isOutsidePlatform: true })).toBe("viewer");
+  expect(await people.findRole(store, { id: two, isOutsidePlatform: true })).toBeUndefined();
 });
 
 it("ends the access of an invited person together with the store", async () => {
   const { store } = await storeWithGuest("gone@example.com");
   const session = await start("gone@example.com");
   await catalog.deleteStore(store);
-  expect(await signIn.read(session)).toEqual({ email: "gone@example.com", stores: [] });
+  expect(await signIn.read(session)).toBeUndefined();
   expect(await signIn.createLink("gone@example.com")).toBeUndefined();
+});
+
+it("keeps the session of an address while a different store permits it", async () => {
+  const [one, two] = [
+    await storeWithGuest("both@example.com"),
+    await storeWithGuest("Both@example.com"),
+  ];
+  const session = await start("both@example.com");
+  const stores = async () => (await signIn.read(session))?.stores.map(({ id }) => id);
+  expect((await stores())?.toSorted()).toEqual([one.store, two.store].toSorted());
+  await people.remove(one.store, one.guest.id, inApp(one.owner));
+  expect(await stores()).toEqual([two.store]);
+  await people.change(two.store, two.guest.id, { role: "viewer" }, inApp(two.owner));
+  expect(await stores(), "a change of only the role").toEqual([two.store]);
+  await signIn.createLink("both@example.com");
+  await people.change(two.store, two.guest.id, { role: "viewer", signIn: false }, inApp(two.owner));
+  const { rows } = await pool.query(
+    "select email from session union all select email from sign_in_link",
+  );
+  expect(rows).not.toContainEqual({ email: "both@example.com" });
 });
 
 it("limits the number of people", async () => {
@@ -117,5 +139,5 @@ it("limits the number of people", async () => {
     [store],
   );
   const invitation = { email: "last@example.com", role: "viewer" } as const;
-  await expect(people.invite(store, invitation, owner)).rejects.toThrow(PeopleConflictError);
+  await expect(people.invite(store, invitation, inApp(owner))).rejects.toThrow(PeopleConflictError);
 });

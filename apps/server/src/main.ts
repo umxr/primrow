@@ -129,6 +129,7 @@ const forgetSessions = () =>
   signIn.forgetExpired().catch((error: Error & { code?: string }) => {
     log(`The server did not delete the old sessions: ${error.code ?? error.name}`);
   });
+void forgetSessions();
 setInterval(forgetSessions, 3_600_000).unref();
 
 /** Docker kills a container after 10 seconds. */

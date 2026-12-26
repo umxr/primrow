@@ -37,6 +37,7 @@ afterAll(async () => {
   await database?.stop();
 });
 
+const inApp = (id: string) => ({ id, isOutsidePlatform: false });
 const inPlatform = { signIn: false, isInvited: false };
 const newStore = () => catalog.createStore({ defaultLocale: "en" });
 const add = (store: StoreId, name: string, ownsAccount = false) =>
@@ -60,17 +61,17 @@ it("gives a person one role for all stores of the organization, and none for oth
   const { next } = await newStoreBeside(store);
   const other = await newStore();
   await add(other, "Other");
-  await people.change(next, editor, { role: "viewer" }, owner);
+  await people.change(next, editor, { role: "viewer" }, inApp(owner));
   for (const each of [store, next]) {
-    expect(await people.findRole(each, owner, false)).toBe("owner");
-    expect(await people.findRole(each, editor, false)).toBe("viewer");
+    expect(await people.findRole(each, inApp(owner))).toBe("owner");
+    expect(await people.findRole(each, inApp(editor))).toBe("viewer");
     expect(await people.list(each)).toEqual([
       { id: owner, name: "First", role: "owner", ...inPlatform },
       { id: editor, name: "Second", role: "viewer", ...inPlatform },
     ]);
   }
-  expect(await people.findRole(other, owner, false)).toBeUndefined();
-  await expect(people.change(other, owner, { role: "viewer" }, owner)).rejects.toThrow(
+  expect(await people.findRole(other, inApp(owner))).toBeUndefined();
+  await expect(people.change(other, owner, { role: "viewer" }, inApp(owner))).rejects.toThrow(
     NotOwnerError,
   );
 });
@@ -80,7 +81,7 @@ it("deletes the people together with the last store of their organization", asyn
   const person = await add(store, "First");
   const { next, organization } = await newStoreBeside(store);
   await catalog.deleteStore(store);
-  expect(await people.findRole(next, person, false)).toBe("owner");
+  expect(await people.findRole(next, inApp(person))).toBe("owner");
   await catalog.deleteStore(next);
   expect(await countOf("person", person)).toBe(0);
   expect(await countOf("organization", organization)).toBe(0);
@@ -92,19 +93,19 @@ it("makes a request that an owner held do nothing after the owner lost the role"
   const store = await newStore();
   const [first, second] = [await add(store, "First"), await add(store, "Second", true)];
   const third = await add(store, "Third");
-  const key = { type: "secret", name: "Server", madeBy: { person: first } } as const;
+  const key = { type: "secret", name: "Server", madeBy: { person: inApp(first) } } as const;
   await keys.create(store, key);
-  await people.change(store, first, { role: "editor" }, second);
+  await people.change(store, first, { role: "editor" }, inApp(second));
   await expect(keys.create(store, key)).rejects.toThrow(NotOwnerError);
-  await expect(people.change(store, third, { role: "owner" }, first)).rejects.toThrow(
+  await expect(people.change(store, third, { role: "owner" }, inApp(first))).rejects.toThrow(
     NotOwnerError,
   );
   expect(await keys.list(store)).toHaveLength(1);
-  await expect(people.change(store, second, { role: "editor" }, second)).rejects.toThrow(
+  await expect(people.change(store, second, { role: "editor" }, inApp(second))).rejects.toThrow(
     PeopleConflictError,
   );
   for (const wrong of ["not an ID", "\0", ""]) {
-    expect(await people.change(store, wrong, { role: "editor" }, second)).toBeUndefined();
+    expect(await people.change(store, wrong, { role: "editor" }, inApp(second))).toBeUndefined();
   }
 });
 
@@ -132,13 +133,13 @@ it("keeps one owner when two stores of the organization remove the owners at the
   await inTransaction(pool, async (client) => {
     await people.add(next, { name: "Third", ownsAccount: false }, client);
     change = people
-      .change(store, second, { role: "editor" }, second)
+      .change(store, second, { role: "editor" }, inApp(second))
       .catch((error: Error) => error);
     await sleep(200);
     await client.query("update person set role = 'viewer' where id = $1", [first]);
   });
   expect(await change).toBeInstanceOf(PeopleConflictError);
-  expect(await people.findRole(store, second, false)).toBe("owner");
+  expect(await people.findRole(store, inApp(second))).toBe("owner");
 });
 
 it("leaves no person of a deleted store, also when a different version or two servers delete", async () => {
