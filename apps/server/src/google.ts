@@ -19,7 +19,8 @@ export interface Google {
 
 const ISSUER = new URL("https://accounts.google.com");
 export const CALLBACK_PATH = "/auth/google/callback";
-const TIMEOUT_S = 10;
+/** The person waits with an empty page. */
+const TIMEOUT_S = 5;
 
 /**
  * Google verifies an address of a different company only one time, and a different person can own it
