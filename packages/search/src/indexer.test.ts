@@ -331,6 +331,59 @@ it("has each change from the time of the copy in the old and in the new index", 
   expect([await find(store.id, "blue"), await find(store.id, "red")]).toEqual([["a"], []]);
 }, 40_000);
 
+it("writes each product of a new store one time, and also a change during the build", async () => {
+  // The build reads the products by their ID, but the oldest change is the highest ID here.
+  const ids = Array.from({ length: 1200 }, (_, i) => String(9999 - i));
+  const store = await newStore(ids.map((id) => product(id, "Hat")));
+  const written: string[] = [];
+  startIndexer({
+    async write(index, writes) {
+      // This change comes after the build read the product.
+      if (written.length === 0) await store.saveProducts([product("8800", "Glove")]);
+      written.push(...writes.map(({ id }) => id));
+      return engine.write(index, writes);
+    },
+  });
+  await soon(() => find(store.id, "glove"), ["8800"]);
+  await soon(() => store.readChangedProducts(), []);
+  expect(written.toSorted()).toEqual([...ids, "8800"].toSorted());
+});
+
+it("keeps a change of a product that the build read before and writes later", async () => {
+  const ids = Array.from({ length: 1200 }, (_, i) => String(1000 + i));
+  const store = await newStore(ids.map((id) => product(id, "Hat")));
+  /** Changes products on the second page after the build read it, but before the build writes it. */
+  async function build(changed: string, removed: string) {
+    const old = (await liveIndex(store.id))?.name;
+    let isChanged = false;
+    startIndexer({
+      async write(index, writes) {
+        if (index !== old && !isChanged) {
+          isChanged = true;
+          await sleep(500);
+          await store.saveProducts([product(changed, "Glove")]);
+          await store.removeProducts([removed]);
+        }
+        return engine.write(index, writes);
+      },
+    });
+    const isNew = async () => ![old, undefined].includes((await liveIndex(store.id))?.name);
+    await vi.waitUntil(isNew, { timeout: 15_000 });
+    await soon(() => store.readChangedProducts(), []);
+    await stopIndexers();
+  }
+  const countHats = async () =>
+    (await engine.search(store.id, { text: "hat", locale: "en", market: "eu", limit: 1 })).total;
+
+  await build("1600", "1601");
+  await soon(() => find(store.id, "glove"), ["1600"]);
+  await soon(countHats, 1198);
+  await engine.requestRebuild(store.id);
+  await build("1700", "1701");
+  await soon(() => find(store.id, "glove"), ["1600", "1700"]);
+  await soon(countHats, 1196);
+}, 40_000);
+
 it("deletes the index of a store that disappears during a build, and continues", async () => {
   const store = await newStore([product("1", "Hat")]);
   startIndexer({

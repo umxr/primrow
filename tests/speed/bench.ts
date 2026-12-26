@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
-import type { Product } from "../../packages/core/src/index.ts";
+import { createCatalog, migrate, type Product } from "../../packages/core/src/index.ts";
 import { toDocument } from "../../packages/search/src/document.ts";
 import { createOpenSearchEngine } from "../../packages/search/src/index.ts";
+import { startOpenSearch } from "../../tests/acceptance/opensearch.ts";
+import { startPostgres } from "../../tests/acceptance/postgres.ts";
 
 const [MARKET, COLLECTION] = ["gid://shopify/Market/1", "gid://shopify/Collection/1"];
 /** Gives the same numbers in each run, so that each run has the same products and searches. */
@@ -56,105 +57,102 @@ const makeProduct = (number: number): Product => {
 };
 
 const N = Number(process.env.N ?? 60000);
-const sh = (...a: string[]) => execFileSync("docker", a).toString().trim();
-const t0 = performance.now();
-const docs = Array.from({ length: N }, (_, i) => ({
-  id: `gid://shopify/Product/${i}`,
-  revision: i + 1,
-  document: toDocument(makeProduct(i), "en", i < N / 10 ? [{ id: COLLECTION, rank: i }] : [], "en"),
-}));
-console.log("documents", ((performance.now() - t0) / 1000).toFixed(1), "s");
-async function withEngine(
-  label: string,
-  heap: string,
-  extra: string[],
-  runs: [string, object, number, number?][],
-) {
-  const id = sh(
-    "run",
-    "-d",
-    "--publish",
-    "127.0.0.1::9200",
-    ...extra,
-    "--env",
-    "discovery.type=single-node",
-    "--env",
-    "DISABLE_SECURITY_PLUGIN=true",
-    "--env",
-    "DISABLE_INSTALL_DEMO_CONFIG=true",
-    "--env",
-    `OPENSEARCH_JAVA_OPTS=-Xms${heap} -Xmx${heap} -XX:G1HeapRegionSize=4m`,
-    "opensearchproject/opensearch:3.10.1",
+const [db, os] = await Promise.all([startPostgres(), startOpenSearch()]);
+const { connectDatabase } = await import("../../apps/server/src/database.ts");
+const pool = connectDatabase(db.url);
+const engine = createOpenSearchEngine({ url: os.url, requestTimeoutMs: 60000 });
+try {
+  await migrate(pool);
+  const catalog = createCatalog(pool);
+  const id = await catalog.createStore({ defaultLocale: "en" });
+  const store = catalog.forStore(id);
+  await store.saveMarkets([{ id: MARKET, currency: "GBP", countries: ["GB"] }]);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (next < N) {
+        const f = next;
+        next += 1000;
+        await store.saveProducts(Array.from({ length: 1000 }, (_, i) => makeProduct(f + i)));
+      }
+    }),
   );
-  const url = `http://${sh("port", id, "9200/tcp")}`;
-  while (
-    !(await fetch(url + "/_cluster/health?wait_for_status=yellow&timeout=1s").then(
-      (r) => r.ok,
-      () => false,
-    ))
-  )
-    await new Promise((r) => setTimeout(r, 200));
-  const engine = createOpenSearchEngine({ url, requestTimeoutMs: 60000 });
-  for (const [name, settings, inFlight, size = 500] of runs) {
-    const index = await engine.createIndex(crypto.randomUUID() as never, "en");
-    if (Object.keys(settings).length)
-      await fetch(`${url}/${index}/_settings`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(settings),
-      });
+  await store.saveCollections([
+    {
+      id: COLLECTION,
+      title: { en: "All" },
+      productIds: Array.from({ length: N / 10 }, (_, i) => `gid://shopify/Product/${i}`),
+    },
+  ]);
+  const client = await pool.connect();
+  const own = catalog.forStore(id, client);
+  const modes: [string, number, string][] = [
+    ["warm-up", 1, "-1"],
+    ["1", 1, "-1"],
+    ["2", 2, "-1"],
+    ["3", 3, "-1"],
+    ["4", 4, "-1"],
+    ["1", 1, "-1"],
+    ["2", 2, "-1"],
+    ["4", 4, "-1"],
+    ["1 refresh", 1, "1s"],
+    ["2 refresh", 2, "1s"],
+  ];
+  for (const [mode, parts, refresh] of modes) {
+    const index = await engine.createIndex(id, "en");
+    await fetch(`${os.url}/${index}/_settings`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ "index.refresh_interval": refresh }),
+    });
+    const spent: Record<string, number> = { read: 0, documents: 0, engine: 0, forget: 0 };
+    const timed = async <T>(n: string, w: () => Promise<T>) => {
+      const s = performance.now();
+      const r = await w();
+      spent[n]! += performance.now() - s;
+      return r;
+    };
+    const read = async (after: string) => {
+      const p = await timed("read", () => own.readProductsAfter(after));
+      const s = performance.now();
+      const w = p.map((s: any) => ({
+        id: s.id,
+        revision: s.revision,
+        document: toDocument(s.product, s.defaultLocale, s.collections, s.storeLocale),
+      }));
+      spent.documents! += performance.now() - s;
+      return w;
+    };
+    let pages = 0;
+    let page = await read("");
     const start = performance.now();
-    let next = 0;
-    await Promise.all(
-      Array.from({ length: inFlight }, async () => {
-        while (next < N) {
-          const at = next;
-          next += size;
-          await engine.write(index, docs.slice(at, at + size));
-        }
-      }),
-    );
-    await fetch(`${url}/${index}/_refresh`, { method: "POST" });
-    const ms = performance.now() - start;
-    const s: any = await (await fetch(`${url}/${index}/_stats`)).json();
-    const p = s._all.primaries;
+    while (page.length > 0) {
+      const size = Math.ceil(page.length / parts);
+      const split = Array.from({ length: parts }, (_, i) =>
+        page.slice(i * size, (i + 1) * size),
+      ).filter((p) => p.length);
+      const [following] = await Promise.all([
+        read(page.at(-1)?.id),
+        timed("engine", () => Promise.all(split.map((p) => engine.write(index, p)))),
+      ]);
+      await timed("forget", () => own.forgetChanges(page));
+      page = following;
+      pages++;
+    }
     console.log(
-      "BENCH",
-      (label + " " + name).padEnd(40),
-      `${((N / ms) * 1000).toFixed(0)} per s`,
-      `index ${p.indexing.index_time_in_millis} refresh ${p.refresh.total_time_in_millis}/${p.refresh.total} merge ${p.merges.total_time_in_millis} segments ${p.segments.count}`,
+      "BENCH parts",
+      mode.padEnd(10),
+      "ms for each page:",
+      Math.round((performance.now() - start) / pages),
+      JSON.stringify(
+        Object.fromEntries(Object.entries(spent).map(([k, v]) => [k, Math.round(v / pages)])),
+      ),
     );
-    await fetch(`${url}/${index}`, { method: "DELETE" });
+    await engine.deleteIndexes(id, [index]);
   }
+  client.release();
+} finally {
+  await pool.end();
   await engine.close();
-  sh("rm", "-f", "-v", id);
+  await Promise.all([db.stop(), os.stop()]);
 }
-const main: [string, object, number, number?][] = [
-  ["warm-up", {}, 1],
-  ["1", {}, 1],
-  ["async", { "index.translog.durability": "async" }, 1],
-  ["2 at once", {}, 2],
-  ["4 at once", {}, 4],
-  ["1 again", {}, 1],
-];
-await withEngine("1g disk", "1g", [], main);
-await withEngine(
-  "1g tmpfs",
-  "1g",
-  ["--tmpfs", "/usr/share/opensearch/data:uid=1000,gid=1000"],
-  [
-    ["warm-up", {}, 1],
-    ["1", {}, 1],
-    ["2 at once", {}, 2],
-  ],
-);
-await withEngine(
-  "3g disk",
-  "3g",
-  [],
-  [
-    ["warm-up", {}, 1],
-    ["1", {}, 1],
-    ["2 at once", {}, 2],
-  ],
-);

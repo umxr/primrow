@@ -50,7 +50,7 @@ export function verifyIdToken(
   token: string,
   apps: readonly AppRegistration[],
   { acceptExpired = false } = {},
-): { app: AppRegistration; shop: ShopDomain; issuedAt: Date } {
+): { app: AppRegistration; shop: ShopDomain; userId: string; issuedAt: Date } {
   const refuse = (reason: string) => new InvalidIdTokenError(`The ID token ${reason}`);
 
   const [, content, header, payload, signature] = COMPACT_JWS.exec(token) ?? [];
@@ -67,14 +67,15 @@ export function verifyIdToken(
     throw refuse("has no valid signature");
 
   const now = Date.now() / 1000;
-  const { exp, nbf, dest, iss } = claims;
+  const { exp, nbf, dest, iss, sub } = claims;
   if (typeof exp !== "number" || (!acceptExpired && exp <= now - CLOCK_DIFFERENCE_S)) {
     throw refuse("has expired");
   }
   if (typeof nbf !== "number" || nbf > now + CLOCK_DIFFERENCE_S) throw refuse("is not valid yet");
   const shop = SHOP_ORIGIN.exec(String(dest))?.[1];
   if (!shop || iss !== `${dest}/admin`) throw refuse("is not from a Shopify store");
-  return { app, shop: shop as ShopDomain, issuedAt: new Date(nbf * 1000) };
+  if (typeof sub !== "string" || !sub) throw refuse("is not for a person");
+  return { app, shop: shop as ShopDomain, userId: sub, issuedAt: new Date(nbf * 1000) };
 }
 
 export interface Webhook {

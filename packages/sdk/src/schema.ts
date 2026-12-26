@@ -343,7 +343,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -416,7 +416,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -507,7 +507,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -593,7 +593,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -696,7 +696,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -774,7 +774,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -847,7 +847,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -963,7 +963,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1062,7 +1062,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1145,7 +1145,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint */
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
                     headers: {
                         [name: string]: unknown;

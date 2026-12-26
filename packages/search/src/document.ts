@@ -7,7 +7,7 @@ import { toSearchable, typeKeysOf } from "./words.ts";
  * Increase it with each change of the document or of its mapping. The servers then make a new index
  * for each store.
  */
-export const DOCUMENT_VERSION = 7;
+export const DOCUMENT_VERSION = 8;
 
 /** Each word has the same importance in one field. Fewer fields make each search faster. */
 export const TEXT_FIELDS = [

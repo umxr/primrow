@@ -128,8 +128,9 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     number_of_shards: 1,
     // One server has no place for a copy. With more servers, each index has one copy.
     auto_expand_replicas: "0-1",
-    // Without this setting, the first search after 30 quiet seconds waits for a refresh.
-    refresh_interval: "1s",
+    // Nobody searches the index before `makeLive` changes this. With a refresh each second, the
+    // engine waits for its merges, and a build needs 60% more time.
+    refresh_interval: "-1",
     // How long a deletion can refuse an older write.
     gc_deletes: "1h",
     // A product can have 2,048 variants. With the default of 10,000, they take the place of its
@@ -703,6 +704,9 @@ export function createOpenSearchEngine({
 
     async makeLive(storeId, index, previous) {
       const alias = aliasOf(storeId);
+      // Without this setting, the first search after 30 quiet seconds waits for a refresh.
+      const body = { index: { refresh_interval: "1s" } };
+      await send(client.indices.putSettings({ index, body }, CHANGE));
       await send(client.indices.refresh({ index }, CHANGE));
       await changeAliases([
         { add: { index, alias } },

@@ -1,14 +1,10 @@
 // UMA-306: `pnpm speed` fails when a type of request is too slow in a store with 250,000 products.
-import { createRequire } from "node:module";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createCatalog, createKeys, type Product } from "../../packages/core/src/index.ts";
+import { connectDatabase } from "../../apps/server/src/database.ts";
+import { createCatalog, createKeys, migrate, type Product } from "../../packages/core/src/index.ts";
 import { startOpenSearch } from "../acceptance/opensearch.ts";
 import { startPostgres } from "../acceptance/postgres.ts";
 import { createPrimrowServer } from "../acceptance/primrow-server.ts";
-
-const { Pool } = createRequire(new URL("../../packages/core/package.json", import.meta.url))(
-  "pg",
-) as { Pool: new (settings: { connectionString: string }) => Parameters<typeof createCatalog>[0] };
 
 const PRODUCTS = Number(process.env.PRODUCTS ?? 250_000);
 /** The 95th percentile on the server. */
@@ -119,10 +115,6 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
   autocomplete: () => ["autocomplete", [["q", pick(NAMES).slice(0, 2 + random(5))]]],
 };
 
-/** Runs the same work some times at the same time. The computers of GitHub have 4 processors. */
-const atTheSameTime = (work: () => Promise<void>, count = 4) =>
-  Promise.all(Array.from({ length: count }, work));
-
 const seconds = (start: number) => `${((performance.now() - start) / 1000).toFixed(0)} s`;
 const percentile = (sorted: number[], part: number) =>
   sorted[Math.ceil(sorted.length * part) - 1] ?? Number.NaN;
@@ -136,31 +128,26 @@ function stopAll() {
   })();
   return end;
 }
-async function startAll() {
-  const database = await startPostgres();
-  stops.push(database.stop);
-  const engine = await startOpenSearch();
-  stops.push(engine.stop);
-  const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
-    TRUSTED_PROXIES: "1",
-    INDEX_PARTS: process.env.INDEX_PARTS ?? "1",
-  });
-  stops.push(server.crash);
-  const pool = new Pool({ connectionString: database.url });
-  stops.push(() => pool.end());
-  await server.start();
-  return { server, pool };
+async function keep<T extends { stop(): Promise<void> }>(start: Promise<T>) {
+  const started = await start;
+  stops.push(started.stop);
+  return started;
 }
 
-const started = startAll();
-// A container without its start has no ID yet, so its start must end first.
+const containers = [keep(startPostgres()), keep(startOpenSearch())] as const;
+// A container without its start has no ID yet, so all starts must end before the stop.
+const started = Promise.allSettled(containers);
 process.once("SIGINT", async () => {
-  await started.catch(() => {});
+  await started;
   await stopAll();
   process.exit(130);
 });
 try {
-  const { server, pool } = await started;
+  // The engine starts slowly, and the save does not need it.
+  const database = await containers[0];
+  const pool = connectDatabase(database.url);
+  stops.push(() => pool.end());
+  await migrate(pool);
   const catalog = createCatalog(pool);
   const storeId = await catalog.createStore({ defaultLocale: "en" });
   const store = catalog.forStore(storeId);
@@ -169,20 +156,27 @@ try {
   let start = performance.now();
   const BATCH = 1000;
   let next = 0;
-  // Each batch gets its products before the next batch starts, so they are the same in each run.
-  await atTheSameTime(
-    async () => {
-      while (next < PRODUCTS) {
-        const first = next;
-        next += BATCH;
-        await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
-      }
-    },
-    Number(process.env.SAVES ?? 1),
-  );
+  /** Makes its products before it waits, so that each run has the same products. */
+  async function saveBatches() {
+    while (next < PRODUCTS) {
+      const first = next;
+      next += BATCH;
+      await store.saveProducts(Array.from({ length: BATCH }, (_, i) => makeProduct(first + i)));
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, saveBatches));
   const productIds = Array.from({ length: PRODUCTS / 10 }, (_, i) => `gid://shopify/Product/${i}`);
   await store.saveCollections([{ id: COLLECTION, title: { en: "All" }, productIds }]);
   console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
+
+  start = performance.now();
+  const engine = await containers[1];
+  const server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url, {
+    TRUSTED_PROXIES: "1",
+  });
+  stops.push(server.crash);
+  await server.start();
+  console.log(`The server started after ${seconds(start)}`);
 
   start = performance.now();
   const { key } = await createKeys(pool).create(storeId, { type: "public", name: "Speed" });
@@ -212,33 +206,31 @@ try {
     await waitUntil(async () => (await request(path, [])).body.total === total);
   }
   console.log(`The index has them after ${seconds(start)}`);
-  console.log(
-    server.log
-      .split("\n")
-      .filter((line) => line.includes("SPENT"))
-      .at(-1),
-  );
 
+  async function search(one: [string, Pairs]) {
+    const answer = await request(...one);
+    if (answer.status !== 200) throw new Error(`The server gave the status ${answer.status}`);
+    return answer;
+  }
   async function measure(make: () => [string, Pairs]) {
     const times: number[] = [];
     const totals: number[] = [];
     for (let count = 0; count < REQUESTS; count++) {
-      const { status, body, ms } = await request(...make());
-      if (status !== 200) throw new Error(`The server gave the status ${status}`);
+      const { body, ms } = await search(make());
       times.push(ms);
       totals.push(body.total ?? body.products?.length ?? 0);
     }
     for (const all of [times, totals]) all.sort((a, b) => a - b);
     return { times, totals };
   }
-  // The first requests of a new process are slow.
+  start = performance.now();
+  // The first requests of a new process are slow. The list is complete before the first request, so
+  // that each run has the same requests.
   const first = Object.values(TYPES).flatMap((make) => Array.from({ length: REQUESTS }, make));
-  await atTheSameTime(async () => {
-    for (let one = first.shift(); one; one = first.shift()) {
-      const { status } = await request(...one);
-      if (status !== 200) throw new Error(`The server gave the status ${status}`);
-    }
-  });
+  const warmUp = async () => {
+    for (let one = first.shift(); one; one = first.shift()) await search(one);
+  };
+  await Promise.all(Array.from({ length: 4 }, warmUp));
   console.log(`The server is warm after ${seconds(start)}`);
 
   const slow: string[] = [];
@@ -260,5 +252,6 @@ try {
     process.exitCode = 1;
   }
 } finally {
+  await started;
   await stopAll();
 }

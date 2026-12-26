@@ -7,8 +7,10 @@ import {
   ENGLISH,
   IRREGULAR_WORDS,
   isEnglish,
+  isNumberThenWord,
   joinNumber,
   type NeededWord,
+  numberThenWord,
   type SearchWord,
   splitNumber,
   typeKeysIn,
@@ -43,6 +45,14 @@ export const ANALYSIS: Analysis = {
     // The stemmer makes "hoody" of "hoodies", but does not change "hoodie".
     singular_ie: { type: "pattern_replace", pattern: "(..)ie$", replacement: "$1y" },
     starts: { type: "edge_ngram", min_gram: 1, max_gram: MAX_START },
+    // "16kg" for "16 kg", and an empty text for all other pairs of words.
+    pairs: { type: "shingle", output_unigrams: false, token_separator: "|" },
+    joined_number: {
+      type: "pattern_replace",
+      pattern: `^(?:${numberThenWord("\\|")}|.*)$`,
+      replacement: "$1$2",
+    },
+    not_empty: { type: "length", min: 1 },
     longest_start: { type: "truncate", length: MAX_START },
   },
   analyzer: {
@@ -53,6 +63,11 @@ export const ANALYSIS: Analysis = {
       filter: ["possessive", ...ALL_LANGUAGES, "irregular", "plural", "singular_ie"],
     },
     starts: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "starts"] },
+    number_starts: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: [...ALL_LANGUAGES, "pairs", "joined_number", "not_empty", "starts"],
+    },
     start: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "longest_start"] },
   },
 };
@@ -66,6 +81,13 @@ const STARTS = {
   index_options: "docs",
   norms: false,
 } as const;
+/** The autocomplete finds "16 kg" here for "16k". */
+const NUMBER_STARTS = { ...STARTS, analyzer: "number_starts" } as const;
+/**
+ * The part of the weight that such a word gets. It is almost nothing, so that the word itself is
+ * worth more. The other words of the text have their usual value.
+ */
+const NUMBER_START = 1 / 1000;
 
 /** The engine makes a field for each locale when the first product has it. The first match counts. */
 export function textTemplates(defaultLocale: Locale): Templates {
@@ -79,7 +101,9 @@ export function textTemplates(defaultLocale: Locale): Templates {
         mapping: {
           type: "text",
           analyzer,
-          ...(START_FIELDS.includes(field) && { fields: { starts: STARTS } }),
+          ...(START_FIELDS.includes(field) && {
+            fields: { starts: STARTS, number_starts: NUMBER_STARTS },
+          }),
         },
       },
     })),
@@ -91,6 +115,21 @@ const find = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "cross_fields", operator: "and", fields },
 });
 const anyOf = (queries: Query[]): Query => ({ dis_max: { queries } });
+/**
+ * Without `constant_score`, the engine gives much to a rare number. The engine cuts some words, such
+ * as "5กก" in Thai, and a product with only the "5" is not correct.
+ */
+const findNumberStart = (query: string, locales: string[]): Query[] =>
+  START_FIELDS.map((field) => ({
+    constant_score: {
+      filter: anyOf(
+        locales.map((locale) => ({
+          match: { [`text.${field}.${locale}.number_starts`]: { query, operator: "and" } },
+        })),
+      ),
+      boost: WEIGHTS[field] * NUMBER_START,
+    },
+  }));
 /** Each word that the last part can become is a part of the search for the engine. */
 const startOfPhrase = (query: string, fields: string[]): Query => ({
   multi_match: { query, type: "phrase_prefix", max_expansions: 10, fields },
@@ -193,6 +232,9 @@ export function wordQueries(
         { multi_match: { query, type: "phrase", fields: all } },
         ...(isStart ? [startOfPhrase(query, inFields(START_FIELDS))] : []),
       ]),
+      ...(isStart && isNumberThenWord(withoutHyphens(own.word))
+        ? findNumberStart(withoutHyphens(own.word), locales)
+        : []),
     ];
   });
   if (!withErrors) return exactQueries.map(anyOf);

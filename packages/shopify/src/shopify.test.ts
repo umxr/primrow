@@ -48,6 +48,9 @@ class FakeShopify {
   tokenFailures: Failure[] = [];
   graphqlFailures: Failure[] = [];
   tokenRequests: Record<string, string>[] = [];
+  /** The requests for the name of a user. The other lists do not contain them. */
+  userRequests = 0;
+  user: object = { id: 1, first_name: "Olive", last_name: "Owner" };
   graphqlRequests = 0;
   #valid = new Set<string>();
 
@@ -57,6 +60,10 @@ class FakeShopify {
 
   fetch = async (url: string, init: { body: string | URLSearchParams; headers: object }) => {
     const isTokenRequest = url.endsWith("/admin/oauth/access_token");
+    if (isTokenRequest && String(init.body).includes("%3Aonline-access-token")) {
+      this.userRequests++;
+      return Response.json({ access_token: "online", associated_user: this.user });
+    }
     const failure = (isTokenRequest ? this.tokenFailures : this.graphqlFailures).shift();
     const parameters: Record<string, string> = isTokenRequest
       ? Object.fromEntries(init.body as URLSearchParams)
@@ -121,6 +128,7 @@ function idToken(app: App, changes: object = {}) {
     iss: `https://${shop}/admin`,
     dest: `https://${shop}`,
     aud: app.clientId,
+    sub: "1",
     nbf: now,
     exp: now + 60,
     ...changes,
@@ -169,18 +177,50 @@ async function openWithOldToken(expiresIn = 60): Promise<Installation> {
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000);
 
-it("finds the store of a merchant only while this app is installed", async () => {
-  expect(await server.findStore(idToken(publicApp))).toBeUndefined();
+it("finds a person only while this app is installed", async () => {
+  expect(await server.findPerson(idToken(publicApp))).toBeUndefined();
   await server.openApp(idToken(publicApp));
-  const [store] = await storesOfShop();
-  expect(store).toBeDefined();
-  expect(await server.findStore(idToken(publicApp))).toBe(store);
-  expect(await server.findStore(idToken(customApp)), "a different app").toBeUndefined();
+  const [storeId] = await storesOfShop();
+  expect(storeId).toBeDefined();
+  expect(await server.findPerson(idToken(publicApp))).toEqual({ id: expect.any(String), storeId });
+  expect(await server.findPerson(idToken(publicApp, { sub: "2" })), "other user").toBeUndefined();
+  expect(await server.findPerson(idToken(customApp)), "a different app").toBeUndefined();
   for (const token of [`${idToken(publicApp)}x`, idToken(publicApp, { exp: 0 })]) {
-    await expect(server.findStore(token)).rejects.toThrow(InvalidIdTokenError);
+    await expect(server.findPerson(token)).rejects.toThrow(InvalidIdTokenError);
   }
   await sendWebhook(publicApp, "app/uninstalled", inHours(1));
-  expect(await server.findStore(idToken(publicApp))).toBeUndefined();
+  expect(await server.findPerson(idToken(publicApp))).toBeUndefined();
+});
+
+it("adds a user one time, also when the user opens two apps on two servers at the same time", async () => {
+  await Promise.all([
+    server.openApp(idToken(publicApp)),
+    otherServer.openApp(idToken(publicApp)),
+    server.openApp(idToken(customApp)),
+  ]);
+  const person = await server.findPerson(idToken(publicApp));
+  expect(await server.findPerson(idToken(customApp))).toEqual(person);
+  const [storeId] = await storesOfShop();
+  const { rows } = await pool.query(
+    "select person.id, name, email from person join store using (organization_id) where store.id = $1",
+    [storeId],
+  );
+  expect(rows).toEqual([{ id: person?.id, name: "Olive Owner", email: null }]);
+
+  const { userRequests } = shopify;
+  await server.openApp(idToken(publicApp));
+  expect(shopify.userRequests, "a known user needs no request").toBe(userRequests);
+});
+
+it("does not add a user when Shopify tells about a different one, or about none", async () => {
+  for (const user of [{ id: 2, first_name: "Eda" }, {}, undefined]) {
+    shopify.user = user as object;
+    await expect(server.openApp(idToken(publicApp))).rejects.toThrow(ShopifyError);
+    expect(await server.findPerson(idToken(publicApp))).toBeUndefined();
+  }
+  expect(() => server.verifyIdToken(idToken(publicApp, { sub: undefined }))).toThrow(
+    InvalidIdTokenError,
+  );
 });
 
 it("refreshes a token before it expires, one time for all servers", async () => {
