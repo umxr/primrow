@@ -10,6 +10,7 @@ const PRODUCTS = Number(process.env.PRODUCTS ?? 250_000);
 /** The 95th percentile on the server. */
 const LIMIT_MS = 50;
 const REQUESTS = 300;
+const WARM_UP_REQUESTS = 100;
 const MAX_WAIT_MS = 5 * 60_000;
 /** Other work on the computer can make one round slow, but not each round. */
 const ROUNDS = 3;
@@ -226,7 +227,9 @@ try {
   start = performance.now();
   // The first requests of a new process are slow. The list is complete before the first request, so
   // that each run has the same requests.
-  const first = Object.values(TYPES).flatMap((make) => Array.from({ length: REQUESTS }, make));
+  const first = Object.values(TYPES).flatMap((make) =>
+    Array.from({ length: WARM_UP_REQUESTS }, make),
+  );
   const warmUp = async () => {
     for (let one = first.shift(); one; one = first.shift()) await search(one);
   };

@@ -128,8 +128,8 @@ const newIndex = (defaultLocale: Locale): API.Indices_Create_RequestBody => ({
     number_of_shards: 1,
     // One server has no place for a copy. With more servers, each index has one copy.
     auto_expand_replicas: "0-1",
-    // Nobody searches the index before `makeLive` changes this. With a refresh each second, the
-    // engine waits for its merges, and a build needs 60% more time.
+    // Nobody searches the index before `makeLive` changes this, and a refresh each second makes a
+    // build slower.
     refresh_interval: "-1",
     // How long a deletion can refuse an older write.
     gc_deletes: "1h",
