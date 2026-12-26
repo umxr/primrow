@@ -15,6 +15,8 @@ export interface MailServer {
   mails: Mail[];
   /** Refuses each receiver, as a server does for an address that does not exist. */
   refuses: boolean;
+  /** Takes each email, but closes the connection and does not tell it. */
+  isSilent: boolean;
   close(): void;
 }
 
@@ -28,7 +30,7 @@ const decode = (text: string) =>
 export async function startMailServer(): Promise<MailServer> {
   const mails: Mail[] = [];
   const sockets = new Set<Socket>();
-  const state = { refuses: false };
+  const state = { refuses: false, isSilent: false };
 
   const server = createServer(async (socket) => {
     sockets.add(socket);
@@ -46,7 +48,8 @@ export async function startMailServer(): Promise<MailServer> {
         mails.push({ ...mail, text: decode(mail.text) });
         mail = { from: "", to: [], text: "" };
         isText = false;
-        say("250 OK");
+        if (state.isSilent) socket.end();
+        else say("250 OK");
         continue;
       }
       const address = /<(.*)>/.exec(line)?.[1] ?? "";

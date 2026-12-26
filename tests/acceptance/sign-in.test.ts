@@ -66,6 +66,7 @@ let client = 0;
 beforeEach(() => {
   mail.mails.length = 0;
   mail.refuses = false;
+  mail.isSilent = false;
   client++;
 });
 
@@ -285,9 +286,32 @@ describe("a link by email", () => {
     await askForLink(olive);
     expect(await readToken(olive)).not.toBe("no link");
   });
+
+  it("still operates when the mail server took the email but did not tell it", async () => {
+    const { olive } = await shopWithSignIn();
+    mail.isSilent = true;
+    const before = server.log.length;
+    expect((await askForLink(olive)).status).toBe(202);
+    const token = await readToken(olive);
+    await vi.waitUntil(() => /did not send/.test(server.log.slice(before)), { timeout: 5000 });
+    expect((await useToken(token)).status).toBe(200);
+  });
 });
 
 describe("a session", () => {
+  it("ends also for a request that the person started before", async () => {
+    const { olive } = await shopWithSignIn();
+    const cookie = await signIn(olive);
+    const store = (await readSession(cookie)).stores[0]?.id as string;
+    const headers = { cookie, origin: PUBLIC_URL, "primrow-store": store };
+    const hold = () =>
+      server.hold("/v1/keys", "POST", { type: "secret", name: "Held" }, { headers });
+    const [inTime, late] = [await hold(), await hold()];
+    expect(await inTime()).toBe(201);
+    expect((await send("/auth/session", { method: "DELETE", cookie })).status).toBe(204);
+    expect(await late()).toBe(401);
+  });
+
   it("permits what the role permits, in the selected store only", async () => {
     const [one, other] = [await shopWithSignIn(), await shopWithSignIn()];
     const [owner, editor] = [await signIn(one.olive), await signIn(one.eda)];
@@ -606,6 +630,20 @@ it("keeps no address after the merchant leaves", async () => {
   const redact = await server.sendWebhook(domain, "shop/redact", { shop_domain: domain });
   expect(redact.status).toBe(200);
   expect(await database.dump()).not.toContain(guest);
+});
+
+it("deletes old addresses when the server starts", async () => {
+  await database.run(
+    `insert into session (hash, email, expires_at) values ('old', 'old@example.com', now())`,
+  );
+  const next = await createPrimrowServer(database.url, shopify.url);
+  await next.start();
+  try {
+    const count = () => database.run("select count(*) from session where email like 'old@%'");
+    await vi.waitUntil(async () => (await count()) === "0", { timeout: 5000 });
+  } finally {
+    await next.crash();
+  }
 });
 
 it("does not exist without its settings", async () => {
