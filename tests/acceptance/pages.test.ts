@@ -64,6 +64,10 @@ beforeEach(async () => {
   // Each test comes from its own network, because the server limits the sign-ins of one client.
   const headers = { "x-forwarded-for": `10.2.0.${++client}` };
   context = await browser.newContext({ extraHTTPHeaders: headers });
+  // The page opens with the view that the person used last. These tests are about the people.
+  await context.addInitScript(() => {
+    if (location.protocol === "http:") localStorage.setItem("primrow-view", "people");
+  });
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];

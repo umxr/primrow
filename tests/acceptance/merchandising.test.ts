@@ -233,8 +233,33 @@ describe("the preview", () => {
     ]);
   });
 
-  it("shows the values for a rule", async () => {
+  it("tells which rules of the draft operate in the list", async () => {
+    const rules = [
+      { queries: ["belt"], boost: [tag("new")] },
+      { queries: ["Shirts", "belt"], boost: [tag("new")] },
+      { collections: [ALL], bury: [tag("old")] },
+      { queries: ["shirt"], pin: [product(2)] },
+    ];
+    await save(rules);
+    const draftOf = async (path: string, q?: string) =>
+      (await read<{ draft: object }>(path, { ...place, ...(q && { q }) })).draft;
+    const { version } = (await (await shop.send("GET", "rules/draft")).json()) as {
+      version: number;
+    };
+    // The server decides that "shirt" and "Shirts" are one text, so a screen does not need to know.
+    expect(await draftOf("preview/search", "shirt")).toEqual({ version, rules: [1, 3] });
+    expect(await draftOf("preview/search")).toEqual({ version, rules: [] });
+    const path = `preview/collections/${encodeURIComponent(ALL)}/products`;
+    expect(await draftOf(path)).toEqual({ version, rules: [2] });
+    const shoppers = await (await shop.search("search", { q: "shirt", rules: "draft" })).json();
+    expect(shoppers).not.toHaveProperty("draft");
+  });
+
+  it("shows the values for a rule, and not the groups of the filters", async () => {
     await save([]);
+    const groups = [{ value: "All", values: ["new", "old"] }];
+    const saved = await shop.send("PUT", "filters", { filters: [{ name: "tag", groups }] });
+    expect(saved.status).toBe(200);
     const { filters } = await read<{ filters: unknown[] }>("preview/search", {
       ...place,
       count: "tag",

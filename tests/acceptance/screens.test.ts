@@ -1,4 +1,5 @@
 // UMA-308: a person makes the rules on a page, by mouse and by keyboard, in a real browser.
+import { setTimeout } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPages, startBrowser } from "./browser.ts";
@@ -27,6 +28,8 @@ const product = (id: number) => gid("Product", id);
 /** The order of the merchant in the collection "Summer". */
 const USUAL = ["Linen shirt", "Cotton shirt", "Wool hat", "Leather belt", "Rain coat"];
 const [LINEN, COTTON, HAT, BELT, COAT] = USUAL as [string, string, string, string, string];
+
+const idOf = (title: string) => product(USUAL.indexOf(title) + 1);
 
 let database: TestDatabase;
 let shopify: FalseShopify;
@@ -77,7 +80,7 @@ const waitForOrder = (...expected: string[]) =>
   vi.waitFor(async () => expect(await titles()).toEqual(expected), WAIT);
 
 /** A store with its products in the index. */
-async function newShop() {
+async function newShop(other: Partial<TestStore> = {}) {
   const store: TestStore = {
     locales: [{ locale: "en", published: true }],
     markets: [
@@ -91,10 +94,12 @@ async function newShop() {
       { id: 1, title: "Summer", productIds: [1, 2, 3, 4, 5, 6] },
       { id: 2, title: "Winter", productIds: [3, 5] },
     ],
+    ...other,
   };
   const shop = await installShop(server, shopify, `screens-${++shops}.myshopify.com`, store);
   const total = async () => (await shop.search("search", { q: "shirt" })).json();
-  await vi.waitFor(async () => expect(await total()).toMatchObject({ total: 2 }), {
+  const count = store.products.filter(({ title }) => title.toLowerCase().includes("shirt")).length;
+  await vi.waitFor(async () => expect(await total()).toMatchObject({ total: count }), {
     timeout: 15_000,
     interval: 100,
   });
@@ -180,6 +185,7 @@ describe("a collection", () => {
   it("gets all actions with the keyboard only", async () => {
     const shop = await newShop();
     await open(shop);
+    await button(/^Winter/).waitFor();
     await page.getByLabel("Find a collection").focus();
     await page.keyboard.type("summ");
     await vi.waitUntil(async () => (await button(/^Winter/).count()) === 0, WAIT);
@@ -224,17 +230,23 @@ describe("a collection", () => {
     await button(`Show ${COTTON}`).click();
     await waitForOrder(...USUAL);
     expect(await hidden.count()).toBe(0);
+    // The button went away. Without this, the next Tab key starts at the top of the page.
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    await vi.waitFor(async () => expect(await focused()).toBe("Summer"), WAIT);
     expect((await shop.draft()).rules, "a rule without an action goes away").toEqual([]);
   });
 
   it("tells the pinned products that no shopper can see now", async () => {
     const shop = await newShop();
-    await shop.save([{ collections: [SUMMER], pin: [product(6), product(4), product(1)] }]);
+    await shop.save([{ collections: [SUMMER], pin: [product(4), product(6), product(1)] }]);
     await openSummer(shop);
     await waitForOrder(BELT, LINEN, COTTON, HAT, COAT);
     const missing = page.getByRole("list", { name: "Pinned, but not in this list" });
     expect(await missing.getByRole("listitem").count()).toBe(1);
     await missing.getByText("Draft scarf").waitFor();
+    // The step goes over the product that the person cannot see.
+    await button(`Move ${LINEN} earlier`).click();
+    await waitForOrder(LINEN, BELT, COTTON, HAT, COAT);
 
     // The belt is not in this market.
     await page.getByRole("combobox", { name: "Market" }).selectOption({ label: "USD: CA, US" });
@@ -248,7 +260,7 @@ describe("a collection", () => {
     await button("Remove Draft scarf").click();
     await vi.waitUntil(async () => (await missing.getByText("Draft scarf").count()) === 0, WAIT);
     expect((await shop.draft()).rules).toEqual([
-      { collections: [SUMMER], pin: [product(4), product(1), product(3)] },
+      { collections: [SUMMER], pin: [product(1), product(4), product(3)] },
     ]);
   });
 
@@ -312,8 +324,23 @@ describe("a search", () => {
     await waitForOrder(HAT, first, second);
     await ruleOf(second).selectOption("Pin");
     await waitForOrder(HAT, second, first);
-    const pin = [HAT, second].map((title) => product(USUAL.indexOf(title) + 1));
+    const pin = [HAT, second].map(idOf);
     expect((await shop.draft()).rules).toEqual([{ queries: ["shirt"], pin }]);
+  });
+
+  it("changes the rule of a text that is the same for a shopper", async () => {
+    const shop = await newShop();
+    await shop.save([{ queries: ["Shirt"], pin: [product(2)] }]);
+    await open(shop);
+    await page.getByLabel("Search text").fill("shirts");
+    await page.keyboard.press("Enter");
+    await waitForOrder(COTTON, LINEN);
+    expect(await ruleOf(COTTON).inputValue()).toBe("pin");
+    await ruleOf(COTTON).selectOption("Bury");
+    await waitForOrder(LINEN, COTTON);
+    expect((await shop.draft()).rules).toEqual([
+      { queries: ["Shirt"], bury: [{ products: [product(2)] }] },
+    ]);
   });
 
   it("tells that no product is there", async () => {
@@ -362,6 +389,54 @@ describe("the draft", () => {
     expect(await page.getByRole("alert").count()).toBe(0);
   });
 
+  it("saves all actions of a fast person, also when the server is slow", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    await page.route("**/v1/rules/draft", async (route) => {
+      await setTimeout(300);
+      await route.continue();
+    });
+    for (const title of [HAT, BELT, COAT]) await ruleOf(title).selectOption("Pin");
+    await ruleOf(LINEN).selectOption("Hide");
+    await button("Publish").click();
+    await waitForOrder(HAT, BELT, COAT, COTTON);
+    await told("status", "Published");
+    expect(await page.getByRole("alert").count()).toBe(0);
+    expect(await shop.draft()).toMatchObject({
+      published: true,
+      rules: [{ pin: [HAT, BELT, COAT].map(idOf), hide: [{ products: [product(1)] }] }],
+    });
+  });
+
+  it("publishes nothing when the save before it failed", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await openSummer(shop);
+    await page.route("**/v1/rules/draft", async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      await setTimeout(300);
+      await route.abort();
+    });
+    await ruleOf(HAT).selectOption("Pin");
+    await button("Publish").click();
+    await told("alert", "The server does not answer");
+    await setTimeout(300);
+    expect((await shop.draft()).published).toBe(false);
+  });
+
+  it("does not publish the change of a different person that this page did not show", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await openSummer(shop);
+    await shop.save([{ collections: [SUMMER], pin: [product(5)] }]);
+    await button("Publish").click();
+    await told("alert", "different person");
+    await waitForOrder(COAT, LINEN, COTTON, HAT, BELT);
+    expect((await shop.draft()).published).toBe(false);
+    await button("Publish").click();
+    await told("status", "Published");
+  });
+
   it("shows the old state when the server does not answer", async () => {
     const shop = await newShop();
     await openSummer(shop);
@@ -373,6 +448,41 @@ describe("the draft", () => {
     await ruleOf(HAT).selectOption("Pin");
     await waitForOrder(HAT, LINEN, COTTON, BELT, COAT);
   });
+});
+
+it("shows the people on a different view, also after the page loads again", async () => {
+  await open(await newShop());
+  await page.getByLabel("Find a collection").waitFor();
+  const people = page.getByRole("region", { name: "People" });
+  expect(await people.count()).toBe(0);
+  await button("People and keys").click();
+  await people.getByRole("table").waitFor();
+  await page.getByRole("region", { name: "API keys" }).waitFor();
+  expect(await page.getByLabel("Find a collection").count()).toBe(0);
+  await page.reload();
+  await people.getByRole("table").waitFor();
+  await button("Merchandising").click();
+  await page.getByLabel("Find a collection").waitFor();
+});
+
+it("shows more products of a long list, and pins one of them", async () => {
+  const products = Array.from({ length: 130 }, (_, index) => ({
+    id: index + 1,
+    title: `Shirt ${index + 1}`,
+  }));
+  const shop = await newShop({
+    products,
+    collections: [{ id: 1, title: "Summer", productIds: products.map(({ id }) => id) }],
+  });
+  await openSummer(shop);
+  await vi.waitUntil(async () => (await titles()).length === 100, WAIT);
+  await page.getByText("100 of 130 products").waitFor();
+  await button("Show more products").click();
+  await vi.waitUntil(async () => (await titles()).length === 130, WAIT);
+  expect(await button("Show more products").count()).toBe(0);
+  await ruleOf("Shirt 130").selectOption("Pin");
+  await vi.waitUntil(async () => (await titles())[0] === "Shirt 130", WAIT);
+  expect((await titles()).length).toBe(130);
 });
 
 it("shows a viewer the products and the rules, but no action", async () => {
