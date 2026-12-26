@@ -212,17 +212,15 @@ describe("the sign-in page", () => {
     await section("API keys").getByRole("listitem").filter({ hasText: two.domain }).waitFor();
   });
 
-  it("shows no store after an owner stops the access", async () => {
+  it("goes back to the sign-in after an owner stops the access", async () => {
     const { address, change } = await newShop();
     await change("Eda", { signIn: true });
     await signIn(address("eda"));
     await row("Eda Example").waitFor();
     await change("Eda", { signIn: false });
     await page.reload();
-    await page.getByText("no access to a store").waitFor();
-    expect(await section("API keys").count()).toBe(0);
-    await button("Sign out").click();
     await button("Send the link").waitFor();
+    expect(await section("API keys").count()).toBe(0);
   });
 
   it("goes back to the sign-in when the session ends", async () => {
