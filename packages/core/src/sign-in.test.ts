@@ -102,6 +102,18 @@ it("does not mix two people who have the same address", async () => {
   expect(await people.findRole(store, { id: two, isOutsidePlatform: true })).toBeUndefined();
 });
 
+it("permits two people whose addresses only look the same", async () => {
+  const store = await catalog.createStore({ defaultLocale: "en" });
+  const owner = await add(store, "Owner");
+  // The second address starts with the Kelvin sign.
+  for (const email of ["kim@example.com", "\u212Aim@example.com"]) {
+    const id = await add(store, "Kim", email);
+    const changes = { role: "editor", signIn: true } as const;
+    expect(await people.change(store, id, changes, inApp(owner))).toMatchObject({ signIn: true });
+    expect((await signIn.createLink(email))?.email).toBe(email);
+  }
+});
+
 it("ends the access of an invited person together with the store", async () => {
   const { store } = await storeWithGuest("gone@example.com");
   const session = await start("gone@example.com");

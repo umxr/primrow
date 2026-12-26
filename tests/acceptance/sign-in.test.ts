@@ -421,8 +421,10 @@ describe("the access of a person", () => {
   });
 
   it("ends also when the same person sends changes at that time", async () => {
-    const { eda, change } = await shopWithSignIn();
+    const { eda, change, address, invite, find } = await shopWithSignIn();
     expect(await change(eda, { role: "owner" })).toBe(200);
+    expect((await invite(address("guest"))).status).toBe(201);
+    const guest = await find(address("guest"));
     const cookie = await signIn(eda);
     const store = (await readSession(cookie)).stores[0]?.id as string;
     const list = (await (await send("/v1/people", { cookie, store })).json()) as {
@@ -442,10 +444,11 @@ describe("the access of a person", () => {
       send(`/v1/people/${own}`, { ...from, method: "PUT", body: { role: "owner", signIn: true } }),
       send("/v1/keys", { ...from, body: { type: "secret", name: "Late" } }),
       send("/v1/people", { ...from, body: { email: "late@example.com", role: "owner" } }),
+      send(`/v1/people/${guest?.id}`, { ...from, method: "DELETE" }),
     ]);
     await lock;
     expect(await revoke).toBe(200);
-    expect((await late).map(({ status }) => status)).toEqual([403, 403, 403]);
+    expect((await late).map(({ status }) => status)).toEqual([403, 403, 403, 403]);
     expect((await send("/v1/filters", { cookie, store })).status).toBe(401);
   });
 
