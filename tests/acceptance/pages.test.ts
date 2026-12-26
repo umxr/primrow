@@ -173,9 +173,11 @@ describe("the sign-in page", () => {
     await vi.waitUntil(() => received()?.to.includes(address("olive")), WAIT);
     await page.goto(/http:\S+#sign-in=[\w-]+/.exec(received()?.text ?? "")?.[0] ?? "");
     await button("Sign in").waitFor();
-    // The second key press must not sign the person out.
     await page.keyboard.press("Enter");
     await row("Olive Example").waitFor();
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    // The "Sign in" button goes away. The next key must not sign the person out.
+    expect(await focused()).toBe(address("olive"));
     await page.keyboard.press("Enter");
     await page.getByLabel("Eda Example can sign in without Shopify").focus();
     await page.keyboard.press("Space");
@@ -183,7 +185,7 @@ describe("the sign-in page", () => {
     await page.keyboard.press("Enter");
     await told("status", "Eda Example");
     expect(await find("Eda")).toMatchObject({ signIn: true });
-    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("People");
+    expect(await focused()).toBe("People");
   });
 
   it("does not use the link before the person selects the button", async () => {

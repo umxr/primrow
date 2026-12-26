@@ -18,6 +18,8 @@ export async function buildPages() {
   const cwd = fileURLToPath(new URL("../../apps/admin", import.meta.url));
   // Vite permits only one build of a project at a time, and `check.sh` also builds the pages.
   const command = ["exec", "vite", "build", "--bypass-lock", "--outDir", folder];
-  await promisify(execFile)("pnpm", command, { cwd });
+  // Vitest sets NODE_ENV to "test", and React then does each effect two times, as in development.
+  const env = { ...process.env, NODE_ENV: "production" };
+  await promisify(execFile)("pnpm", command, { cwd, env });
   return { folder, remove: () => rm(folder, { recursive: true }) };
 }
