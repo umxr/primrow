@@ -2,6 +2,7 @@
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPages, startBrowser } from "./browser.ts";
+import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
 import { type MailServer, startMailServer } from "./mail-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -21,6 +22,7 @@ const WAIT = { timeout: 5000 };
 let database: TestDatabase;
 let shopify: FalseShopify;
 let mail: MailServer;
+let google: FalseGoogle;
 let pages: Awaited<ReturnType<typeof buildPages>>;
 let browser: Browser;
 let server: PrimrowServer;
@@ -29,10 +31,11 @@ let shops = 0;
 beforeAll(async () => {
   // On a computer without Chrome, this fails before the others make folders and containers.
   browser = await startBrowser();
-  [database, shopify, mail, pages] = await Promise.all([
+  [database, shopify, mail, google, pages] = await Promise.all([
     startPostgres(),
     startFalseShopify(),
     startMailServer(),
+    startFalseGoogle(),
     buildPages(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, undefined, (url) => ({
@@ -40,11 +43,15 @@ beforeAll(async () => {
     SMTP_URL: mail.url,
     EMAIL_FROM: "Primrow <primrow@example.com>",
     ADMIN_DIR: pages.folder,
+    GOOGLE_CLIENT_ID: google.clientId,
+    GOOGLE_CLIENT_SECRET: google.clientSecret,
+    FAKE_GOOGLE_URL: google.url,
   }));
   await server.start();
 }, 120_000);
 afterAll(async () => {
-  await Promise.all([browser?.close(), server?.crash(), shopify?.close(), mail?.close()]);
+  await Promise.all([browser?.close(), server?.crash()]);
+  await Promise.all([shopify?.close(), mail?.close(), google?.close()]);
   await Promise.all([database?.stop(), pages?.remove()]);
 });
 
@@ -186,6 +193,31 @@ describe("the sign-in page", () => {
     await told("status", "Eda Example");
     expect(await find("Eda")).toMatchObject({ signIn: true });
     expect(await focused()).toBe("People");
+  });
+
+  it("signs a person in with Google, and tells a problem", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    // The page of Google, where the person selects an account.
+    let hd: string | undefined;
+    await page.route("https://accounts.google.com/**", (route) => {
+      const account = { email: address("olive"), email_verified: true, ...(hd && { hd }) };
+      const location = google.select(route.request().url(), account);
+      return route.fulfill({ status: 302, headers: { location } });
+    });
+    await page.goto(server.url);
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await told("alert", "Google cannot prove");
+    expect(page.url()).toBe(`${server.url}/`);
+    // The message is for one time.
+    await page.reload();
+    await button("Send the link").waitFor();
+    expect(await page.getByRole("alert").count()).toBe(0);
+
+    hd = "example.com";
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await row("Olive Example").waitFor();
+    expect(page.url()).toBe(`${server.url}/`);
   });
 
   it("does not use the link before the person selects the button", async () => {

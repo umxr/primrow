@@ -1,0 +1,302 @@
+// UMA-307: a person signs in with a Google account, without the Shopify admin.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { type FalseGoogle, type GoogleAccount, startFalseGoogle } from "./google-server.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import type { TestStore } from "./shopify-store.ts";
+
+const PUBLIC_URL = "https://search.example.com";
+const CALLBACK = `${PUBLIC_URL}/auth/google/callback`;
+const STORE: TestStore = {
+  locales: [{ locale: "en", published: true }],
+  markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+  definitions: [],
+  products: [],
+  collections: [],
+};
+const SIGN_IN = {
+  PUBLIC_URL,
+  SMTP_URL: "smtp://127.0.0.1:1",
+  EMAIL_FROM: "Primrow <primrow@example.com>",
+  TRUSTED_PROXIES: "1",
+};
+
+let database: TestDatabase;
+let shopify: FalseShopify;
+let google: FalseGoogle;
+let server: PrimrowServer;
+let settings: Record<string, string>;
+let domain: string;
+
+beforeAll(async () => {
+  [database, shopify, google] = await Promise.all([
+    startPostgres(),
+    startFalseShopify(),
+    startFalseGoogle(),
+  ]);
+  settings = {
+    ...SIGN_IN,
+    GOOGLE_CLIENT_ID: google.clientId,
+    GOOGLE_CLIENT_SECRET: google.clientSecret,
+    FAKE_GOOGLE_URL: google.url,
+  };
+  server = await createPrimrowServer(database.url, shopify.url, undefined, settings);
+  await server.start();
+  domain = "google.myshopify.com";
+  shopify.addShop(domain, STORE);
+  expect((await server.openApp(domain, "1")).status).toBe(200);
+}, 120_000);
+afterAll(async () => {
+  await Promise.all([server?.crash(), shopify?.close(), google?.close()]);
+  await database?.stop();
+});
+
+let client = 0;
+let address: string;
+beforeEach(async () => {
+  google.isDown = false;
+  // Each test is a different person in a different network.
+  address = `guest${++client}@example.com`;
+  await invite(address);
+});
+
+const invite = async (email: string) => {
+  const init = { method: "POST", body: JSON.stringify({ email, role: "editor" }) };
+  const response = await server.asMerchant(domain, "/v1/people", init);
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+};
+
+/** Opens an address as a browser does, but stops before the next address. */
+const open = (url: string, cookie?: string) =>
+  fetch(url.replace(PUBLIC_URL, server.url), {
+    redirect: "manual",
+    headers: { "x-forwarded-for": `10.1.0.${client}`, ...(cookie && { cookie }) },
+  });
+const cookiesOf = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .filter((cookie) => !/Max-Age=0/.test(cookie))
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+const locationOf = (response: Response) => response.headers.get("location") ?? "";
+
+/** Goes to Google, and gives the address of Google and the cookie of this browser. */
+async function start() {
+  const response = await open(`${PUBLIC_URL}/auth/google`);
+  expect(response.status).toBe(302);
+  return { url: locationOf(response), cookie: cookiesOf(response) };
+}
+/** An account of a company that Google manages. */
+const company = (email = address, changes: Partial<GoogleAccount> = {}): GoogleAccount => ({
+  email,
+  email_verified: true,
+  hd: "example.com",
+  ...changes,
+});
+async function signIn(account: GoogleAccount) {
+  const { url, cookie } = await start();
+  return open(google.select(url, account), cookie);
+}
+/** Gives the status of the session, and its address. */
+async function sessionOf(response: Response) {
+  const answer = await open(`${PUBLIC_URL}/auth/session`, cookiesOf(response));
+  return [answer.status, ((await answer.json()) as { email?: string }).email];
+}
+const problem = (name: string) => `/#sign-in-problem=${name}`;
+
+describe("the sign-in with Google", () => {
+  it("asks Google only for the address, and signs the person in", async () => {
+    const response = await open(`${PUBLIC_URL}/auth/google`);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const flow = response.headers.get("set-cookie") ?? "";
+    expect(flow).toMatch(/^__Host-/);
+    // "Strict" does not operate, because the browser comes back from a different site.
+    for (const part of ["HttpOnly", "Secure", "SameSite=Lax", "Max-Age="]) {
+      expect(flow).toContain(part);
+    }
+    const url = new URL(locationOf(response));
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: google.clientId,
+      redirect_uri: CALLBACK,
+      response_type: "code",
+      scope: "openid email",
+      prompt: "select_account",
+      state: expect.stringMatching(/^[\w-]{43}$/),
+      nonce: expect.stringMatching(/^[\w-]{43}$/),
+      code_challenge: expect.stringMatching(/^[\w-]{43}$/),
+      code_challenge_method: "S256",
+    });
+
+    const back = await open(google.select(url.href, company()), cookiesOf(response));
+    expect([back.status, locationOf(back)]).toEqual([302, "/"]);
+    const session = back.headers.getSetCookie().find((cookie) => /_session=/.test(cookie)) ?? "";
+    for (const part of ["__Host-", "HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) {
+      expect(session).toContain(part);
+    }
+    expect(await sessionOf(back)).toEqual([200, address]);
+  });
+
+  it("has new secrets for each person", async () => {
+    const urls = [await start(), await start()].map(({ url }) => new URL(url).searchParams);
+    for (const name of ["state", "nonce", "code_challenge"]) {
+      expect(urls[0]?.get(name), name).not.toBe(urls[1]?.get(name));
+    }
+  });
+
+  it("ignores large and small letters", async () => {
+    expect(await sessionOf(await signIn(company(address.toUpperCase())))).toEqual([200, address]);
+  });
+
+  it("refuses an address that no owner permits", async () => {
+    const back = await signIn(company(`nobody${client}@example.com`));
+    expect(locationOf(back)).toBe(problem("no-access"));
+    expect((await sessionOf(back))[0]).toBe(401);
+  });
+
+  it("stops when the owner removes the person", async () => {
+    const email = `short${client}@example.com`;
+    const id = await invite(email);
+    const back = await signIn(company(email));
+    expect(await sessionOf(back)).toEqual([200, email]);
+    const answer = await server.asMerchant(domain, `/v1/people/${id}`, { method: "DELETE" });
+    expect(answer.status).toBe(204);
+    expect((await sessionOf(back))[0]).toBe(401);
+    expect(locationOf(await signIn(company(email)))).toBe(problem("no-access"));
+  });
+});
+
+// Google verifies a different address one time, and a different person can own it later. See
+// https://developers.google.com/identity/sign-in/web/backend-auth
+describe("the proof of an address", () => {
+  it("is good for an account of Gmail", async () => {
+    const email = `primrow.test.${client}@gmail.com`;
+    await invite(email);
+    const account = { email: email.toUpperCase(), email_verified: true };
+    expect(await sessionOf(await signIn(account))).toEqual([200, email]);
+  });
+
+  it.each<[string, Partial<GoogleAccount>]>([
+    ["of a different company", { hd: undefined }],
+    ["with an empty company", { hd: "" }],
+    ["that Google did not verify", { email_verified: false }],
+    ["with a text as its proof", { email_verified: "true" as never }],
+    ["without a proof", { email_verified: undefined as never }],
+  ])("is not good for an address %s", async (_, changes) => {
+    const back = await signIn(company(address, changes));
+    expect(locationOf(back)).toBe(problem("no-proof"));
+    expect((await sessionOf(back))[0]).toBe(401);
+  });
+
+  it("is not good for an address that only looks like Gmail", async () => {
+    for (const host of ["gmail.com.example.com", "notgmail.com", "x.gmail.com"]) {
+      const email = `guest${client}@${host}`;
+      await invite(email);
+      const back = await signIn({ email, email_verified: true });
+      expect(locationOf(back), host).toBe(problem("no-proof"));
+    }
+  });
+});
+
+describe("an answer that does not belong to this browser", () => {
+  it("is refused before the server asks Google", async () => {
+    const [mine, other] = [await start(), await start()];
+    const before = google.exchanges;
+    const answer = google.select(other.url, company());
+    for (const cookie of [undefined, mine.cookie, "__Host-primrow_google=x", `${mine.cookie}x`]) {
+      const back = await open(answer, cookie);
+      expect(locationOf(back), cookie).toBe(problem("failed"));
+      expect((await sessionOf(back))[0]).toBe(401);
+    }
+    const noState = new URL(answer);
+    noState.searchParams.delete("state");
+    expect(locationOf(await open(noState.href, other.cookie))).toBe(problem("failed"));
+    expect(google.exchanges).toBe(before);
+    // The same answer is good in its own browser.
+    expect(await sessionOf(await open(answer, other.cookie))).toEqual([200, address]);
+  });
+
+  it("is refused the second time", async () => {
+    const { url, cookie } = await start();
+    const answer = google.select(url, company());
+    const first = await open(answer, cookie);
+    expect(await sessionOf(first)).toEqual([200, address]);
+    expect(first.headers.getSetCookie().join()).toMatch(/_google=;[^,]*Max-Age=0/);
+    expect(locationOf(await open(answer, cookie))).toBe(problem("failed"));
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["a different nonce", { nonce: "a".repeat(43) }],
+    ["no nonce", { nonce: undefined }],
+    ["a different app", { aud: "other.apps.googleusercontent.com" }],
+    ["a different issuer", { iss: "https://accounts.example.com" }],
+    ["a time that is over", { iat: 1_700_000_000, exp: 1_700_003_600 }],
+  ])("is refused with %s", async (_, claims) => {
+    const back = await signIn(company(address, claims));
+    expect(locationOf(back)).toBe(problem("failed"));
+    expect((await sessionOf(back))[0]).toBe(401);
+  });
+});
+
+describe("a problem", () => {
+  it("is not an error when the person stops at Google", async () => {
+    const { url, cookie } = await start();
+    const state = new URL(url).searchParams.get("state");
+    const back = await open(`${CALLBACK}?error=access_denied&state=${state}`, cookie);
+    expect(locationOf(back)).toBe(problem("stopped"));
+  });
+
+  it("writes no address, code or secret to the log", async () => {
+    const before = server.log.length;
+    const { url, cookie } = await start();
+    const answer = google.select(url, company(address, { nonce: "wrong" }));
+    await open(answer, cookie);
+    const text = server.log.slice(before);
+    expect(text).toMatch(/Google/);
+    for (const secret of [
+      "example.com",
+      new URL(answer).searchParams.get("code") ?? "",
+      new URL(url).searchParams.get("state") ?? "",
+      google.clientSecret,
+    ]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("of Google does not stop the server, and goes away with it", async () => {
+    google.isDown = true;
+    const late = await createPrimrowServer(database.url, shopify.url, undefined, settings);
+    await late.start();
+    const openLate = () => fetch(`${late.url}/auth/google`, { redirect: "manual" });
+    expect(locationOf(await openLate())).toBe(problem("failed"));
+    google.isDown = false;
+    expect(locationOf(await openLate())).toContain("https://accounts.google.com/");
+    await late.crash();
+  });
+
+  it("comes to a client that starts very many times", async () => {
+    const statuses = await Promise.all(
+      Array.from({ length: 60 }, async () => (await open(`${PUBLIC_URL}/auth/google`)).status),
+    );
+    expect(statuses.filter((status) => status === 429).length).toBeGreaterThan(20);
+  });
+});
+
+describe("the settings", () => {
+  const read = async (path: string, url = server.url) => {
+    const response = await fetch(url + path, { redirect: "manual" });
+    return [response.status, await response.json().catch(() => undefined)];
+  };
+
+  it("tell the page if the server has the sign-in with Google", async () => {
+    expect(await read("/auth/methods")).toEqual([200, { email: true, google: true }]);
+    const plain = await createPrimrowServer(database.url, shopify.url, undefined, SIGN_IN);
+    await plain.start();
+    expect(await read("/auth/methods", plain.url)).toEqual([200, { email: true, google: false }]);
+    expect((await read("/auth/google", plain.url))[0]).toBe(404);
+    expect((await read("/auth/google/callback", plain.url))[0]).toBe(404);
+    await plain.crash();
+  });
+});
