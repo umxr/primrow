@@ -53,7 +53,8 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
   /** The second click removes the person. */
   const [isSelected, setIsSelected] = useState(false);
   const roleField = useRef<HTMLSelectElement>(null);
-  const { name, email, role, signIn } = { ...person, ...changes };
+  // A different owner can take the role away before this person saves.
+  const { name, email, role, signIn } = { ...person, ...(isOwner && changes) };
   const change = (next: Changes) => setChanges(onlyNew(person, { ...changes, ...next }));
   const isChanged = Object.keys(changes).length > 0;
 
