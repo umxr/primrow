@@ -1,6 +1,6 @@
 // UMA-307: a person signs in with a Google account, without the Shopify admin.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type FalseGoogle, type GoogleAccount, startFalseGoogle } from "./google-server.ts";
+import { type FalseGoogle, type GoogleAccount, ISSUER, startFalseGoogle } from "./google-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
@@ -210,9 +210,13 @@ describe("an answer that does not belong to this browser", () => {
       expect(locationOf(back), cookie).toBe(problem("failed"));
       expect((await sessionOf(back))[0]).toBe(401);
     }
-    const noState = new URL(answer);
-    noState.searchParams.delete("state");
-    expect(locationOf(await open(noState.href, other.cookie))).toBe(problem("failed"));
+    for (const [name, value] of [["state"], ["iss"], ["iss", "https://accounts.example.com"]]) {
+      const wrong = new URL(answer);
+      wrong.searchParams.delete(name as string);
+      if (value) wrong.searchParams.set(name as string, value);
+      const back = await open(wrong.href, other.cookie);
+      expect(locationOf(back), `${name} ${value}`).toBe(problem("failed"));
+    }
     expect(google.exchanges).toBe(before);
     // The same answer is good in its own browser.
     expect(await sessionOf(await open(answer, other.cookie))).toEqual([200, address]);
@@ -244,7 +248,8 @@ describe("a problem", () => {
   it("is not an error when the person stops at Google", async () => {
     const { url, cookie } = await start();
     const state = new URL(url).searchParams.get("state");
-    const back = await open(`${CALLBACK}?error=access_denied&state=${state}`, cookie);
+    const answer = new URLSearchParams({ error: "access_denied", state: state ?? "", iss: ISSUER });
+    const back = await open(`${CALLBACK}?${answer}`, cookie);
     expect(locationOf(back)).toBe(problem("stopped"));
   });
 
@@ -271,6 +276,8 @@ describe("a problem", () => {
     await late.start();
     const openLate = () => fetch(`${late.url}/auth/google`, { redirect: "manual" });
     expect(locationOf(await openLate())).toBe(problem("failed"));
+    // The merchant can see the reason.
+    expect(late.log).toMatch(/Google failed: (ECONNRESET|UND_ERR_SOCKET)/);
     google.isDown = false;
     expect(locationOf(await openLate())).toContain("https://accounts.google.com/");
     await late.crash();

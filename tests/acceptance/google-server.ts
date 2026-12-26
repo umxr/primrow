@@ -27,6 +27,8 @@ export interface FalseGoogle {
   close(): Promise<void>;
 }
 
+export const ISSUER = "https://accounts.google.com";
+
 const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString("base64url");
 
 /** A server that answers as Google does. See https://accounts.google.com/.well-known/openid-configuration */
@@ -41,7 +43,7 @@ export async function startFalseGoogle(): Promise<FalseGoogle> {
 
     if (pathname === "/.well-known/openid-configuration") {
       return answer(200, {
-        issuer: "https://accounts.google.com",
+        issuer: ISSUER,
         authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
         token_endpoint: "https://oauth2.googleapis.com/token",
         jwks_uri: "https://www.googleapis.com/oauth2/v3/certs",
@@ -50,6 +52,7 @@ export async function startFalseGoogle(): Promise<FalseGoogle> {
         id_token_signing_alg_values_supported: ["RS256"],
         token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
         code_challenge_methods_supported: ["plain", "S256"],
+        authorization_response_iss_parameter_supported: true,
       });
     }
     if (pathname !== "/token") return answer(404, {});
@@ -85,7 +88,7 @@ export async function startFalseGoogle(): Promise<FalseGoogle> {
     }
     const now = Math.floor(Date.now() / 1000);
     const claims = {
-      iss: "https://accounts.google.com",
+      iss: ISSUER,
       aud: google.clientId,
       sub: createHash("sha256").update(grant.account.email).digest("hex").slice(0, 21),
       iat: now,
@@ -117,7 +120,8 @@ export async function startFalseGoogle(): Promise<FalseGoogle> {
       const code = randomUUID();
       codes.set(code, { request, account });
       const next = new URL(request.get("redirect_uri") ?? "");
-      next.search = new URLSearchParams({ code, state: request.get("state") ?? "" }).toString();
+      const state = request.get("state") ?? "";
+      next.search = new URLSearchParams({ code, state, iss: ISSUER }).toString();
       return next.href;
     },
     async close() {
