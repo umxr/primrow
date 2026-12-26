@@ -1,4 +1,5 @@
 import { type FormEvent, useRef, useState } from "react";
+import { focusOn } from "./focus.ts";
 import type { CallServer } from "./server.ts";
 
 const ROLES = ["owner", "editor", "viewer"] as const;
@@ -21,23 +22,30 @@ const roleOptions = ROLES.map((role) => (
   </option>
 ));
 
+/** Only what the owner changed. A different owner can change the other value at the same time. */
+type Changes = Partial<Pick<Person, "role" | "signIn">>;
+
 interface RowProps {
   person: Person;
   isOwner: boolean;
   hasSignIn: boolean;
   isBusy: boolean;
-  onSave: (person: Person) => Promise<boolean>;
+  onSave: (person: Person, changes: Changes) => Promise<boolean>;
   onRemove: (person: Person) => void;
   onUndo: () => void;
 }
 
 function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUndo }: RowProps) {
-  /** The changes that the owner did not save yet. */
-  const [draft, setDraft] = useState<Partial<Person>>({});
+  const [draft, setDraft] = useState<Changes>({});
   /** The second click removes the person. */
   const [isSelected, setIsSelected] = useState(false);
+  const roleField = useRef<HTMLSelectElement>(null);
   const { name, email, role, signIn } = { ...person, ...draft };
-  const isChanged = role !== person.role || signIn !== person.signIn;
+  const changes: Changes = {
+    ...(role !== person.role && { role }),
+    ...(signIn !== person.signIn && { signIn }),
+  };
+  const isChanged = Object.keys(changes).length > 0;
 
   return (
     <tr>
@@ -49,7 +57,9 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
       <td>
         {isOwner ? (
           <select
+            ref={roleField}
             aria-label={`Role of ${name}`}
+            disabled={isBusy}
             value={role}
             onChange={(event) => setDraft({ ...draft, role: event.target.value as Role })}
           >
@@ -65,6 +75,7 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
             <input
               type="checkbox"
               aria-label={`${name} can sign in without Shopify`}
+              disabled={isBusy}
               checked={signIn}
               onChange={(event) => setDraft({ ...draft, signIn: event.target.checked })}
             />
@@ -85,7 +96,7 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
                 aria-label={`Save ${name}`}
                 disabled={isBusy}
                 onClick={async () => {
-                  if (await onSave({ ...person, role, signIn })) setDraft({});
+                  if (await onSave(person, changes)) setDraft({});
                 }}
               >
                 Save
@@ -96,6 +107,8 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
                 onClick={() => {
                   setDraft({});
                   onUndo();
+                  // This button goes away.
+                  roleField.current?.focus();
                 }}
               >
                 Undo
@@ -107,7 +120,11 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
               type="button"
               aria-label={`${isSelected ? "Confirm: remove" : "Remove"} ${name}`}
               disabled={isBusy}
-              onClick={() => (isSelected ? onRemove(person) : setIsSelected(true))}
+              onClick={({ detail }) => {
+                if (!isSelected) setIsSelected(true);
+                // The second click of a double click is not a decision.
+                else if (detail < 2) onRemove(person);
+              }}
               onBlur={() => setIsSelected(false)}
             >
               {isSelected ? "Confirm: remove" : "Remove"}
@@ -140,25 +157,25 @@ export function People({ callServer, people, isOwner, hasSignIn, onChange }: Peo
     setIsBusy(true);
     setError(undefined);
     setMessage(undefined);
+    let done: string | undefined;
     try {
-      const done = await work();
-      await onChange();
+      done = await work();
       setMessage(done);
       // The button with the focus goes away.
       heading.current?.focus();
-      return true;
     } catch (error) {
       setError((error as Error).message);
-      return false;
-    } finally {
-      setIsBusy(false);
     }
+    // Also after a refusal, because a different owner can have changed the people.
+    await onChange().catch(() => {
+      if (done) setError("The list below is old. Load this page again.");
+    });
+    setIsBusy(false);
+    return done !== undefined;
   }
 
-  const save = ({ id, name, role, signIn, isInvited }: Person) =>
+  const save = ({ id, name }: Person, changes: Changes) =>
     run(async () => {
-      // The sign-in of an invited person is always on.
-      const changes = isInvited ? { role } : { role, signIn };
       await callServer("PUT", `/v1/people/${id}`, changes);
       return `Saved: ${name}.`;
     });
@@ -193,7 +210,12 @@ export function People({ callServer, people, isOwner, hasSignIn, onChange }: Peo
           sign-in without Shopify here.
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        // The focus also brings the error into view when the row is far down.
+        <p role="alert" tabIndex={-1} ref={focusOn}>
+          {error}
+        </p>
+      )}
       <p role="status">{message}</p>
       <div className="wide">
         <table>

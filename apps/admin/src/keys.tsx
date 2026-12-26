@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { focusOn } from "./focus.ts";
 import type { CallServer } from "./server.ts";
 
 interface ApiKey {
@@ -8,9 +9,6 @@ interface ApiKey {
   /** Absent for a secret key, except in the answer that makes it. */
   key?: string;
 }
-
-/** Outside the component, so that React calls it only when the element appears. */
-const focusOn = (element: HTMLElement | null) => element?.focus();
 
 export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwner: boolean }) {
   const [keys, setKeys] = useState<ApiKey[]>([]);
@@ -50,8 +48,10 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
     });
   }
 
-  function remove({ id }: ApiKey) {
+  function remove({ id }: ApiKey, { detail }: MouseEvent) {
     if (selectedId !== id) return setSelectedId(id);
+    // The second click of a double click is not a decision.
+    if (detail > 1) return;
     run(async () => {
       await callServer("DELETE", `/v1/keys/${id}`);
       // A person who had the key can have made more keys, and the merchant must see them.
@@ -72,11 +72,11 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
           <li key={key.id}>
             {key.name} ({key.type}) {key.key && <code>{key.key}</code>}{" "}
             {isOwner && (
-              <button type="button" onClick={() => remove(key)}>
+              <button type="button" onClick={(event) => remove(key, event)}>
                 {selectedId === key.id ? "Confirm: delete" : "Delete"} “{key.name}”
               </button>
             )}
-            {selectedId === key.id && (
+            {isOwner && selectedId === key.id && (
               <>
                 {" "}
                 <button type="button" onClick={() => setSelectedId(undefined)}>

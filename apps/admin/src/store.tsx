@@ -15,12 +15,11 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
     readPeople().catch((error: Error) => setError(error.message));
   }, [readPeople]);
 
-  if (error) return <p role="alert">{error}</p>;
-  if (!people) return <p>Reading the store…</p>;
-  const isOwner = people.some(({ isYou, role }) => isYou && role === "owner");
+  const isOwner = people?.some(({ isYou, role }) => isYou && role === "owner") ?? false;
   return (
     <>
-      <People {...{ callServer, people, isOwner, hasSignIn }} onChange={readPeople} />
+      {people && <People {...{ callServer, people, isOwner, hasSignIn }} onChange={readPeople} />}
+      {error ? <p role="alert">{error}</p> : !people && <p>Reading the people…</p>}
       <ApiKeys {...{ callServer, isOwner }} />
     </>
   );

@@ -5,16 +5,18 @@ import { Store } from "./store.tsx";
 
 /** The page in a frame of the Shopify admin. */
 export function InShopify({ shopify }: { shopify: AppBridge }) {
-  const [result, setResult] = useState<{ shop: string; hasSignIn: boolean } | { error: string }>();
+  const [result, setResult] = useState<{ shop: string } | { error: string }>();
+  const [hasSignIn, setHasSignIn] = useState(false);
   const callServer = useMemo(() => callFromShopify(shopify), [shopify]);
 
   useEffect(() => {
-    const hasSignIn = readSession().then(
-      (session) => session !== "off",
-      () => false,
+    // Without an answer, the page only does not show the sign-in.
+    readSession().then(
+      (session) => setHasSignIn(session !== "off"),
+      () => {},
     );
     callServer<{ shop: string }>("POST", "/shopify/session").then(
-      async ({ shop }) => setResult({ shop, hasSignIn: await hasSignIn }),
+      ({ shop }) => setResult({ shop }),
       (error: Error) => setResult({ error: error.message }),
     );
   }, [callServer]);
@@ -25,7 +27,7 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
     <>
       <p>Connected store: {result.shop}</p>
       <CatalogImport callServer={callServer} />
-      <Store callServer={callServer} hasSignIn={result.hasSignIn} />
+      <Store callServer={callServer} hasSignIn={hasSignIn} />
     </>
   );
 }

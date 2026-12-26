@@ -59,11 +59,11 @@ export interface People {
     person: { email: string; role: Role },
     changedBy: Login,
   ): Promise<Person>;
-  /** Gives undefined when the organization has no such person. Without `signIn`, it stays. */
+  /** Gives undefined when the organization has no such person. An absent value stays as it is. */
   change(
     storeId: StoreId,
     personId: string,
-    changes: { role: Role; signIn?: boolean | undefined },
+    changes: { role?: Role | undefined; signIn?: boolean | undefined },
     changedBy: Login,
   ): Promise<Person | undefined>;
   /** Only for an invited person. Gives false when the organization has no such person. */
@@ -214,18 +214,19 @@ export function createPeople(pool: Pool): People {
         return { id, name: email, email, role, signIn: true, isInvited: true };
       }),
 
-    change: (storeId, personId, { role, signIn }, changedBy) =>
+    change: (storeId, personId, changes, changedBy) =>
       inOrganization(storeId, changedBy, async (all, client) => {
         const person = all.find(({ id }) => id === personId.toLowerCase());
         if (!person) return undefined;
         const { email } = person;
-        const next = { ...person, role, signIn: signIn ?? person.signIn };
+        const { role = person.role, signIn = person.signIn } = changes;
+        const next = { ...person, role, signIn };
         // An invited address can have a typing error, and then no owner could come.
         const isSafeOwner = (each: PersonRow) => each.role === "owner" && !each.isInvited;
         if (!all.some((each) => isSafeOwner(each === person ? next : each))) {
           throw new PeopleConflictError("The store must keep one owner who was not invited");
         }
-        if (next.signIn && !person.signIn) {
+        if (signIn && !person.signIn) {
           if (email === null) {
             throw new PeopleConflictError("This person has no verified email address");
           }
@@ -237,7 +238,7 @@ export function createPeople(pool: Pool): People {
         await client.query("update person set role = $2, signs_in = $3 where id = $1", [
           person.id,
           role,
-          next.signIn,
+          signIn,
         ]);
         return toPerson(next);
       }),

@@ -1123,14 +1123,12 @@ export function addApi(
         body: {
           content: content(
             z
-              .strictObject({
-                role: RoleName,
-                signIn: z
-                  .boolean()
-                  .optional()
-                  .openapi({ description: "Without it, the permission stays as it is" }),
-              })
-              .openapi("PersonChanges"),
+              .strictObject({ role: RoleName.optional(), signIn: z.boolean().optional() })
+              .refine((changes) => Object.keys(changes).length > 0, "Send a role or signIn")
+              .openapi("PersonChanges", {
+                description:
+                  "Send only what changes. An absent value stays as it is, also when a different owner changed it",
+              }),
           ),
           required: true,
         },

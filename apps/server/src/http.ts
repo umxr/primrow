@@ -12,7 +12,10 @@ export const bearerTokenOf = (c: Context) =>
 /** The messages of zod name the field and the rule, and do not repeat the input. */
 export const refuseInput: Hook<unknown, Env, string, unknown> = (result, c) => {
   if (result.success) return undefined;
-  const problems = result.error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`);
+  const problems = result.error.issues.map(({ path, message }) =>
+    // A rule about the full body has no field.
+    path.length ? `${path.join(".")}: ${message}` : message,
+  );
   return c.json({ error: problems.join("; ") }, 400);
 };
 

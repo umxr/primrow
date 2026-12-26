@@ -1,4 +1,5 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { focusOn } from "./focus.ts";
 import {
   askForLink,
   callFromSession,
@@ -13,7 +14,7 @@ const LINK = "#sign-in=";
 /** The browser remembers the store that the person selected. */
 const SELECTED_STORE = "primrow-store";
 
-/** Takes the token out of the address, so that no copy of the address contains it. */
+/** Takes the token out of the address, so that a copy of the address does not contain it. */
 function takeToken() {
   if (!location.hash.startsWith(LINK)) return undefined;
   const token = location.hash.slice(LINK.length);
@@ -47,7 +48,15 @@ function AskForLink() {
       {error && <p role="alert">{error}</p>}
       <form onSubmit={send}>
         <label>
-          Email <input name="email" type="email" autoComplete="email" required maxLength={254} />
+          Email{" "}
+          <input
+            ref={focusOn}
+            name="email"
+            type="email"
+            autoComplete="email"
+            required
+            maxLength={254}
+          />
         </label>
         <button type="submit" className="main">
           Send the link
@@ -88,7 +97,9 @@ function SignedIn({ session, onEnd }: { session: Session; onEnd: () => void }) {
         ) : (
           <span>{stores[0]?.name}</span>
         )}
-        <span className="detail">{email}</span>
+        <span className="detail" tabIndex={-1} ref={focusOn}>
+          {email}
+        </span>
         <button
           type="button"
           onClick={() => endSession().then(onEnd, (error: Error) => setError(error.message))}
@@ -97,7 +108,7 @@ function SignedIn({ session, onEnd }: { session: Session; onEnd: () => void }) {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {callServer && <Store key={storeId} callServer={callServer} hasSignIn />}
+      {callServer && <Store key={`${email} ${storeId}`} callServer={callServer} hasSignIn />}
     </>
   );
 }
@@ -107,10 +118,19 @@ export function OutsideShopify() {
   const [session, setSession] = useState<Session | "none" | "off">();
   const [token, setToken] = useState<string>();
   const [error, setError] = useState<string>();
+  /** Only the newest question about the session counts, because an old answer can come late. */
+  const newest = useRef(0);
 
-  const update = useCallback(() => {
-    readSession().then(setSession, (error: Error) => setError(error.message));
+  const show = useCallback(async (question: Promise<Session | "none" | "off">) => {
+    const number = ++newest.current;
+    try {
+      const answer = await question;
+      if (number === newest.current) setSession(answer);
+    } catch (error) {
+      if (number === newest.current) setError((error as Error).message);
+    }
   }, []);
+  const update = useCallback(() => void show(readSession()), [show]);
   useEffect(update, [update]);
   useEffect(() => {
     const read = () => {
@@ -123,14 +143,10 @@ export function OutsideShopify() {
     return () => removeEventListener("hashchange", read);
   }, []);
 
-  async function useLink(token: string) {
+  function useLink(token: string) {
     setError(undefined);
     setToken(undefined);
-    try {
-      setSession(await startSession(token));
-    } catch (error) {
-      setError((error as Error).message);
-    }
+    void show(startSession(token));
   }
 
   const alert = error && <p role="alert">{error}</p>;
@@ -139,7 +155,7 @@ export function OutsideShopify() {
     return (
       <section aria-labelledby="sign-in">
         <h2 id="sign-in">Your link is ready</h2>
-        <button type="button" className="main" onClick={() => useLink(token)}>
+        <button ref={focusOn} type="button" className="main" onClick={() => useLink(token)}>
           Sign in
         </button>
       </section>

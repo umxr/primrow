@@ -14,9 +14,11 @@ const ask = (path: string, init?: RequestInit) =>
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
-  // A proxy in front of the server can give an answer that is not JSON.
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error ?? "The server gave no answer.");
+  // A different program, such as a proxy, can answer in place of the server.
+  const body = await response.json().catch(() => undefined);
+  if (!response.ok || body === undefined) {
+    throw new Error(body?.error ?? "The server gave no answer.");
+  }
   return body as T;
 }
 
