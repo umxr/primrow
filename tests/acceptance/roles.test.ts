@@ -139,7 +139,14 @@ describe("the first role of a person", () => {
     for (const user of [OWNER, EDA]) expect(await open(user)).toBe(200);
     expect(await people(OWNER)).toEqual([
       expect.objectContaining({ name: "Olive Owner", email: "olive@example.com", isYou: true }),
-      { id: expect.any(String), name: "Eda Example", role: "editor", isYou: false },
+      {
+        id: expect.any(String),
+        name: "Eda Example",
+        role: "editor",
+        signIn: false,
+        isInvited: false,
+        isYou: false,
+      },
     ]);
   });
 });
@@ -159,6 +166,8 @@ describe("the permitted actions", () => {
     ["POST", "/v1/rules/publish", { version: 0 }, ["owner", "editor"]],
     ["POST", "/v1/keys", { type: "public", name: "Test" }, ["owner"]],
     ["DELETE", "/v1/keys/6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11", undefined, ["owner"]],
+    ["POST", "/v1/people", { email: "guest@example.com", role: "viewer" }, ["owner"]],
+    ["DELETE", "/v1/people/6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11", undefined, ["owner"]],
     ["PUT", "/v1/people/6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11", { role: "editor" }, ["owner"]],
   ];
   let shop: Awaited<ReturnType<typeof shopWithRoles>>;
