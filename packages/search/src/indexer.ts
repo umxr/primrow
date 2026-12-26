@@ -28,6 +28,8 @@ export interface IndexerOptions {
 
 /** The builds can use only some of the places, so that the changes of other stores continue. */
 const MAX_BUILDS = 2;
+/** The engine uses one processor for each write. */
+const PARTS_OF_PAGE = 4;
 const MAX_JOBS = 4;
 const LOOK_FOR_CHANGES_MS = 500;
 const COMPARE_MS = 3000;
@@ -128,6 +130,15 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     );
   }
 
+  /** The writes of a build take processors from the searches, but only a live index has searches. */
+  function divide(page: IndexWrite[]) {
+    const isSearched = [...indexes.values()].some(({ live }) => live !== undefined);
+    const size = isSearched ? page.length : Math.ceil(page.length / PARTS_OF_PAGE);
+    return Array.from({ length: Math.ceil(page.length / size) }, (_, part) =>
+      page.slice(part * size, (part + 1) * size),
+    );
+  }
+
   /** Gives the number of changes. A crash before the end only repeats the same writes. */
   async function writeNextChanges(store: StoreCatalog, storeId: StoreId, targets: string[]) {
     const changes = await store.readChangedProducts();
@@ -206,7 +217,7 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
         // but the engine refuses a page that is older than the change.
         const [following] = await Promise.all([
           read(page.at(-1)?.id ?? ""),
-          write(storeId, [next], page),
+          ...divide(page).map((part) => write(storeId, [next], part)),
         ]);
         // The shoppers continue to see each change.
         if (live) await writeNextChanges(store, storeId, [live, next]);
