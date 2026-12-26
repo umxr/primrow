@@ -75,9 +75,16 @@ const send = (
     method = "GET",
     body,
     ...headers
-  }: { method?: string; body?: unknown; cookie?: string; origin?: string; store?: string } = {},
+  }: {
+    method?: string;
+    body?: unknown;
+    cookie?: string;
+    origin?: string;
+    store?: string;
+    authorization?: string;
+  } = {},
 ) => {
-  const { store, origin = PUBLIC_URL, cookie } = headers;
+  const { store, origin = PUBLIC_URL, cookie, authorization } = headers;
   return fetch(server.url + path, {
     method,
     headers: {
@@ -85,6 +92,7 @@ const send = (
       ...(body !== undefined && { "content-type": "application/json" }),
       ...(method !== "GET" && origin && { origin }),
       ...(cookie && { cookie }),
+      ...(authorization && { authorization }),
       ...(store && { "primrow-store": store }),
     },
     ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -290,6 +298,15 @@ describe("a session", () => {
       people: Person[];
     };
     expect(list.people.filter(({ isYou }) => isYou)).toMatchObject([{ email: one.eda }]);
+  });
+
+  it("does not replace a token or a key that is wrong", async () => {
+    const { olive } = await shopWithSignIn();
+    const cookie = await signIn(olive);
+    const store = (await readSession(cookie)).stores[0]?.id as string;
+    const authorization = "Bearer too-old";
+    expect((await send("/v1/filters", { cookie, store, authorization })).status).toBe(401);
+    expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
   });
 
   it("gives no search, because a page of a different site can read the answer", async () => {
