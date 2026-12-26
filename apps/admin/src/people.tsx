@@ -1,4 +1,5 @@
 import { type FormEvent, useRef, useState } from "react";
+import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { CallServer } from "./server.ts";
 
@@ -25,6 +26,12 @@ const roleOptions = ROLES.map((role) => (
 /** Only what the owner changed. A different owner can change the other value at the same time. */
 type Changes = Partial<Pick<Person, "role" | "signIn">>;
 
+/** Without the values that are equal to those of the person. */
+const onlyNew = (person: Person, { role = person.role, signIn = person.signIn }: Changes) => ({
+  ...(role !== person.role && { role }),
+  ...(signIn !== person.signIn && { signIn }),
+});
+
 interface RowProps {
   person: Person;
   isOwner: boolean;
@@ -36,15 +43,18 @@ interface RowProps {
 }
 
 function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUndo }: RowProps) {
-  const [draft, setDraft] = useState<Changes>({});
+  const [changes, setChanges] = useState<Changes>({});
+  const [known, setKnown] = useState(person);
+  // A new list can have the same value as a change. A later list must not bring the change back.
+  if (known !== person) {
+    setKnown(person);
+    setChanges(onlyNew(person, changes));
+  }
   /** The second click removes the person. */
   const [isSelected, setIsSelected] = useState(false);
   const roleField = useRef<HTMLSelectElement>(null);
-  const { name, email, role, signIn } = { ...person, ...draft };
-  const changes: Changes = {
-    ...(role !== person.role && { role }),
-    ...(signIn !== person.signIn && { signIn }),
-  };
+  const { name, email, role, signIn } = { ...person, ...changes };
+  const change = (next: Changes) => setChanges(onlyNew(person, { ...changes, ...next }));
   const isChanged = Object.keys(changes).length > 0;
 
   return (
@@ -61,7 +71,7 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
             aria-label={`Role of ${name}`}
             disabled={isBusy}
             value={role}
-            onChange={(event) => setDraft({ ...draft, role: event.target.value as Role })}
+            onChange={(event) => change({ role: event.target.value as Role })}
           >
             {roleOptions}
           </select>
@@ -77,7 +87,7 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
               aria-label={`${name} can sign in without Shopify`}
               disabled={isBusy}
               checked={signIn}
-              onChange={(event) => setDraft({ ...draft, signIn: event.target.checked })}
+              onChange={(event) => change({ signIn: event.target.checked })}
             />
           ) : signIn ? (
             "Yes"
@@ -96,7 +106,7 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
                 aria-label={`Save ${name}`}
                 disabled={isBusy}
                 onClick={async () => {
-                  if (await onSave(person, changes)) setDraft({});
+                  if (await onSave(person, changes)) setChanges({});
                 }}
               >
                 Save
@@ -104,8 +114,9 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
               <button
                 type="button"
                 aria-label={`Undo ${name}`}
+                disabled={isBusy}
                 onClick={() => {
-                  setDraft({});
+                  setChanges({});
                   onUndo();
                   // This button goes away.
                   roleField.current?.focus();
@@ -120,10 +131,10 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
               type="button"
               aria-label={`${isSelected ? "Confirm: remove" : "Remove"} ${name}`}
               disabled={isBusy}
-              onClick={({ detail }) => {
+              onKeyDown={ignoreHeldKey}
+              onClick={(event) => {
                 if (!isSelected) setIsSelected(true);
-                // The second click of a double click is not a decision.
-                else if (detail < 2) onRemove(person);
+                else if (isDecision(event)) onRemove(person);
               }}
               onBlur={() => setIsSelected(false)}
             >
