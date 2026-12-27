@@ -10,6 +10,7 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useNavigation,
 } from "react-router";
 import icon from "../../../assets/icon.svg";
 import type { Route } from "./+types/root.ts";
@@ -51,7 +52,14 @@ export function Layout({ children }: { children: ReactNode }) {
   );
 }
 
-export default Outlet;
+export default function App() {
+  const { state } = useNavigation();
+  return (
+    <div aria-busy={state !== "idle"} className="page">
+      <Outlet />
+    </div>
+  );
+}
 
 const MESSAGES: Record<number, [title: string, text: string]> = {
   400: ["This address is not correct", "Search again with the field above."],

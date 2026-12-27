@@ -21,15 +21,15 @@ function stop(reason: string): never {
 }
 // Without them, each search or each rule fails, and only a visitor sees it.
 const { VITE_PRIMROW_URL: primrow = "", VITE_PRIMROW_KEY, PRIMROW_SECRET_KEY } = process.env;
-if (
-  !/^https?:\/\/./.test(primrow) ||
-  !URL.canParse(primrow) ||
-  !VITE_PRIMROW_KEY ||
-  !PRIMROW_SECRET_KEY
-) {
-  stop(
-    "Set PRIMROW_SECRET_KEY, and build the demo with the address VITE_PRIMROW_URL and with VITE_PRIMROW_KEY.",
-  );
+if (!/^https?:\/\/./.test(primrow) || !URL.canParse(primrow)) {
+  stop("Build the demo with VITE_PRIMROW_URL. It must start with https:// or http://.");
+}
+// The pages show the public key to all people, so a secret key in its place is a leak.
+if (!VITE_PRIMROW_KEY?.startsWith("pk_")) {
+  stop("Build the demo with VITE_PRIMROW_KEY, the public key of the store. It starts with pk_.");
+}
+if (!PRIMROW_SECRET_KEY?.startsWith("sk_")) {
+  stop("Set PRIMROW_SECRET_KEY, the secret key of the store. It starts with sk_.");
 }
 const trustedProxies = Number(process.env.TRUSTED_PROXIES || 0);
 if (!Number.isInteger(trustedProxies) || trustedProxies < 0) {
