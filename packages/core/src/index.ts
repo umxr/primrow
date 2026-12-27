@@ -56,6 +56,7 @@ export {
   type Role,
 } from "./people.ts";
 export {
+  type Author,
   createRuleSets,
   type Draft,
   MAX_VERSIONS,

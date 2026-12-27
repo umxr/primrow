@@ -2,6 +2,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
+  type Author,
   type Catalog,
   hasKeyFormat,
   hasRole,
@@ -534,8 +535,23 @@ const Draft = z
     ...ruleSetShape,
   })
   .openapi("RuleDraft");
+const AuthorAnswer = z
+  .object({ type: z.enum(["person", "key"]), id: z.string() })
+  .openapi("RuleAuthor", { description: "The lists of the people and of the keys have the names" });
 const Published = z
-  .object({ version: versionNumber, publishedAt: z.iso.datetime() })
+  .object({
+    version: versionNumber,
+    publishedAt: z.iso.datetime(),
+    publishedBy: AuthorAnswer.optional().openapi({
+      description: "Absent for a version from before the server recorded this",
+    }),
+    changedBy: z.array(AuthorAnswer).openapi({
+      description: "All who changed the draft after the version before this one",
+    }),
+    restoredFrom: versionNumber.optional().openapi({
+      description: "The older version that has the same rules",
+    }),
+  })
   .openapi("PublishedRules");
 const toPublishedAnswer = <T extends PublishedVersion>({ publishedAt, ...rest }: T) => ({
   ...rest,
@@ -1089,6 +1105,7 @@ export function addApi(
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
     ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
     ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
   ] as const) {
@@ -1179,6 +1196,10 @@ export function addApi(
     413: failure("The request is too large"),
     415: failure("The content type is not application/json"),
   };
+  const authorOf = ({ type, id }: Caller): Author => ({
+    type: type === "person" ? "person" : "key",
+    id,
+  });
   /** Gives the answer for each error of a change of the rules or of the filters. */
   function saveFailed(c: Context, error: unknown) {
     if (error instanceof StaleVersionError) return c.json({ error: error.message }, 409);
@@ -1224,7 +1245,9 @@ export function addApi(
     async (c) => {
       const { basedOn, ...rules } = c.req.valid("json");
       try {
-        return c.json(await ruleSets.saveDraft(c.var.caller.storeId, rules, basedOn), 200);
+        const { caller } = c.var;
+        const options = { by: authorOf(caller), basedOn };
+        return c.json(await ruleSets.saveDraft(caller.storeId, rules, options), 200);
       } catch (error) {
         return saveFailed(c, error);
       }
@@ -1236,8 +1259,7 @@ export function addApi(
       method: "post",
       path: "/v1/rules/publish",
       summary: "Give the draft to the shoppers",
-      description:
-        "The change is visible after 10 seconds at most. To bring an old version back, save its rules as the draft and publish it.",
+      description: "The change is visible after 10 seconds at most.",
       ...forMerchants("editor"),
       request: {
         body: {
@@ -1260,7 +1282,8 @@ export function addApi(
     async (c) => {
       try {
         const { version } = c.req.valid("json");
-        const published = await ruleSets.publish(c.var.caller.storeId, version);
+        const { caller } = c.var;
+        const published = await ruleSets.publish(caller.storeId, version, authorOf(caller));
         return c.json(toPublishedAnswer(published), 200);
       } catch (error) {
         return saveFailed(c, error);
@@ -1318,6 +1341,52 @@ export function addApi(
           : c.json({ error: "The store has no published version with this number" }, 404);
       } catch (error) {
         return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/rules/versions/{version}/restore",
+      summary: "Bring an old version of the rules back",
+      description:
+        "The shoppers get the rules of this version after 10 seconds at most. They become a new version, and the history stays.",
+      ...forMerchants("editor"),
+      request: {
+        params: z.object({ version: z.coerce.number().pipe(versionNumber) }),
+        body: {
+          content: content(
+            z
+              .strictObject({
+                basedOn: versionNumber.optional().openapi({
+                  description:
+                    "The version of the draft that you saw. It is necessary when the draft has changes that nobody published, because this request removes them",
+                }),
+              })
+              .openapi("RulesToRestore"),
+          ),
+          required: true,
+        },
+      },
+      responses: {
+        200: { description: "The new version", content: content(Published) },
+        404: failure("The store has no published version with this number"),
+        ...bodyRefusals,
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { caller } = c.var;
+      const { version } = c.req.valid("param");
+      try {
+        const options = { by: authorOf(caller), basedOn: c.req.valid("json").basedOn };
+        const restored = await ruleSets.restore(caller.storeId, version, options);
+        return restored
+          ? c.json(toPublishedAnswer(restored), 200)
+          : c.json({ error: "The store has no published version with this number" }, 404);
+      } catch (error) {
+        return saveFailed(c, error);
       }
     },
   );
