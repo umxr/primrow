@@ -15,13 +15,16 @@
     data-some="{{ 'suggestions.some' | t: number: 0 | escape }}"
     {{ block.shopify_attributes }}
   >
-    <ul
-      id="primrow-suggestions"
-      role="listbox"
-      popover="manual"
-      aria-label="{{ 'suggestions.title' | t | escape }}"
-    ></ul>
-    <p role="status"></p>
+    {%- comment -%} The script puts this part into a dialog, when the search field is in one. {%- endcomment -%}
+    <div class="primrow-suggestions">
+      <ul
+        id="primrow-suggestions"
+        role="listbox"
+        popover="manual"
+        aria-label="{{ 'suggestions.title' | t | escape }}"
+      ></ul>
+      <p role="status"></p>
+    </div>
     <template>
       <img data-field="image" alt="" sizes="3em" width="48" height="48">
       <span>

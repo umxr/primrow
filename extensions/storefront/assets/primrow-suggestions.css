@@ -1,10 +1,10 @@
 /* A theme can change the colors with the variables. */
-primrow-suggestions {
+.primrow-suggestions {
   --primrow-background: #fff;
   --primrow-color: #222;
   --primrow-active: #eee;
 }
-primrow-suggestions [role="listbox"] {
+.primrow-suggestions [role="listbox"] {
   position: fixed;
   inset: auto;
   box-sizing: border-box;
@@ -16,7 +16,7 @@ primrow-suggestions [role="listbox"] {
   color: var(--primrow-color);
   list-style: none;
 }
-primrow-suggestions [role="option"] {
+.primrow-suggestions [role="option"] {
   position: relative;
   display: flex;
   align-items: center;
@@ -24,31 +24,31 @@ primrow-suggestions [role="option"] {
   padding: 0.5em 0.75em;
   cursor: pointer;
 }
-primrow-suggestions [role="option"]:hover,
-primrow-suggestions [aria-selected="true"] {
+.primrow-suggestions [role="option"]:hover,
+.primrow-suggestions [aria-selected="true"] {
   background: var(--primrow-active);
 }
 /* A person who uses their own colors must also see the active suggestion. */
-primrow-suggestions [aria-selected="true"] {
+.primrow-suggestions [aria-selected="true"] {
   outline: 2px solid;
   outline-offset: -2px;
 }
-primrow-suggestions [role="option"] img {
+.primrow-suggestions [role="option"] img {
   flex: none;
   width: 3em;
   height: 3em;
   object-fit: contain;
 }
-primrow-suggestions [role="option"] a {
+.primrow-suggestions [role="option"] a {
   color: inherit;
   text-decoration: none;
 }
-primrow-suggestions [role="option"] a::after {
+.primrow-suggestions [role="option"] a::after {
   position: absolute;
   inset: 0;
   content: "";
 }
-primrow-suggestions [role="status"] {
+.primrow-suggestions [role="status"] {
   position: absolute;
   width: 1px;
   height: 1px;
