@@ -27,7 +27,7 @@ To run Primrow on your computer, see [Develop](README.md#develop). These are the
 Some rules of the code are not usual:
 
 - Node runs the TypeScript files without a build. Use `.ts` in the import paths, and only syntax that Node can remove.
-- Code for Shopify is only in `packages/shopify` and `extensions`. Code for the search engine is only in `packages/search`.
+- `packages/core` and `packages/search` have no code for Shopify, because we want to add other platforms. Code for the search engine is only in `packages/search`.
 - Logs have only IDs, counts and error messages.
 - Documentation uses short sentences with the active voice, because many readers are not native English speakers.
 

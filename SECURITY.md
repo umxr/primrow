@@ -2,7 +2,7 @@
 
 ## Report a fault
 
-Do not open a public issue for a security fault. [Send a private report on GitHub](https://github.com/umxr/primrow/security/advisories/new). Only the maintainers can read it.
+Do not open a public issue for a security fault. [Send a private report on GitHub](https://github.com/umxr/primrow/security/advisories/new). Only you and the maintainers can read it.
 
 Please write:
 
