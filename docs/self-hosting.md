@@ -72,7 +72,7 @@ Is there a CDN in front of your proxy? Then do these three things:
    }
    ```
 
-We did not test this part with a real CDN.
+Then load the `Caddyfile` again with `sudo systemctl reload caddy`. We did not test this part with a real CDN.
 
 ## 5. Connect your store
 
@@ -92,11 +92,11 @@ All data that cannot come back is in PostgreSQL: the rules, the keys, the people
 
 ```sh
 mkdir -p -m 700 ~/primrow-copies
-copy=~/primrow-copies/$(date +%F).dump
+copy=~/primrow-copies/$(date +%F-%H%M%S).dump
 docker compose exec -T postgres pg_dump -U primrow --format=custom primrow > "$copy.part" && mv "$copy.part" "$copy"
 ```
 
-A copy that fails keeps the name `.part`, and the older copies stay. Delete the copies that you do not need.
+A copy that fails keeps the name `.part`, and the older copies stay. Delete the copies that you do not need. For a copy each day, put these commands into a script file and start it with cron. In the crontab itself, the character `%` has a different meaning.
 
 - **Keep the `ENCRYPTION_KEY` too.** Without it, the search operates after you go back to a copy, but each merchant must open the app again and make new webhooks.
 - **Protect the copy.** It contains the names and email addresses of the people who use Primrow, and the texts that shoppers searched.
@@ -106,11 +106,11 @@ OpenSearch needs no copy, because the server makes the indexes again.
 To go back to a copy, first examine it. Continue only when this prints `good`:
 
 ```sh
-copy=~/primrow-copies/2027-01-31.dump
-docker compose exec -T postgres pg_restore --list < "$copy" > /dev/null && echo good
+copy=~/primrow-copies/2027-01-31-030000.dump
+docker compose exec -T postgres pg_restore --file=/dev/null < "$copy" && echo good
 ```
 
-Then replace the database:
+Then replace the database in the same terminal, because the commands use `$copy` again:
 
 ```sh
 docker compose stop server
@@ -136,7 +136,7 @@ docker compose up --build --detach --wait
 
 The search does not answer for some seconds while the server starts. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time. Did the update change `shopify.app.toml` or `extensions`? Then also do [the steps for an older app](../README.md#use-your-own-app).
 
-To go back to the older version, use `git checkout` with the version that you wrote down. Then go back to the copy of your data as in step 6, but use `docker compose up --build --detach --wait` as the last command.
+To go back to the older version, use `git checkout` with the version that you wrote down. Then go back to the copy of your data as in step 6, but use `docker compose up --build --detach --wait` as the last command. Before the next update, run `git switch main`.
 
 ## Watch it
 
