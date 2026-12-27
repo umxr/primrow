@@ -63,9 +63,15 @@ afterAll(async () => {
 });
 it("has an index of both stores", { timeout: 60_000 }, async () => {
   for (const one of [shop, other]) {
-    const total = async () =>
-      ((await (await one.search("search", { market: gid("Market", 3) })).json()) as Results).total;
-    await expect.poll(total, { timeout: 30_000 }).toBe(2);
+    // The places in the collections come into the index after the products.
+    const totals = () =>
+      Promise.all(
+        ["search", COLLECTION].map(async (path) => {
+          const response = await one.search(path, { market: gid("Market", 3) });
+          return ((await response.json()) as Results).total;
+        }),
+      );
+    await expect.poll(totals, { timeout: 30_000 }).toEqual([2, 2]);
   }
 });
 
@@ -208,6 +214,8 @@ describe.concurrent("when the markets change", () => {
     expect(await store.find("US")).toBe("2 for 30 EUR");
     expect(await store.find("FR")).toBe("2 for 20 EUR");
 
+    // The end of an import sets the time of the next comparison, and the request would get lost.
+    await waitUntil("the import is done", async () => (await store.readState()) === "done");
     // The other market already has its products.
     await store.setMarketsAndHold([EUROPE, BRITAIN]);
     for (const country of ["DE", "US"]) {
