@@ -29,15 +29,18 @@ function start({
   search = noProducts,
   complete = async () => [],
   listCollection = noProducts,
-  readStoreFilters = async () => [],
+  readStoreFilters = async () => ({ version: 0, filters: [] }),
   readRules = async () => ({ version: 0, content: { rules: [] } }),
   readMarkets = async () => ({ byCountry: new Map() }),
   listMarkets = async () => [],
   markRules = async () => new Map(),
+  listFilters = async () => [],
   store = {},
   ...changes
 }: Partial<Keys> &
-  Partial<Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules">> & {
+  Partial<
+    Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules" | "listFilters">
+  > & {
     store?: Partial<StoreCatalog>;
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
@@ -53,10 +56,10 @@ function start({
     remove: async () => true,
     ...changes,
   };
-  const engine = { search, complete, listCollection, markRules };
+  const engine = { search, complete, listCollection, markRules, listFilters };
   const catalog = { forStore: () => store as StoreCatalog };
   const turns = createTurns(limitsFor(4), 50);
-  const storeFilters = { read: readStoreFilters, save: async () => {} };
+  const storeFilters = { read: readStoreFilters, save: async () => ({ version: 1, filters: [] }) };
   const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets, list: listMarkets };
   // Without a platform, the server has no people.
@@ -455,7 +458,10 @@ it("gives the engine the filters and the groups of the store, also while the dat
   const search = vi.fn(noProducts);
   const groups = [{ value: "Blue", values: ["Navy"] }];
   const saved = [{ name: "option.Color", groups }, { name: "price" }];
-  const readStoreFilters = vi.fn<StoreFilters["read"]>(async () => saved);
+  const readStoreFilters = vi.fn<StoreFilters["read"]>(async () => ({
+    version: 1,
+    filters: saved,
+  }));
   vi.useFakeTimers({ toFake: ["performance"] });
   const { app, read } = start({ search, readStoreFilters });
   const address = `/v1/search?key=${publicKey}&market=uk&locale=en`;

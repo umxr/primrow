@@ -47,6 +47,7 @@ import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import {
   FILTER_RULES,
+  FIXED_FILTERS,
   filterParameters,
   needsStoreFilters,
   readFilters,
@@ -101,7 +102,10 @@ export interface ApiDependencies {
   markets: Markets;
   catalog: Pick<Catalog, "forStore">;
   ruleSets: RuleSets;
-  engine: Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules">;
+  engine: Pick<
+    SearchEngine,
+    "search" | "complete" | "listCollection" | "markRules" | "listFilters"
+  >;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
   /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
@@ -456,19 +460,15 @@ const OneStoreFilter = z
     message: "This filter has no values for a group",
   })
   .openapi("StoreFilter");
-const AllStoreFilters = z
-  .strictObject({
-    filters: z
-      .array(OneStoreFilter)
-      .max(MAX_STORE_FILTERS)
-      .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
-      .refine(
-        (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
-        `A store can have ${MAX_STORE_GROUPS} groups at most`,
-      )
-      .openapi({ description: "The storefront gets them in this order" }),
-  })
-  .openapi("StoreFilters");
+const allStoreFilters = z
+  .array(OneStoreFilter)
+  .max(MAX_STORE_FILTERS)
+  .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
+  .refine(
+    (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
+    `A store can have ${MAX_STORE_GROUPS} groups at most`,
+  )
+  .openapi({ description: "The storefront gets them in this order" });
 const RoleName = z.enum(ROLES).openapi({
   description:
     "A viewer reads all. An editor also changes the filters and the rules. An owner also changes the keys and the roles",
@@ -490,6 +490,24 @@ const PersonAnswer = z
   .openapi("Person");
 /** The largest number that the database accepts. */
 const versionNumber = z.number().int().min(0).max(2_147_483_647);
+const NewStoreFilters = z
+  .strictObject({
+    filters: allStoreFilters,
+    basedOn: versionNumber.optional().openapi({
+      description:
+        "The version that you changed. When the filters have a different version now, the server refuses the request, and the changes of the other person stay",
+    }),
+  })
+  .openapi("NewStoreFilters");
+const SavedStoreFilters = z
+  .object({
+    version: versionNumber.openapi({ description: "0 when the store saved no filters yet" }),
+    filters: allStoreFilters,
+  })
+  .openapi("StoreFilters");
+const AvailableFilters = z
+  .object({ filters: z.array(z.object({ name: z.string().openapi({ example: "option.Color" }) })) })
+  .openapi("AvailableFilters");
 const NewDraft = z
   .strictObject({
     ...ruleSetShape,
@@ -563,7 +581,9 @@ export function addApi(
   }: ApiDependencies,
 ): void {
   const findOwner = createCheckedCache((key) => keys.findOwner(key), hasKeyFormat);
-  const findStoreFilters = createCheckedCache((storeId) => storeFilters.read(storeId as StoreId));
+  const findStoreFilters = createCheckedCache(
+    async (storeId) => (await storeFilters.read(storeId as StoreId)).filters,
+  );
   /** To activate the rules is slow for a large set, so the server does it only for a new version. */
   async function readRules(storeId: string, state: "draft" | "published", known?: ActiveRules) {
     const newer = await ruleSets.readNewer(storeId as StoreId, state, known?.version);
@@ -732,6 +752,18 @@ export function addApi(
   }
   type Wanted = Place & { rules?: "draft" | undefined };
 
+  function searchFailed(c: Context, storeId: StoreId, error: unknown) {
+    if (error instanceof NoTurnError) {
+      c.header("Retry-After", String(RETRY_TURN_AFTER_S));
+      return error.isOwnFault
+        ? c.json({ error: "Too many searches at the same time" }, 429)
+        : c.json({ error: "The service is busy. Try again later." }, 503);
+    }
+    if (!(error instanceof SearchEngineError)) throw error;
+    logFailure(`A search of store ${storeId} failed: ${error.code}`);
+    return unavailable(c);
+  }
+
   /** Gives the products, or the reason that there are none. */
   async function answer<T extends object>(
     c: Context,
@@ -753,19 +785,11 @@ export function addApi(
       const inTurn: InTurn = (search) => turns.take({ storeId, client }, search);
       return c.json(await find({ market, rules, inTurn }), 200);
     } catch (error) {
-      if (error instanceof NoTurnError) {
-        c.header("Retry-After", String(RETRY_TURN_AFTER_S));
-        return error.isOwnFault
-          ? c.json({ error: "Too many searches at the same time" }, 429)
-          : c.json({ error: "The service is busy. Try again later." }, 503);
-      }
       if (error instanceof SearchRefusedError) {
         return c.json({ error: "q: The text has too many words" }, 400);
       }
       if (error instanceof CheckError) return databaseFailed(c, error);
-      if (!(error instanceof SearchEngineError)) throw error;
-      logFailure(`A search of store ${storeId} failed: ${error.code}`);
-      return unavailable(c);
+      return searchFailed(c, storeId, error);
     }
   }
   /** One list of products, for the shoppers and for the preview of the merchant. */
@@ -1068,15 +1092,42 @@ export function addApi(
       summary: "Read the filters of the storefront",
       ...forMerchants("viewer"),
       responses: {
-        200: { description: "The filters of the merchant", content: content(AllStoreFilters) },
+        200: { description: "The filters of the merchant", content: content(SavedStoreFilters) },
         ...merchantRefusals,
       },
     }),
     async (c) => {
       try {
-        return c.json({ filters: await storeFilters.read(c.var.caller.storeId) }, 200);
+        return c.json(await storeFilters.read(c.var.caller.storeId), 200);
       } catch (error) {
         return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/filters/available",
+      summary: "List the filters that the storefront can have",
+      description:
+        "The options and the metafields come from the products in the index. The values of a filter are in the preview with `count`.",
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The names of the filters", content: content(AvailableFilters) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { storeId, shopper: client } = c.var.caller;
+      try {
+        const named = await engine.listFilters(storeId, (search) =>
+          turns.take({ storeId, client }, search),
+        );
+        const names = [...FIXED_FILTERS, ...named.map(({ by, name }) => `${by}.${name}`)];
+        return c.json({ filters: names.map((name) => ({ name })) }, 200);
+      } catch (error) {
+        return searchFailed(c, storeId, error);
       }
     },
   );
@@ -1089,26 +1140,22 @@ export function addApi(
       description:
         'A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.',
       ...forMerchants("editor"),
-      request: { body: { content: content(AllStoreFilters), required: true } },
+      request: { body: { content: content(NewStoreFilters), required: true } },
       responses: {
-        200: { description: "The new filters", content: content(AllStoreFilters) },
+        200: { description: "The new filters", content: content(SavedStoreFilters) },
         400: failure("The request is not valid. The old filters stay"),
+        409: failure("The filters now have a different version. Read them again"),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
         ...merchantRefusals,
       },
     }),
     async (c) => {
-      const { filters } = c.req.valid("json");
+      const { filters, basedOn } = c.req.valid("json");
       try {
-        await storeFilters.save(c.var.caller.storeId, filters);
-        return c.json({ filters }, 200);
+        return c.json(await storeFilters.save(c.var.caller.storeId, filters, basedOn), 200);
       } catch (error) {
-        // The store went away after the check of the key.
-        if (error instanceof UnknownStoreError) {
-          return c.json({ error: "The key is not valid" }, 401);
-        }
-        return databaseFailed(c, error);
+        return saveFailed(c, error);
       }
     },
   );
@@ -1119,8 +1166,8 @@ export function addApi(
     413: failure("The request is too large"),
     415: failure("The content type is not application/json"),
   };
-  /** Gives the answer for each error of a change of the rules. */
-  function rulesFailed(c: Context, error: unknown) {
+  /** Gives the answer for each error of a change of the rules or of the filters. */
+  function saveFailed(c: Context, error: unknown) {
     if (error instanceof StaleVersionError) return c.json({ error: error.message }, 409);
     // The store went away after the check of the key.
     if (error instanceof UnknownStoreError) return c.json({ error: "The key is not valid" }, 401);
@@ -1166,7 +1213,7 @@ export function addApi(
       try {
         return c.json(await ruleSets.saveDraft(c.var.caller.storeId, rules, basedOn), 200);
       } catch (error) {
-        return rulesFailed(c, error);
+        return saveFailed(c, error);
       }
     },
   );
@@ -1203,7 +1250,7 @@ export function addApi(
         const published = await ruleSets.publish(c.var.caller.storeId, version);
         return c.json(toPublishedAnswer(published), 200);
       } catch (error) {
-        return rulesFailed(c, error);
+        return saveFailed(c, error);
       }
     },
   );

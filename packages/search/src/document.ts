@@ -105,6 +105,9 @@ export interface ProductDocument {
 /** One value for a name and its value. The name has no "=", so that two pairs are never equal. */
 export const pair = (name: string, value: unknown) => `${encodeURIComponent(name)}=${value}`;
 
+/** Gives the name of a `pair`. */
+export const nameOf = (pair: string) => decodeURIComponent(pair.slice(0, pair.indexOf("=")));
+
 /**
  * The text of a filter value in a different language. The filter is the name in the API, such as
  * "option.Color", and "option" is for the names of the options.
@@ -118,6 +121,9 @@ export const labelStart = (...parts: [filter: string, value?: string]) =>
 /** Makes one field name of each text. In a field name, "." makes a field in a field and "*" means all. */
 export const toField = (text: string) =>
   encodeURIComponent(text).replaceAll(".", "%2E").replaceAll("*", "%2A");
+
+/** Gives the text of a `toField`. */
+export const fromField = (field: string) => decodeURIComponent(field);
 
 /** The locale of a request becomes a part of a field name, where "*" means all locales. */
 export const isFieldName = (locale: Locale) => /^[\w-]+$/.test(locale);

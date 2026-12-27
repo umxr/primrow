@@ -89,13 +89,20 @@ export interface RuleSets {
 
 const PUBLISHED = `version, published_at as "publishedAt"`;
 
+/**
+ * Two changes of the settings of one store wait for each other. A save of products does not wait.
+ * Throws an UnknownStoreError without a store.
+ */
+export async function lockStore(client: PoolClient, storeId: StoreId) {
+  const store = "select from store where id = $1 for no key update";
+  const { rowCount } = await client.query(store, [storeId]);
+  if (rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
+}
+
 export function createRuleSets(pool: Pool): RuleSets {
-  /** Two changes of the rules of one store wait for each other. A save of products does not wait. */
   const change = <T>(storeId: StoreId, work: (client: PoolClient, last: number) => Promise<T>) =>
     inTransaction(pool, async (client) => {
-      const store = "select from store where id = $1 for no key update";
-      const { rowCount } = await client.query(store, [storeId]);
-      if (rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
+      await lockStore(client, storeId);
       const { rows } = await client.query<{ last: number }>(
         "select coalesce(max(version), 0) as last from rule_version where store_id = $1",
         [storeId],

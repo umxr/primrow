@@ -296,6 +296,50 @@ describe("with the real engine", () => {
     );
   });
 
+  it("tells the options and the metafields of the products, also with strange names", async () => {
+    const option = (name: string, value: string) => ({ name: { en: name }, value: { en: value } });
+    const variant = (id: string, ...options: ReturnType<typeof option>[]) => ({
+      ...{ id, available: true, options, prices: {} },
+    });
+    const strange = ["a=b", "a.*", "a", "Größe", "x|y", "__proto__", "1\n2", "%2A"];
+    const { id } = await newStore([
+      // More values than one search of the engine gives.
+      ...Array.from({ length: 3 }, (_, part) =>
+        product(
+          `many ${part}`,
+          {},
+          {
+            variants: Array.from({ length: 1000 }, (_, index) =>
+              variant(`${index}`, option("Many", `${part} ${index}`)),
+            ),
+          },
+        ),
+      ),
+      product(
+        "strange",
+        {},
+        {
+          variants: [variant("v", ...strange.map((name) => option(name, "x=y")))],
+          metafields: {
+            "custom.a.b*c": { type: "string", value: "x" },
+            "custom.width": { type: "number", value: 5 },
+            "custom.empty": { type: "string", value: [] },
+          },
+        },
+      ),
+    ]);
+    const filters = await engine.listFilters(id);
+    const namesOf = (by: string) =>
+      filters.flatMap((one) => (one.by === by && "name" in one ? [one.name] : []));
+    expect(namesOf("option").toSorted()).toEqual([...strange, "Many"].toSorted());
+    expect(namesOf("metafield")).toContain("custom.a.b*c");
+    expect(namesOf("number")).toEqual(["custom.width"]);
+    const { id: empty } = await newStore([]);
+    expect(await engine.listFilters(empty)).toEqual([]);
+    const missing = engine.listFilters(randomUUID() as StoreId);
+    await expect(missing).rejects.toThrow("index_not_found_exception");
+  });
+
   it("gives the products of one collection in its own order or by price", async () => {
     const special = "gid://a/Collection/1*?";
     const { listCollection } = await newStore(

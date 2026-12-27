@@ -3,9 +3,12 @@ import type { Locale, ShopperContext, StoreId, ValueGroup } from "@primrow/core"
 import {
   type ByLocale,
   DOCUMENT_VERSION,
+  fromField,
   isFieldName,
   MAX_EXACT_LENGTH,
+  nameOf,
   type ProductDocument,
+  pair,
   SCOPES,
   toField,
 } from "./document.ts";
@@ -16,6 +19,7 @@ import {
   type InTurn,
   type ListQuery,
   type ListRules,
+  type NamedFilter,
   type ProductCard,
   type Refusal,
   type RuleMark,
@@ -103,6 +107,11 @@ const searchAliasOf = (storeId: StoreId) => `${aliasOf(storeId)}-v${DOCUMENT_VER
  * A slow server thus cannot make an index again after a different server deleted it.
  */
 const writeAliasOf = (index: string) => `${index}-write`;
+
+/** One search gives so many values of all options together. */
+const OPTION_PAGE = 1000;
+/** A store has only some options, and each search skips the other values of the last one. */
+const MAX_OPTION_PAGES = 20;
 
 const EXACT = { type: "keyword", ignore_above: MAX_EXACT_LENGTH } as const;
 const BY_NAME = { type: "object", dynamic: true } as const;
@@ -621,6 +630,41 @@ export function createOpenSearchEngine({
     });
   }
 
+  /** The engine knows only the values with their options, and they are in the order of the alphabet. */
+  async function listOptions(shopper: Shopper): Promise<string[]> {
+    const names = new Set<string>();
+    let after: { option: string } | undefined;
+    for (let page = 0; page < MAX_OPTION_PAGES; page++) {
+      const sources = [{ option: { terms: { field: "every.options" } } }];
+      const composite = { size: OPTION_PAGE, sources, ...(after && { after }) };
+      const { aggregations = {} } = await find(shopper, {
+        size: 0,
+        track_total_hits: false,
+        aggs: { options: { composite } } as API.Search_RequestBody["aggs"] & {},
+      });
+      const { buckets } = aggregations.options as unknown as { buckets: { key: typeof after }[] };
+      const pairs = buckets.flatMap(({ key }) => key?.option ?? []);
+      for (const one of pairs) names.add(nameOf(one));
+      const last = pairs.at(-1);
+      if (last === undefined || pairs.length < OPTION_PAGE) break;
+      // This is after each value of the last option.
+      after = { option: pair(nameOf(last), "\u{10ffff}") };
+    }
+    return [...names];
+  }
+
+  /** Each metafield has its own field. */
+  async function listFields({ storeId, inTurn }: Shopper) {
+    const index = searchAliasOf(storeId);
+    const answer = await inTurn(() => send(client.indices.getMapping({ index })));
+    const [properties = {}] = Object.values(answer).map(({ mappings }) => mappings.properties);
+    const namesOf = (field: "metafields" | "numbers") => {
+      const { properties: own = {} } = properties[field] as { properties?: object };
+      return Object.keys(own).map(fromField);
+    };
+    return { metafields: namesOf("metafields"), numbers: namesOf("numbers") };
+  }
+
   return {
     async ping() {
       // The status "red" can come from one index without a place, and the other stores operate.
@@ -687,6 +731,21 @@ export function createOpenSearchEngine({
         marks.set(_id, names.includes("bury") ? "bury" : "boost");
       }
       return marks;
+    },
+
+    async listFilters(storeId, inTurn) {
+      const shopper = shopperOf(storeId, inTurn);
+      const [options, { metafields, numbers }] = await Promise.all([
+        listOptions(shopper),
+        listFields(shopper),
+      ]);
+      const toFilters = (by: NamedFilter["by"], names: string[]) =>
+        names.toSorted().map((name): NamedFilter => ({ by, name }));
+      return [
+        ...toFilters("option", options),
+        ...toFilters("metafield", metafields),
+        ...toFilters("number", numbers),
+      ];
     },
 
     async requestRebuild(storeId) {
