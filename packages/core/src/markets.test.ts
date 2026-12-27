@@ -100,6 +100,24 @@ it("gives a country to a new market when the index has its products", async () =
   expect(await read(), "a later change of a product").toEqual(after);
 });
 
+it("keeps the old market while the index waits with a change from before both markets", async () => {
+  const { catalog, start, read } = await newStore();
+  await start(EUROPE);
+  await catalog.saveProducts([{ ...HAT, publishedIn: ["europe"] }]);
+  await catalog.completeMarkets();
+  // The index does not accept this product, and the merchant adds a market.
+  const next = { ...EUROPE, germany: ["DE"] };
+  await start(next);
+  await catalog.saveProducts([{ ...HAT, publishedIn: ["europe", "germany"] }]);
+  await catalog.completeMarkets();
+  expect(await read()).toEqual({ DE: "europe", FR: "europe" });
+  // The import moves the products out of a removed market, so the new one is better.
+  await start({ germany: ["DE"] });
+  expect(await read()).toMatchObject({ DE: "germany" });
+  await catalog.forgetChanges(await catalog.readChangedProducts());
+  expect(await read()).toMatchObject({ DE: "germany" });
+});
+
 it("knows the changes that waited before the update of the database", async () => {
   const { catalog, start, importAll, read } = await newStore();
   await importAll(EUROPE);
