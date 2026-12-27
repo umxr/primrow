@@ -70,6 +70,7 @@ export async function startStorefrontApi({ products, collections, markets }: Tes
       product: byHandle(all),
       collection: byHandle(allCollections),
       collections: () => listOf(allCollections),
+      products: ({ first }: { first: number }) => listOf(all.slice(0, first)),
       search: ({ query, first }: { query: string; first: number }) =>
         listOf(
           all
@@ -79,11 +80,14 @@ export async function startStorefrontApi({ products, collections, markets }: Tes
     };
   }
 
+  /** The languages of the queries. */
+  const languages = new Set<unknown>();
   const server = createServer(async (request, response) => {
     let text = "";
     for await (const chunk of request) text += chunk;
     const { query, variables = {} } = JSON.parse(text || "{}");
     const isInContext = /@inContext\([^)]*country:\s*\$country/.test(query);
+    languages.add(variables.language);
     const answer = await graphql({
       schema,
       source: String(query),
@@ -95,6 +99,7 @@ export async function startStorefrontApi({ products, collections, markets }: Tes
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   return {
+    languages,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     async close() {
       server.closeAllConnections();

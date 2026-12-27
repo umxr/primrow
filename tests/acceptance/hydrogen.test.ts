@@ -1,7 +1,9 @@
 // UMA-313: a developer copies an example storefront that finds its products with the public SDK.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, request as sendRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -31,7 +33,10 @@ const product = (id: number, title: string, value: string, price: number) => ({
 });
 const SOCKS = Array.from({ length: 30 }, (_, i) => product(100 + i, `Sock ${i}`, "Grey", 5));
 const STORE: TestStore = {
-  locales: [{ locale: "en", published: true }],
+  locales: [
+    { locale: "en", published: true },
+    { locale: "fr", published: true },
+  ],
   markets: [
     { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
     { id: 2, countries: ["FR"], currency: "EUR", rate: 2 },
@@ -57,8 +62,41 @@ let server: PrimrowServer;
 let shop: Shop;
 let folder: string;
 let example: ChildProcess;
+let proxy: Awaited<ReturnType<typeof startProxy>>;
 let url: string;
 let log = "";
+
+/** A proxy between the shop and Primrow, as in production. It can also fail. */
+async function startProxy(target: string) {
+  const state = {
+    mode: "operates" as "operates" | "down" | "hangs" | "refuses",
+    /** The headers "authorization" of the requests. Only a server sends one. */
+    keys: new Set<string>(),
+  };
+  const server = createServer((request, response) => {
+    const { mode, keys } = state;
+    if (mode === "down") return void request.socket.destroy();
+    if (mode === "hangs") return void response.writeHead(200).write("{");
+    if (mode === "refuses") return void response.writeHead(400).end("<h1>Bad request</h1>");
+    keys.add(request.headers.authorization ?? "");
+    const { method, headers } = request;
+    const passed = sendRequest(target + request.url, { method, headers }, (answer) => {
+      response.writeHead(answer.statusCode ?? 502, answer.headers);
+      answer.pipe(response);
+    });
+    passed.on("error", () => response.destroy());
+    request.pipe(passed);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return Object.assign(state, {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    async close() {
+      server.closeAllConnections();
+      server.close();
+      await once(server, "close");
+    },
+  });
+}
 
 beforeAll(async () => {
   browser = await startBrowser();
@@ -75,6 +113,11 @@ beforeAll(async () => {
   const isSource = (path: string) => !/\/(node_modules|build|\.react-router|\.env)$/.test(path);
   await cp(EXAMPLE, folder, { recursive: true, filter: isSource });
   await symlink(join(EXAMPLE, "node_modules"), join(folder, "node_modules"));
+  // The README says that a developer changes only these two values.
+  const market = join(folder, "app/market.ts");
+  const own = (await readFile(market, "utf8")).replace('"GB"', '"FR"').replace('"en"', '"fr"');
+  await writeFile(market, own);
+  proxy = await startProxy(server.url);
   const port = await findPort();
   url = `http://127.0.0.1:${port}`;
   const env = {
@@ -83,7 +126,7 @@ beforeAll(async () => {
     NODE_ENV: "production",
     HOST: "127.0.0.1",
     PORT: String(port),
-    VITE_PRIMROW_URL: server.url,
+    VITE_PRIMROW_URL: proxy.url,
     VITE_PRIMROW_KEY: shop.publicKey,
     PRIMROW_SECRET_KEY: shop.secretKey,
     PUBLIC_STORE_DOMAIN: DOMAIN,
@@ -108,7 +151,7 @@ afterAll(async () => {
     example.kill("SIGKILL");
     await once(example, "exit");
   }
-  await Promise.all([browser?.close(), server?.crash()]);
+  await Promise.all([browser?.close(), proxy?.close(), server?.crash()]);
   await Promise.all([shopify?.close(), storefrontApi?.close(), database?.stop()]);
   if (folder) await rm(folder, { recursive: true });
 });
@@ -132,6 +175,7 @@ beforeEach(async () => {
   await open();
 });
 afterEach(async () => {
+  proxy.mode = "operates";
   await context.close();
   expect(errors).toEqual([]);
 });
@@ -143,10 +187,15 @@ const titles = () =>
   page.getByRole("list", { name: "Products" }).getByRole("heading").allTextContents();
 const waitForTitles = (...expected: string[]) =>
   vi.waitFor(async () => expect(await titles()).toEqual(expected), WAIT);
+/** A price of the French market, in the French format. Its spaces are not usual ones. */
+const price = (amount: string) => page.getByText(new RegExp(`^${amount.replace(" ", "\\s")}\\s€$`));
+const suggestions = () => page.getByRole("listbox").getByRole("option");
+const waitForSuggestions = (...expected: string[]) =>
+  vi.waitFor(async () => expect(await suggestions().allTextContents()).toEqual(expected), WAIT);
 /** The browser then asked Primrow itself, and not the server of the storefront. */
 const expectDirectRequests = () => {
   expect(requests.length).toBeGreaterThan(0);
-  expect(requests.filter((address) => !address.startsWith(`${server.url}/v1/`))).toEqual([]);
+  expect(requests.filter((address) => !address.startsWith(`${proxy.url}/v1/`))).toEqual([]);
 };
 
 it("has an index and the filters of the store", { timeout: 60_000 }, async () => {
@@ -182,8 +231,7 @@ it("searches from each page, also without JavaScript", async () => {
   await searchBox().press("Enter");
   await page.waitForURL(/\/search\?q=linen$/);
   await waitForTitles("Linen shirt", "Linen shirt & tie");
-  // The price of the market, in the format of the shopper.
-  await page.getByText("£1,234.50").waitFor();
+  await price("2 469,00").waitFor();
 
   await page.getByRole("checkbox", { name: /^Blue/ }).check();
   await page.getByRole("button", { name: "Apply" }).click();
@@ -210,7 +258,7 @@ it("filters in the browser, and keeps the filters in the address", async () => {
   // The shopper sees that a second value gives more products.
   await page.getByRole("checkbox", { name: "Blue (1)" }).check();
   await waitForTitles("Linen shirt", "Linen shirt & tie");
-  await page.getByRole("spinbutton", { name: "Highest price" }).fill("50");
+  await page.getByRole("spinbutton", { name: "Highest price" }).fill("100");
   await page.getByRole("spinbutton", { name: "Highest price" }).press("Enter");
   await waitForTitles("Linen shirt & tie");
   expectDirectRequests();
@@ -222,19 +270,63 @@ it("filters in the browser, and keeps the filters in the address", async () => {
   expect(await page.getByRole("checkbox", { name: /^Red/ }).isChecked()).toBe(true);
   await page.goBack();
   await waitForTitles("Linen shirt", "Linen shirt & tie");
+  expect(await page.getByRole("spinbutton", { name: "Highest price" }).inputValue()).toBe("");
+  await page.goBack();
+  await waitForTitles("Linen shirt");
+  expect(await page.getByRole("checkbox", { name: /^Blue/ }).isChecked()).toBe(false);
+  // The page shows a filter also when it leaves no product with a price.
+  await go("/search?q=linen&filter.price.max=1");
+  await page.getByText("No products found").waitFor();
+  expect(await page.getByRole("spinbutton", { name: "Highest price" }).inputValue()).toBe("1");
 });
+
+const slowDown = (path: string) =>
+  page.route(`${proxy.url}/v1/${path}*`, async (route) => {
+    await sleep(500);
+    // The browser stops the request of an earlier click.
+    await route.continue().catch(() => {});
+  });
 
 it("keeps a second click while the results of the first one are on their way", async () => {
   await go("/search?q=linen");
-  await page.route(`${server.url}/v1/search?*`, async (route) => {
-    await sleep(500);
-    // The browser stops the request of the first click.
-    await route.continue().catch(() => {});
-  });
+  await slowDown("search");
   await page.getByRole("checkbox", { name: /^Red/ }).click();
   await page.getByRole("checkbox", { name: /^Blue/ }).click();
   await page.waitForURL(/Color=\w+&filter\.option\.Color=/);
   await waitForTitles("Linen shirt", "Linen shirt & tie");
+});
+
+it("never removes what the shopper writes", async () => {
+  // Before the scripts of the page operate.
+  await page.route("**/*.js", async (route) => {
+    await sleep(500);
+    await route.continue();
+  });
+  await page.goto(`${url}/search?q=linen`, { waitUntil: "commit" });
+  await searchBox().fill("wool");
+  await page.getByRole("checkbox", { name: /^Red/ }).check();
+  await page.waitForLoadState("networkidle");
+  await sleep(200);
+  expect(await searchBox().inputValue()).toBe("wool");
+  expect(await page.getByRole("checkbox", { name: /^Red/ }).isChecked()).toBe(true);
+
+  // While results are on their way.
+  await slowDown("search");
+  await page.getByRole("checkbox", { name: /^Blue/ }).check();
+  await page.getByRole("spinbutton", { name: "Highest price" }).fill("100");
+  await searchBox().fill("wool sc");
+  await page.waitForURL(/Color=\w+&filter\.option\.Color=/);
+  await sleep(200);
+  expect(await searchBox().inputValue()).toBe("wool sc");
+  expect(await page.getByRole("spinbutton", { name: "Highest price" }).inputValue()).toBe("100");
+
+  // The page of a different search shows its own text and filters.
+  await searchBox().press("Enter");
+  await waitForTitles("Wool scarf");
+  expect(await page.getByRole("checkbox", { checked: true }).count()).toBe(0);
+  await page.goBack();
+  await waitForTitles("Linen shirt", "Linen shirt & tie");
+  expect(await searchBox().inputValue()).toBe("linen");
 });
 
 it("has more than one page of products", async () => {
@@ -256,20 +348,35 @@ it("suggests products while the shopper writes", async () => {
   await go("/");
   requests = [];
   await searchBox().pressSequentially("linen s", { delay: 30 });
-  const options = page.getByRole("listbox").getByRole("option");
-  await vi.waitFor(
-    async () =>
-      expect(await options.allTextContents()).toEqual(["Linen shirt", "Linen shirt & tie"]),
-    WAIT,
-  );
+  await waitForSuggestions("Linen shirt", "Linen shirt & tie");
   expectDirectRequests();
   await searchBox().press("ArrowDown");
   await searchBox().press("ArrowDown");
   await searchBox().press("Enter");
   await heading("Linen shirt & tie").waitFor();
   // The page of the product comes from Shopify, in the market of the shopper.
-  await page.getByText("£30.00").waitFor();
-  expect(await options.count()).toBe(0);
+  await price("60,00").waitFor();
+  expect([...storefrontApi.languages]).toEqual(["FR"]);
+  expect(await suggestions().count()).toBe(0);
+
+  await searchBox().fill("wool");
+  await waitForSuggestions("Wool scarf");
+  await searchBox().press("Escape");
+  expect(await suggestions().count()).toBe(0);
+  // Chrome alone would also remove the text.
+  expect(await searchBox().inputValue()).toBe("wool");
+  // The answer for an older text arrives last.
+  await page.route(/autocomplete.*q=linen(&|$)/, async (route) => {
+    await sleep(700);
+    await route.continue().catch(() => {});
+  });
+  await searchBox().fill("linen");
+  await searchBox().fill("wool");
+  await waitForSuggestions("Wool scarf");
+  await sleep(900);
+  await waitForSuggestions("Wool scarf");
+  await page.getByRole("heading", { level: 1 }).click();
+  expect(await suggestions().count()).toBe(0);
 });
 
 it("tells the shopper about other results, and goes to the page of the merchant", async () => {
@@ -299,25 +406,38 @@ it("uses only the public SDK, and keeps the secret key on the server", async () 
   for (const file of files.filter((file) => file.isFile())) {
     expect(await readFile(join(file.parentPath, file.name), "utf8")).not.toContain(shop.secretKey);
   }
-  const html = await (await fetch(`${url}/search?q=linen`)).text();
-  expect(html).toContain("Linen shirt");
-  expect(html).not.toContain(shop.secretKey);
+  for (const path of ["search", "collections/collection-1"]) {
+    // The page, and its data for the browser.
+    for (const address of [path, `${path}.data`]) {
+      const text = await (await fetch(`${url}/${address}`)).text();
+      expect(text, address).toContain("Linen shirt");
+      expect(text, address).not.toContain(shop.secretKey);
+    }
+  }
+  // The browser sends its key in the address, and only the server sends the secret one.
+  expect([...proxy.keys].toSorted()).toEqual(["", `Bearer ${shop.secretKey}`]);
 });
 
-it("continues to sell with the products of Shopify when Primrow does not answer", async () => {
-  await go("/");
-  await server.crash();
-  await page.getByRole("link", { name: "Summer" }).click();
-  await waitForTitles("Linen shirt", "Linen shirt & tie", "Wool scarf");
-  await searchBox().fill("linen");
-  await sleep(300);
-  await searchBox().press("Enter");
-  await page.waitForURL(/\/search\?q=linen$/);
-  await waitForTitles("Linen shirt", "Linen shirt & tie");
-  await page.getByText("£1,234.50").waitFor();
-  await page.getByRole("link", { name: "Linen shirt", exact: true }).click();
-  await heading("Linen shirt").waitFor();
-  // Without JavaScript and for a new visitor too.
-  expect(await (await fetch(`${url}/search?q=scarf`)).text()).toContain("Wool scarf");
-  expect(log).not.toContain(shop.secretKey);
-});
+it.each(["down", "hangs", "refuses"] as const)(
+  "continues to sell with the products of Shopify when Primrow %s",
+  async (mode) => {
+    await go("/search?q=linen&filter.option.Color=Blue");
+    await waitForTitles("Linen shirt & tie");
+    proxy.mode = mode;
+    await page.getByRole("checkbox", { name: /^Red/ }).click();
+    await waitForTitles("Linen shirt", "Linen shirt & tie");
+    // The page does not show filters that have no effect.
+    await page.getByText("The filters and the order do not operate now").waitFor();
+    expect(await page.getByRole("checkbox").count()).toBe(0);
+    await price("2 469,00").waitFor();
+    await page.getByRole("link", { name: "Linen shirt", exact: true }).click();
+    await heading("Linen shirt").waitFor();
+
+    // For a new visitor too, and without a text.
+    await go("/collections/collection-1");
+    await waitForTitles("Linen shirt", "Linen shirt & tie", "Wool scarf");
+    await go("/search?q=");
+    expect(await titles()).toHaveLength(24);
+    expect(log).not.toContain(shop.secretKey);
+  },
+);
