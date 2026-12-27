@@ -1,5 +1,6 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
 import { Connection } from "./primrow-api.js";
+import { applyFilters, renderFilters } from "./primrow-filters.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
@@ -46,6 +47,10 @@ export class PrimrowResults extends HTMLElement {
       this.#wanted = this.#page;
       this.piece("sort")?.addEventListener("change", this.#sort);
       this.piece("pages")?.addEventListener("click", this.#turn);
+      const filters = this.piece("filters");
+      filters?.addEventListener("change", this.#filter);
+      filters?.addEventListener("submit", this.#filter);
+      filters?.addEventListener("click", this.#clear);
     }
     addEventListener("popstate", this.#return);
     // The script can come after the time limit of the block.
@@ -94,6 +99,8 @@ export class PrimrowResults extends HTMLElement {
       const isKnown = name === "sort" || name === "page" || name.startsWith("filter.");
       if (value && (isKnown || (name === "q" && !collection))) parameters.push([name, value]);
     }
+    // Each count makes the search slower.
+    if (this.piece("filters")) parameters.push(["count", "store"]);
     const path = collection ? `collections/${encodeURIComponent(collection)}/products` : "search";
     this.setAttribute("aria-busy", "true");
     // The shopper must not wait for a server that does not answer.
@@ -134,7 +141,7 @@ export class PrimrowResults extends HTMLElement {
   }
 
   /** @param {SearchResults} results @param {URL} address */
-  render({ products, total, page, partial }, address) {
+  render({ products, total, page, partial, filters = [] }, address) {
     const status = this.piece("status");
     if (status) {
       const { some = "", none = "" } = status.dataset;
@@ -144,6 +151,9 @@ export class PrimrowResults extends HTMLElement {
     if (partialText) partialText.hidden = !partial;
     const sort = this.piece("sort");
     if (sort instanceof HTMLSelectElement) sort.value = address.searchParams.get("sort") ?? "";
+
+    const filterPart = this.piece("filters");
+    if (filterPart) renderFilters(filterPart, filters, address);
 
     this.piece("products")?.replaceChildren(...products.map((one, at) => this.card(one, at)));
 
@@ -251,17 +261,37 @@ export class PrimrowResults extends HTMLElement {
     this.#go(address.href);
   };
 
+  /** @param {Event} event */
+  #filter = (event) => {
+    event.preventDefault();
+    const form = this.piece("filters")?.querySelector("form");
+    if (!form) return;
+    const address = new URL(here(), location.href);
+    applyFilters(form, address);
+    // The key "Enter" in a number gives two events.
+    if (address.pathname + address.search !== this.#wanted) this.#go(address.href);
+  };
+
   /** @param {MouseEvent} event */
-  #turn = async (event) => {
+  async #follow(event) {
     const link = event.target instanceof Element && event.target.closest("a");
     // The browser opens a new tab for these.
     const isSpecial = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-    if (!link || isSpecial) return;
+    if (!link || isSpecial) return false;
     event.preventDefault();
-    if (!(await this.#go(link.href))) return;
-    this.scrollIntoView();
+    if (!(await this.#go(link.href))) return false;
+    // The link can be away now.
     this.piece("status")?.focus({ preventScroll: true });
+    return true;
+  }
+
+  /** @param {MouseEvent} event */
+  #turn = async (event) => {
+    if (await this.#follow(event)) this.scrollIntoView();
   };
+
+  /** @param {MouseEvent} event */
+  #clear = (event) => this.#follow(event);
 
   #return = () => {
     if (here() === this.#wanted) return;

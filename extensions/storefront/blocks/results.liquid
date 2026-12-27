@@ -65,6 +65,29 @@
         </select>
       </label>
     </div>
+    {%- if block.settings.filters -%}
+      <details
+        class="primrow-filters"
+        data-part="filters"
+        data-vendor="{{ 'filters.vendor' | t | escape }}"
+        data-type="{{ 'filters.type' | t | escape }}"
+        data-tag="{{ 'filters.tag' | t | escape }}"
+        data-available="{{ 'filters.available' | t | escape }}"
+        data-in-stock="{{ 'filters.in_stock' | t | escape }}"
+        data-price="{{ 'filters.price' | t | escape }}"
+        data-min="{{ 'filters.min' | t | escape }}"
+        data-max="{{ 'filters.max' | t | escape }}"
+        hidden
+      >
+        <summary>{{ 'filters.title' | t }} <span data-part="selected"></span></summary>
+        <a href="?" hidden>{{ 'filters.clear' | t }}</a>
+        <form autocomplete="off" novalidate></form>
+      </details>
+      <script>
+        // On a phone, the filters must not hide the products.
+        document.currentScript.previousElementSibling.open = matchMedia('(min-width: 48rem)').matches;
+      </script>
+    {%- endif -%}
     <p data-part="partial" hidden>{{ 'results.partial' | t }}</p>
     <ul class="primrow-grid" role="list" data-part="products" aria-label="{{ 'results.products' | t | escape }}"></ul>
     <nav class="primrow-pages" data-part="pages" aria-label="{{ 'results.pages' | t | escape }}">
@@ -111,6 +134,13 @@
       "max": 48,
       "step": 4,
       "default": 24
+    },
+    {
+      "type": "checkbox",
+      "id": "filters",
+      "label": "Show the filters",
+      "info": "Select the filters in the Primrow app",
+      "default": true
     }
   ]
 }

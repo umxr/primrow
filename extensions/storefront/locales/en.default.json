@@ -13,5 +13,20 @@
     "previous": "Previous page",
     "next": "Next page"
   },
-  "card": { "from": "From", "sold_out": "Sold out" }
+  "card": {
+    "from": "From",
+    "sold_out": "Sold out"
+  },
+  "filters": {
+    "title": "Filters",
+    "clear": "Clear all",
+    "vendor": "Brand",
+    "type": "Type",
+    "tag": "Tag",
+    "available": "Availability",
+    "in_stock": "In stock",
+    "price": "Price",
+    "min": "Minimum",
+    "max": "Maximum"
+  }
 }

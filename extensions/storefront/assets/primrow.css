@@ -34,6 +34,32 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   justify-content: space-between;
   gap: var(--primrow-gap);
 }
+.primrow-filters {
+  margin: var(--primrow-gap) 0;
+}
+.primrow-filters form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--primrow-column), 100%), 1fr));
+  gap: var(--primrow-gap);
+}
+.primrow-filters fieldset {
+  min-width: 0;
+  /* A filter can have 100 values. */
+  max-height: 15rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+}
+.primrow-filters label {
+  display: block;
+  padding: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+.primrow-filters input[type="number"] {
+  width: 100%;
+  box-sizing: border-box;
+}
 .primrow-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--primrow-column), 100%), 1fr));
