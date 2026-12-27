@@ -10,11 +10,9 @@
       alt="{{ item.featured_image.alt | escape }}"
       loading="lazy"
       sizes="(min-width: 48rem) 25vw, 50vw"
-      {% if item %}
-        src="{{ item.featured_image | image_url: width: 600 }}"
-        width="{{ item.featured_image.width }}"
-        height="{{ item.featured_image.height }}"
-      {% endif %}
+      width="{{ item.featured_image.width | default: 600 }}"
+      height="{{ item.featured_image.height | default: 600 }}"
+      {% if item %}src="{{ item.featured_image | image_url: width: 600 }}"{% endif %}
     >
   {%- endif -%}
   <h3 class="primrow-card__title">
