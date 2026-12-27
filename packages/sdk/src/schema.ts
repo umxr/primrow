@@ -1173,7 +1173,147 @@ export interface paths {
             };
         };
         put?: never;
-        post?: never;
+        /**
+         * Search with rules that nobody saved
+         * @description Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         */
+        post: {
+            parameters: {
+                query: {
+                    /** @description Shows the list with the rules that operate at this time. The products, the prices and the stock are those of now. Without it, the time is now */
+                    at?: string;
+                    /**
+                     * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
+                     * @example [
+                     *       "vendor",
+                     *       "option.Color",
+                     *       "price"
+                     *     ]
+                     */
+                    count?: string[];
+                    /** @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries */
+                    country?: string;
+                    /** @description Only products that a shopper can buy */
+                    "filter.available"?: true;
+                    /** @description The highest price, in the market */
+                    "filter.price.max"?: number;
+                    /** @description The lowest price, in the market */
+                    "filter.price.min"?: number;
+                    /** @description One of these tags */
+                    "filter.tag"?: string[];
+                    /** @description One of these product types */
+                    "filter.type"?: string[];
+                    /** @description One of these vendors */
+                    "filter.vendor"?: string[];
+                    /**
+                     * @description The filters with a name of the merchant: filter.option.<name>, filter.metafield.<key>, filter.number.<key>.min and filter.number.<key>.max
+                     * @example {
+                     *       "filter.option.Color": [
+                     *         "Red",
+                     *         "Blue"
+                     *       ],
+                     *       "filter.number.custom.weight.max": 200
+                     *     }
+                     */
+                    filters?: {
+                        [key: string]: string[] | number;
+                    };
+                    /** @description The products on each page. page * limit can be 10000 at most */
+                    limit?: number;
+                    /** @description The language. A text without a translation is in the default language */
+                    locale: string;
+                    /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+                    market?: string;
+                    page?: number;
+                    /** @description The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
+                    q?: string;
+                    /** @description The price is the lowest price of a product. Products without a price are last */
+                    sort?: "relevance" | "price_asc" | "price_desc";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UnsavedRules"];
+                };
+            };
+            responses: {
+                /** @description One page of products */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Preview"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2476,6 +2616,7 @@ export interface components {
                  *     ]
                  */
                 rules: number[];
+                /** @description 0 for rules that nobody saved */
                 version: number;
             };
             products?: components["schemas"]["PreviewProduct"][];
@@ -2707,6 +2848,13 @@ export interface components {
              *     ]
              */
             to: string[];
+        };
+        UnsavedRules: {
+            /** @description The pages that the storefront shows for some search texts */
+            redirects?: components["schemas"]["Redirect"][];
+            rules: components["schemas"]["Rule"][];
+            /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
+            synonyms?: components["schemas"]["Synonym"][];
         };
         Webhook: {
             /** Format: date-time */
