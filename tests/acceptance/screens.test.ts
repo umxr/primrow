@@ -333,6 +333,36 @@ describe("a collection", () => {
       },
     ]);
   });
+
+  it("keeps a new rule when the next change comes before the page shows it", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], boost: [{ filter: "vendor", values: ["Bolt"] }] }]);
+    // React shows the answer of the server after a message to itself. A busy computer delivers it late.
+    await page.addInitScript(() => {
+      const send = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...message: [unknown]) {
+        if (document.title.endsWith("busy"))
+          window.setTimeout(() => send.apply(this, message), 1500);
+        else send.apply(this, message);
+      };
+    });
+    await openSummer(shop);
+    await waitForOrder(HAT, BELT, COAT, LINEN, COTTON);
+    const form = page.getByRole("form", { name: "Add a rule for many products" });
+    await form.getByRole("combobox", { name: "Products with" }).selectOption("type");
+    await form.getByLabel("Value").fill("Not yet");
+    await page.evaluate(() => {
+      document.title += " busy";
+    });
+    const answered = page.waitForResponse("**/v1/preview/**");
+    await form.getByRole("button", { name: "Add" }).click();
+    await (await answered).finished();
+    await setTimeout(200);
+    await button(/^Remove.*Bolt/).click();
+    const rules = [{ collections: [SUMMER], boost: [{ filter: "type", values: ["Not yet"] }] }];
+    await vi.waitFor(async () => expect((await shop.draft()).version).toBe(3), WAIT);
+    expect((await shop.draft()).rules).toEqual(rules);
+  });
 });
 
 describe("a search", () => {
