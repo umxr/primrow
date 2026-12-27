@@ -9,6 +9,7 @@ import {
   splitRules,
 } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
+import { askBeforeClose } from "./unsaved.ts";
 
 export interface Market {
   id: string;
@@ -178,14 +179,6 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     enqueue(load);
   }, [wanted, enqueue, load]);
 
-  useEffect(() => {
-    const ask = (event: BeforeUnloadEvent) => {
-      if (newest.current.unsaved) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
-    return () => window.removeEventListener("beforeunload", ask);
-  }, []);
-
   function change(edit: (rule: Rule) => Rule) {
     if (!view) return;
     const before = newest.current.own ?? view.rules.own;
@@ -200,9 +193,10 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     newest.current.unsaved = true;
     setChanged(own);
     setError(undefined);
+    const isDone = askBeforeClose();
     enqueue(async () => {
       // This change contains the one that failed.
-      if (failures.current !== failuresBefore) return;
+      if (failures.current !== failuresBefore) return isDone();
       const { version: _, published: __, ...rest } = view.draft;
       const rules = joinRules({ ...view.rules, own });
       try {
@@ -217,9 +211,11 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
         await load().catch(() => {});
         throw isStale(error)
           ? new Error(
-              "A different person changed the rules at the same time, so your last change is not saved. The list now has the rules of this person.",
+              "A different person changed the rules at the same time, so your last changes are not saved. The list now has the rules of this person.",
             )
           : error;
+      } finally {
+        isDone();
       }
       // The list comes after the last change.
       if (newest.current.own !== own) return;
@@ -234,9 +230,10 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     // A different person can save before the request, and this person did not see that version.
     const seen = newest.current.own ? undefined : view.draft.version;
     setError(undefined);
+    const isDone = askBeforeClose();
     enqueue(async () => {
       // The person wanted to publish a change that the server did not save.
-      if (failures.current !== before) return;
+      if (failures.current !== before) return isDone();
       try {
         await callServer("POST", "/v1/rules/publish", { version: seen ?? saved.current });
       } catch (error) {
@@ -245,6 +242,8 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
         throw new Error(
           "A different person changed the rules, so nothing is published. Look at the list, then publish again.",
         );
+      } finally {
+        isDone();
       }
       await load();
     });

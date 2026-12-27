@@ -214,7 +214,7 @@ p.note[role="status"]:not(:empty) {
 .rows button {
   flex: none;
 }
-/* The button to publish stays in view in a long list, and does not cover an element with the focus. */
+/* The button to publish stays in view in a long list. */
 .draft {
   position: sticky;
   top: 0;
@@ -229,7 +229,7 @@ main > .draft {
   margin: 0;
 }
 .card :is(select, button) {
-  scroll-margin: 5rem 0 1rem;
+  scroll-margin-bottom: 1rem;
 }
 .cards {
   display: grid;

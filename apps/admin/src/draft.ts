@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
+import { askBeforeClose } from "./unsaved.ts";
 
 /** The server also names the place in the request, such as "redirects.1.url: ". */
 const withoutPlace = (text: string) => text.replace(/^(rules|synonyms|redirects)[^\s:]*: /, "");
@@ -32,16 +33,9 @@ export function useDraft(callServer: CallServer) {
     load().catch((error: Error) => setError(error.message));
   }, [load]);
 
-  useEffect(() => {
-    const ask = (event: BeforeUnloadEvent) => {
-      if (unsaved.current > 0) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
-    return () => window.removeEventListener("beforeunload", ask);
-  }, []);
-
   /** Tells if the work is done. */
   function enqueue(work: (draft: Draft) => Promise<void>, textOfStale: string) {
+    const isDone = askBeforeClose();
     queue.current = queue.current.then(async () => {
       try {
         if (newest.current) await work(newest.current);
@@ -52,6 +46,8 @@ export function useDraft(callServer: CallServer) {
         await load().catch(() => {});
         setError(isStale(error) ? textOfStale : withoutPlace((error as Error).message));
         return false;
+      } finally {
+        isDone();
       }
     });
     return queue.current;
@@ -66,7 +62,7 @@ export function useDraft(callServer: CallServer) {
       const next = await callServer<Draft>("PUT", "/v1/rules/draft", data);
       saved.current = next.version;
       show(next);
-    }, "A different person changed the draft at the same time, so your last change is not saved. The page now shows the draft of this person.");
+    }, "A different person changed the draft at the same time, so your last changes are not saved. The page now shows the draft of this person.");
     isSaved.then(() => unsaved.current--);
     return isSaved;
   }
