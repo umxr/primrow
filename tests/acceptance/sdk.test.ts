@@ -66,8 +66,15 @@ afterAll(async () => {
   await Promise.all([database?.stop(), folder && rm(folder, { recursive: true })]);
 });
 it("has an index of the store", { timeout: 60_000 }, async () => {
-  const total = async () => ((await (await shop.search("search")).json()) as Results).total;
-  await expect.poll(total, { timeout: 30_000 }).toBe(3);
+  // The places in the collections come into the index after the products.
+  const collection = `collections/${encodeURIComponent(gid("Collection", 1))}/products`;
+  const totals = () =>
+    Promise.all(
+      ["search", collection].map(
+        async (path) => ((await (await shop.search(path)).json()) as Results).total,
+      ),
+    );
+  await expect.poll(totals, { timeout: 30_000 }).toEqual([3, 3]);
 });
 
 const connect = (more: Partial<Parameters<typeof createPrimrow>[0]> = {}) =>
