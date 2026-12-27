@@ -16,10 +16,12 @@ ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
 RUN pnpm --filter @primrow/demo build
 
 FROM base
-# The server examines them at its start.
-ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
-ENV NODE_ENV=production PORT=3001 VITE_PRIMROW_URL=$VITE_PRIMROW_URL VITE_PRIMROW_KEY=$VITE_PRIMROW_KEY
+ENV NODE_ENV=production PORT=3001
 RUN pnpm install --frozen-lockfile --prod --filter @primrow/demo...
+# The server examines them at its start. They come after the installation, so that a new key does not
+# install all packages again.
+ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
+ENV VITE_PRIMROW_URL=$VITE_PRIMROW_URL VITE_PRIMROW_KEY=$VITE_PRIMROW_KEY
 COPY --from=pages /app/apps/demo/build apps/demo/build
 USER node
 EXPOSE 3001

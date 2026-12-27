@@ -52,6 +52,8 @@ settings="$(docker run --rm --network "${project}_default" \
 setting() { sed -n "s/^$1=//p" <<<"$settings"; }
 build_demo "$project-demo" --build-arg VITE_PRIMROW_URL=http://server:3000 \
   --build-arg "VITE_PRIMROW_KEY=$(setting VITE_PRIMROW_KEY)"
+# A run that a person stopped with force can leave it.
+docker rm --force "$project-demo" >/dev/null 2>&1 || true
 docker run --detach --name "$project-demo" --network "${project}_default" \
   -e "PRIMROW_SECRET_KEY=$(setting PRIMROW_SECRET_KEY)" "$project-demo" >/dev/null
 found=""
