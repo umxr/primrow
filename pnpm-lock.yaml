@@ -51,16 +51,64 @@ importers:
 
   apps/demo:
     dependencies:
+      '@hono/node-server':
+        specifier: ^2.1.13
+        version: 2.1.13(hono@5.0.5)
       '@primrow/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@primrow/example-hydrogen':
+        specifier: workspace:*
+        version: link:../../examples/hydrogen
+      '@primrow/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@primrow/server':
+        specifier: workspace:*
+        version: link:../server
+      '@react-router/node':
+        specifier: 8.5.5
+        version: 8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@5.9.3)
+      hono:
+        specifier: ^5.0.5
+        version: 5.0.5
+      isbot:
+        specifier: ^5.1.36
+        version: 5.2.8
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      react:
+        specifier: ^19.2.9
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.2.9
+        version: 19.3.1(react@19.3.1)
+      react-router:
+        specifier: 8.5.5
+        version: 8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
     devDependencies:
+      '@react-router/dev':
+        specifier: 8.5.5
+        version: 8.5.5(@react-router/serve@8.5.5(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@5.9.3))(react-router@8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)(typescript@5.9.3)(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1))
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.5
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      '@types/react':
+        specifier: ^19.2.14
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.3.0(@types/react@19.3.4)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.0.3
+        version: 8.4.5(@types/node@24.19.5)(yaml@2.9.1)
 
   apps/server:
     dependencies:
