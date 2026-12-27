@@ -150,7 +150,7 @@ export async function readLocales(graphql: Graphql) {
   const primary = shopLocales.find((locale) => locale.primary);
   if (!primary) throw new ShopifyError("Shopify gave no primary locale", 200);
   const others = shopLocales.filter((locale) => locale.published && locale !== primary);
-  return { locale: primary.locale, translations: others.map(({ locale }) => locale) };
+  return { locale: primary.locale, translations: others.map(({ locale }) => locale).toSorted() };
 }
 
 /**
@@ -197,6 +197,9 @@ export function chooseCountries(markets: ShopifyMarket[]): PlannedMarket[] {
   });
 }
 
+const sortBy = <T>(all: T[], keyOf: (one: T) => string) =>
+  all.toSorted((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+
 /** Leaves out the last metafields until Shopify can accept the query for the products. */
 export function limitMetafields(plan: Plan): Plan {
   const metafields = [...plan.metafields];
@@ -238,7 +241,7 @@ export async function readPlan(graphql: Graphql, log: (message: string) => void)
     id: string;
     catalog: { __typename: string; id: string; status: string } | null;
   }>(graphql, PRICE_LISTS);
-  const plan = limitMetafields({
+  const limited = limitMetafields({
     locale,
     translations,
     publicationId: onlineStore.id,
@@ -250,6 +253,13 @@ export async function readPlan(graphql: Graphql, log: (message: string) => void)
       list.catalog?.__typename === "MarketCatalog" ? [{ ...list, catalog: list.catalog }] : [],
     ),
   });
+
+  // As for the markets, a different order in the next answer of Shopify is not a change.
+  const plan = {
+    ...limited,
+    metafields: sortBy(limited.metafields, ({ namespace, key }) => `${namespace}.${key}`),
+    priceLists: sortBy(limited.priceLists, ({ id }) => id),
+  };
 
   const leftOut = [
     activeMarkets.length - markets.length,

@@ -341,6 +341,9 @@ async function importFile(run: Run, state: FileState): Promise<State | undefined
 }
 
 async function finish(run: Run, { products, collections }: State): Promise<undefined> {
+  // The settings can change during a long import. All items are in the catalog now, so a failure here
+  // must not make the import fail. The next comparison reads the settings again.
+  const plan = await readPlan(run.graphql, () => {}).catch(() => null);
   await inTransactionOf(run.client, async () => {
     await lockRun(run);
     // The refresh of an item also saves it, so only an item that is not on Shopify is old.
@@ -350,13 +353,14 @@ async function finish(run: Run, { products, collections }: State): Promise<undef
       [run.shop, run.startedAt],
     );
     const done: State = { step: "done", products, collections };
-    // The settings can change during a long import, so the comparison comes immediately.
     await update(
       run.client,
       run,
       `state = $3, next_attempt_at = null, compare_since = started_at,
-       next_comparison_at = clock_timestamp()`,
+       next_comparison_at = clock_timestamp()
+         + case when plan <> $4 then interval '0' else interval '5 minutes' end`,
       done,
+      plan,
     );
   });
   const describe = ({ imported, skipped }: ImportCount) => `${imported} (${skipped} skipped)`;
