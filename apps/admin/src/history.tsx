@@ -131,6 +131,13 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     return key ? `the key “${key.name}”` : "a deleted key";
   }
 
+  /** The button with the focus goes away with its version. */
+  function isGone(version: number, all: Version[] | undefined) {
+    if (!all || all.some((one) => one.version === version)) return false;
+    heading.current?.focus();
+    return true;
+  }
+
   async function restore(version: number, event: MouseEvent) {
     if (isBusy.current || !isDecision(event)) return;
     isBusy.current = true;
@@ -138,11 +145,15 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     try {
       if (selected?.version !== version) {
         // A different person can publish after this page opened, and the person must see it.
-        const [draft, [last]] = await Promise.all([
+        const [draft, all] = await Promise.all([
           callServer<Draft>("GET", "/v1/rules/draft"),
           load(),
         ]);
-        return setSelected({ version, draft, ...(last && { replaces: last.version }) });
+        if (isGone(version, all)) {
+          setSelected(undefined);
+          return setError(`Version ${version} is gone. Primrow keeps ${MAX_VERSIONS} versions.`);
+        }
+        return setSelected({ version, draft, ...(all[0] && { replaces: all[0].version }) });
       }
       const { draft, replaces } = selected;
       const data = { basedOn: draft.version, replaces };
@@ -161,9 +172,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
         : (error as Error).message;
       setError(text);
       tellLost(text);
-      const all = await load().catch(() => undefined);
-      // The button with the focus goes away with its version.
-      if (all && !all.some((one) => one.version === version)) heading.current?.focus();
+      isGone(version, await load().catch(() => undefined));
     } finally {
       isBusy.current = false;
       setIsRestoring(false);
