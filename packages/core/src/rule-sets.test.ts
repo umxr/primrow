@@ -77,8 +77,8 @@ it("accepts one of two changes that start from the same draft at the same time",
   const store = await newStore();
   const { version } = await sets.saveDraft(store, named("a"));
   const results = await Promise.allSettled([
-    sets.saveDraft(store, named("b"), version),
-    sets.saveDraft(store, named("c"), version),
+    sets.saveDraft(store, named("b"), { basedOn: version }),
+    sets.saveDraft(store, named("c"), { basedOn: version }),
     sets.publish(store, version),
   ]);
   const refused = results.flatMap((one) => (one.status === "rejected" ? [one.reason] : []));
