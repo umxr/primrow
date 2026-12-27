@@ -62,6 +62,7 @@ import {
   type ActiveListRules,
   type ActiveRules,
   activate,
+  dateTime,
   RULES_DESCRIPTION,
   ruleSetShape,
 } from "./rules.ts";
@@ -156,6 +157,13 @@ const draftParameter = {
       "Shows the draft of the rules and not the published version. Only for a secret key",
   }),
 };
+const previewParameter = {
+  at: dateTime.optional().openapi({
+    description:
+      "Shows the list with the rules that operate at this time. The products, the prices and the stock are those of now. Without it, the time is now",
+    example: "2027-11-26T09:00:00Z",
+  }),
+};
 type Place = { country?: string | undefined; market?: string | undefined };
 const isOnePlace = ({ country, market }: Place) =>
   (country === undefined) !== (market === undefined);
@@ -183,7 +191,7 @@ const NOT_IN_RESULTS = {
   message: `page * limit can be ${MAX_RESULTS} at most`,
 };
 
-const SearchPreviewParameters = z
+const SearchOfList = z
   .object({
     q: z.string().trim().max(200).optional().openapi({
       description:
@@ -195,7 +203,8 @@ const SearchPreviewParameters = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
-const SearchParameters = SearchPreviewParameters.safeExtend(draftParameter);
+const SearchParameters = SearchOfList.safeExtend(draftParameter);
+const SearchPreviewParameters = SearchOfList.safeExtend(previewParameter);
 
 const CompletionParameters = z
   .object({
@@ -209,7 +218,7 @@ const CompletionParameters = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE);
 
-const CollectionPreviewParameters = z
+const PageOfCollection = z
   .object({
     sort: z
       .enum(COLLECTION_SORT_ORDERS)
@@ -219,7 +228,8 @@ const CollectionPreviewParameters = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
-const CollectionParameters = CollectionPreviewParameters.safeExtend(draftParameter);
+const CollectionParameters = PageOfCollection.safeExtend(draftParameter);
+const CollectionPreviewParameters = PageOfCollection.safeExtend(previewParameter);
 const CollectionId = z.object({
   id: z.string().min(1).max(200).openapi({
     description: "The ID of the collection. Encode it, because it can contain a slash",
@@ -776,9 +786,11 @@ export function addApi(
   interface Visit {
     market: string;
     rules: ActiveRules | undefined;
+    /** The time of the rules, in milliseconds since 1970. */
+    at: number;
     inTurn: InTurn;
   }
-  type Wanted = Place & { rules?: "draft" | undefined };
+  type Wanted = Place & { rules?: "draft" | undefined; at?: string | undefined };
 
   function searchFailed(c: Context, storeId: StoreId, error: unknown) {
     if (error instanceof NoTurnError) {
@@ -796,7 +808,7 @@ export function addApi(
   async function answer<T extends object>(
     c: Context,
     { storeId, shopper: client, type }: Caller,
-    { rules: wanted, ...place }: Wanted,
+    { rules: wanted, at, ...place }: Wanted,
     find: (visit: Visit) => Promise<T>,
   ) {
     if (wanted && type === "public") {
@@ -811,7 +823,10 @@ export function addApi(
         return c.json({ error: "country: The store has no market for this country" }, 400);
       }
       const inTurn: InTurn = (search) => turns.take({ storeId, client }, search);
-      return c.json(await find({ market, rules, inTurn }), 200);
+      return c.json(
+        await find({ market, rules, at: at ? Date.parse(at) : Date.now(), inTurn }),
+        200,
+      );
     } catch (error) {
       if (error instanceof SearchRefusedError) {
         return c.json({ error: "q: The text has too many words" }, 400);
@@ -822,7 +837,7 @@ export function addApi(
   }
   /** One list of products, for the shoppers and for the preview of the merchant. */
   interface List {
-    rulesOf: (active: ActiveRules) => ActiveListRules | undefined;
+    rulesOf: (active: ActiveRules, at: number) => ActiveListRules | undefined;
     find: (
       query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">> &
         Pick<ListQuery, "rules">,
@@ -843,7 +858,7 @@ export function addApi(
     const isNecessary = needsStoreFilters(filters, names);
     const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
     const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
-    const rules = visit.rules && rulesOf(visit.rules);
+    const rules = visit.rules && rulesOf(visit.rules, visit.at);
     const query = {
       market: visit.market,
       rules,
@@ -873,10 +888,10 @@ export function addApi(
   /** Also tells what the draft does in the list. A rule selects exact values, so it counts no groups. */
   const answerPreview = (
     c: PageContext,
-    { page, country, market }: Place & { page: number },
+    { page, country, market, at }: Omit<Wanted, "rules"> & { page: number },
     list: List,
   ) =>
-    answer(c, c.var.caller, { rules: "draft", country, market }, async (visit) => {
+    answer(c, c.var.caller, { rules: "draft", country, market, at }, async (visit) => {
       const { rules, result } = await readPage(c.var, list, visit, { countGroups: false });
       const ids = result.products.map(({ id }) => id);
       const marks =
@@ -891,9 +906,9 @@ export function addApi(
 
   const searchOf = (
     { storeId }: Caller,
-    { q: text, ...query }: z.infer<typeof SearchPreviewParameters>,
+    { q: text, ...query }: z.infer<typeof SearchOfList>,
   ): List => ({
-    rulesOf: (active) => (text ? active.forText(text, query.locale) : undefined),
+    rulesOf: (active, at) => (text ? active.forText(text, query.locale, at) : undefined),
     async find(parts, { rules: active, inTurn }) {
       const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
       const all = { ...query, text, ...parts, synonyms: active?.synonyms };
@@ -904,9 +919,9 @@ export function addApi(
   const collectionOf = (
     { storeId }: Caller,
     collection: string,
-    query: z.infer<typeof CollectionPreviewParameters>,
+    query: z.infer<typeof PageOfCollection>,
   ): List => ({
-    rulesOf: (active) => active.forCollection(collection),
+    rulesOf: (active, at) => active.forCollection(collection, at),
     find: (parts, { inTurn }) =>
       engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
   });
@@ -956,8 +971,8 @@ export function addApi(
     }),
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
-      return answer(c, c.var.caller, query, async ({ market, rules: active, inTurn }) => {
-        const rules = active?.forText(text, query.locale);
+      return answer(c, c.var.caller, query, async ({ market, rules: active, at, inTurn }) => {
+        const rules = active?.forText(text, query.locale, at);
         const all = { ...query, market, text, rules, synonyms: active?.synonyms };
         return { products: await engine.complete(c.var.caller.storeId, all, inTurn) };
       });
