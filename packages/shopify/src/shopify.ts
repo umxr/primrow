@@ -55,6 +55,8 @@ export interface ShopifyOptions {
   apps: readonly AppRegistration[];
   /** 32 bytes. */
   encryptionKey: Uint8Array;
+  /** The address of the API for the shoppers. Without it, the themes get no connection. */
+  publicUrl?: string | undefined;
 }
 
 export interface Shopify {
@@ -159,7 +161,13 @@ async function readAccess(
   return rows[0];
 }
 
-export function createShopify({ pool, webhookPool, apps, encryptionKey }: ShopifyOptions): Shopify {
+export function createShopify({
+  pool,
+  webhookPool,
+  apps,
+  encryptionKey,
+  publicUrl,
+}: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const people = createPeople(pool);
   const vault = createVault(encryptionKey);
@@ -512,7 +520,7 @@ export function createShopify({ pool, webhookPool, apps, encryptionKey }: Shopif
       await Promise.all([
         imports.run(options),
         runChanges(options, pool, catalog, connectApi),
-        runComparisons(options, pool, connectApi),
+        runComparisons(options, pool, connectApi, publicUrl),
       ]);
     },
   };

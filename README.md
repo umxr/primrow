@@ -71,10 +71,26 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 
 Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
 
+### Show the products in your theme
+
+The folder `extensions/storefront` has a block for a Shopify theme. It shows the products of Primrow on the pages for a search and a collection. When Primrow does not answer, the shopper sees the products of Shopify.
+
+1. Set `PUBLIC_URL` to the address of your server, such as `https://search.example.com`. The browsers of the shoppers must be able to use this address. Start the server again.
+2. Deploy the app, as in [Use your own app](#use-your-own-app). This also deploys the block.
+3. In the theme editor, open the template for the search results. Hide the product list of the theme, click **Add section** > **Apps**, and add **Primrow products**. Do the same with the template for the collections.
+
+The server connects the block approximately 5 minutes after the import of the catalog. It makes a public key with the name `Theme` and writes it into a metafield of the app, together with `PUBLIC_URL`. A store can have 50 keys, so delete one if the store has no space for this key.
+
+When you change `PUBLIC_URL` or delete the key, the server corrects the connection in approximately 5 minutes, or 5 minutes after the end of an active import. When the old address or the old key does not operate, the shoppers see the products of Shopify until then.
+
+Is there a proxy in front of your server? Then set `TRUSTED_PROXIES`, as in [Tell the server about your proxy](#tell-the-server-about-your-proxy). If you do not, all shoppers share one limit.
+
+A developer can change the look with the variables in `primrow.css`. For a different product card, add `<template id="primrow-card">` to the theme, with the `data-field` names of `snippets/primrow-card.liquid`.
+
 ### Test on a development store
 
 1. Do the steps in [Develop](#develop), but not `pnpm dev`.
-2. Set `ENCRYPTION_KEY` in the `.env` file. Shopify CLI gives the client ID and the secret to the server.
+2. Set `ENCRYPTION_KEY` in the `.env` file. Shopify CLI gives the client ID, the secret and the public address to the server, so `PUBLIC_URL` in the `.env` file has no effect here.
 3. Run `shopify app dev`. If you cannot use the app in `shopify.app.toml`, make your own app first and add `--config <name>`. Enable bulk queries for the app, as in [Use your own app](#use-your-own-app).
 4. Open the preview link and install the app. The page shows the domain of the connected store and the import of the catalog.
 
@@ -98,7 +114,7 @@ Each person who opens the app in the Shopify admin gets a role:
 
 ### Sign in without Shopify
 
-A person can also sign in at the address of your server, with a link in an email. The page there shows the people and the API keys of each store that gave access. Set these three settings together:
+A person can also sign in at the address of your server, with a link in an email. The page there shows the people and the API keys of each store that gave access. Set these three settings:
 
 | Setting      | Value                                                                         |
 | ------------ | ----------------------------------------------------------------------------- |
