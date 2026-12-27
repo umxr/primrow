@@ -1,17 +1,19 @@
 import { type FormEvent, type ReactNode, useId, useRef } from "react";
+import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { useDraft } from "./draft.ts";
 import { DraftBar } from "./draft-bar.tsx";
 import { type Draft, describeRedirect, describeSynonym } from "./rules.ts";
 import type { CallServer } from "./server.ts";
 
-/** The limit of the server for one entry. */
-const MAX_TEXTS = 11;
+/** The limits of the server for one entry. */
+const SYNONYM = { texts: 11, characters: 100 };
+const REDIRECT = { texts: 50, characters: 200 };
 
-/** A comma has no function in a search, so it can be between two texts. */
+/** A comma is between two texts, but not when it is a part of a number, such as in "1,5 Liter". */
 const toTexts = (value: string) => [
   ...new Set(
     value
-      .split(",")
+      .split(/(?<!\d),|,(?!\d)/)
       .map((text) => text.trim())
       .filter(Boolean),
   ),
@@ -33,9 +35,10 @@ function Entries<T>({ title, all, describe, canEdit, onChange, help, children }:
   const heading = useRef<HTMLHeadingElement>(null);
 
   async function remove(one: T, button: HTMLButtonElement) {
-    // A different save can come first and give new objects, so this compares the content.
+    // A different save can come first and give new objects, so this compares the content. Two
+    // entries can be different and have the same text on the page.
     const isRemoved = await onChange((all) => {
-      const place = all.findIndex((other) => describe(other) === describe(one));
+      const place = all.findIndex((other) => JSON.stringify(other) === JSON.stringify(one));
       return place < 0 ? all : all.toSpliced(place, 1);
     });
     // The button goes away. Without this, the next Tab key starts at the top of the page.
@@ -61,7 +64,12 @@ function Entries<T>({ title, all, describe, canEdit, onChange, help, children }:
               <button
                 type="button"
                 aria-label={`Remove: ${text}`}
-                onClick={({ currentTarget }) => all[place] && remove(all[place], currentTarget)}
+                onKeyDown={ignoreHeldKey}
+                onClick={(event) => {
+                  // The next entry can already be below the mouse.
+                  const one = isDecision(event) && all[place];
+                  if (one) remove(one, event.currentTarget);
+                }}
               >
                 Remove
               </button>
@@ -83,13 +91,18 @@ interface NewEntryProps {
 
 /** Keeps the texts of the person until the server has them. */
 function NewEntry({ name, fields, onAdd }: NewEntryProps) {
+  const sending = useRef(new Set<string>());
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const textOf = () => JSON.stringify([...new FormData(form)]);
     const sent = textOf();
     const data = new FormData(form);
+    // The person can select "Add" again before the server answers.
+    if (sending.current.has(sent)) return;
+    sending.current.add(sent);
     const isAdded = await onAdd((field) => String(data.get(field)).trim());
+    sending.current.delete(sent);
     // The person can already write the next entry.
     if (!isAdded || textOf() !== sent) return;
     form.reset();
@@ -107,9 +120,16 @@ function NewEntry({ name, fields, onAdd }: NewEntryProps) {
   );
 }
 
+interface WordsProps {
+  callServer: CallServer;
+  canEdit: boolean;
+  /** Tells about work that failed after the person opened a different view. */
+  onLost: (message: string) => void;
+}
+
 /** Here a person tells what the words of the shoppers mean. */
-export function Words({ callServer, canEdit }: { callServer: CallServer; canEdit: boolean }) {
-  const { draft, change, setError, ...bar } = useDraft(callServer);
+export function Words({ callServer, canEdit, onLost }: WordsProps) {
+  const { draft, change, setError, ...bar } = useDraft(callServer, onLost);
   if (!draft) return bar.error ? <p role="alert">{bar.error}</p> : <p>Reading the synonyms…</p>;
 
   /** Changes one part of the draft, and keeps all others. */
@@ -118,12 +138,15 @@ export function Words({ callServer, canEdit }: { callServer: CallServer; canEdit
     (edit: (all: NonNullable<Draft[K]>) => NonNullable<Draft[K]>) =>
       change((draft) => ({ [part]: edit(draft[part] ?? ([] as NonNullable<Draft[K]>)) }));
   /** The server also refuses these lists, but it does not tell the cause in the words of the page. */
-  function areGood(min: number, ...lists: string[][]) {
+  function areGood(max: typeof SYNONYM, min: number, ...lists: string[][]) {
     const counts = lists.map(({ length }) => length);
-    if (Math.max(...counts) > MAX_TEXTS) setError(`Write ${MAX_TEXTS} texts at most in one field.`);
+    const isLong = lists.flat().some(({ length }) => length > max.characters);
+    if (isLong) setError(`A text can have ${max.characters} characters at most.`);
+    else if (Math.max(...counts) > max.texts)
+      setError(`Write ${max.texts} texts at most in one field.`);
     else if (Math.min(...counts) >= min) return true;
     else if (min === 1) setError("Write a text in each field.");
-    else setError("Write two texts or more, with a comma between them.");
+    else setError("Write two texts or more, with a comma and a space between them.");
     return false;
   }
   const changeSynonyms = changeOf("synonyms");
@@ -145,7 +168,7 @@ export function Words({ callServer, canEdit }: { callServer: CallServer; canEdit
           fields={{ words: { label: "Texts that mean the same", example: "sofa, couch" } }}
           onAdd={async (read) => {
             const words = toTexts(read("words"));
-            return areGood(2, words) && changeSynonyms((all) => [...all, { words }]);
+            return areGood(SYNONYM, 2, words) && changeSynonyms((all) => [...all, { words }]);
           }}
         />
         <NewEntry
@@ -156,7 +179,7 @@ export function Words({ callServer, canEdit }: { callServer: CallServer; canEdit
           }}
           onAdd={async (read) => {
             const [from, to] = [toTexts(read("from")), toTexts(read("to"))];
-            return areGood(1, from, to) && changeSynonyms((all) => [...all, { from, to }]);
+            return areGood(SYNONYM, 1, from, to) && changeSynonyms((all) => [...all, { from, to }]);
           }}
         />
       </Entries>
@@ -176,7 +199,7 @@ export function Words({ callServer, canEdit }: { callServer: CallServer; canEdit
           }}
           onAdd={async (read) => {
             const queries = toTexts(read("queries"));
-            const isGood = areGood(1, queries);
+            const isGood = areGood(REDIRECT, 1, queries);
             return isGood && changeRedirects((all) => [...all, { queries, url: read("url") }]);
           }}
         />

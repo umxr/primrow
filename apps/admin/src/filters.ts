@@ -92,7 +92,7 @@ export function useFilters(callServer: CallServer) {
   }, [callServer, show]);
 
   const hasChanges = changed !== undefined;
-  useEffect(() => (hasChanges ? askBeforeClose() : undefined), [hasChanges]);
+  useEffect(() => (hasChanges ? askBeforeClose(false) : undefined), [hasChanges]);
 
   function change(edit: (filters: StoreFilter[]) => StoreFilter[]) {
     setError(undefined);
@@ -117,7 +117,7 @@ export function useFilters(callServer: CallServer) {
     } catch (error) {
       setError(
         isStale(error)
-          ? "The filters changed after you opened them, for example by a different person. Your changes are still on this page, but they are not saved. “Discard” shows the newest filters."
+          ? "The filters changed after you opened them, for example by a different person. Your changes are still on the page “Filters”, but they are not saved. “Discard” shows the newest filters."
           : withoutPlace((error as Error).message),
       );
     } finally {

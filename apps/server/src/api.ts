@@ -547,7 +547,8 @@ const Published = z
       description: "Absent for a version from before the server recorded this",
     }),
     changedBy: z.array(AuthorAnswer).openapi({
-      description: "All who changed the draft after the version before this one",
+      description:
+        "All who changed the draft after the version before this one. Empty for a restored version, and for a version from before the server recorded this",
     }),
     restoredFrom: versionNumber.optional().openapi({
       description: "The older version that has the same rules",
@@ -1374,6 +1375,9 @@ export function addApi(
         200: { description: "The new version", content: content(Published) },
         404: failure("The store has no published version with this number"),
         ...bodyRefusals,
+        409: failure(
+          "The draft has changes that nobody published, or it now has a different version than `basedOn`",
+        ),
         ...merchantRefusals,
       },
     }),

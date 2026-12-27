@@ -9,7 +9,7 @@ import {
   splitRules,
 } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
-import { askBeforeClose } from "./unsaved.ts";
+import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
 export interface Market {
   id: string;
@@ -135,7 +135,12 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
  * Shows a list and saves each change of its own rule. The requests go one after the other, because
  * each save names the version that the save before it made.
  */
-export function useList(callServer: CallServer, locale: string, wanted: Wanted | undefined) {
+export function useList(
+  callServer: CallServer,
+  locale: string,
+  wanted: Wanted | undefined,
+  onLost: (message: string) => void,
+) {
   const [view, setView] = useState<View>();
   /** The own rule with changes that `view` does not have yet. */
   const [changed, setChanged] = useState<Rule>();
@@ -151,6 +156,11 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
   /** The version that the last save of this page made. */
   const saved = useRef(0);
   const failures = useRef(0);
+  /** The failures that the page showed. */
+  const shownFailures = useRef(0);
+  const tellLost = useLost(onLost);
+  // Only the work of a different view, because the work of this one is in the queue.
+  const [earlier] = useState(allSaved);
 
   const enqueue = useCallback((work: () => Promise<void>) => {
     setWaiting((count) => count + 1);
@@ -161,6 +171,7 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
   }, []);
 
   const load = useCallback(async () => {
+    await earlier;
     const { wanted } = newest.current;
     if (!wanted) return;
     const next = await readView(callServer, locale, wanted);
@@ -170,7 +181,7 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     newest.current.own = undefined;
     setView(next);
     setChanged(undefined);
-  }, [callServer, locale]);
+  }, [callServer, locale, earlier]);
 
   useEffect(() => {
     newest.current.wanted = wanted;
@@ -209,11 +220,12 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
         setChanged(undefined);
         // Also when only the answer is lost, because the server can have saved the change.
         await load().catch(() => {});
-        throw isStale(error)
-          ? new Error(
-              "A different person changed the rules at the same time, so your last changes are not saved. The list now has the rules of this person.",
-            )
-          : error;
+        shownFailures.current++;
+        const text = isStale(error)
+          ? "A different person changed the rules at the same time, so your last changes are not saved. Look at the new rules, then make your changes again."
+          : (error as Error).message;
+        tellLost(text);
+        throw new Error(text);
       } finally {
         isDone();
       }
@@ -226,22 +238,23 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
 
   function publish() {
     if (!view) return;
-    const before = failures.current;
+    const before = shownFailures.current;
     // A different person can save before the request, and this person did not see that version.
     const seen = newest.current.own ? undefined : view.draft.version;
     setError(undefined);
     const isDone = askBeforeClose();
     enqueue(async () => {
       // The person wanted to publish a change that the server did not save.
-      if (failures.current !== before) return isDone();
+      if (shownFailures.current !== before) return isDone();
       try {
         await callServer("POST", "/v1/rules/publish", { version: seen ?? saved.current });
       } catch (error) {
-        if (!isStale(error)) throw error;
-        await load();
-        throw new Error(
-          "A different person changed the rules, so nothing is published. Look at the list, then publish again.",
-        );
+        const text = isStale(error)
+          ? "A different person changed the rules, so nothing is published. Look at the list, then publish again."
+          : (error as Error).message;
+        tellLost(text);
+        if (isStale(error)) await load();
+        throw new Error(text);
       } finally {
         isDone();
       }

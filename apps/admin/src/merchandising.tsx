@@ -69,22 +69,27 @@ function FindCollection({
   );
 }
 
+interface MerchandisingProps {
+  callServer: CallServer;
+  canEdit: boolean;
+  /** Tells about work that failed after the person opened a different view. */
+  onLost: (message: string) => void;
+}
+
 /** Here a person gives the products of a collection or of a search their place. */
 function Lists({
   callServer,
   canEdit,
+  onLost,
   store: { locale, markets },
-}: {
-  callServer: CallServer;
-  canEdit: boolean;
-  store: StoreFacts;
-}) {
+}: MerchandisingProps & { store: StoreFacts }) {
   const [wanted, setWanted] = useState<Wanted>();
   const [market, setMarket] = useState(markets[0]?.id ?? "");
   const { view, error, isPublished, canPublish, isBusy, change, publish } = useList(
     callServer,
     locale,
     wanted,
+    onLost,
   );
   const select = (list: List) => setWanted({ list, market, pages: 1 });
 
@@ -155,13 +160,7 @@ function Lists({
   );
 }
 
-export function Merchandising({
-  callServer,
-  canEdit,
-}: {
-  callServer: CallServer;
-  canEdit: boolean;
-}) {
+export function Merchandising({ callServer, canEdit, onLost }: MerchandisingProps) {
   const [store, setStore] = useState<StoreFacts>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -175,5 +174,5 @@ export function Merchandising({
   if (store.markets.length === 0) {
     return <p role="alert">Your store has no market yet. Load this page again after the import.</p>;
   }
-  return <Lists {...{ callServer, canEdit, store }} />;
+  return <Lists {...{ callServer, canEdit, onLost, store }} />;
 }

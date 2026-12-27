@@ -300,6 +300,14 @@ it("keeps the changes on a different view, and asks before the page closes", asy
   await button("People and keys").click();
   await page.evaluate(() => location.reload());
   await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
+  // These changes wait for the person, so the other views must not wait for them.
+  await button("Synonyms and redirects").click();
+  await page.getByRole("textbox", { name: "Texts that mean the same" }).waitFor();
+  await button("Merchandising").click();
+  await page.getByRole("searchbox", { name: "Find a collection" }).waitFor();
+  await page.getByRole("searchbox", { name: "Search text" }).fill("shirt");
+  await page.keyboard.press("Enter");
+  await page.getByRole("list", { name: "Products" }).getByRole("listitem").waitFor();
   await button("Filters").click();
   await waitForNames("Price");
   await button("Discard").click();
@@ -333,6 +341,39 @@ it("saves again after a failure, and keeps a change that the person makes during
   await told("status", /^Saved/);
   expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
   expect(await page.getByRole("alert").count()).toBe(0);
+});
+
+it("tells on a different view that the filters are not saved", async () => {
+  const shop = await newShop();
+  await open(shop);
+  await another().selectOption("Price");
+  await button("Add").click();
+  const release = await holdSaves();
+  await button("Save").click();
+  await shop.save({ name: "vendor" });
+  await button("People and keys").click();
+  release();
+  await told("alert", /“Filters”.*different person/);
+  await button("Filters").click();
+  await waitForNames("Price");
+  await vi.waitFor(async () => expect(await page.getByRole("alert").count()).toBe(1), WAIT);
+});
+
+it("removes one filter, group or value with a double click", async () => {
+  const shop = await newShop();
+  const green = { value: "Green", values: ["Olive", "Mint", "Lime"] };
+  await shop.save({ name: "vendor" }, { name: COLOR, groups: [BLUE, green] }, { name: "price" });
+  await open(shop);
+  await button("Remove Vendor").dblclick();
+  await waitForNames("Color", "Price");
+  await groupsOf("Color").click();
+  await button("Remove Olive from Green").dblclick();
+  await group("Green").getByText("Mint", { exact: true }).waitFor();
+  expect(await group("Green").getByRole("listitem").allTextContents()).toHaveLength(2);
+  await button("Remove the group Blue").dblclick();
+  await group("Blue").waitFor({ state: "detached" });
+  await group("Green").waitFor();
+  await waitForNames("Color", "Price");
 });
 
 it("shows the saved filters when the search engine does not answer", async () => {
