@@ -27,6 +27,8 @@ let other: Shop;
 
 beforeAll(async () => {
   [database, shopify] = await Promise.all([startPostgres(), startFalseShopify()]);
+  // A merchant can use a PostgreSQL with a different time zone. The days stay in UTC.
+  await database.run("alter role current_user set timezone = 'Asia/Tokyo'");
   server = await createPrimrowServer(database.url, shopify.url, undefined, {
     TRUSTED_PROXIES: "1",
   });
@@ -44,13 +46,18 @@ type Action =
   | { search: string; as: string; total?: number; partial?: boolean }
   | { click: string; product: number }
   | { cart: number }
-  | { order: Record<number, string>; currency?: string };
+  | { order: [product: number, amount: string][]; currency?: string };
 let shoppers = 0;
-/** The actions of one visit, one minute after the other. */
-async function visit(day: number, actions: Action[], { country = "GB", store = shop } = {}) {
+const TODAY = "(now() at time zone 'UTC')::date";
+/** The actions of one visit, one minute after the other. A long visit thus ends on the next day. */
+async function visit(
+  day: number,
+  actions: Action[],
+  { country = "GB", store = shop, start = "23:55" } = {},
+) {
   const session = randomUUID();
   const ids = new Map<string, string>();
-  const product = (id: number | string) => gid("Product", id);
+  const product = (id: number) => gid("Product", id);
   const events = actions.map((action) => {
     const id = randomUUID();
     if ("search" in action) {
@@ -63,7 +70,7 @@ async function visit(day: number, actions: Action[], { country = "GB", store = s
       return { id, type: "click", search, product: product(action.product), position: 1 };
     }
     if ("cart" in action) return { id, type: "cart", product: product(action.cart), quantity: 1 };
-    const products = Object.entries(action.order).map(([one, amount]) => {
+    const products = action.order.map(([one, amount]) => {
       return { product: product(one), quantity: 1, amount };
     });
     return { id, type: "order", currency: action.currency ?? "GBP", products };
@@ -79,10 +86,9 @@ async function visit(day: number, actions: Action[], { country = "GB", store = s
     if (tries === 50) throw new Error(`The server gave ${answer.status} ${await answer.text()}`);
     await sleep(200);
   }
-  // 23:55 of the day, so that a long visit ends on the next day.
   for (const [minute, { id }] of events.entries()) {
     await database.run(
-      `update event set at = (current_date - ${day}) at time zone 'UTC' + interval '23 hours 55 minutes' + interval '${minute} minutes' where id = '${id}'`,
+      `update event set at = (${TODAY} - ${day} + time '${start}' + interval '${minute} minutes') at time zone 'UTC' where id = '${id}'`,
     );
   }
 }
@@ -123,7 +129,12 @@ it("gives the numbers that a person counts by hand", async () => {
     { search: "Linen Shirt", as: "a", total: 4 },
     { click: "a", product: 1 },
     { cart: 1 },
-    { order: { 1: "20.50", 9: "99.00" } },
+    {
+      order: [
+        [1, "20.50"],
+        [9, "99.00"],
+      ],
+    },
   ]);
   // Two clicks are one search with a click. A product in the cart, but no order.
   await visit(3, [
@@ -132,7 +143,8 @@ it("gives the numbers that a person counts by hand", async () => {
     { click: "a", product: 2 },
     { cart: 2 },
   ]);
-  // The last click before the order gets the order. This visit also goes past midnight.
+  // The last click before the order gets the order. This visit also goes past midnight. It has the
+  // text "linen" two times, and the order has two sizes of the shirt.
   await visit(3, [
     { search: "linen", as: "a", total: 9 },
     { click: "a", product: 1 },
@@ -140,11 +152,16 @@ it("gives the numbers that a person counts by hand", async () => {
     { click: "b", product: 1 },
     { search: "linen", as: "c", total: 9 },
     { cart: 1 },
-    { order: { 1: "10.00" } },
+    {
+      order: [
+        [1, "4.00"],
+        [1, "6.00"],
+      ],
+    },
     { click: "c", product: 1 },
   ]);
   await visit(2, [
-    { search: "snowbord", as: "a", total: 0 },
+    { search: "snowbord", as: "a", total: 0, partial: true },
     { search: "red snowbord", as: "b", total: 7, partial: true },
     { search: "ann@example.com", as: "c", total: 0 },
   ]);
@@ -155,7 +172,7 @@ it("gives the numbers that a person counts by hand", async () => {
     [
       { search: "linen", as: "a" },
       { click: "a", product: 1 },
-      { order: { 1: "30.00" }, currency: "EUR" },
+      { order: [[1, "30.00"]], currency: "EUR" },
     ],
     { country: "FR" },
   );
@@ -165,7 +182,7 @@ it("gives the numbers that a person counts by hand", async () => {
   await server.stop();
   await server.start();
   const from = dayBefore(3);
-  await expect.poll(async () => (await read({ from })).total.searches, { timeout: 20_000 }).toBe(9);
+  await expect.poll(async () => (await read({ from })).total.searches, { timeout: 20_000 }).toBe(8);
 
   const none = {
     withoutResults: 0,
@@ -182,16 +199,16 @@ it("gives the numbers that a person counts by hand", async () => {
   const report = await read({ from });
   expect(report).toMatchObject({ from, to: dayBefore(0) });
   expect(report.total).toEqual({
-    searches: 9,
+    searches: 8,
     withoutResults: 3,
     partial: 1,
     suggestions: 1,
-    clicked: 5,
+    clicked: 4,
     carted: 3,
     ordered: 2,
-    clickRate: 0.5556,
-    cartRate: 0.3333,
-    conversionRate: 0.2222,
+    clickRate: 0.5,
+    cartRate: 0.375,
+    conversionRate: 0.25,
     revenue: [
       { currency: "EUR", amount: "30.00" },
       { currency: "GBP", amount: "30.50" },
@@ -200,15 +217,15 @@ it("gives the numbers that a person counts by hand", async () => {
   // The text with the address counts, but the report does not have it.
   expect(report.texts).toEqual([
     {
-      ...{ ...none, text: "linen", searches: 2, suggestions: 1, clicked: 2, clickRate: 1 },
-      revenue: [{ currency: "EUR", amount: "30.00" }],
-    },
-    {
       ...{ text: "linen shirt", searches: 2, withoutResults: 0, partial: 0, suggestions: 0 },
       ...{ clicked: 2, carted: 2, ordered: 1, clickRate: 1, cartRate: 1, conversionRate: 0.5 },
       revenue: [{ currency: "GBP", amount: "20.50" }],
     },
     { ...none, text: "snowbord", searches: 2, withoutResults: 2 },
+    {
+      ...{ ...none, text: "linen", searches: 1, suggestions: 1, clicked: 1, clickRate: 1 },
+      revenue: [{ currency: "EUR", amount: "30.00" }],
+    },
     { ...none, text: "red snowbord", searches: 1, partial: 1 },
     {
       ...{ text: "shirt", searches: 1, withoutResults: 0, partial: 0, suggestions: 0 },
@@ -218,14 +235,14 @@ it("gives the numbers that a person counts by hand", async () => {
   ]);
   // The order after midnight counts for the day of its search.
   expect(report.days.map(({ day, searches, ordered }) => [day, searches, ordered])).toEqual([
-    [dayBefore(3), 5, 2],
+    [dayBefore(3), 4, 2],
     [dayBefore(2), 4, 0],
     [dayBefore(1), 0, 0],
     [dayBefore(0), 0, 0],
   ]);
   const sum = (name: "searches" | "clicked" | "carted" | "ordered") =>
     report.days.reduce((all, day) => all + day[name], 0);
-  expect(sum("clicked")).toBe(5);
+  expect(sum("clicked")).toBe(4);
   expect(sum("carted")).toBe(3);
 });
 
@@ -262,6 +279,9 @@ it("refuses days that are not correct", async () => {
     { from: "2026-02-30" },
     { from: dayBefore(1), to: dayBefore(2) },
     { from: "2001-01-01" },
+    { to: "0000-01-10" },
+    { to: "0001-01-10" },
+    { market: "\0" },
     { only: "clicks" },
     { limit: "0" },
     { limit: "1001" },
@@ -300,13 +320,60 @@ it("counts an order that comes after the first count", async () => {
   }
 }, 40_000);
 
+it("gives the same numbers after each count, also with a visit of a robot", async () => {
+  const count = async () => {
+    await server.stop();
+    await server.start();
+    await expect
+      .poll(() => database.run("select count(*) from search_total where text = 'ancient'"), {
+        timeout: 15_000,
+      })
+      .toBe("0");
+  };
+  // The server deletes this total at the end of a count.
+  const addMarker = () =>
+    database.run(
+      `insert into search_total (store_id, day, market_id, text, searches)
+       select store_id, ${TODAY} - interval '26 months', market_id, 'ancient', 1
+       from search_total limit 1`,
+    );
+  for (const day of [0, 1, 2]) {
+    for (const start of ["01:00", "23:00"]) {
+      await visit(day, [{ search: "each day", as: "a", total: 1 }], { start });
+    }
+  }
+  await visit(1, [
+    { search: "robot", as: "a", total: 1 },
+    { click: "a", product: 1 },
+  ]);
+  // A program can send many events with one visit. The time must not grow with their square.
+  await database.run(
+    `insert into event (store_id, id, line, session, market_id, type, product_id, search_id, quantity, at)
+     select store_id, gen_random_uuid(), 0, session, market_id,
+            case when n % 2 = 0 then 'click' else 'cart' end, product_id, search_id, 1,
+            at + n * interval '1 millisecond'
+     from event, generate_series(1, 20000) as n where type = 'click' and search_id =
+       (select id from event where text = 'robot')`,
+  );
+  const numbers = async () => {
+    const { texts } = await read({ from: dayBefore(2) });
+    const of = (one: string) => texts.find(({ text }) => text === one);
+    return [of("each day")?.searches, of("robot")?.searches, of("robot")?.carted];
+  };
+  for (let run = 0; run < 3; run++) {
+    await addMarker();
+    await count();
+    expect(await numbers()).toEqual([6, 1, 1]);
+  }
+}, 60_000);
+
 it("keeps the totals after the events are away, but not for more than 25 months", async () => {
   const totals = async () => Number(await database.run("select count(*) from search_total"));
   const before = await read({ from: dayBefore(3) });
   await database.run("delete from event");
   await database.run(
     `insert into search_total (store_id, day, market_id, text, searches)
-     select store_id, current_date - interval '26 months', market_id, 'ancient', 1
+     select store_id, ${TODAY} - interval '26 months', market_id, 'ancient', 1
      from search_total limit 1`,
   );
   const count = await totals();
@@ -314,4 +381,27 @@ it("keeps the totals after the events are away, but not for more than 25 months"
   await server.start();
   await expect.poll(totals, { timeout: 10_000 }).toBe(count - 1);
   expect(await read({ from: dayBefore(3) })).toEqual(before);
+});
+
+it("does not count a day again when a part of its events is away", async () => {
+  await database.run("delete from event");
+  // The last search was 90 days ago. One of its 100 events is not deleted yet.
+  const last = "now() - interval '90 days' + interval '10 minutes'";
+  await database.run(
+    `with one as (select store_id, market_id from search_total limit 1), gone as (
+       delete from search_total
+     ), kept as (
+       insert into event (store_id, id, line, session, market_id, type, text, total, at)
+       select store_id, gen_random_uuid(), 0, gen_random_uuid(), market_id, 'search', 'rest', 1, ${last}
+       from one
+     )
+     insert into search_total (store_id, day, market_id, text, searches)
+     select store_id, (${last}) at time zone 'UTC', market_id, 'rest', 100 from one
+     union all
+     select store_id, ${TODAY} - interval '26 months', market_id, 'ancient', 1 from one`,
+  );
+  await server.stop();
+  await server.start();
+  const totals = () => database.run("select string_agg(text || searches, ' ') from search_total");
+  await expect.poll(totals, { timeout: 10_000 }).toBe("rest100");
 });
