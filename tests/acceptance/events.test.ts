@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connectDatabase } from "../../apps/server/src/database.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -194,6 +195,19 @@ it("refuses an incorrect request, and keeps no part of it", async () => {
   const good = searched();
   const product = gid("Product", 1);
   const wrong: object[] = [
+    good,
+    // These have the time or the name of something, so they are not random.
+    searched({ id: "c232ab00-9414-11ec-b3c8-9f6bdeced846" }),
+    searched({ id: "00000000-0000-0000-0000-000000000000" }),
+    searched({ text: " " }),
+    searched({ locale: "ann@example.com" }),
+    { id: randomUUID(), type: "cart", product: "ann@example.com", quantity: 1 },
+    {
+      id: randomUUID(),
+      type: "order",
+      currency: "GBP",
+      products: [{ product, quantity: 1, amount: "5", customer: "Ann" }],
+    },
     searched({ type: "view" }),
     searched({ id: "1" }),
     searched({ total: -1 }),
@@ -225,6 +239,7 @@ it("refuses an incorrect request, and keeps no part of it", async () => {
   expect(await statusOf({ ...body, country: undefined, market: "other", events: [good] })).toBe(
     400,
   );
+  expect(await statusOf({ ...body, market: gid("Market", 1), events: [good] })).toBe(400);
   expect((await send({ ...body, events: [good] }, { key: "pk_wrong" })).status).toBe(401);
   expect((await send({ ...body, events: [good], text: "x".repeat(60_000) })).status).toBe(413);
   expect(await eventsOf(body.session)).toEqual([]);
@@ -233,16 +248,52 @@ it("refuses an incorrect request, and keeps no part of it", async () => {
 it("limits the events of one shopper, and not those of the others", async () => {
   const events = () => Array.from({ length: 20 }, () => searched());
   const address = "10.2.0.1";
-  const statuses = await Promise.all(
-    Array.from({ length: 40 }, async () => {
-      return (await send({ ...visit(), events: events() }, { address })).status;
-    }),
+  const answers = await Promise.all(
+    Array.from({ length: 40 }, () => send({ ...visit(), events: events() }, { address })),
   );
-  expect(new Set(statuses)).toEqual(new Set([204, 429]));
+  expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([204, 429]));
+  for (const { status, headers } of answers) {
+    if (status === 429) expect(Number(headers.get("retry-after"))).toBeGreaterThan(0);
+  }
   expect(await statusOf({ ...visit(), events: events() })).toBe(204);
   // The searches of this shopper continue.
   const search = `${server.url}/v1/search?key=${shop.publicKey}&country=GB&locale=en&q=snow`;
   expect((await fetch(search, { headers: { "x-forwarded-for": address } })).status).toBe(200);
+});
+
+it("lets a page of a different site send the usual content type", async () => {
+  const answer = await fetch(`${server.url}/v1/events`, {
+    method: "OPTIONS",
+    headers: {
+      origin: "https://shop.example.com",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type",
+    },
+  });
+  expect(answer.headers.get("access-control-allow-origin")).toBe("*");
+  expect(answer.headers.get("access-control-allow-methods")).toContain("POST");
+  expect(answer.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
+    "content-type",
+  );
+});
+
+it("answers a merchant while the events wait for the database", async () => {
+  const pool = connectDatabase(database.url);
+  const client = await pool.connect();
+  await client.query("begin; lock table event");
+  // More requests than a merchant has connections.
+  const waiting = Array.from({ length: 30 }, () => send({ ...visit(), events: [searched()] }));
+  try {
+    await sleep(300);
+    const signal = AbortSignal.timeout(3000);
+    const headers = { authorization: `Bearer ${shop.secretKey}` };
+    expect((await fetch(`${server.url}/v1/keys`, { headers, signal })).status).toBe(200);
+  } finally {
+    await client.query("rollback");
+    client.release();
+    await pool.end();
+  }
+  await Promise.all(waiting);
 });
 
 it("deletes the events after 90 days, and all events with the store", async () => {
