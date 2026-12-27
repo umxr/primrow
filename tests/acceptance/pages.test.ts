@@ -1,5 +1,5 @@
 // UMA-307: the pages for the sign-in and for the people, in a real browser.
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPages, startBrowser } from "./browser.ts";
 import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
@@ -132,6 +132,9 @@ const row = (name: string) => section("People").getByRole("row").filter({ hasTex
 const told = (role: "alert" | "status", text: string | RegExp) =>
   page.getByRole(role).filter({ hasText: text }).waitFor();
 
+/** The page tells that it saved, and then it reads the list again. A button stays until the end. */
+const gone = (locator: Locator) => vi.waitUntil(async () => (await locator.count()) === 0, WAIT);
+
 async function askForLink(email: string) {
   const count = mail.mails.length;
   await page.getByLabel("Email").fill(email);
@@ -231,6 +234,14 @@ describe("the sign-in page", () => {
     await button("Send the link").waitFor();
     expect(await page.getByRole("alert").count()).toBe(0);
 
+    // The next try starts without the old message.
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await told("alert", "Google cannot prove");
+    await askForLink(address("olive"));
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await page.goto(`${server.url}/#sign-in-problem=busy`);
+    await told("alert", "Wait");
+
     hd = "example.com";
     await page.getByRole("link", { name: "Continue with Google" }).click();
     await row("Olive Example").waitFor();
@@ -300,6 +311,18 @@ describe("the sign-in page", () => {
     await page.goto(link);
     await button("Sign in").click();
     await told("alert", /used or too old/);
+    await button("Send the link").waitFor();
+  });
+
+  it("offers a new link also when the server gives no answer after a refusal", async () => {
+    await page.goto(server.url);
+    await button("Send the link").waitFor();
+    await page.route("**/auth/session", (route) =>
+      route.request().method() === "GET" ? route.abort() : route.continue(),
+    );
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await told("alert", "The server does not answer");
     await button("Send the link").waitFor();
   });
 
@@ -502,7 +525,7 @@ describe("the people", () => {
     await button("Save Eda Example").click();
     await told("status", "Eda Example");
     expect(await find("Eda")).toMatchObject({ role: "viewer", signIn: true });
-    expect(await button("Save Eda Example").count()).toBe(0);
+    await gone(button("Save Eda Example"));
   });
 
   it("keep a change that a different owner made after this page came", async () => {
@@ -535,7 +558,7 @@ describe("the people", () => {
     await page.getByLabel("Role of Vic Example").selectOption("editor");
     await button("Save Vic Example").click();
     await vi.waitUntil(async () => !(await box.isChecked()), WAIT);
-    expect(await button(/^Save/).count()).toBe(0);
+    await gone(button(/^Save/));
     await page.getByLabel("Role of Eda Example").selectOption("viewer");
     await button("Save Eda Example").click();
     await told("status", "Eda Example");

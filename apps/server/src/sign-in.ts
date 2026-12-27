@@ -30,8 +30,11 @@ export interface SignInDependencies {
 /** The name in the API description. */
 const SESSION = "session";
 const COOKIE = "primrow_session";
-/** Shows that the answer of Google belongs to this browser. */
-const GOOGLE_COOKIE = "primrow_google";
+/**
+ * Shows that the answer of Google belongs to this browser. Each sign-in has its own cookie, because a
+ * person can start one in more than one tab.
+ */
+const googleCookieOf = (state: string) => `primrow_google_${state.slice(0, 8)}`;
 const GOOGLE_MINUTES = 10;
 export const STORE_HEADER = "Primrow-Store";
 const MAX_BYTES = 10_000;
@@ -79,6 +82,10 @@ export const sessionLogin = ({
     return signIn.findPerson(session, c.req.header(STORE_HEADER) ?? "");
   },
 });
+
+/** The page tells the problem. */
+const problemPage = (problem: "failed" | "stopped" | "no-proof" | "no-access" | "busy") =>
+  `/#sign-in-problem=${problem}`;
 
 const emailText = (link: string) => `Use this link to sign in to Primrow:
 
@@ -152,6 +159,8 @@ export function addSignInRoutes(
       const forwardedFor = c.req.header("x-forwarded-for");
       const waitS = limitClient(clientOf({ socket, forwardedFor }, trustedProxies));
       if (waitS > 0) {
+        // The browser opens the addresses of Google as a page.
+        if (c.req.method === "GET") return c.redirect(problemPage("busy"));
         c.header("Retry-After", String(Math.ceil(waitS)));
         return c.json({ error: "Too many requests" }, 429);
       }
@@ -248,18 +257,17 @@ export function addSignInRoutes(
 
   /** The browser opens these addresses, so each answer sends it to a page. */
   function addGoogleRoutes(google: Google) {
-    const tell = (c: Context, problem: "failed" | "stopped" | "no-proof" | "no-access") =>
-      c.redirect(`/#sign-in-problem=${problem}`);
     const fail = (c: Context, error: unknown) => {
       log(`The sign-in with Google failed: ${codeOf(error)}`);
-      return tell(c, "failed");
+      return c.redirect(problemPage("failed"));
     };
 
     app.get("/auth/google", async (c) => {
       try {
         const { url, flow } = await google.start();
         const value = [flow.state, flow.nonce, flow.verifier].join(".");
-        setCookie(c, GOOGLE_COOKIE, value, { ...cookie, maxAge: GOOGLE_MINUTES * 60 });
+        const maxAge = GOOGLE_MINUTES * 60;
+        setCookie(c, googleCookieOf(flow.state), value, { ...cookie, maxAge });
         return c.redirect(url);
       } catch (error) {
         return fail(c, error);
@@ -267,20 +275,21 @@ export function addSignInRoutes(
     });
 
     app.get(CALLBACK_PATH, async (c) => {
-      const [state, nonce, verifier] = readCookie(c, publicUrl, GOOGLE_COOKIE)?.split(".") ?? [];
-      deleteCookie(c, GOOGLE_COOKIE, cookie);
-      if (!state || !nonce || !verifier) return tell(c, "failed");
-      let email: string | undefined;
+      const name = googleCookieOf(c.req.query("state") ?? "");
+      const [state, nonce, verifier] = readCookie(c, publicUrl, name)?.split(".") ?? [];
+      if (!state || !nonce || !verifier) return c.redirect(problemPage("failed"));
+      deleteCookie(c, name, cookie);
       try {
-        email = await google.readAddress(new URL(c.req.url).search, { state, nonce, verifier });
+        const query = new URL(c.req.url).search;
+        const email = await google.readAddress(query, { state, nonce, verifier });
+        if (!email) return c.redirect(problemPage("no-proof"));
+        const session = await signIn.start(email);
+        if (!session) return c.redirect(problemPage("no-access"));
+        startSession(c, session);
+        return c.redirect("/");
       } catch (error) {
-        return isStoppedByPerson(error) ? tell(c, "stopped") : fail(c, error);
+        return isStoppedByPerson(error) ? c.redirect(problemPage("stopped")) : fail(c, error);
       }
-      if (!email) return tell(c, "no-proof");
-      const session = await signIn.start(email);
-      if (!session) return tell(c, "no-access");
-      startSession(c, session);
-      return c.redirect("/");
     });
   }
 
