@@ -65,6 +65,14 @@ export {
 } from "./people.ts";
 export { findOrdered } from "./positions.ts";
 export {
+  createReports,
+  type ReportOptions,
+  type Reports,
+  type SearchNumbers,
+  type SearchReport,
+  TOTAL_MONTHS,
+} from "./reports.ts";
+export {
   type Author,
   createRuleSets,
   type Draft,

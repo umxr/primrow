@@ -17,6 +17,7 @@ import {
   type People,
   PeopleConflictError,
   type PublishedVersion,
+  type Reports,
   ROLES,
   type Role,
   type RuleSets,
@@ -72,6 +73,7 @@ import {
 } from "./http.ts";
 import { isOnePlace, NOT_ONE_PLACE, type Place, placeFields } from "./place.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
+import { REPORT_DESCRIPTION, Report, ReportParameters, toReportAnswer } from "./reports.ts";
 import {
   type ActiveListRules,
   type ActiveRules,
@@ -131,6 +133,7 @@ export interface ApiDependencies {
   catalog: Pick<Catalog, "forStore">;
   ruleSets: RuleSets;
   events: Events;
+  reports: Pick<Reports, "read">;
   engine: Pick<
     SearchEngine,
     "search" | "complete" | "listCollection" | "markRules" | "listFilters"
@@ -687,6 +690,7 @@ export function addApi(
     catalog,
     ruleSets,
     events,
+    reports,
     engine,
     turns,
     collectionOrders,
@@ -1507,6 +1511,31 @@ export function addApi(
         return c.json(toPublishedAnswer(published), 200);
       } catch (error) {
         return saveFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/reports/searches",
+      summary: "Read what the shoppers search, and what each search brings",
+      description: REPORT_DESCRIPTION,
+      ...forMerchants("viewer"),
+      request: { query: ReportParameters },
+      responses: {
+        200: { description: "The numbers of the days", content: content(Report) },
+        400: failure("A parameter is not valid"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const options = c.req.valid("query");
+      try {
+        const report = await reports.read(c.var.caller.storeId, options);
+        return c.json({ from: options.from, to: options.to, ...toReportAnswer(report) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
       }
     },
   );
