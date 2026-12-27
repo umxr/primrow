@@ -46,13 +46,31 @@ export interface Draft extends RuleSet {
   published: boolean;
 }
 
+/** A person, or a server of the merchant with a key. */
+export interface Author {
+  type: "person" | "key";
+  id: string;
+}
+
 export interface PublishedVersion {
   version: number;
   publishedAt: Date;
+  /** Absent for a version from before the history had it. */
+  publishedBy?: Author;
+  /** All who changed the draft after the version before this one. */
+  changedBy: Author[];
+  /** This version has the content of an older version. */
+  restoredFrom?: number;
 }
 
 /** A store keeps so many published versions. */
 export const MAX_VERSIONS = 100;
+
+export interface ChangeOptions {
+  by?: Author | undefined;
+  /** The version that the merchant saw. */
+  basedOn?: number | undefined;
+}
 
 /** The draft now has a different version. */
 export class StaleVersionError extends Error {
@@ -62,16 +80,25 @@ export class StaleVersionError extends Error {
 export interface RuleSets {
   readDraft(storeId: StoreId): Promise<Draft>;
   /**
-   * Replaces the draft, and the published version stays. `basedOn` is the version that the merchant
-   * changed. Throws a StaleVersionError when it is not the last one, and an UnknownStoreError
-   * without a store.
+   * Replaces the draft, and the published version stays. Throws a StaleVersionError when `basedOn` is
+   * not the last version, and an UnknownStoreError without a store.
    */
-  saveDraft(storeId: StoreId, content: RuleSet, basedOn?: number): Promise<Draft>;
+  saveDraft(storeId: StoreId, content: RuleSet, options?: ChangeOptions): Promise<Draft>;
   /**
    * Gives the draft to the shoppers. The same request again changes nothing. Throws a
    * StaleVersionError when the version is not the last one.
    */
-  publish(storeId: StoreId, version: number): Promise<PublishedVersion>;
+  publish(storeId: StoreId, version: number, by?: Author): Promise<PublishedVersion>;
+  /**
+   * Publishes the content of an old version again, as a new version. Gives undefined for a version
+   * that the merchant did not publish. Throws a StaleVersionError when `basedOn` is not the last
+   * version, or when it is absent and the draft has changes that nobody published.
+   */
+  restore(
+    storeId: StoreId,
+    version: number,
+    options?: ChangeOptions,
+  ): Promise<PublishedVersion | undefined>;
   /** The last published version is first. */
   listVersions(storeId: StoreId): Promise<PublishedVersion[]>;
   /** Gives undefined for a version that the merchant did not publish. */
@@ -87,7 +114,18 @@ export interface RuleSets {
   ): Promise<{ version: number; content?: RuleSet | undefined }>;
 }
 
-const PUBLISHED = `version, published_at as "publishedAt"`;
+const PUBLISHED = `version, published_at as "publishedAt", published_by as "publishedBy",
+  changed_by as "changedBy", restored_from as "restoredFrom"`;
+type PublishedRow = Pick<PublishedVersion, "version" | "publishedAt" | "changedBy"> & {
+  publishedBy: Author | null;
+  restoredFrom: number | null;
+};
+const toPublished = ({ publishedBy, restoredFrom, ...rest }: PublishedRow): PublishedVersion => ({
+  ...rest,
+  ...(publishedBy && { publishedBy }),
+  ...(restoredFrom !== null && { restoredFrom }),
+});
+const isSame = (one: Author, other: Author) => one.type === other.type && one.id === other.id;
 
 /**
  * Two changes of the settings of one store wait for each other. A save of products does not wait.
@@ -99,15 +137,35 @@ export async function lockStore(client: PoolClient, storeId: StoreId) {
   if (rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
 }
 
+/** The last version of a store, which is the draft or the published version. */
+interface Last {
+  version: number;
+  isDraft: boolean;
+  changedBy: Author[];
+}
+
+/** The store keeps only the last versions. */
+const removeOldVersions = (client: PoolClient, storeId: StoreId) =>
+  client.query(
+    `delete from rule_version where store_id = $1 and version in (
+       select version from rule_version where store_id = $1 order by version desc
+       offset ${MAX_VERSIONS}
+     )`,
+    [storeId],
+  );
+const removeDraft = (client: PoolClient, storeId: StoreId) =>
+  client.query("delete from rule_version where store_id = $1 and published_at is null", [storeId]);
+
 export function createRuleSets(pool: Pool): RuleSets {
-  const change = <T>(storeId: StoreId, work: (client: PoolClient, last: number) => Promise<T>) =>
+  const change = <T>(storeId: StoreId, work: (client: PoolClient, last: Last) => Promise<T>) =>
     inTransaction(pool, async (client) => {
       await lockStore(client, storeId);
-      const { rows } = await client.query<{ last: number }>(
-        "select coalesce(max(version), 0) as last from rule_version where store_id = $1",
+      const { rows } = await client.query<Last>(
+        `select version, published_at is null as "isDraft", changed_by as "changedBy"
+         from rule_version where store_id = $1 order by version desc limit 1`,
         [storeId],
       );
-      return work(client, rows[0]?.last ?? 0);
+      return work(client, rows[0] ?? { version: 0, isDraft: false, changedBy: [] });
     });
 
   return {
@@ -121,58 +179,78 @@ export function createRuleSets(pool: Pool): RuleSets {
       return { version, published, ...content };
     },
 
-    saveDraft: (storeId, content, basedOn) =>
+    saveDraft: (storeId, content, { by, basedOn } = {}) =>
       change(storeId, async (client, last) => {
-        if (basedOn !== undefined && basedOn !== last) {
-          throw new StaleVersionError(`The draft has version ${last}`);
+        if (basedOn !== undefined && basedOn !== last.version) {
+          throw new StaleVersionError(`The draft has version ${last.version}`);
         }
+        // The changes of the old draft are a part of the new one.
+        const before = last.isDraft ? last.changedBy : [];
+        const isKnown = !by || before.some((one) => isSame(one, by));
+        const changedBy = isKnown ? before : [...before, by];
+        await removeDraft(client, storeId);
+        const version = last.version + 1;
         await client.query(
-          "delete from rule_version where store_id = $1 and published_at is null",
-          [storeId],
+          `insert into rule_version (store_id, version, content, changed_by)
+           values ($1, $2, $3, $4)`,
+          [storeId, version, JSON.stringify(content), JSON.stringify(changedBy)],
         );
-        await client.query(
-          "insert into rule_version (store_id, version, content) values ($1, $2, $3)",
-          [storeId, last + 1, JSON.stringify(content)],
-        );
-        return { version: last + 1, published: false, ...content };
+        return { version, published: false, ...content };
       }),
 
-    publish: (storeId, version) =>
+    publish: (storeId, version, by) =>
       change(storeId, async (client, last) => {
-        const { rows } = await client.query<PublishedVersion>(
-          `update rule_version set published_at = coalesce(published_at, clock_timestamp())
+        const { rows } = await client.query<PublishedRow>(
+          `update rule_version set
+             published_at = coalesce(published_at, clock_timestamp()),
+             published_by = case when published_at is null then $4 else published_by end
            where store_id = $1 and version = $2 and version = $3 returning ${PUBLISHED}`,
-          [storeId, version, last],
+          [storeId, version, last.version, by && JSON.stringify(by)],
         );
-        if (!rows[0]) throw new StaleVersionError(`The draft has version ${last}`);
-        await client.query(
-          `delete from rule_version where store_id = $1 and version in (
-             select version from rule_version where store_id = $1 order by version desc
-             offset ${MAX_VERSIONS}
-           )`,
-          [storeId],
+        if (!rows[0]) throw new StaleVersionError(`The draft has version ${last.version}`);
+        await removeOldVersions(client, storeId);
+        return toPublished(rows[0]);
+      }),
+
+    restore: (storeId, version, { by, basedOn } = {}) =>
+      change(storeId, async (client, last) => {
+        if (basedOn !== undefined ? basedOn !== last.version : last.isDraft) {
+          throw new StaleVersionError(
+            `The draft has version ${last.version}. To remove its changes, send this number as basedOn`,
+          );
+        }
+        const { rows } = await client.query<PublishedRow>(
+          `insert into rule_version
+             (store_id, version, content, published_at, published_by, restored_from)
+           select store_id, $3, content, clock_timestamp(), $4, version from rule_version
+           where store_id = $1 and version = $2 and published_at is not null
+           returning ${PUBLISHED}`,
+          [storeId, version, last.version + 1, by && JSON.stringify(by)],
         );
-        return rows[0];
+        if (!rows[0]) return undefined;
+        await removeDraft(client, storeId);
+        await removeOldVersions(client, storeId);
+        return toPublished(rows[0]);
       }),
 
     async listVersions(storeId) {
-      const { rows } = await pool.query<PublishedVersion>(
+      const { rows } = await pool.query<PublishedRow>(
         `select ${PUBLISHED} from rule_version
          where store_id = $1 and published_at is not null order by version desc`,
         [storeId],
       );
-      return rows;
+      return rows.map(toPublished);
     },
 
     async readVersion(storeId, version) {
-      const { rows } = await pool.query<PublishedVersion & { content: RuleSet }>(
+      const { rows } = await pool.query<PublishedRow & { content: RuleSet }>(
         `select ${PUBLISHED}, content from rule_version
          where store_id = $1 and version = $2 and published_at is not null`,
         [storeId, version],
       );
       if (!rows[0]) return undefined;
       const { content, ...published } = rows[0];
-      return { ...published, ...content };
+      return { ...toPublished(published), ...content };
     },
 
     async readNewer(storeId, state, known) {
