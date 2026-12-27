@@ -294,7 +294,7 @@ A rule can have a start and an end:
 - Save and publish the rule before its start. Shoppers then get it at the start, and lose it at the end. You do not need a request at these times.
 - Write each time with a time zone, such as `Z` or `+01:00`. One of the two can be absent.
 - A plan changes only its own rule. You can publish other changes before the start.
-- To see the list of a different time, add `at=2027-11-26T09:00:00Z` to a preview. The products, the prices and the stock are those of now.
+- To see the list of a different time, add `at=2027-11-26T09:00:00Z` to a preview. In an address, write `+` as `%2B`. The products, the prices and the stock are those of now.
 - Synonyms and redirects have no start and no end.
 
 #### Synonyms

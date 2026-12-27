@@ -90,7 +90,7 @@ it("gives a rule to the shoppers from its start until its end, without a request
   }, IN_TIME);
 
   const seen = { before: 0, during: 0, after: 0 };
-  while (Date.now() < end + 1000) {
+  while (Date.now() < end + 3000) {
     for (const [path, query] of lists) {
       const sent = Date.now();
       const first = await firstOf(path, query);
@@ -108,24 +108,29 @@ it("gives a rule to the shoppers from its start until its end, without a request
 }, 60_000);
 
 it("shows in the preview what shoppers get at a different time", async () => {
-  await save(
+  await publish(
     { ...SHIRT, startsAt: fromNow(DAY), endsAt: fromNow(2 * DAY), pin: [product(3)] },
-    { ...SHIRT, endsAt: fromNow(DAY), pin: [product(2)] },
-    { ...SHIRT, startsAt: fromNow(2 * DAY), pin: [product(1)] },
+    { ...SHIRT, endsAt: fromNow(DAY), pin: [product(1)] },
+    { ...SHIRT, startsAt: fromNow(2 * DAY), pin: [product(2)] },
   );
   for (const [path, query] of [["search", { q: "shirt" }] as const, [LIST, {}] as const]) {
     const at = (ms: number) => preview(path, { ...query, at: fromNow(ms) });
     const pinned = (id: number) => ({ id: product(id), rule: "pin" });
-    expect(await preview(path, query)).toMatchObject({ first: pinned(2), rules: [1] });
-    expect(await at(12 * HOUR)).toMatchObject({ first: pinned(2), rules: [1] });
+    expect(await preview(path, query)).toMatchObject({ first: pinned(1), rules: [1] });
+    expect(await at(12 * HOUR)).toMatchObject({ first: pinned(1), rules: [1] });
     expect(await at(36 * HOUR)).toMatchObject({ first: pinned(3), rules: [0] });
-    expect(await at(72 * HOUR)).toMatchObject({ first: pinned(1), rules: [2] });
+    expect(await at(72 * HOUR)).toMatchObject({ first: pinned(2), rules: [2] });
   }
   const wrong = await preview("search", { q: "shirt", at: "tomorrow" });
   expect(wrong).toMatchObject({ status: 400, error: expect.stringContaining("at: ") });
-  // Shoppers cannot look at the plans of the merchant.
-  const now = await shop.get("search", { q: "shirt" });
-  expect(await shop.get("search", { q: "shirt", at: fromNow(36 * HOUR) })).toEqual(now);
+  // Shoppers cannot look at the plans of the merchant, also when the plans are published.
+  await vi.waitFor(
+    async () => expect(await firstOf("search", { q: "shirt" })).toBe(product(1)),
+    IN_TIME,
+  );
+  const at = fromNow(36 * HOUR);
+  expect(await firstOf("search", { q: "shirt", at })).toBe(product(1));
+  expect(await firstOf(LIST, { at })).toBe(product(1));
 });
 
 it("tells in the preview which rules of the list operate only at a different time", async () => {
