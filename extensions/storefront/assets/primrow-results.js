@@ -1,24 +1,15 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
 import { Connection } from "./primrow-api.js";
 import { applyFilters, renderFilters } from "./primrow-filters.js";
+import { fillProduct, translate } from "./primrow-product.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
 
 /** Primrow gives the first 10,000 products of a list, and no page after them. */
 const MAX_PRODUCTS = 10_000;
-const WIDTHS = [200, 400, 600, 900];
-/** The shopper sees these immediately, so the browser must not wait to load them. */
-const FIRST_IMAGES = 4;
 /** After this time, a click on a link did not leave the page. The link was for a file, for example. */
 const LEAVE_MS = 5000;
-
-/** @param {string} address @param {number} width */
-function resize(address, width) {
-  const url = new URL(address);
-  url.searchParams.set("width", String(width));
-  return url.href;
-}
 
 /** The address without the part after "#", because that part does not change the products. */
 const here = () => location.pathname + location.search;
@@ -138,7 +129,7 @@ export class PrimrowResults extends HTMLElement {
       const results = await new Connection(this.dataset).ask(path, parameters, signal);
       // The block also has a time limit, and the shopper can see the products of Shopify now.
       if (this.dataset.state === "shop") return this.#useShopify();
-      const target = results.redirect && this.#translate(results.redirect);
+      const target = results.redirect && translate(results.redirect, this.dataset);
       if (target && !isEndless(target, url)) {
         location.replace(target);
         return false;
@@ -216,65 +207,8 @@ export class PrimrowResults extends HTMLElement {
     const own = document.querySelector("template#primrow-card") ?? this.piece("card");
     if (!(own instanceof HTMLTemplateElement)) return "";
     const card = /** @type {DocumentFragment} */ (own.content.cloneNode(true));
-    const { title, handle, image, price, available, vendor = "" } = product;
-    const money = price && this.#money(price.currency);
-    /**
-     * A text goes into its element, `true` keeps the text of the element, and an element without a
-     * value goes away.
-     *
-     * @type {Record<string, string | boolean | undefined>}
-     */
-    const values = {
-      title,
-      vendor,
-      from: price && price.min !== price.max,
-      price: money?.format(Number(price?.min)),
-      compareAt: price?.compareAt && money?.format(Number(price.compareAt)),
-      soldOut: !available,
-    };
-    for (const element of card.querySelectorAll("[data-field]")) {
-      const name = element.getAttribute("data-field") ?? "";
-      const value = values[name];
-      if (element instanceof HTMLAnchorElement && name === "link") {
-        element.href = this.#translate(`/products/${handle}`).href;
-      } else if (element instanceof HTMLImageElement && image) {
-        this.#fillImage(element, image, at);
-      } else if (typeof value === "string" && value) {
-        element.textContent = value;
-      } else if (!value) {
-        element.remove();
-      }
-    }
+    fillProduct(card, product, this.dataset, at);
     return card;
-  }
-
-  /** @param {HTMLImageElement} element @param {NonNullable<Product["image"]>} image @param {number} at */
-  #fillImage(element, { url, alt = "" }, at) {
-    element.alt = alt;
-    element.loading = at < FIRST_IMAGES ? "eager" : "lazy";
-    element.srcset = WIDTHS.map((width) => `${resize(url, width)} ${width}w`).join(", ");
-    element.src = resize(url, 600);
-  }
-
-  /**
-   * The address of a page in the language of the shopper. An address of a different website, or one
-   * that has a language, stays the same.
-   *
-   * @param {string} address
-   */
-  #translate(address) {
-    const root = (this.dataset.root ?? "").replace(/\/$/, "");
-    const isPath = /^\/(?!\/)/.test(address);
-    const hasRoot = address.startsWith(root) && /^([/?#]|$)/.test(address.slice(root.length));
-    const hasLanguage = hasRoot || /^\/[a-z]{2}(-[a-z]{2})?([/?#]|$)/i.test(address);
-    return new URL(isPath && !hasLanguage ? root + address : address, location.href);
-  }
-
-  /** @param {string} currency */
-  #money(currency) {
-    const { locale = "en", country } = this.dataset;
-    const region = new Intl.Locale(locale, country ? { region: country } : {});
-    return new Intl.NumberFormat(region, { style: "currency", currency });
   }
 
   /** @param {string} address */
