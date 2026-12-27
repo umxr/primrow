@@ -299,11 +299,12 @@ it("lets the shopper go to a product while Primrow does not answer", async () =>
   await link("Linen shirt").click({ noWaitAfter: true });
   await page.waitForURL(`${shop.url}/products/linen-shirt`);
   expect(loads).toEqual(["/collections/summer", "/products/linen-shirt"]);
+});
 
-  // This link does not leave the page, for example because it gives a file.
+it("shows the products of Shopify after a click that does not leave the page", async () => {
+  // The link gives a file, for example.
   await context.route("**/file", (route) => route.fulfill({ status: 204 }));
   theme.layout = theme.layout.replace("{block}", `<a href="/file">File</a>{block}`);
-  await context.unroute(`${server.url}/**`);
   await go("/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   await context.route(`${server.url}/**`, () => {});
@@ -311,9 +312,9 @@ it("lets the shopper go to a product while Primrow does not answer", async () =>
   await link("File").click();
   await waitForTitles(shopify(1), { timeout: 15_000 });
   expect(page.url()).toContain("sort=price_asc");
+});
 
-  // A theme can also remove the block.
-  await context.unroute(`${server.url}/**`);
+it("does not load the page again when a theme removes the block", async () => {
   await go("/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   await context.route(`${server.url}/**`, () => {});
@@ -340,6 +341,7 @@ it("tells that no product has all the words, and shows a page in place of produc
   loads = [];
   await page.evaluate(() => location.assign("/search?q=delivery"));
   await vi.waitFor(() => expect(loads).toEqual(["/search?q=delivery", "/pages/delivery"]), WAIT);
+  await page.waitForURL(`${shop.url}/pages/delivery`);
   theme.root = "/fr";
   await go("/fr/search?q=delivery");
   await page.waitForURL(`${shop.url}/fr/pages/delivery`);
