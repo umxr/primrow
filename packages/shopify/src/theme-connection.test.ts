@@ -1,7 +1,7 @@
 import type { Keys, StoreId } from "@primrow/core";
 import { describe, expect, it } from "vitest";
 import type { Graphql } from "./api.ts";
-import { connectTheme } from "./theme-connection.ts";
+import { connectTheme, readThemeState } from "./theme-connection.ts";
 
 const url = "https://search.example.com";
 const storeId = "store" as StoreId;
@@ -39,5 +39,21 @@ describe("the connection of the theme", () => {
 
   it("tells that Shopify refused the connection", async () => {
     await expect(connect({ refusal: "INVALID_VALUE" })).rejects.toThrow("INVALID_VALUE");
+  });
+});
+
+describe("the state of the connection", () => {
+  const others = Array.from({ length: 49 }, (_, i) => ({ type: "secret", name: `Key ${i}` }));
+  const theme = { type: "public", name: "Theme", key: "pk_1" };
+  it.each([
+    ["connected", { url, key: "pk_1" }, [...others, theme]],
+    ["waiting", { url: "https://old.example.com", key: "pk_1" }, [...others, theme]],
+    ["waiting", { url, key: "pk_deleted" }, others],
+    ["too_many_keys", { url, key: "pk_deleted" }, [...others, { ...theme, name: "Website" }]],
+  ])("is %s for %j", async (state, value, keys) => {
+    const metafield = { value: JSON.stringify(value) };
+    const graphql = (async () => ({ currentAppInstallation: { id: "1", metafield } })) as Graphql;
+    const store = { list: async () => keys } as unknown as Keys;
+    expect(await readThemeState(graphql, { keys: store, storeId, url })).toBe(state);
   });
 });
