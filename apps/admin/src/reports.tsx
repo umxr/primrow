@@ -250,7 +250,6 @@ export function Reports(props: OrderTrackingProps) {
       </div>
       {problem && <p role="alert">{problem}</p>}
       {data && <Results report={data} only={path?.includes("only=") ?? false} />}
-      <OrderTracking {...props} />
       <p className="detail">
         The numbers have only the shoppers who permit the analytics. Primrow counts new searches
         every 10 minutes, and a day is a day in UTC. The rates are the parts of the searches that
@@ -258,6 +257,7 @@ export function Reports(props: OrderTrackingProps) {
         opened from a search or a suggestion. A text with 0 searches is a suggestion that a shopper
         opened.
       </p>
+      <OrderTracking {...props} />
     </section>
   );
 }
