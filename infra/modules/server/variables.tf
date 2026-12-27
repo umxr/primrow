@@ -1,0 +1,46 @@
+variable "name" {
+  description = "The name of the server in AWS."
+  type        = string
+}
+
+variable "commit" {
+  description = "The full ID of the commit that the server runs. It must be on GitHub. A new commit makes a new server."
+  type        = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.commit))
+    error_message = "Give the 40 characters of a commit, and not a branch. A branch changes, and then nobody knows what runs."
+  }
+}
+
+variable "domain" {
+  description = "The domain of the demo, such as demo.example.com. Primrow gets search.demo.example.com."
+  type        = string
+  validation {
+    # The start script writes it into a command.
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.domain))
+    error_message = "Give a domain in small letters, such as demo.example.com."
+  }
+}
+
+variable "zone" {
+  description = "The availability zone. The provider must use its region."
+  type        = string
+  default     = "eu-west-2a"
+}
+
+variable "size" {
+  description = "The Lightsail bundle. small_3_0 has 2 GB of memory for 12 dollars each month, medium_3_0 has 4 GB for 24 dollars."
+  type        = string
+  default     = "small_3_0"
+}
+
+variable "alert_email" {
+  description = "Gets an email when Lightsail costs more than alert_dollars in a month. Empty: no alert."
+  type        = string
+  default     = ""
+}
+
+variable "alert_dollars" {
+  type    = number
+  default = 20
+}

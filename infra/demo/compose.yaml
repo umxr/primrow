@@ -1,0 +1,38 @@
+# The demo and its HTTPS addresses, together with compose.yaml of the main folder. start.sh uses both.
+services:
+  server:
+    environment:
+      # Without it, a long attack brings the server to 1 GB.
+      NODE_OPTIONS: --max-old-space-size=256
+
+  demo:
+    build:
+      context: .
+      dockerfile: apps/demo/Dockerfile
+      args:
+        VITE_PRIMROW_URL: https://search.${DEMO_DOMAIN}
+        VITE_PRIMROW_KEY: ${VITE_PRIMROW_KEY:-}
+    restart: unless-stopped
+    environment:
+      PRIMROW_SECRET_KEY: ${PRIMROW_SECRET_KEY:-}
+      TRUSTED_PROXIES: "1"
+      NODE_OPTIONS: --max-old-space-size=256
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      DEMO_DOMAIN: ${DEMO_DOMAIN}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    networks:
+      default:
+        # The demo also searches at the public address. This way stays inside the server.
+        aliases: ["search.${DEMO_DOMAIN}"]
+    volumes:
+      - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  caddy:

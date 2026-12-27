@@ -48,6 +48,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/smoke.sh
+      # The public demo and its server, without an AWS account.
+      - run: ./infra/demo/test.sh
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.14.5
+      - run: terraform fmt -check -recursive infra
+      - run: terraform -chdir=infra/modules/server init -lockfile=readonly
+      - run: terraform -chdir=infra/modules/server test
 
   # Not in scripts/ci.sh: it needs some minutes, and other work on the computer changes its result.
   speed:

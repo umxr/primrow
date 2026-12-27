@@ -1,0 +1,26 @@
+# Lightsail runs this one time, as root, with sh. Read the result in /var/log/primrow.log.
+exec >>/var/log/primrow.log 2>&1
+set -eux
+
+# The build of the images and the search engine together can need more than 2 GB.
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >>/etc/fstab
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates curl git openssl
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  >/etc/apt/sources.list.d/docker.list
+mkdir -p /etc/docker
+echo '{ "log-driver": "local" }' >/etc/docker/daemon.json
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+git clone --quiet https://github.com/umxr/primrow.git /opt/primrow
+cd /opt/primrow
+git checkout --quiet --detach ${commit}
+DEMO_DOMAIN=${domain} ./infra/demo/start.sh

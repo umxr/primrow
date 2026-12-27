@@ -1,0 +1,19 @@
+{
+	# An error line has the address, the words and the browser of the visitor. The log must not.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+}
+
+# Caddy gets the certificates itself, and writes the address of the visitor into X-Forwarded-For.
+{$DEMO_DOMAIN} {
+	reverse_proxy demo:3001
+}
+search.{$DEMO_DOMAIN} {
+	reverse_proxy server:3000
+}

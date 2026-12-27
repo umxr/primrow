@@ -1,0 +1,79 @@
+# Host the public demo on AWS
+
+Terraform makes one Lightsail server in London, and Terragrunt gives it the settings of your account. The server runs Primrow, the demo, PostgreSQL, OpenSearch and [Caddy](https://caddyserver.com), which gets the HTTPS certificates. It has only invented data.
+
+**Do not use it for a real store.** Each release deletes the server and its data, and makes a new one. For a real store, read [Run Primrow on your own server](../docs/self-hosting.md).
+
+| Part                  | Function                                                                         |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                |
+| `demo/terragrunt.hcl` | The settings of the demo                                                         |
+| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much |
+| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS |
+
+## What it costs
+
+The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. We did not test a server with 2 GB yet. When this is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+
+## Release it
+
+You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later, [Terragrunt](https://docs.terragrunt.com/getting-started/install/) 1.0 or later, the AWS CLI with a profile for your account, and a domain. `aws login --profile your-profile` makes a profile without a permanent key.
+
+1. Get the version that you want to release. The server runs the commit of your clone, so the commit must be on GitHub.
+
+   ```sh
+   git clone https://github.com/umxr/primrow.git ~/primrow-release
+   cd ~/primrow-release/infra/demo
+   ```
+
+2. Give your settings. With a different account in the profile, each `terragrunt` command stops before it changes something.
+
+   ```sh
+   export AWS_PROFILE=your-profile
+   export PRIMROW_AWS_ACCOUNT=123456789012
+   export PRIMROW_DEMO_DOMAIN=demo.example.com
+   export PRIMROW_ALERT_EMAIL=you@example.com
+   ```
+
+3. Make the place for the state. Do this only one time.
+
+   ```sh
+   terragrunt backend bootstrap
+   ```
+
+4. Read the plan, then make the server.
+
+   ```sh
+   terragrunt plan
+   terragrunt apply
+   ```
+
+5. Make the two DNS records that the output `dns_records` shows: `demo.example.com` and `search.demo.example.com`. Do not put a proxy or a CDN in front of them. If you do, all visitors share one limit.
+
+The server needs some minutes for the installation. Then open `https://search.demo.example.com/readyz` and `https://demo.example.com`.
+
+## Look for a problem
+
+Open the server in the Lightsail console, and select **Connect using SSH**. No other computer can use SSH.
+
+- `sudo tail -n 50 /var/log/primrow.log` shows the installation.
+- `cd /opt/primrow && sudo DEMO_DOMAIN=demo.example.com ./infra/demo/start.sh` starts it again after an installation that stopped. Use your domain.
+- `cd /opt/primrow && sudo COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml docker compose ps` shows the containers.
+
+## Release a new version
+
+Run `git pull` in your clone, then `terragrunt plan` and `terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
+
+## Remove it
+
+`terragrunt destroy` removes the server, its address and the alert. Also delete the two DNS records, and the bucket `primrow-terraform-` with your account number.
+
+## Test a change
+
+```sh
+terraform -chdir=infra/modules/server init
+terraform -chdir=infra/modules/server test
+infra/demo/test.sh
+```
+
+The tests need no AWS account. `test.sh` needs Docker, and starts the full demo with certificates that Caddy signs itself.
