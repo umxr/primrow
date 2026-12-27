@@ -170,6 +170,10 @@ it("refuses times that cannot operate, and tells the reason", async () => {
   for (const wrong of ["2030-05-01", "2030-05-01T10:00:00", "2030-02-30T10:00:00Z", 1, null]) {
     expect(await refused({ startsAt: wrong })).toContain("startsAt");
   }
+  const leap = await refused({ startsAt: "2016-12-31T23:59:60Z", endsAt: time });
+  expect(leap).toContain("with a time zone");
+  expect(leap).not.toContain("after its start");
+  await refused({ startsAt: `2030-05-01T10:00:00.${"0".repeat(500)}Z` });
   // A plan of the last year can stay in the draft.
   expect((await save({ ...SHIRT, endsAt: "2020-01-01T00:00:00Z", pin: [product(1)] })).status).toBe(
     200,

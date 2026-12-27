@@ -226,6 +226,19 @@ it("shows a plan that ended, and one that a program made for more lists", async 
   await waitForOrder(HAT, LINEN, BELT);
 });
 
+it("does not show the usual list under the name of a plan when the list of the plan does not come", async () => {
+  const shop = await newShop();
+  await shop.save(sale, usual);
+  await open(shop);
+  await page.route("**/v1/preview/**", (route) => route.fulfill({ status: 503, body: "{}" }));
+  await when().selectOption(SALE_NAME);
+  await page.getByRole("alert").waitFor();
+  expect(await cards().count()).toBe(0);
+  await page.unroute("**/v1/preview/**");
+  await button(/^Summer/).click();
+  await waitForOrder(BELT, LINEN, HAT);
+});
+
 it("lets a viewer look at the plans on a phone, and change nothing", async () => {
   const shop = await newShop();
   await shop.save(sale, usual);
