@@ -145,7 +145,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -233,7 +233,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -368,7 +368,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -440,7 +440,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -540,7 +540,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -614,7 +614,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -688,7 +688,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -801,7 +801,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -886,7 +886,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1018,7 +1018,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1152,7 +1152,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1294,7 +1294,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1379,7 +1379,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1451,7 +1451,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1551,7 +1551,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1667,7 +1667,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1739,7 +1739,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1831,7 +1831,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -1959,7 +1959,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -2091,7 +2091,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -2163,7 +2163,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -2240,7 +2240,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -2341,7 +2341,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -2426,7 +2426,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
                         [name: string]: unknown;

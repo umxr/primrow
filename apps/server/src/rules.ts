@@ -188,16 +188,17 @@ async function hasFewRulesAtOnce(rules: Rule[]) {
       all.push([startOf(rule), 1], [endOf(rule), -1]);
     }
   }
-  return [...changes.values()].every((all) => {
-    let count = 0;
+  for (const all of changes.values()) {
+    await pause();
     // One rule can start at the time when a different one ends.
-    return all
-      .sort(([one, up], [other, down]) => (one === other ? up - down : one - other))
-      .every(([, change]) => {
-        count += change;
-        return count <= MAX_RULES_OF_LIST;
-      });
-  });
+    all.sort(([one, up], [other, down]) => (one === other ? up - down : one - other));
+    let count = 0;
+    for (const [, change] of all) {
+      count += change;
+      if (count > MAX_RULES_OF_LIST) return false;
+    }
+  }
+  return true;
 }
 
 const synonymText = wellFormed(100);
@@ -297,24 +298,112 @@ const OneRedirect = z
   })
   .openapi("Redirect");
 
-export const ruleSetShape = {
-  rules: z
-    .array(OneRule)
+/** A person cannot correct more of them at one time, and each of them makes the answer longer. */
+const MAX_FAULTS = 100;
+/** A correct entry has less than half of these: products, values, texts and names of fields. */
+const MAX_PARTS = 2000;
+
+/** Counts only until the limit, because one entry can fill the full request. */
+function hasFewParts(entry: unknown) {
+  let count = 0;
+  const waiting = [entry];
+  while (waiting.length > 0) {
+    const one = waiting.pop();
+    if (typeof one !== "object" || one === null) continue;
+    const parts = Object.values(one);
+    count += parts.length;
+    if (count > MAX_PARTS) return false;
+    for (const part of parts) waiting.push(part);
+  }
+  return true;
+}
+
+/**
+ * The list of a request. The schema of a list examines all entries without a pause, and the other
+ * requests wait for it. This one makes pauses, and it stops when it has many faults.
+ */
+const listInParts = <T>(
+  Entry: z.ZodType<T>,
+  name: string,
+  examine: (all: T[], context: z.RefinementCtx) => Promise<void>,
+) =>
+  z
+    .array(z.unknown())
     .max(MAX_RULES)
-    .refine(
-      hasFewRulesAtOnce,
-      `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at the same time`,
-    ),
-  synonyms: z.array(OneSynonym).max(MAX_RULES).superRefine(refuseSynonyms).optional().openapi({
-    description:
-      "Texts that mean the same, for all languages. A synonym of a synonym does not count",
-  }),
+    .transform(async (entries, context) => {
+      const correct: T[] = [];
+      let faults = 0;
+      for (const [place, entry] of entries.entries()) {
+        await pause();
+        if (!hasFewParts(entry)) {
+          faults++;
+          const message = `The entry has more than ${MAX_PARTS} parts`;
+          context.addIssue({ code: "custom", path: [place], message });
+        } else {
+          const { success, data, error } = Entry.safeParse(entry);
+          if (success) correct.push(data);
+          for (const { path, message } of error?.issues.slice(0, MAX_FAULTS - faults) ?? []) {
+            faults++;
+            context.addIssue({ code: "custom", path: [place, ...path], message });
+          }
+        }
+        if (faults >= MAX_FAULTS) break;
+      }
+      if (faults === 0) await examine(correct, context);
+      return correct;
+    })
+    .openapi({
+      type: "array",
+      maxItems: MAX_RULES,
+      items: { $ref: `#/components/schemas/${name}` },
+    });
+
+/** Refuses the full list with one message. */
+const mustPass =
+  <T>(isCorrect: (all: T[]) => Promise<boolean>, message: string) =>
+  async (all: T[], context: z.RefinementCtx) => {
+    if (!(await isCorrect(all))) context.addIssue({ code: "custom", message });
+  };
+
+const SYNONYMS_DESCRIPTION =
+  "Texts that mean the same, for all languages. A synonym of a synonym does not count";
+const REDIRECTS_DESCRIPTION = "The pages that the storefront shows for some search texts";
+
+/** For the answers. */
+export const ruleSetShape = {
+  rules: z.array(OneRule).max(MAX_RULES),
+  synonyms: z
+    .array(OneSynonym)
+    .max(MAX_RULES)
+    .optional()
+    .openapi({ description: SYNONYMS_DESCRIPTION }),
   redirects: z
     .array(OneRedirect)
     .max(MAX_RULES)
-    .refine(hasOnePage, "A search text has two pages")
     .optional()
-    .openapi({ description: "The pages that the storefront shows for some search texts" }),
+    .openapi({ description: REDIRECTS_DESCRIPTION }),
+};
+
+/** For the requests. */
+export const newRuleSetShape = {
+  rules: listInParts(
+    OneRule,
+    "Rule",
+    mustPass(
+      hasFewRulesAtOnce,
+      `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at the same time`,
+    ),
+  ),
+  synonyms: listInParts(OneSynonym, "Synonym", refuseSynonyms)
+    .optional()
+    .openapi({ description: SYNONYMS_DESCRIPTION }),
+  redirects: listInParts(
+    OneRedirect,
+    "Redirect",
+    mustPass(hasOnePage, "A search text has two pages"),
+  )
+    .optional()
+    .openapi({ description: REDIRECTS_DESCRIPTION }),
 };
 
 export const RULES_DESCRIPTION =
