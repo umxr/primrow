@@ -2,6 +2,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
+  type Catalog,
   hasKeyFormat,
   hasRole,
   KeyLimitError,
@@ -28,6 +29,7 @@ import {
   type Filter,
   type InTurn,
   type ListQuery,
+  type ListRules,
   MAX_COUNTED_VALUES,
   MAX_RESULTS,
   type SearchEngine,
@@ -91,8 +93,9 @@ export interface ApiDependencies {
   people: People;
   storeFilters: StoreFilters;
   markets: Markets;
+  catalog: Pick<Catalog, "forStore">;
   ruleSets: RuleSets;
-  engine: Pick<SearchEngine, "search" | "complete" | "listCollection">;
+  engine: Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules">;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
   /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
@@ -135,6 +138,8 @@ const shopperParameters = {
     description: "The language. A text without a translation is in the default language",
     example: "en",
   }),
+};
+const draftParameter = {
   rules: z.enum(["draft"]).optional().openapi({
     description:
       "Shows the draft of the rules and not the published version. Only for a secret key",
@@ -167,7 +172,7 @@ const NOT_IN_RESULTS = {
   message: `page * limit can be ${MAX_RESULTS} at most`,
 };
 
-const SearchParameters = z
+const SearchPreviewParameters = z
   .object({
     q: z.string().trim().max(200).optional().openapi({
       description:
@@ -179,6 +184,7 @@ const SearchParameters = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
+const SearchParameters = SearchPreviewParameters.safeExtend(draftParameter);
 
 const CompletionParameters = z
   .object({
@@ -187,11 +193,12 @@ const CompletionParameters = z
       example: "linen sh",
     }),
     ...shopperParameters,
+    ...draftParameter,
     limit: z.coerce.number().int().min(1).max(20).default(5),
   })
   .refine(isOnePlace, NOT_ONE_PLACE);
 
-const CollectionParameters = z
+const CollectionPreviewParameters = z
   .object({
     sort: z
       .enum(COLLECTION_SORT_ORDERS)
@@ -201,6 +208,7 @@ const CollectionParameters = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
+const CollectionParameters = CollectionPreviewParameters.safeExtend(draftParameter);
 const CollectionId = z.object({
   id: z.string().min(1).max(200).openapi({
     description: "The ID of the collection. Encode it, because it can contain a slash",
@@ -209,34 +217,32 @@ const CollectionId = z.object({
 });
 
 const amount = () => z.string().openapi({ example: "19.90" });
-const Products = z.array(
-  z
-    .object({
-      id: z.string(),
-      handle: z.string().optional(),
-      title: z.string(),
-      vendor: z.string().optional(),
-      image: z.object({ url: z.string(), alt: z.string().optional() }).optional(),
-      available: z
-        .boolean()
-        .openapi({ description: "True when a shopper can buy one or more variants" }),
-      price: z
-        .object({
-          min: amount(),
-          max: amount(),
-          currency: z.string().openapi({ example: "GBP" }),
-          compareAt: amount().optional().openapi({
-            description: "The price before a reduction, of the variant with the lowest price",
-          }),
-        })
-        .optional()
-        .openapi({ description: "Absent when the product has no price in the market" }),
-    })
-    .openapi("Product"),
-);
+const OneProduct = z
+  .object({
+    id: z.string(),
+    handle: z.string().optional(),
+    title: z.string(),
+    vendor: z.string().optional(),
+    image: z.object({ url: z.string(), alt: z.string().optional() }).optional(),
+    available: z
+      .boolean()
+      .openapi({ description: "True when a shopper can buy one or more variants" }),
+    price: z
+      .object({
+        min: amount(),
+        max: amount(),
+        currency: z.string().openapi({ example: "GBP" }),
+        compareAt: amount().optional().openapi({
+          description: "The price before a reduction, of the variant with the lowest price",
+        }),
+      })
+      .optional()
+      .openapi({ description: "Absent when the product has no price in the market" }),
+  })
+  .openapi("Product");
 const SearchResults = z
   .object({
-    products: Products,
+    products: z.array(OneProduct),
     total: z.number().int().openapi({ description: "The products on all pages" }),
     page: z.number().int(),
     partial: z.literal(true).optional().openapi({
@@ -285,7 +291,94 @@ const SearchResults = z
       .openapi({ description: "Only when the request has `count`, and in the same order" }),
   })
   .openapi("SearchResults");
-const Completions = z.object({ products: Products }).openapi("Completions");
+const Completions = z.object({ products: z.array(OneProduct) }).openapi("Completions");
+const Preview = SearchResults.extend({
+  products: z.array(
+    OneProduct.extend({
+      rule: z.enum(["pin", "bury", "boost"]).optional().openapi({
+        description:
+          "The action of the draft that gives the product its place. Absent when it has none",
+      }),
+    }).openapi("PreviewProduct"),
+  ),
+}).openapi("Preview");
+
+const StoreAnswer = z
+  .object({
+    locale: z.string().openapi({ description: "The default language", example: "en" }),
+    markets: z
+      .array(
+        z.object({
+          id: z.string(),
+          currency: z.string().openapi({ example: "GBP" }),
+          countries: z.array(z.string()).openapi({ example: ["GB", "IE"] }),
+        }),
+      )
+      .openapi({
+        description:
+          "The first market also has the shoppers from all countries that are in no market",
+      }),
+  })
+  .openapi("Store");
+/** The database refuses the character zero. */
+const searchText = z
+  .string()
+  .max(200)
+  .refine((text) => !text.includes("\0"), "The text has a character that is not permitted");
+const FindCollections = z.object({
+  q: searchText.optional().openapi({
+    description: "A part of the title. Without it, the answer has all collections",
+  }),
+  page: z.coerce.number().int().min(1).max(MAX_RESULTS).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(24),
+});
+const Collections = z
+  .object({
+    collections: z.array(
+      z
+        .object({
+          id: z.string(),
+          title: z.string().openapi({ description: "In the default language of the store" }),
+          products: z.number().int().openapi({ description: "Also counts the drafts" }),
+        })
+        .openapi("Collection"),
+    ),
+    total: z.number().int().openapi({ description: "The collections on all pages" }),
+    page: z.number().int(),
+  })
+  .openapi("Collections");
+const MAX_NAMED = 100;
+const ProductIds = z.object({
+  id: z
+    // One value in the address is a text, and more values are a list.
+    .preprocess(
+      (value) => (typeof value === "string" ? [value] : value),
+      z.array(searchText.min(1)).min(1).max(MAX_NAMED),
+    )
+    .openapi({
+      type: "array",
+      items: { type: "string" },
+      maxItems: MAX_NAMED,
+      description: `Repeat the parameter for more products. ${MAX_NAMED} at most`,
+      example: ["gid://shopify/Product/1"],
+    }),
+});
+const NamedProducts = z
+  .object({
+    products: z.array(
+      z
+        .object({
+          id: z.string(),
+          title: z.string().openapi({ description: "In the default language of the store" }),
+          image: z.object({ url: z.string() }).optional(),
+          isPublished: z
+            .boolean()
+            .openapi({ description: "False when no market has the product, such as a draft" }),
+        })
+        .openapi("NamedProduct"),
+    ),
+  })
+  .openapi("NamedProducts");
 
 const KeyType = z.enum(["public", "secret"]).openapi({
   description: "A public key can only search. A secret key can also change the keys",
@@ -444,6 +537,7 @@ export function addApi(
     people,
     storeFilters,
     markets,
+    catalog,
     ruleSets,
     engine,
     turns,
@@ -629,7 +723,7 @@ export function addApi(
     { rules: wanted, ...place }: Wanted,
     find: (visit: Visit) => Promise<T>,
   ) {
-    if (wanted && type !== "secret") {
+    if (wanted && type === "public") {
       return c.json({ error: "rules: Only a secret key can use this parameter" }, 403);
     }
     try {
@@ -658,35 +752,86 @@ export function addApi(
       return unavailable(c);
     }
   }
+  /** One list of products, for the shoppers and for the preview of the merchant. */
+  interface List {
+    rulesOf: (active: ActiveRules) => ListRules | undefined;
+    find: (
+      query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">> &
+        Pick<ListQuery, "rules">,
+      visit: Visit,
+    ) => Promise<SearchResult & { redirect?: string }>;
+  }
+  type PageContext = Context<{
+    Variables: { caller: Caller; filters: Filter[]; counts: string[] };
+  }>;
+
   /** Gives one page with the filters of the request and the groups of the store. */
   function answerPage(
-    c: Context<{ Variables: { caller: Caller; filters: Filter[]; counts: string[] } }>,
-    { page, rules, country, market }: Wanted & { page: number },
-    find: (
-      query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">>,
-      visit: Visit,
-    ) => Promise<SearchResult & { redirect?: string }>,
+    c: PageContext,
+    { page, rules: wanted, country, market }: Wanted & { page: number },
+    { rulesOf, find }: List,
+    { withMarks = false } = {},
   ) {
     const { caller, filters, counts: names } = c.var;
-    return answer(c, c.var.caller, { rules, country, market }, async (visit) => {
+    return answer(c, caller, { rules: wanted, country, market }, async (visit) => {
       const isNecessary = needsStoreFilters(filters, names);
       const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
       const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
+      const rules = visit.rules && rulesOf(visit.rules);
       const query = {
         market: visit.market,
+        rules,
         filters,
         counts: named.map(({ one }) => one),
         groups,
       };
-      const { counts = [], ...result } = await find(query, visit);
+      const { counts = [], products, ...result } = await find(query, visit);
+      const ids = products.map(({ id }) => id);
+      const marks =
+        withMarks && rules
+          ? await engine.markRules(caller.storeId, { ids, rules }, visit.inTurn)
+          : undefined;
       const counted = counts.map(({ range, ...count }, index) => ({
         filter: named[index]?.filter ?? "",
         ...count,
         ...range,
       }));
-      return { ...result, page, ...(names.length > 0 && { filters: counted }) };
+      return {
+        products: products.map((product) => {
+          const rule = marks?.get(product.id);
+          return { ...product, ...(rule && { rule }) };
+        }),
+        ...result,
+        page,
+        ...(names.length > 0 && { filters: counted }),
+      };
     });
   }
+  const answerPreview = (c: PageContext, query: Place & { page: number }, list: List) =>
+    answerPage(c, { ...query, rules: "draft" }, list, { withMarks: true });
+
+  const searchOf = (
+    { storeId }: Caller,
+    { q: text, ...query }: z.infer<typeof SearchPreviewParameters>,
+  ): List => ({
+    rulesOf: (active) => (text ? active.forText(text, query.locale) : undefined),
+    async find(parts, { rules: active, inTurn }) {
+      const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
+      const all = { ...query, text, ...parts, synonyms: active?.synonyms };
+      const result = await engine.search(storeId, all, inTurn);
+      return { ...result, ...(redirect && { redirect }) };
+    },
+  });
+  const collectionOf = (
+    { storeId }: Caller,
+    collection: string,
+    query: z.infer<typeof CollectionPreviewParameters>,
+  ): List => ({
+    rulesOf: (active) => active.forCollection(collection),
+    find: (parts, { inTurn }) =>
+      engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
+  });
+
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
   const failures = {
@@ -712,14 +857,8 @@ export function addApi(
       responses: onePage,
     }),
     (c) => {
-      const { q: text, ...query } = c.req.valid("query");
-      return answerPage(c, query, async (parts, { rules: active, inTurn }) => {
-        const rules = text ? active?.forText(text, query.locale) : undefined;
-        const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
-        const all = { ...query, text, ...parts, rules, synonyms: active?.synonyms };
-        const result = await engine.search(c.var.caller.storeId, all, inTurn);
-        return { ...result, ...(redirect && { redirect }) };
-      });
+      const query = c.req.valid("query");
+      return answerPage(c, query, searchOf(c.var.caller, query));
     },
   );
 
@@ -759,13 +898,128 @@ export function addApi(
       responses: onePage,
     }),
     (c) => {
-      const { id: collection } = c.req.valid("param");
       const query = c.req.valid("query");
-      return answerPage(c, query, (parts, { rules: active, inTurn }) => {
-        const rules = active?.forCollection(collection);
-        const all = { ...query, collection, ...parts, rules };
-        return engine.listCollection(c.var.caller.storeId, all, inTurn);
-      });
+      return answerPage(c, query, collectionOf(c.var.caller, c.req.valid("param").id, query));
+    },
+  );
+
+  // The shoppers never use the endpoints below, so a different site gets no answer from them.
+  const previewed = {
+    200: { description: "One page of products", content: content(Preview) },
+    400: failure("A parameter is not valid"),
+    ...merchantRefusals,
+  };
+  const { security: merchantSecurity, middleware: allowMerchants } = forMerchants("viewer");
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/preview/search",
+      summary: "Search with the draft of the rules",
+      description: `Shows what the shoppers get after the draft is published, and why. ${FILTER_RULES}`,
+      security: merchantSecurity,
+      middleware: [allowMerchants, readFilters] as const,
+      parameters: filterParameters,
+      request: { query: SearchPreviewParameters },
+      responses: previewed,
+    }),
+    (c) => {
+      const query = c.req.valid("query");
+      return answerPreview(c, query, searchOf(c.var.caller, query));
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/preview/collections/{id}/products",
+      summary: "List the products of a collection with the draft of the rules",
+      description: `Shows what the shoppers get after the draft is published, and why. ${FILTER_RULES}`,
+      security: merchantSecurity,
+      middleware: [allowMerchants, readFilters] as const,
+      parameters: filterParameters,
+      request: { params: CollectionId, query: CollectionPreviewParameters },
+      responses: previewed,
+    }),
+    (c) => {
+      const query = c.req.valid("query");
+      return answerPreview(c, query, collectionOf(c.var.caller, c.req.valid("param").id, query));
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/store",
+      summary: "Read the language and the markets of the store",
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The store", content: content(StoreAnswer) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { storeId } = c.var.caller;
+      try {
+        const [locale, list] = await Promise.all([
+          catalog.forStore(storeId).readDefaultLocale(),
+          markets.list(storeId),
+        ]);
+        // The store went away after the check of the key.
+        if (locale === undefined) return c.json({ error: "The key is not valid" }, 401);
+        return c.json({ locale, markets: list }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/collections",
+      summary: "Find the collections of the store",
+      ...forMerchants("viewer"),
+      request: { query: FindCollections },
+      responses: {
+        200: { description: "One page, in the order of the titles", content: content(Collections) },
+        400: failure("A parameter is not valid"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { q: text, page, limit } = c.req.valid("query");
+      try {
+        const store = catalog.forStore(c.var.caller.storeId);
+        return c.json({ ...(await store.findCollections({ text, page, limit })), page }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/products",
+      summary: "Read the names of some products",
+      description:
+        "For the products of a rule, because a draft of a product is in no search. The answer has the order of the request, and no entry for a product that does not exist.",
+      ...forMerchants("viewer"),
+      request: { query: ProductIds },
+      responses: {
+        200: { description: "The products", content: content(NamedProducts) },
+        400: failure("A parameter is not valid"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        const store = catalog.forStore(c.var.caller.storeId);
+        return c.json({ products: await store.nameProducts(c.req.valid("query").id) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
     },
   );
 

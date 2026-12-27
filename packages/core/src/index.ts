@@ -1,4 +1,11 @@
-export { type Catalog, createCatalog, type ProductState, type StoreCatalog } from "./catalog.ts";
+export {
+  type Catalog,
+  type CollectionSummary,
+  createCatalog,
+  type ProductState,
+  type ProductSummary,
+  type StoreCatalog,
+} from "./catalog.ts";
 export {
   type ApiKey,
   createKeys,
@@ -10,7 +17,12 @@ export {
   UnknownKeyError,
 } from "./keys.ts";
 export { tryLock } from "./lock.ts";
-export { createMarkets, type Markets, type StoreMarkets } from "./markets.ts";
+export {
+  createMarkets,
+  type MarketSummary,
+  type Markets,
+  type StoreMarkets,
+} from "./markets.ts";
 export { type Migrations, migrate } from "./migrate.ts";
 export type {
   Collection,

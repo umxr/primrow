@@ -57,6 +57,23 @@ export interface ProductState {
   collections: { id: string; rank: number }[];
 }
 
+/** The title of an item is in its default language. */
+export interface CollectionSummary {
+  id: string;
+  title: string;
+  /** Includes drafts and products that do not exist yet. */
+  products: number;
+}
+
+export interface ProductSummary {
+  id: string;
+  title: string;
+  /** The first image. */
+  image?: { url: string };
+  /** False when no market has the product, for example for a draft. */
+  isPublished: boolean;
+}
+
 /**
  * Each save adds the item, or replaces the whole item that has the same ID. You can repeat it.
  * It rejects a text that does not have the default locale of the store at that time.
@@ -105,6 +122,20 @@ export interface StoreCatalog {
   readProductsForMerchant(ids: readonly string[]): Promise<Product[]>;
   /** For the merchant. The product IDs include drafts and products that do not exist yet. */
   readCollectionForMerchant(id: string): Promise<Collection | undefined>;
+  /**
+   * For the merchant. Gives one page of the collections with this text in the title, in the order of
+   * the titles. The first page is 1. The total is for all pages.
+   */
+  findCollections(query: {
+    text?: string | undefined;
+    page: number;
+    limit: number;
+  }): Promise<{ collections: CollectionSummary[]; total: number }>;
+  /**
+   * For the merchant: includes drafts. Gives the products in the order of the IDs, without the IDs
+   * that do not exist.
+   */
+  nameProducts(ids: readonly string[]): Promise<ProductSummary[]>;
 
   /**
    * For the search index. Gives the next products after this ID, in the order of the IDs, and an
@@ -124,6 +155,49 @@ export interface StoreCatalog {
     context: ShopperContext,
   ): Promise<ShopperCollection | undefined>;
 }
+
+/** Counts only the products of the page, because a store can have thousands of collections. */
+const FIND_COLLECTIONS = `
+  with found as materialized (
+    select collection.id, title ->> coalesce(collection.default_locale, store.default_locale) as title
+    from collection join store on store.id = store_id
+    where store_id = $1
+      and strpos(
+        lower(title ->> coalesce(collection.default_locale, store.default_locale)), lower($2)
+      ) > 0
+  ), page as (
+    select * from found order by lower(title), id limit $3 offset $4
+  )
+  select (select count(*)::int from found) as total,
+    (select coalesce(
+      json_agg(
+        json_build_object(
+          'id', id,
+          'title', title,
+          'products', (
+            select count(*) from collection_product
+            where store_id = $1 and collection_id = page.id
+          )
+        ) order by lower(title), id
+      ),
+      '[]'
+    ) from page) as collections`;
+
+const NAME_PRODUCTS = `
+  select json_strip_nulls(json_build_object(
+    'id', product.id,
+    'title', title ->> coalesce(product.default_locale, store.default_locale),
+    'image', case when images -> 0 is not null
+      then json_build_object('url', images -> 0 -> 'url') end,
+    'isPublished', exists (
+      select from product_publication
+      where store_id = $1 and product_id = product.id
+    )
+  )) as product
+  from unnest($2::text[]) with ordinality as wanted (id, place)
+  join product on product.store_id = $1 and product.id = wanted.id
+  join store on store.id = $1
+  order by place`;
 
 /** Each read is one statement, so that it cannot mix the data from before and after a save. */
 const productJson = (onlyPrices = "") => `
@@ -642,6 +716,22 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
 
     async readCollectionForMerchant(id) {
       return (await readCollection(READ_COLLECTION_FOR_MERCHANT, [id]))?.collection;
+    },
+
+    async findCollections({ text = "", page, limit }) {
+      const { rows } = await database.query<{ collections: CollectionSummary[]; total: number }>(
+        FIND_COLLECTIONS,
+        [storeId, text, limit, (page - 1) * limit],
+      );
+      return rows[0] ?? { collections: [], total: 0 };
+    },
+
+    async nameProducts(ids) {
+      const { rows } = await database.query<{ product: ProductSummary }>(NAME_PRODUCTS, [
+        storeId,
+        ids,
+      ]);
+      return rows.map(({ product }) => product);
     },
 
     readProductsAfter: (id) => readStates(READ_PRODUCTS_AFTER, id),

@@ -104,6 +104,44 @@ it("gives the merchant the same product and collection that was saved", async ()
   expect(await store.readCollectionForMerchant("c")).toEqual(collection);
 });
 
+it("names the products and the collections in the language that each of them has", async () => {
+  // A different platform can give the same IDs to two stores.
+  const other = await newStore();
+  await other.saveProducts([product("old", { title: { en: "Other" } })]);
+  await other.saveCollections([list("c", ["old"])]);
+  const store = await newStore();
+  const old = product("old", { title: { en: "Hat", fr: "Chapeau" }, publishedIn: [] });
+  await store.saveProducts([jacket, old]);
+  await store.saveCollections([
+    { ...list("c", ["old", "later"]), title: { en: "Hats", fr: "Été" } },
+  ]);
+  await store.changeDefaultLocale("fr");
+  await store.saveProducts([{ ...old, id: "new", description: { fr: "" } }]);
+
+  expect(await store.nameProducts(["new", "unknown", "jacket", "old"])).toEqual([
+    { id: "new", title: "Chapeau", isPublished: false },
+    {
+      id: "jacket",
+      title: "Jacket",
+      image: { url: "https://example.com/1.jpg" },
+      isPublished: true,
+    },
+    { id: "old", title: "Hat", isPublished: false },
+  ]);
+  const hats = { collections: [{ id: "c", title: "Hats", products: 2 }], total: 1 };
+  const page = { page: 1, limit: 10 };
+  expect(await store.findCollections(page)).toEqual(hats);
+  expect(await store.findCollections({ ...page, text: "hAt" })).toEqual(hats);
+  expect(await store.findCollections({ ...page, text: "été" })).toEqual({
+    collections: [],
+    total: 0,
+  });
+  expect(await store.findCollections({ page: 2, limit: 10 }), "after the last page").toEqual({
+    collections: [],
+    total: 1,
+  });
+});
+
 it("gives the default locale for a missing translation, and never a third locale", async () => {
   const store = await newStore();
   await store.saveProducts([jacket]);

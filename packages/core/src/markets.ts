@@ -9,12 +9,23 @@ export interface StoreMarkets {
   fallback?: string;
 }
 
+/** What a merchant sees of a market. */
+export interface MarketSummary {
+  id: string;
+  currency: string;
+  /** The codes of its countries, without the names. A more specific market can also have them. */
+  countries: string[];
+}
+
 export interface Markets {
   read(storeId: StoreId): Promise<StoreMarkets>;
+  /** The markets that the platform has now. The one for all other countries is first. */
+  list(storeId: StoreId): Promise<MarketSummary[]>;
 }
 
 interface Row {
   id: string;
+  currency: string;
   /** Null when the platform does not have the market now. */
   countries: string[] | null;
   /** An import saved all products of the market. */
@@ -68,21 +79,35 @@ function chooseMarkets(rows: Row[]): StoreMarkets {
   return { byCountry, ...(others !== undefined && { fallback: others }) };
 }
 
-export async function readMarkets(client: Pool | PoolClient, storeId: StoreId) {
+async function readRows(client: Pool | PoolClient, storeId: StoreId) {
   const { rows } = await client.query<Row>(
-    `select market.id, countries, complete_at is not null as "isSaved",
+    `select market.id, currency, countries, complete_at is not null as "isSaved",
        (complete_at < coalesce(
          (select min(coalesce(waiting_since, revision)) from product_change where store_id = $1),
          complete_at + 1
        )) is true as "isComplete",
        fallback_country as fallback, old_markets as old
      from market join store on store.id = store_id
-     where store_id = $1`,
+     where store_id = $1
+     order by market.id`,
     [storeId],
   );
-  return chooseMarkets(rows);
+  return rows;
 }
+
+export const readMarkets = async (client: Pool | PoolClient, storeId: StoreId) =>
+  chooseMarkets(await readRows(client, storeId));
 
 export const createMarkets = (pool: Pool): Markets => ({
   read: (storeId) => readMarkets(pool, storeId),
+
+  async list(storeId) {
+    const rows = await readRows(pool, storeId);
+    const { fallback } = chooseMarkets(rows);
+    // The shoppers can have a removed market until the import of the new one is complete.
+    const used = rows.filter(({ id, countries }) => countries || id === fallback);
+    return used
+      .toSorted((a, b) => Number(b.id === fallback) - Number(a.id === fallback))
+      .map(({ id, currency, countries }) => ({ id, currency, countries: countries ?? [] }));
+  },
 });

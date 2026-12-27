@@ -18,6 +18,7 @@ import {
   type ListRules,
   type ProductCard,
   type Refusal,
+  type RuleMark,
   type SearchEngine,
   SearchEngineError,
   type SearchQuery,
@@ -32,7 +33,13 @@ import {
   labelledName,
   labelSearch,
 } from "./opensearch-counts.ts";
-import { expandGroups, filterQueries, keyOf } from "./opensearch-filters.ts";
+import {
+  expandGroups,
+  filterQueries,
+  isInIds,
+  keyOf,
+  targetQueries,
+} from "./opensearch-filters.ts";
 import {
   hasLevels,
   leveledQueries,
@@ -654,6 +661,32 @@ export function createOpenSearchEngine({
         sort === "collection" ? { sort: rank, isUsual: true } : byPrice(sort, query.market);
       const matches = { list: [{ nested: { path: "collections", query: isIn } }] };
       return listAndCount(shopperOf(storeId, inTurn), query, matches, order);
+    },
+
+    async markRules(storeId, { ids, rules }, inTurn) {
+      const pins = new Set(rules.pin);
+      const marks = new Map<string, RuleMark>(
+        ids.filter((id) => pins.has(id)).map((id) => [id, "pin"]),
+      );
+      const others = ids.filter((id) => !pins.has(id));
+      const should = (["bury", "boost"] as const).flatMap((mark): Query[] => {
+        const queries = targetQueries(rules[mark]);
+        // Without a query, the engine finds all products.
+        return queries.length > 0 ? [{ bool: { should: queries, _name: mark } }] : [];
+      });
+      if (others.length === 0 || should.length === 0) return marks;
+      const { hits } = await find(shopperOf(storeId, inTurn), {
+        size: others.length,
+        _source: false,
+        track_total_hits: false,
+        query: { bool: { filter: [isInIds(others)], should, minimum_should_match: 1 } },
+      });
+      for (const { _id = "", matched_queries = [] } of hits.hits) {
+        // The type also permits scores, which this search does not ask for.
+        const names = Object.values(matched_queries);
+        marks.set(_id, names.includes("bury") ? "bury" : "boost");
+      }
+      return marks;
     },
 
     async requestRebuild(storeId) {

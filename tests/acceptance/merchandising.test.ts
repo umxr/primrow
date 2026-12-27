@@ -1,0 +1,284 @@
+// UMA-308: what a page needs so that a person can make rules: the collections, the products, and a
+// preview of the draft.
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { shareOpenSearch } from "./opensearch.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { installShop, type Shop } from "./shop.ts";
+import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import { gid, type TestProduct, type TestStore } from "./shopify-store.ts";
+
+const VIEWER = "2";
+const PRODUCTS: TestProduct[] = [
+  { id: 1, title: "Linen shirt", tags: ["old"], images: 2, translations: { fr: { title: "Lin" } } },
+  { id: 2, title: "Cotton shirt", tags: ["new"] },
+  { id: 3, title: "Shirt", tags: ["sale"] },
+  { id: 4, title: "Long wool shirt for winter", tags: ["new", "old"] },
+  { id: 5, title: "Leather belt", tags: ["new"] },
+  { id: 6, title: "Draft shirt", status: "DRAFT" },
+].map((product) => ({
+  ...(product as TestProduct),
+  variants: [{ value: "One", price: product.id * 10 }],
+}));
+/** The orders without a rule. */
+const SHIRTS = [3, 1, 2, 4];
+const ALL = gid("Collection", 1);
+
+let database: TestDatabase;
+let engine: { url: string };
+let shopify: FalseShopify;
+let server: PrimrowServer;
+let shop: Shop;
+let other: Shop;
+
+const store = (): TestStore => ({
+  locales: ["en", "fr"].map((locale) => ({ locale, published: true })),
+  markets: [
+    { id: 1, countries: ["GB", "IE"], currency: "GBP", rate: 1 },
+    { id: 2, countries: ["US"], currency: "USD", rate: 1 },
+  ],
+  backupRegion: "US",
+  definitions: [],
+  products: PRODUCTS,
+  collections: [
+    { id: 1, title: "Summer", productIds: [5, 4, 3, 2, 1], translations: { fr: { title: "Été" } } },
+    { id: 2, title: "autumn 100% wool", productIds: [4] },
+    { id: 3, title: "Winter_sale", productIds: [] },
+  ],
+});
+
+beforeAll(async () => {
+  [database, engine, shopify] = await Promise.all([
+    startPostgres(),
+    shareOpenSearch(),
+    startFalseShopify(),
+  ]);
+  const settings = { TRUSTED_PROXIES: "1" };
+  server = await createPrimrowServer(database.url, shopify.url, engine.url, settings);
+  await server.start();
+  shop = await installShop(server, shopify, "screens.myshopify.com", store());
+  other = await installShop(server, shopify, "other.myshopify.com", {
+    ...store(),
+    products: PRODUCTS.slice(0, 1).map((product) => ({ ...product, id: 9 })),
+    collections: [{ id: 9, title: "Summer of the other", productIds: [9] }],
+  });
+  const search = async () =>
+    (await (await shop.search("search", { q: "shirt" })).json()) as { total?: number };
+  await vi.waitFor(async () => expect((await search()).total).toBe(4), {
+    timeout: 60_000,
+    interval: 200,
+  });
+
+  expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);
+  const people = await server.asMerchant(shop.domain, "/v1/people");
+  const { people: all } = (await people.json()) as { people: { id: string; isYou: boolean }[] };
+  const viewer = all.find(({ isYou }) => !isYou);
+  const init = { method: "PUT", body: JSON.stringify({ role: "viewer" }) };
+  const change = await server.asMerchant(shop.domain, `/v1/people/${viewer?.id}`, init);
+  expect(change.status).toBe(200);
+}, 300_000);
+afterAll(async () => {
+  await Promise.all([server?.crash(), shopify?.close()]);
+  await database?.stop();
+});
+
+/** As the page of the app, for a person who can only read. */
+const ask = (path: string, parameters: Record<string, string | string[]> = {}) => {
+  const pairs = Object.entries(parameters).flatMap(([name, values]) =>
+    [values].flat().map((value) => [name, value]),
+  );
+  const query = new URLSearchParams(pairs);
+  return server.asMerchant(shop.domain, `/v1/${path}?${query}`, {}, VIEWER);
+};
+async function read<T>(path: string, parameters?: Record<string, string | string[]>) {
+  const response = await ask(path, parameters);
+  const text = await response.text();
+  expect(response.status, text).toBe(200);
+  return JSON.parse(text) as T;
+}
+
+it("tells the language and the markets of the store, the main one first", async () => {
+  expect(await read("store")).toEqual({
+    locale: "en",
+    markets: [
+      { id: gid("Market", 2), currency: "USD", countries: ["US"] },
+      { id: gid("Market", 1), currency: "GBP", countries: ["GB", "IE"] },
+    ],
+  });
+});
+
+describe("the collections", () => {
+  type Collections = {
+    collections: { id: string; title: string; products: number }[];
+    total: number;
+  };
+  const find = async (q: string) =>
+    (await read<Collections>("collections", { q })).collections.map(({ title }) => title);
+
+  it("come by title, with the number of their products", async () => {
+    expect(await read<Collections>("collections")).toEqual({
+      collections: [
+        { id: gid("Collection", 2), title: "autumn 100% wool", products: 1 },
+        { id: ALL, title: "Summer", products: 5 },
+        { id: gid("Collection", 3), title: "Winter_sale", products: 0 },
+      ],
+      total: 3,
+      page: 1,
+    });
+  });
+
+  it("have pages", async () => {
+    const { collections, total } = await read<Collections>("collections", {
+      limit: "2",
+      page: "2",
+    });
+    expect([collections.map(({ title }) => title), total]).toEqual([["Winter_sale"], 3]);
+  });
+
+  it("have a search in the title, and a sign is only a sign", async () => {
+    expect(await find("SUM")).toEqual(["Summer"]);
+    expect(await find("m")).toEqual(["autumn 100% wool", "Summer"]);
+    expect(await find("%")).toEqual(["autumn 100% wool"]);
+    expect(await find("_")).toEqual(["Winter_sale"]);
+    expect(await find("\\")).toEqual([]);
+  });
+});
+
+describe("the products", () => {
+  type Named = { products: { id: string; title: string; image?: { url: string } }[] };
+  const titlesOf = async (...ids: string[]) =>
+    (await read<Named>("products", { id: ids })).products.map(({ title }) => title);
+
+  it("come by their ID in the same order, also when no shopper can see them", async () => {
+    const ids = [6, 1, 777].map((id) => gid("Product", id));
+    const { products } = await read<Named>("products", { id: ids });
+    expect(products).toEqual([
+      { id: ids[0], title: "Draft shirt", isPublished: false },
+      {
+        id: ids[1],
+        title: "Linen shirt",
+        isPublished: true,
+        image: { url: expect.stringContaining("http") },
+      },
+    ]);
+  });
+
+  it("are only those of the store", async () => {
+    expect(await titlesOf(gid("Product", 9))).toEqual([]);
+  });
+
+  it("can be 100 in one request", async () => {
+    const ids = Array.from({ length: 101 }, (_, index) => gid("Product", index + 1));
+    expect(await titlesOf(...ids.slice(0, 100))).toHaveLength(6);
+    expect((await ask("products", { id: ids })).status).toBe(400);
+    expect((await ask("products")).status).toBe(400);
+  });
+});
+
+describe("the preview", () => {
+  type Preview = { products: { id: string; title: string; rule?: string }[]; total: number };
+  const place = { market: gid("Market", 1), locale: "en" };
+  const product = (id: number) => gid("Product", id);
+  const tag = (value: string) => ({ filter: "tag", values: [value] });
+  const save = async (rules: object[]) =>
+    expect((await shop.send("PUT", "rules/draft", { rules })).status).toBe(200);
+  const marksOf = ({ products }: Preview) =>
+    products.map(({ id, rule }) => [Number(id.split("/").pop()), rule]);
+  const search = async (parameters = {}) =>
+    marksOf(await read<Preview>("preview/search", { q: "shirt", ...place, ...parameters }));
+
+  it("shows the draft and the action of each product", async () => {
+    await save([
+      {
+        queries: ["shirt"],
+        pin: [product(2)],
+        boost: [tag("new"), { products: [product(1)] }],
+        bury: [tag("old")],
+      },
+    ]);
+    // The pin of 2 is stronger than its boost, and the bury of 1 and 4 is stronger than their boost.
+    expect(await search()).toEqual([
+      [2, "pin"],
+      [3, undefined],
+      [1, "bury"],
+      [4, "bury"],
+    ]);
+    const shoppers = (await (await shop.search("search", { q: "shirt" })).json()) as Preview;
+    expect(marksOf(shoppers)).toEqual(SHIRTS.map((id) => [id, undefined]));
+  });
+
+  it("shows the action also with an order by price, with filters and on a second page", async () => {
+    await save([{ queries: ["shirt"], boost: [tag("new")], hide: [{ products: [product(3)] }] }]);
+    expect(await search({ sort: "price_asc" })).toEqual([
+      [1, undefined],
+      [2, "boost"],
+      [4, "boost"],
+    ]);
+    expect(await search({ "filter.tag": "old" })).toEqual([
+      [4, "boost"],
+      [1, undefined],
+    ]);
+    expect(await search({ limit: "1", page: "2" })).toEqual([[4, "boost"]]);
+  });
+
+  it("shows a collection", async () => {
+    await save([{ collections: [ALL], pin: [product(1)], bury: [{ products: [product(5)] }] }]);
+    const path = `preview/collections/${encodeURIComponent(ALL)}/products`;
+    expect(marksOf(await read<Preview>(path, place))).toEqual([
+      [1, "pin"],
+      [4, undefined],
+      [3, undefined],
+      [2, undefined],
+      [5, "bury"],
+    ]);
+  });
+
+  it("shows the values for a rule", async () => {
+    await save([]);
+    const { filters } = await read<{ filters: unknown[] }>("preview/search", {
+      ...place,
+      count: "tag",
+    });
+    expect(filters).toEqual([
+      {
+        filter: "filter.tag",
+        values: [
+          { value: "new", label: "new", count: 3 },
+          { value: "old", label: "old", count: 2 },
+          { value: "sale", label: "sale", count: 1 },
+        ],
+      },
+    ]);
+  });
+});
+
+describe("the access", () => {
+  const PATHS = [
+    "store",
+    "collections",
+    `products?id=${encodeURIComponent(gid("Product", 1))}`,
+    `preview/search?q=shirt&locale=en&market=${encodeURIComponent(gid("Market", 1))}`,
+    `preview/collections/${encodeURIComponent(ALL)}/products?locale=en&market=${encodeURIComponent(gid("Market", 1))}`,
+  ];
+
+  it.each(PATHS)(
+    "is for people and secret keys only, and not for a different site: %s",
+    async (path) => {
+      const statusWith = async (key: string) =>
+        (await shop.send("GET", path, undefined, key)).status;
+      expect(await statusWith(shop.secretKey)).toBe(200);
+      expect(await statusWith(shop.publicKey)).toBe(403);
+      expect(await statusWith("sk_wrong")).toBe(401);
+      const answer = await server.asMerchant(shop.domain, `/v1/${path}`, {
+        headers: { origin: "https://evil.example.com" },
+      });
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("access-control-allow-origin")).toBeNull();
+    },
+  );
+
+  it("is only for the own store", async () => {
+    const answer = await shop.send("GET", "collections", undefined, other.secretKey);
+    expect(((await answer.json()) as { total: number }).total).toBe(1);
+  });
+});

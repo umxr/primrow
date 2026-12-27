@@ -39,8 +39,30 @@ async function newStore() {
     const { byCountry, fallback } = await createMarkets(pool).read(id);
     return { ...Object.fromEntries(byCountry), ...(fallback && { fallback }) };
   };
-  return { catalog, start, importAll, read };
+  const listIds = async () =>
+    (await createMarkets(pool).list(id)).map(({ id, countries }) => [id, countries]);
+  return { catalog, start, importAll, read, listIds };
 }
+
+it("lists the markets of the platform, and the one that the other shoppers have first", async () => {
+  const { catalog, start, importAll, listIds } = await newStore();
+  expect(await listIds()).toEqual([]);
+  await importAll({ ...EUROPE, "a germany": ["DE"], old: ["US"] }, "US");
+  const [europe, germany] = [
+    ["europe", ["DE", "FR"]],
+    ["a germany", ["DE"]],
+  ];
+  expect(await listIds()).toEqual([["old", ["US"]], germany, europe]);
+
+  // Without the import, no product is in the new market.
+  await catalog.saveProducts([{ ...HAT, publishedIn: ["old"] }]);
+  await start({ ...EUROPE, "a germany": ["DE"], us: ["US"] }, "US");
+  expect(await listIds()).toEqual([["old", []], germany, europe, ["us", ["US"]]]);
+  await start({ "a germany": ["DE"] }, "DE");
+  await catalog.completeMarkets();
+  await catalog.forgetChanges(await catalog.readChangedProducts());
+  expect(await listIds()).toEqual([germany]);
+});
 
 it("gives a country to its most specific market, and the others to the fallback", async () => {
   const { catalog, start, read } = await newStore();
