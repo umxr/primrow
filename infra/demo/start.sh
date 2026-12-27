@@ -4,12 +4,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+stop() {
+  echo "$1" >&2
+  exit 1
+}
+
+# Docker Compose uses an empty domain of this shell, and not the domain in the file.
+[ -n "${DEMO_DOMAIN:-}" ] || unset DEMO_DOMAIN
 # Docker Compose reads this file. Only the user of the server may read the keys.
 if [ ! -e .env ]; then
-  if [[ ! "${DEMO_DOMAIN:-}" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
-    echo "Set DEMO_DOMAIN to a domain in small letters, such as demo.example.com" >&2
-    exit 1
-  fi
+  [[ "${DEMO_DOMAIN:-}" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] ||
+    stop "Set DEMO_DOMAIN to a domain in small letters, such as demo.example.com"
   password="$(openssl rand -hex 24)"
   # The next start accepts each file with the name .env, so only a complete one gets this name.
   (umask 077 && cat >.env.new <<EOF
@@ -20,9 +25,11 @@ POSTGRES_PASSWORD=$password
 EOF
   )
   mv .env.new .env
-elif [ -n "${DEMO_DOMAIN:-}" ] && ! grep -qxF "DEMO_DOMAIN=$DEMO_DOMAIN" .env; then
-  echo "This server has a different domain in its file .env. To change it, remove the containers, their volumes and .env." >&2
-  exit 1
+else
+  known="$(sed -n 's/^DEMO_DOMAIN=//p' .env | tr -d "\"'")"
+  if [ -n "$known" ] && [ "${DEMO_DOMAIN:-$known}" != "$known" ]; then
+    stop "This server has the domain $known. To change it, change DEMO_DOMAIN and PUBLIC_URL in .env."
+  fi
 fi
 # A person who set their own files, such as the test, keeps them.
 export COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml:infra/demo/compose.yaml}"
