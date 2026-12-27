@@ -241,7 +241,7 @@ interface Tools {
 }
 
 /** Shopify did not do the change, and will not do it later. */
-const isRefusal = (error: unknown) =>
+export const isRefusal = (error: unknown) =>
   error instanceof NoAccessError ||
   (error instanceof ShopifyError && (error.isThrottled || !error.isTransient));
 
