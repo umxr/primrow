@@ -1251,7 +1251,9 @@ it("keeps the search field usable without suggestions", async () => {
   await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
   await go("/collections/socks");
 
-  // Primrow does not answer.
+  // Primrow does not answer, and the list has the products of the last text.
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
   await context.route(/autocomplete/, (route) => route.abort());
   await field().fill("scarf");
   await waitForOptions([]);
