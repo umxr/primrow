@@ -20,7 +20,8 @@ const PROBLEMS: Partial<Record<State, string>> = {
 
 /**
  * Shopify opens the theme editor with the block in its place. The merchant must save it. The names of
- * the blocks are the files in `extensions/storefront/blocks`.
+ * the blocks are the files in `extensions/storefront/blocks`. Shopify does not tell which blocks a
+ * theme has, unless the app can read the themes.
  */
 function editorLinks(shop: string) {
   const app = document.querySelector<HTMLMetaElement>('meta[name="shopify-api-key"]')?.content;
@@ -98,7 +99,8 @@ export function ThemeSetup({ callServer, shop }: { callServer: CallServer; shop:
       </p>
       <p>
         These links open the theme editor for the theme that your shoppers see. Nothing changes for
-        them before you click “Save” there.
+        them before you click “Save” there. Add the products only one time to each page, because
+        each click on the link adds one more block.
       </p>
       <ul>
         <li>

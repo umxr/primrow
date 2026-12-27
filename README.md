@@ -91,7 +91,7 @@ The folder `extensions/storefront` has two blocks for a Shopify theme. One shows
 3. Open the app in the Shopify admin, then open **Primrow in your Shopify theme**. Click **Add the products to the search page**. The theme editor opens with the block **Products and filters**. Hide the product list of the theme there, and save. Do the same with the link for the collection pages.
 4. Click **Turn on the search suggestions**, and save in the theme editor. The search field of the theme then shows products while the shopper writes. Turn off the search suggestions of the theme, if it has them.
 
-The links open the theme that your shoppers see. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.
+The links open the theme that your shoppers see. Each click on a link for the products adds one more block. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.
 
 The server connects the blocks approximately 5 minutes after the import of the catalog. It makes a public key with the name `Theme` and writes it into a metafield of the app, together with `PUBLIC_URL`. A store can have 50 keys, so delete one if the store has no space for this key. The app shows the state of the connection.
 
