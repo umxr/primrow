@@ -96,7 +96,7 @@ copy=~/primrow-copies/$(date +%F-%H%M%S).dump
 docker compose exec -T postgres pg_dump -U primrow --format=custom primrow > "$copy.part" && mv "$copy.part" "$copy"
 ```
 
-A copy that fails keeps the name `.part`, and the older copies stay. Delete the copies that you do not need. For a copy each day, put these commands into a script file and start it with cron. In the crontab itself, the character `%` has a different meaning.
+A copy that fails keeps the name `.part`, and the older copies stay. Delete the copies that you do not need. For a copy each day, put these commands into a script file, and start the file with cron. Write `cd ~/primrow || exit 1` as its first command, with the folder of your clone, because cron starts in a different folder. Look after the first night if there is a new `.dump` file.
 
 - **Keep the `ENCRYPTION_KEY` too.** Without it, the search operates after you go back to a copy, but each merchant must open the app again and make new webhooks.
 - **Protect the copy.** It contains the names and email addresses of the people who use Primrow, and the texts that shoppers searched.
@@ -136,7 +136,7 @@ docker compose up --build --detach --wait
 
 The search does not answer for some seconds while the server starts. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time. Did the update change `shopify.app.toml` or `extensions`? Then also do [the steps for an older app](../README.md#use-your-own-app).
 
-To go back to the older version, use `git checkout` with the version that you wrote down. Then go back to the copy of your data as in step 6, but use `docker compose up --build --detach --wait` as the last command. Before the next update, run `git switch main`.
+To go back to the older version, use `git checkout` with the version that you wrote down. Then go back to the copy of your data as in step 6, but use `docker compose up --build --detach --wait` as the last command. Before the next update, write down your version first, and then run `git switch main`.
 
 ## Watch it
 
