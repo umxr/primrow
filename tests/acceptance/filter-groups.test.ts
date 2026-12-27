@@ -367,8 +367,11 @@ it("keeps the change of a different person", async () => {
   expect((await save("tag", 3))[0]).toBe(409);
   const filters = [{ name: "price" }];
   expect(await (await other.read()).json()).toEqual({ filters, version: 2 });
+  // An old client can send an old answer back. It does not know the status 409.
+  const back = await other.send({ filters, version: 0 });
+  expect([back.status, await back.json()]).toEqual([200, { filters, version: 3 }]);
   // A server of the merchant can replace all filters at each time.
-  expect(await save("type")).toEqual([200, 3]);
+  expect(await save("type")).toEqual([200, 4]);
   for (const basedOn of [-1, 1.5, 2 ** 31]) expect((await save("tag", basedOn))[0]).toBe(400);
 });
 

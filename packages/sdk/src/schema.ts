@@ -2068,7 +2068,7 @@ export interface components {
                 name: string;
             }[];
             /**
-             * @description The store has more options than this list
+             * @description The store can have more options than this list
              * @enum {boolean}
              */
             partial?: true;

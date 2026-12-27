@@ -516,7 +516,7 @@ const AvailableFilters = z
     partial: z
       .literal(true)
       .optional()
-      .openapi({ description: "The store has more options than this list" }),
+      .openapi({ description: "The store can have more options than this list" }),
   })
   .openapi("AvailableFilters");
 const NewDraft = z
