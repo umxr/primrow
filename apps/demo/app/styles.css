@@ -196,10 +196,14 @@ summary {
 .products {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
 }
+main[aria-busy="true"],
 .products[aria-busy="true"] {
   opacity: 0.5;
-  /* A fast answer must not make the list blink. */
+  /* A fast answer must not make the page blink. */
   transition: opacity 0.1s 0.15s;
+}
+main[aria-busy="true"] .products {
+  opacity: 1;
 }
 .products > li {
   background: var(--panel);
@@ -254,8 +258,12 @@ summary {
 }
 @media (prefers-reduced-motion: reduce) {
   .switch input,
-  .switch input::before,
-  .products[aria-busy="true"] {
+  .switch input::before {
     transition: none;
+  }
+  /* The wait before the change stays. */
+  main[aria-busy="true"],
+  .products[aria-busy="true"] {
+    transition-duration: 0s;
   }
 }

@@ -10,6 +10,7 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useNavigation,
 } from "react-router";
 import icon from "../../../assets/icon.svg";
 import type { Route } from "./+types/root.ts";
@@ -24,6 +25,7 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
+  const { state } = useNavigation();
   return (
     <html lang={LOCALE}>
       <head>
@@ -40,7 +42,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </Link>
           <SearchBox />
         </header>
-        <main>{children}</main>
+        <main aria-busy={state !== "idle"}>{children}</main>
         <footer>
           <a href={CODE}>Code</a> <a href={`${CODE}#start-the-full-system`}>Host it yourself</a>
         </footer>

@@ -9,6 +9,10 @@ const IDS = new Set(products.map(({ id }) => id));
 const refuse = (status: number) =>
   Response.json({ error: "The demo refused the rule" }, { status });
 
+/** Without it, a link to this address writes a long error into the log. */
+export const loader = () =>
+  Response.json({ error: "Use POST" }, { status: 405, headers: { Allow: "POST" } });
+
 /**
  * Searches with the rule of one visitor, which Primrow does not save. The secret key stays on this
  * server. The address has the parameters of the page.
