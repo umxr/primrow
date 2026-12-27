@@ -482,7 +482,7 @@ it("keeps each click, also while Primrow prepares an answer", async () => {
   await page.getByLabel(/^En stock/).check();
   expect(await titles()).toHaveLength(1);
   await waitForTitles([ATTACK, "Linen shirt"]);
-  expect(page.url()).not.toContain("Color");
+  expect(page.url()).not.toContain("Couleur");
   expect(await page.getByLabel("Rouge (1)").isChecked()).toBe(false);
 
   // The block does not show this filter, and a page after the first one.
@@ -573,6 +573,21 @@ it("sends only values that Primrow accepts", async () => {
   await go(`/collections/summer?${others.slice(1).join("&")}&filter.price.min=1`);
   await page.getByText("Filtres (10)").waitFor();
   expect([await min.isDisabled(), await max.isDisabled()]).toEqual([false, false]);
+});
+
+it("shows no title for a filter without values", async () => {
+  // The socks have no color, and the shirts have one.
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+  await page.getByRole("group", { name: "Marque" }).waitFor();
+  expect(await page.locator("legend").allTextContents()).not.toContain("Couleur");
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(await page.locator("legend").allTextContents()).toContain("Couleur");
+  // Without a product, the shopper can still change the price.
+  await go("/collections/summer?filter.price.min=5000");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect(await page.locator("legend").allTextContents()).toEqual(["Prix"]);
 });
 
 it("lets the shopper remove a filter that the store does not show", async () => {
