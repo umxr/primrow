@@ -99,8 +99,9 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
   const [versions, setVersions] = useState<Version[]>();
   const [keys, setKeys] = useState<{ id: string; name: string }[]>();
   const [error, setError] = useState<string>();
-  /** The version that comes back with the next click, and the draft that goes away then. */
-  const [selected, setSelected] = useState<{ version: number; draft: Draft }>();
+  /** The version that comes back with the next click, and what goes away then. */
+  const [selected, setSelected] = useState<{ version: number; draft: Draft; replaces?: number }>();
+  const [isRestoring, setIsRestoring] = useState(false);
   const isBusy = useRef(false);
   const tellLost = useLost(onLost);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -113,6 +114,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     ]);
     setVersions(history.versions);
     setKeys(named.keys);
+    return history.versions;
   }, [callServer]);
   useEffect(() => {
     allSaved()
@@ -135,12 +137,18 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     setError(undefined);
     try {
       if (selected?.version !== version) {
-        const draft = await callServer<Draft>("GET", "/v1/rules/draft");
-        return setSelected({ version, draft });
+        // A different person can publish after this page opened, and the person must see it.
+        const [draft, [last]] = await Promise.all([
+          callServer<Draft>("GET", "/v1/rules/draft"),
+          load(),
+        ]);
+        return setSelected({ version, draft, ...(last && { replaces: last.version }) });
       }
-      const basedOn = selected.draft.version;
+      const { draft, replaces } = selected;
+      const data = { basedOn: draft.version, replaces };
       const isDone = askBeforeClose();
-      await callServer("POST", `${VERSIONS}/${version}/restore`, { basedOn }).finally(isDone);
+      setIsRestoring(true);
+      await callServer("POST", `${VERSIONS}/${version}/restore`, data).finally(isDone);
       setSelected(undefined);
       // The version is back, also when the page cannot read the new list.
       await load().catch((error: Error) => setError(error.message));
@@ -149,14 +157,24 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     } catch (error) {
       setSelected(undefined);
       const text = isStale(error)
-        ? "A different person changed the rules at the same time, so nothing came back. Try again."
+        ? "A different person changed or published the rules at the same time, so nothing came back. Try again."
         : (error as Error).message;
       setError(text);
       tellLost(text);
-      await load().catch(() => {});
+      const all = await load().catch(() => undefined);
+      // The button with the focus goes away with its version.
+      if (all && !all.some((one) => one.version === version)) heading.current?.focus();
     } finally {
       isBusy.current = false;
+      setIsRestoring(false);
     }
+  }
+  function keep(event: MouseEvent<HTMLButtonElement>) {
+    // After a double click on the button before it, this button is below the mouse.
+    if (isBusy.current || !isDecision(event)) return;
+    const { previousElementSibling: before } = event.currentTarget;
+    if (before instanceof HTMLElement) before.focus();
+    setSelected(undefined);
   }
 
   return (
@@ -184,13 +202,14 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
                   <div className="buttons">
                     <button
                       type="button"
+                      aria-disabled={isRestoring}
                       onKeyDown={ignoreHeldKey}
                       onClick={(event) => restore(version, event)}
                     >
                       {isSelected ? "Confirm: bring" : "Bring"} version {version} back
                     </button>
                     {isSelected && (
-                      <button type="button" onClick={() => setSelected(undefined)}>
+                      <button type="button" aria-disabled={isRestoring} onClick={keep}>
                         Keep the rules
                       </button>
                     )}
@@ -199,8 +218,12 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
               </div>
               {isSelected && (
                 <p role="status" className="note">
-                  Shoppers then get version {version} after 10 seconds at most.
-                  {!selected.draft.published && " The changes that nobody published go away."}
+                  {isRestoring
+                    ? `Bringing version ${version} back…`
+                    : `Shoppers then get version ${version} after 10 seconds at most.`}
+                  {!isRestoring &&
+                    !selected.draft.published &&
+                    " The changes that nobody published go away."}
                 </p>
               )}
               <p className="detail">
@@ -213,7 +236,9 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
                   .join(". ")}
               </p>
               {before === undefined && versions.length >= MAX_VERSIONS ? (
-                <p className="detail">Primrow does not have the version before this one.</p>
+                <p className="detail">
+                  Primrow keeps {MAX_VERSIONS} versions, so it cannot tell the changes of this one.
+                </p>
               ) : (
                 <Changes {...{ callServer, version, before }} />
               )}

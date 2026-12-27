@@ -562,6 +562,57 @@ it("does not trust an answer from before the failure of a save", async () => {
   await told("status", "not saved");
 });
 
+it("reads the filters again after a read that failed, and then forgets the alert", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await waitForNames("Vendor", "Price");
+  const late = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/v1/filters", async (route) => {
+    if (route.request().method() === "PUT" || ++reads > 1) return route.abort();
+    const response = await route.fetch();
+    await late.promise;
+    await route.fulfill({ response });
+  });
+  // This read starts before the failure of the save, and its answer comes after it.
+  await button("People and keys").click();
+  const isAsked = page.waitForRequest("**/v1/filters");
+  await button("Filters").click();
+  await isAsked;
+  await button("Move Vendor later").click();
+  await button("Save").click();
+  await told("alert", "The server does not answer");
+  await button("Discard").click();
+  await vi.waitFor(() => expect(reads).toBe(2), WAIT);
+  await told("alert", "The server does not answer");
+  late.resolve();
+  await sleep(300);
+  expect(await page.getByRole("alert").count()).toBe(1);
+  // The person can try again.
+  expect(await button("Discard").getAttribute("aria-disabled")).toBe("false");
+  expect(await button("Save").getAttribute("aria-disabled")).toBe("true");
+  await page.unroute("**/v1/filters");
+  await button("Discard").click();
+  await told("status", /^Saved/);
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
+it("forgets the alert of a read after a good save", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await button("Move Vendor later").click();
+  await page.route("**/v1/filters", (route) => route.abort());
+  await button("Discard").click();
+  await told("alert", "The server does not answer");
+  await page.unroute("**/v1/filters");
+  await button("Move Vendor later").click();
+  await button("Save").click();
+  await told("status", /^Saved/);
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
 it("has nothing to save when a different person saved the same filters", async () => {
   const shop = await newShop();
   await shop.save({ name: "vendor" }, { name: "price" });

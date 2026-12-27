@@ -240,8 +240,9 @@ it("brings an old version back with the keyboard, and shoppers get it", async ()
   await page.keyboard.press("Enter");
   await button("Bring version 1 back").waitFor();
   expect((await shop.draft()).version).toBe(2);
-
-  await button("Bring version 1 back").focus();
+  // The button with the focus went away.
+  const focused = () => page.evaluate(() => document.activeElement?.textContent);
+  expect(await focused()).toBe("Bring version 1 back");
   await page.keyboard.press("Enter");
   await button("Confirm: bring version 1 back").waitFor();
   await page.keyboard.press("Enter");
@@ -249,7 +250,7 @@ it("brings an old version back with the keyboard, and shoppers get it", async ()
   await entry(3).getByText("Brought version 1 back").waitFor();
   await entry(3).getByText("Shoppers have this version").waitFor();
   // The next Tab key must not start at the top of the page.
-  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("History");
+  expect(await focused()).toBe("History");
   await expect.poll(shop.firstForShopper, IN_TIME).toBe(products(3)[0]);
   expect(await changesOf(3)).toEqual(["“shirt”: Pin has 1 more product and 1 less."]);
 });
@@ -276,6 +277,122 @@ it("tells that changes go away, and does not remove those that the person did no
   await waitForVersions(4, 2, 1);
   expect(await page.getByRole("alert").count()).toBe(0);
   expect(await shop.draft()).toMatchObject({ version: 4, published: true });
+});
+
+it("does not replace a publication that the person did not see", async () => {
+  const shop = await newShop();
+  await shop.publish([{ queries: ["shirt"], pin: products(3) }]);
+  await shop.publish([{ queries: ["shirt"], pin: products(2) }]);
+  await open(shop);
+  await waitForVersions(2, 1);
+  // A different person publishes before the first click, and the page shows it.
+  await shop.publish([{ queries: ["shirt"], pin: products(1) }]);
+  await button("Bring version 1 back").click();
+  await waitForVersions(3, 2, 1);
+  await entry(3).getByText("Shoppers have this version").waitFor();
+  // Nothing goes away that nobody published.
+  await told("status", "Shoppers then get version 1");
+  expect(await page.getByRole("status").getByText("go away").count()).toBe(0);
+  await button("Keep the rules").click();
+
+  // A publication between the two clicks does not change the number of the draft.
+  const version = await shop.save([{ queries: ["shirt"], pin: products(2, 1) }]);
+  await button("Bring version 1 back").click();
+  await told("status", "The changes that nobody published go away");
+  expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
+  await button("Confirm: bring version 1 back").click();
+  await told("alert", "different person");
+  await waitForVersions(4, 3, 2, 1);
+  expect(await shop.draft()).toMatchObject({ version: 4, published: true });
+});
+
+it("tells that a version is on its way, and does not promise to stop it", async () => {
+  const shop = await newShop();
+  await shop.publish([{ queries: ["shirt"], pin: products(3) }]);
+  await shop.publish([{ queries: ["shirt"], pin: products(2) }]);
+  await open(shop);
+  let restores = 0;
+  const released = Promise.withResolvers<void>();
+  await page.route("**/restore", async (route) => {
+    restores++;
+    await released.promise;
+    await route.continue();
+  });
+  await button("Bring version 1 back").click();
+  await button("Confirm: bring version 1 back").click();
+  await told("status", "Bringing version 1 back…");
+  for (const name of ["Keep the rules", "Confirm: bring version 1 back"]) {
+    expect(await button(name).getAttribute("aria-disabled"), name).toBe("true");
+    await button(name).click({ force: true });
+  }
+  await told("status", "Bringing version 1 back…");
+  released.resolve();
+  await waitForVersions(3, 2, 1);
+  expect(restores).toBe(1);
+});
+
+it("brings nothing back with a double click or a held key", async () => {
+  const shop = await newShop();
+  await shop.publish([{ queries: ["shirt"], pin: products(3) }]);
+  await shop.publish([{ queries: ["shirt"], pin: products(2) }]);
+  await open(shop);
+  const confirm = button("Confirm: bring version 1 back");
+  // The server answers between the two clicks.
+  await button("Bring version 1 back").dblclick({ delay: 150 });
+  await confirm.waitFor();
+  // On a narrow page, the second click can come to this button.
+  await confirm.dispatchEvent("click", { detail: 2 });
+  await sleep(300);
+  await waitForVersions(2, 1);
+  await confirm.click({ clickCount: 2 });
+  await sleep(300);
+  await waitForVersions(3, 2, 1);
+  await button("Bring version 2 back").focus();
+  await page.keyboard.down("Enter");
+  await button("Confirm: bring version 2 back").waitFor();
+  for (let repeats = 0; repeats < 3; repeats++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await sleep(300);
+  await waitForVersions(3, 2, 1);
+});
+
+it("tells the times and the name of a rule", async () => {
+  const shop = await newShop();
+  const usual = { queries: ["shirt"], pin: products(2) };
+  const sale = { queries: ["shirt"], startsAt: "2030-05-01T09:00:00Z", pin: products(1) };
+  await shop.publish([sale, usual]);
+  await shop.publish([{ ...sale, startsAt: "2030-05-02T09:00:00Z" }, usual]);
+  await shop.publish([usual]);
+  await shop.publish([{ ...usual, name: "Best" }]);
+  await open(shop);
+  await waitForVersions(4, 3, 2, 1);
+  const from = (day: number) => `^“shirt” \\(from ${day} May 2030, \\d\\d:00\\): `;
+  expect(await changesOf(1)).toEqual([
+    expect.stringMatching(new RegExp(from(1))),
+    "“shirt”: Pin has 1 more product.",
+  ]);
+  expect(await changesOf(2)).toEqual([
+    expect.stringMatching(new RegExp(`${from(2)}Pin has 1 more product\\.$`)),
+    expect.stringMatching(new RegExp(`${from(1)}the rule is gone\\.$`)),
+  ]);
+  expect(await changesOf(3)).toEqual([
+    expect.stringMatching(new RegExp(`${from(2)}the rule is gone\\.$`)),
+  ]);
+  expect(await changesOf(4)).toEqual(["“shirt”: Its name is now “Best”."]);
+});
+
+it("tells why it does not know the changes of the oldest version", async () => {
+  const shop = await newShop();
+  const versions = Array.from({ length: 100 }, (_, place) => ({
+    version: 200 - place,
+    publishedAt: "2027-01-01T09:00:00.000Z",
+    changedBy: [],
+  }));
+  await page.route("**/v1/rules/versions", (route) => route.fulfill({ json: { versions } }));
+  await open(shop);
+  await entry(101).getByText("Primrow keeps 100 versions").waitFor();
+  expect(await entry(101).getByText("Changes", { exact: true }).count()).toBe(0);
+  expect(await entry(102).getByText("Changes", { exact: true }).count()).toBe(1);
 });
 
 it("knows the work of a different view, and tells there when nothing came back", async () => {

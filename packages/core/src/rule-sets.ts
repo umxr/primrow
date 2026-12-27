@@ -96,12 +96,13 @@ export interface RuleSets {
   /**
    * Publishes the content of an old version again, as a new version. Gives undefined for a version
    * that the merchant did not publish. Throws a StaleVersionError when `basedOn` is not the last
-   * version, or when it is absent and the draft has changes that nobody published.
+   * version, or when it is absent and the draft has changes that nobody published. Also throws it when
+   * `replaces` is not the last published version, because a publication keeps the number of the draft.
    */
   restore(
     storeId: StoreId,
     version: number,
-    options?: ChangeOptions,
+    options?: ChangeOptions & { replaces?: number | undefined },
   ): Promise<PublishedVersion | undefined>;
   /** The last published version is first. */
   listVersions(storeId: StoreId): Promise<PublishedVersion[]>;
@@ -216,12 +217,23 @@ export function createRuleSets(pool: Pool): RuleSets {
         return toPublished(rows[0]);
       }),
 
-    restore: (storeId, version, { by, basedOn } = {}) =>
+    restore: (storeId, version, { by, basedOn, replaces } = {}) =>
       change(storeId, async (client, last) => {
         if (basedOn !== undefined ? basedOn !== last.version : last.isDraft) {
           throw new StaleVersionError(
             `The draft has version ${last.version}. To remove its changes, send this number as basedOn`,
           );
+        }
+        if (replaces !== undefined) {
+          const { rows } = await client.query<{ version: number }>(
+            `select coalesce(max(version), 0) as version from rule_version
+             where store_id = $1 and published_at is not null`,
+            [storeId],
+          );
+          const live = rows[0]?.version;
+          if (live !== replaces) {
+            throw new StaleVersionError(`Shoppers now have version ${live}, not ${replaces}`);
+          }
         }
         const { rows } = await client.query<PublishedRow>(
           `insert into rule_version

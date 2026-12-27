@@ -1,6 +1,5 @@
 import {
   ACTION_NAMES,
-  type Condition,
   type Draft,
   describe,
   describeRedirect,
@@ -17,8 +16,8 @@ export type RuleSet = Pick<Draft, "rules" | "synonyms" | "redirects">;
 function compare(before: string[], after: string[]) {
   const [old, now] = [new Set(before), new Set(after)];
   return {
-    added: after.filter((one) => !old.has(one)),
-    removed: before.filter((one) => !now.has(one)),
+    added: [...now].filter((one) => !old.has(one)),
+    removed: [...old].filter((one) => !now.has(one)),
   };
 }
 
@@ -38,39 +37,61 @@ function describeProducts(name: string, before: string[], after: string[]) {
 
 const idsOf = (parts: RuleProducts[] = []) =>
   parts.flatMap((one) => ("products" in one ? one.products : []));
-const conditionsOf = (parts: RuleProducts[] = []) =>
-  parts.flatMap((one) => ("filter" in one ? [JSON.stringify(one)] : []));
-const toText = (condition: string) => describe(JSON.parse(condition) as Condition);
+/** The values of each filter. A product with one of them is in the action, whatever their order. */
+function valuesOf(parts: RuleProducts[] = []) {
+  const all = new Map<string, string[]>();
+  for (const one of parts) {
+    if ("filter" in one) all.set(one.filter, [...(all.get(one.filter) ?? []), ...one.values]);
+  }
+  return all;
+}
 
 function describeRule(before: Rule, after: Rule) {
   const pins = describeProducts(ACTION_NAMES.pin, before.pin ?? [], after.pin ?? []);
   const others = GROUP_ACTIONS.flatMap((action) => {
     const name = ACTION_NAMES[action];
-    const { added, removed } = compare(conditionsOf(before[action]), conditionsOf(after[action]));
+    const [old, now] = [valuesOf(before[action]), valuesOf(after[action])];
+    const filters = [...new Set([...now.keys(), ...old.keys()])].map((filter) => ({
+      filter,
+      ...compare(old.get(filter) ?? [], now.get(filter) ?? []),
+    }));
+    const tell = (text: string, filter: string, values: string[]) =>
+      values.length > 0 ? [`${name} ${text} products with ${describe({ filter, values })}.`] : [];
     return [
       ...describeProducts(name, idsOf(before[action]), idsOf(after[action])),
-      ...added.map((one) => `${name} now has products with ${toText(one)}.`),
-      ...removed.map((one) => `${name} no longer has products with ${toText(one)}.`),
+      ...filters.flatMap(({ filter, added }) => tell("now has", filter, added)),
+      ...filters.flatMap(({ filter, removed }) => tell("no longer has", filter, removed)),
     ];
   });
-  return [...pins, ...others].join(" ");
+  return [...pins, ...others];
 }
 
-/** Two rules are the same rule when they are for the same texts, collections and times. */
-function byLists(rules: Rule[]) {
-  const all = new Map<string, Rule>();
-  for (const rule of rules) {
-    const lists = JSON.stringify([
-      rule.queries ?? [],
-      rule.collections ?? [],
-      rule.startsAt,
-      rule.endsAt,
-    ]);
-    let count = 0;
-    while (all.has(`${lists} ${count}`)) count++;
-    all.set(`${lists} ${count}`, rule);
+/** Two rules can be the same rule when they are for the same texts, collections and times. */
+const listsOf = ({ queries = [], collections = [], startsAt, endsAt }: Rule) =>
+  JSON.stringify([
+    queries.toSorted(),
+    collections.toSorted(),
+    startsAt && Date.parse(startsAt),
+    endsAt && Date.parse(endsAt),
+  ]);
+
+/** Gives the place of each rule in the first version, or undefined for a new rule. */
+function findOld(before: Rule[], after: Rule[]) {
+  const free = new Set(before.keys());
+  const places = after.map((): number | undefined => undefined);
+  // A rule without a change comes first. More than one rule can be for the same list.
+  for (const textOf of [(rule: Rule) => JSON.stringify(rule), listsOf]) {
+    const texts = before.map(textOf);
+    for (const [place, rule] of after.entries()) {
+      if (places[place] !== undefined) continue;
+      const text = textOf(rule);
+      const old = [...free].find((place) => texts[place] === text);
+      if (old === undefined) continue;
+      places[place] = old;
+      free.delete(old);
+    }
   }
-  return all;
+  return { places, removed: [...free].flatMap((place) => before[place] ?? []) };
 }
 
 /** Tells in words what is different in the second version. */
@@ -79,22 +100,22 @@ export function describeChanges(
   after: RuleSet,
   titleOf: (collection: string) => string,
 ): string[] {
-  const nameOf = ({ queries = [], collections = [], ...times }: Rule) => {
+  const nameOf = ({ queries = [], collections = [], ...rule }: Rule) => {
     const lists = [...queries.map((text) => `“${text}”`), ...collections.map(titleOf)].join(", ");
-    return isPlan(times) ? `${lists} (${describeTimes(times)})` : lists;
+    return isPlan(rule) ? `${lists} (${describeTimes(rule)})` : lists;
   };
-  const [old, now] = [byLists(before.rules), byLists(after.rules)];
-  const changed = [...now].flatMap(([lists, rule]) => {
-    const text = describeRule(old.get(lists) ?? {}, rule);
-    return text ? [`${nameOf(rule)}: ${text}`] : [];
+  const { places, removed } = findOld(before.rules, after.rules);
+  const changed = after.rules.flatMap((rule, place) => {
+    const old = before.rules[places[place] ?? -1];
+    const texts = describeRule(old ?? {}, rule);
+    if (old && old.name !== rule.name) {
+      texts.push(rule.name ? `Its name is now “${rule.name}”.` : "It has no name now.");
+    }
+    return texts.length > 0 ? [`${nameOf(rule)}: ${texts.join(" ")}`] : [];
   });
-  const removed = [...old].flatMap(([lists, rule]) =>
-    now.has(lists) ? [] : [`${nameOf(rule)}: the rule is gone.`],
-  );
   // The order decides between the pinned products of two rules.
-  const kept = (all: Map<string, Rule>, other: Map<string, Rule>) =>
-    [...all.keys()].filter((lists) => other.has(lists)).join("\n");
-  const isSameOrder = kept(old, now) === kept(now, old);
+  const kept = places.filter((place) => place !== undefined);
+  const isSameOrder = kept.every((place, index) => place > (kept[index - 1] ?? -1));
 
   const describeTexts = <T>(name: string, describe: (one: T) => string, from?: T[], to?: T[]) => {
     const texts = compare((from ?? []).map(describe), (to ?? []).map(describe));
@@ -105,7 +126,7 @@ export function describeChanges(
   };
   return [
     ...changed,
-    ...removed,
+    ...removed.map((rule) => `${nameOf(rule)}: the rule is gone.`),
     ...(isSameOrder ? [] : ["The rules have a different order."]),
     ...describeTexts("Synonym", describeSynonym, before.synonyms, after.synonyms),
     ...describeTexts("Redirect", describeRedirect, before.redirects, after.redirects),
