@@ -42,6 +42,8 @@ export async function action({ request }: Route.ActionArgs) {
     console.error(`Primrow refused a rule with status ${answer.status}`);
     return refuse(answer.status);
   } catch (error) {
+    // The visitor made a different change before the answer. Nobody reads this one.
+    if (request.signal.aborted) return refuse(499);
     console.error("Primrow gave no answer to a rule:", (error as Error).name);
     return refuse(503);
   }
