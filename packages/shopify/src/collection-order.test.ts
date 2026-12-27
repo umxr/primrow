@@ -126,7 +126,13 @@ async function installShop(products: TestProduct[], collections: TestCollection[
       (await catalog.readCollectionForShopper(gid("Collection", id), context))?.productIds ?? [],
     order: (id: number, productIds: string[]) =>
       server.orderCollection(installation, gid("Collection", id), productIds),
-    restore: (id: number) => server.restoreCollection(installation, gid("Collection", id)),
+    async restore(id: number) {
+      await pool.query(
+        "update shopify_collection_order set is_wanted = false where shop = $1 and collection_id = $2",
+        [domain, gid("Collection", id)],
+      );
+      return server.restoreCollection(installation, gid("Collection", id));
+    },
     /** The number of the collections whose order Primrow must give back. */
     async countSaved() {
       const { rowCount } = await pool.query(

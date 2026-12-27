@@ -329,7 +329,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       return reply(200, {
         access_token: secret("shpat_"),
         refresh_token: secret("shprt_"),
-        scope: "read_products,read_locales,read_markets,read_translations,read_publications",
+        scope: [
+          "read_products,read_locales,read_markets,read_translations,read_publications",
+          ...(shop.canWrite ? ["write_products"] : []),
+        ].join(","),
         expires_in: 3600,
         refresh_token_expires_in: 7_776_000,
       });
