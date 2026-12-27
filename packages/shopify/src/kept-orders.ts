@@ -151,11 +151,19 @@ const update = (changes: string) =>
   `update shopify_collection_order set ${changes}
    where shop = $1 and collection_id = $2 and is_wanted = $3`;
 const TRY_SOON = update("due_at = now() + interval '3 seconds'");
-/** A change on Shopify during the write can be from the merchant, and then the next check looks. */
+/**
+ * A new `seen_at` tells of a change on Shopify or of a new request during the work. Then the result
+ * is old, and the next check comes at the time that this event gave, or earlier.
+ */
+const IS_NEWEST = "seen_at::text is not distinct from $4";
 const COMPLETE = update(`
-  written = case when seen_at::text is not distinct from $4 then $5::bytea end,
-  written_at = coalesce(written_at, now()), attempts = 0, failure = null,
-  due_at = now() + $6 * interval '1 second'`);
+  written = case when ${IS_NEWEST} then $5::bytea end,
+  written_at = case when ${IS_NEWEST} then coalesce(written_at, now()) else written_at end,
+  attempts = 0, failure = null,
+  due_at = least(
+    case when not (${IS_NEWEST}) then due_at end,
+    now() + $6 * interval '1 second'
+  )`);
 const SKIP = update("due_at = now() + $4 * interval '1 second'");
 /** `least` ignores null. Without an answer to a change, a try before the end of its time fails. */
 const FAIL = update(`
