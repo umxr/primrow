@@ -43,6 +43,11 @@ run "release" {
   }
 
   assert {
+    condition     = length(regexall("(?m)^ *apt-get ", aws_lightsail_instance.server.user_data)) == 0
+    error_message = "Ubuntu can use apt at the same time. A plain apt-get then stops the installation, so use `retry`."
+  }
+
+  assert {
     condition     = length(aws_budgets_budget.server) == 0 && length(aws_route53_record.server) == 0
     error_message = "Without an email address and a zone, there is no alert and no record."
   }

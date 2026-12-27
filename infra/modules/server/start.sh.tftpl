@@ -9,18 +9,27 @@ mkswap /swapfile
 swapon /swapfile
 echo '/swapfile none swap sw 0 0' >>/etc/fstab
 
+# Ubuntu can use apt at the same time for its own updates, and apt-get does not wait for all its locks.
+# A server on the internet can also be away for a moment.
+retry() {
+  for _ in $(seq 60); do
+    "$@" && return
+    sleep 5
+  done
+  return 1
+}
+# `update` succeeds when it gets no list, so each try does both.
+add_packages() { apt-get update && apt-get install -y "$@"; }
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y ca-certificates curl git openssl
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+retry add_packages ca-certificates curl git openssl
+retry curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
   >/etc/apt/sources.list.d/docker.list
 mkdir -p /etc/docker
 echo '{ "log-driver": "local" }' >/etc/docker/daemon.json
-apt-get update
-apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+retry add_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-git clone --quiet https://github.com/umxr/primrow.git /opt/primrow
+retry git clone --quiet https://github.com/umxr/primrow.git /opt/primrow
 cd /opt/primrow
 git checkout --quiet --detach ${commit}
 DEMO_DOMAIN=${domain} ./infra/demo/start.sh

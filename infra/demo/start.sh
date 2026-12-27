@@ -4,18 +4,34 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+stop() {
+  echo "$1" >&2
+  exit 1
+}
+
+# Docker Compose uses an empty domain of this shell, and not the domain in the file.
+[ -n "${DEMO_DOMAIN:-}" ] || unset DEMO_DOMAIN
+known=""
+if [ -e .env ]; then known="$(sed -n 's/^DEMO_DOMAIN=//p' .env | tail -n 1 | tr -d "\"'")"; fi
+if [ -n "$known" ] && [ "${DEMO_DOMAIN:-$known}" != "$known" ]; then
+  stop "This server has the domain $known. To change it, change DEMO_DOMAIN and PUBLIC_URL in .env, and the DNS records."
+fi
+# The same domains as infra/modules/server/variables.tf.
+[[ "${DEMO_DOMAIN:-$known}" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] ||
+  stop "Set DEMO_DOMAIN to a domain in small letters, such as demo.example.com"
+
 # Docker Compose reads this file. Only the user of the server may read the keys.
 if [ ! -e .env ]; then
-  # A failure after the file exists leaves a file that the next start accepts, so these come first.
-  : "${DEMO_DOMAIN:?Set DEMO_DOMAIN, such as demo.example.com}"
   password="$(openssl rand -hex 24)"
-  (umask 077 && cat >.env <<EOF
+  # The next start accepts each file with the name .env, so only a complete one gets this name.
+  (umask 077 && cat >.env.new <<EOF
 DEMO_DOMAIN=$DEMO_DOMAIN
 PUBLIC_URL=https://search.$DEMO_DOMAIN
 TRUSTED_PROXIES=1
 POSTGRES_PASSWORD=$password
 EOF
   )
+  mv .env.new .env
 fi
 # A person who set their own files, such as the test, keeps them.
 export COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml:infra/demo/compose.yaml}"
@@ -26,13 +42,16 @@ docker compose up --build --detach --wait server
 docker compose build demo
 DATABASE_URL="$(docker compose exec -T server printenv DATABASE_URL)"
 export DATABASE_URL
-set -a
-# shellcheck source=/dev/null
-. ./.env
-set +a
-docker compose run --rm --no-deps -T -e DATABASE_URL -e DEMO_STORE_ID -e VITE_PRIMROW_KEY \
-  -e PRIMROW_SECRET_KEY demo node apps/demo/seed.ts </dev/null |
-  # A second start gives the ID of the same store again.
-  while read -r setting; do grep -qxF "$setting" .env || echo "$setting" >>.env; done
+# In a subshell, because Docker Compose uses an old key of this shell and not the new one in the file.
+(
+  set -a
+  # shellcheck source=/dev/null
+  . ./.env
+  set +a
+  docker compose run --rm --no-deps -T -e DATABASE_URL -e DEMO_STORE_ID -e VITE_PRIMROW_KEY \
+    -e PRIMROW_SECRET_KEY demo node apps/demo/seed.ts </dev/null
+) |
+  # A second start gives the ID of the same store again. A file of a person can end without a new line.
+  while read -r setting; do grep -qxF "$setting" .env || printf '\n%s\n' "$setting" >>.env; done
 
 docker compose up --build --detach --wait
