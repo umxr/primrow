@@ -335,8 +335,10 @@ it("gives the same numbers after each count, also with a visit of a robot", asyn
     database.run(
       `insert into search_total (store_id, day, market_id, text, searches)
        select store_id, ${TODAY} - interval '26 months', market_id, 'ancient', 1
-       from search_total limit 1`,
+       from event limit 1`,
     );
+  // The first count sees all days.
+  await database.run("delete from search_total");
   for (const day of [0, 1, 2]) {
     for (const start of ["01:00", "23:00"]) {
       await visit(day, [{ search: "each day", as: "a", total: 1 }], { start });
