@@ -270,6 +270,34 @@ it("refuses days that are not correct", async () => {
   }
 });
 
+it("counts an order that comes after the first count", async () => {
+  await visit(1, [
+    { search: "late", as: "a", total: 1 },
+    { click: "a", product: 1 },
+  ]);
+  const order = () =>
+    database.run(
+      `insert into event (store_id, id, line, session, market_id, type, product_id, quantity, amount, currency, at)
+       select store_id, gen_random_uuid(), 0, session, market_id, 'order', product_id, 1, 5.10, 'GBP', at
+       from event where type = 'click' and session = (select session from event where text = 'late')`,
+    );
+  const late = async () => {
+    const { texts } = await read({ from: dayBefore(1) });
+    const { ordered, revenue } = texts.find(({ text }) => text === "late") ?? {};
+    return [ordered, revenue?.[0]?.amount];
+  };
+  for (const [ordered, amount] of [
+    [0, undefined],
+    [1, "5.10"],
+    [1, "10.20"],
+  ]) {
+    if (amount) await order();
+    await server.stop();
+    await server.start();
+    await expect.poll(late, { timeout: 10_000 }).toEqual([ordered, amount]);
+  }
+}, 40_000);
+
 it("keeps the totals after the events are away, but not for more than 25 months", async () => {
   const totals = async () => Number(await database.run("select count(*) from search_total"));
   const before = await read({ from: dayBefore(3) });
