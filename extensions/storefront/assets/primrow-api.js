@@ -62,8 +62,11 @@ const loadEvents = () => (events ??= import("./primrow-events.js"));
 /** Loads all that `tell` needs, because the page has no time for it after a click. */
 export const prepareEvents = () =>
   loadEvents()
-    .then(({ loadConsent }) => loadConsent())
+    .then((script) => script.prepare())
     .catch(console.error);
+
+// The shopper can take the consent back on a page without a search.
+document.addEventListener("visitorConsentCollected", prepareEvents);
 
 /** @param {Parameters<typeof import("./primrow-events.js").tell>} action */
 export const tell = (...action) =>

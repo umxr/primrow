@@ -24,7 +24,7 @@ const shopify = () => /** @type {{ Shopify?: Shopify }} */ (window).Shopify;
 
 /** @type {Promise<void> | undefined} */
 let loading;
-export const loadConsent = () =>
+const loadConsent = () =>
   (loading ??= new Promise((resolve) => {
     const { customerPrivacy, loadFeatures } = shopify() ?? {};
     if (customerPrivacy || !loadFeatures) return resolve();
@@ -48,24 +48,31 @@ function readVisit() {
   return { id: crypto.randomUUID(), time: 0, searches: {} };
 }
 
+/** Without the consent, the browser keeps nothing. */
+export async function prepare() {
+  await loadConsent();
+  if (shopify()?.customerPrivacy?.analyticsProcessingAllowed() === false) {
+    localStorage.removeItem(NAME);
+  }
+}
+
 /** @type {Parameters<typeof tell>[]} */
 let waiting = [];
 
 /**
- * Without the consent, the browser keeps nothing and sends nothing. The page remembers the action,
- * because the shopper can answer after the first search.
+ * Without the consent, this sends nothing. The page remembers the action, because the shopper can
+ * answer after the first search.
  *
  * @param {DOMStringMap} data What the Liquid block writes into the attributes of its element.
  * @param {Search} search
  * @param {Click} [click]
  */
 export async function tell(data, search, click) {
-  await loadConsent();
+  await prepare();
   const { designMode, customerPrivacy } = shopify() ?? {};
   // The merchant is not a shopper.
   if (designMode || !customerPrivacy) return;
   if (!customerPrivacy.analyticsProcessingAllowed()) {
-    localStorage.removeItem(NAME);
     if (waiting.length < MAX_WAITING) waiting.push([data, search, click]);
     return;
   }

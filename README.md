@@ -108,7 +108,7 @@ A developer can change the look with the variables in `primrow.css`. For a diffe
 The blocks tell your server which texts a shopper searches, how many products each search finds, and which products the shopper opens from a search or a suggestion. Nothing goes to a different company.
 
 - **Consent:** the blocks ask Shopify if the shopper permits the analytics. Shopify knows the answer from your cookie banner and the rules of the region, which you set in **Settings** > **Customer privacy**. Without the consent, the blocks send nothing and keep nothing in the browser. When the shopper agrees later, the blocks tell only the searches and the clicks of the page that is open then.
-- **In the browser:** the blocks keep one entry with the name `primrow:session` in the local storage. It has a random ID and the texts of the visit. A new visit starts after 30 minutes without a search or a click. When the shopper takes the consent back, the blocks remove the entry. Name it in your cookie policy.
+- **In the browser:** the blocks keep one entry with the name `primrow:session` in the local storage. It has a random ID and the texts of the visit. A new visit starts after 30 minutes without a search or a click. When the shopper takes the consent back on a page with a block, the blocks remove the entry. Name it in your cookie policy.
 - **One count:** a text counts one time in a visit, also on its next pages and with a different order. A search that starts with a filter does not count, because its number of products is wrong for the text. A search that goes to a different page does not count.
 - **Not counted:** collection pages, the theme editor, and each search that shows the products of Shopify.
 
