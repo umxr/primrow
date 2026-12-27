@@ -177,6 +177,7 @@ describe("the permitted actions", () => {
     ["PUT", "/v1/filters", { filters: [] }, ["owner", "editor"]],
     ["PUT", "/v1/rules/draft", RULES, ["owner", "editor"]],
     ["POST", "/v1/rules/publish", { version: 0 }, ["owner", "editor"]],
+    ["POST", "/v1/rules/versions/1/restore", {}, ["owner", "editor"]],
     ["POST", "/v1/keys", { type: "public", name: "Test" }, ["owner"]],
     ["DELETE", `/v1/keys/${ID}`, undefined, ["owner"]],
     ["POST", "/v1/people", { email: "guest@example.com", role: "viewer" }, ["owner"]],
