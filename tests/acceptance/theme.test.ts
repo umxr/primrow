@@ -590,6 +590,24 @@ it("shows no title for a filter without values", async () => {
   expect(await page.locator("legend:visible").allTextContents()).toEqual(["Prix"]);
 });
 
+it("has space for the focus frame of the theme around each field of a filter", async () => {
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await page.locator("summary").click();
+  // A filter with many values scrolls, so it cuts all that is outside of it.
+  const spaces = await page.locator("fieldset input").evaluateAll((inputs) =>
+    inputs.map((input) => {
+      const [own, all] = [input, input.closest("fieldset") as Element].map((one) =>
+        one.getBoundingClientRect(),
+      ) as [DOMRect, DOMRect];
+      return Math.min(own.left - all.left, all.right - own.right, all.bottom - own.bottom);
+    }),
+  );
+  expect(spaces.length).toBeGreaterThan(5);
+  // The frame of Dawn needs 5 pixels.
+  expect(Math.min(...spaces)).toBeGreaterThanOrEqual(5);
+});
+
 it("keeps the place of a filter that goes away and comes back", async () => {
   const shown = async () =>
     (await page.locator("legend:visible").allTextContents()).map((text) => text.trim());
