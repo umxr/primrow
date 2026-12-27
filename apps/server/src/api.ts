@@ -238,7 +238,7 @@ const SearchOfList = z
   .object({
     q: z.string().trim().max(200).optional().openapi({
       description:
-        "The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products",
+        "The words of the shopper. A product must have each word. The last word can be incomplete, and the products with the full word come first. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products",
       example: "linen shirt",
     }),
     sort: z.enum(SORT_ORDERS).default("relevance").openapi({ description: PRICE_SORT }),

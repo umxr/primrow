@@ -57,6 +57,7 @@ import {
   MAX_WORDS_WITH_TWO_ERRORS,
   phraseQueries,
   type Query,
+  type StartOrder,
   textTemplates,
   typeQueries,
   wordQueries,
@@ -485,7 +486,7 @@ export function createOpenSearchEngine({
     text: string,
     { synonyms: all, ...query }: WordsQuery,
     order: Order,
-    options?: { isIncomplete: boolean },
+    options?: { isBrief: boolean },
   ): Promise<SearchResult> {
     const { needed } = wordsOf(text, query.locale);
     // Without a synonym in this search, a second one is the same and gets the same refusal.
@@ -509,7 +510,7 @@ export function createOpenSearchEngine({
     text: string,
     { synonyms, ...query }: WordsQuery,
     order: Order,
-    { isIncomplete = false } = {},
+    { isBrief = false } = {},
   ): Promise<SearchResult> {
     const { needed, small } = wordsOf(text, query.locale);
     const locales = localesOf(query.locale);
@@ -517,11 +518,13 @@ export function createOpenSearchEngine({
       small.map((word) => ({ word, isLast: false })),
       locales,
     );
-    const matchesWith = (withErrors: boolean): WordMatches => ({
-      words: phraseQueries(needed, query.locale, locales, synonyms, { isIncomplete, withErrors }),
+    // The autocomplete does not need this order, and must be fast.
+    const usualOrder = isBrief ? "mixed" : "after";
+    const matchesWith = (withErrors: boolean, starts: StartOrder = usualOrder): WordMatches => ({
+      words: phraseQueries(needed, query.locale, locales, synonyms, { withErrors, starts }),
       better: [...smallWords, ...typeQueries(needed, query.locale, locales, { withErrors })],
     });
-    const options = { withTotal: !isIncomplete };
+    const options = { withTotal: !isBrief };
     // A pinned product tells nothing about the words, because it does not need them.
     const isFound = ({ total, products }: SearchResult) =>
       Math.max(total, products.length) > (query.rules?.pin.length ?? 0);
@@ -542,7 +545,9 @@ export function createOpenSearchEngine({
       return listAndCount(shopper, query, matches, order, options).catch(ignoreRefusal);
     }
 
-    async function countWords(matches: WordMatches) {
+    /** In a partial answer, the last word must not be more important than the others. */
+    async function countWords(withErrors: boolean) {
+      const matches = matchesWith(withErrors, "weak");
       const most = await findMostWords(shopper, query.market, matches.words).catch(ignoreRefusal);
       return { matches, most: most ?? 0, isComplete: most === matches.words.length };
     }
@@ -555,25 +560,25 @@ export function createOpenSearchEngine({
       const canHaveErrors = needed.some(({ word }) => canHaveError(word));
       const similarMatches = canHaveErrors ? matchesWith(true) : undefined;
       // The number of words is of no use here, and the autocomplete must be fast.
-      if (isIncomplete && !query.rules) return similarMatches && listWith(similarMatches);
+      if (isBrief && !query.rules) return similarMatches && listWith(similarMatches);
 
       // The words of a short text can have two errors, and the engine needs much time to find them.
       // Most of these texts have a product with all words, so the count is only for the others.
       const isShort = needed.length <= MAX_WORDS_WITH_TWO_ERRORS;
       const [exactCount, longCount] = await Promise.all([
-        countWords(exactMatches),
-        similarMatches && !isShort ? countWords(similarMatches) : undefined,
+        countWords(false),
+        similarMatches && !isShort ? countWords(true) : undefined,
       ]);
       if (exactCount.isComplete) return undefined;
       const similar = similarMatches && isShort ? await listWith(similarMatches) : undefined;
       if (similar && isFound(similar)) return similar;
-      const similarCount = longCount ?? (similarMatches && (await countWords(similarMatches)));
+      const similarCount = longCount ?? (similarMatches && (await countWords(true)));
       // Without a product, a filter excludes them all, and the counts tell which one.
       if (similarCount?.isComplete) {
-        const result = similar ?? (await listWith(similarCount.matches));
+        const result = similar ?? (similarMatches && (await listWith(similarMatches)));
         if (result) return result;
       }
-      if (isIncomplete) return undefined;
+      if (isBrief) return undefined;
 
       const partial = [exactCount, ...(similarCount ? [similarCount] : [])]
         .filter(({ most, isComplete }) => most > 0 && !isComplete)
@@ -712,7 +717,7 @@ export function createOpenSearchEngine({
 
     async complete(storeId, { text, ...query }, inTurn) {
       const shopper = shopperOf(storeId, inTurn);
-      const options = { isIncomplete: true };
+      const options = { isBrief: true };
       return (await findWords(shopper, text, query, BY_WORDS, options)).products;
     },
 

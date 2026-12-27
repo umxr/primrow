@@ -109,8 +109,9 @@ export interface ListQuery {
 
 export interface SearchQuery extends ListQuery {
   /**
-   * A product must have each word. When no product has them, a word can have a typing error. The
-   * filters and the rules do not count for this. Without a text, the search finds all products.
+   * A product must have each word. The last word can be incomplete, and the products with the full
+   * word come first. When no product has all words, a word can have a typing error. The filters and
+   * the rules do not count for this. Without a text, the search finds all products.
    */
   text?: string | undefined;
   /** For the exact words of the text, and not for words with a typing error. */
@@ -119,7 +120,7 @@ export interface SearchQuery extends ListQuery {
 }
 
 export interface CompletionQuery extends Omit<ListQuery, "page" | "filters" | "counts"> {
-  /** As the text of a search, but the shopper did not complete the last word. */
+  /** As the text of a search, but the full words do not come first. */
   text: string;
   synonyms?: Synonyms | undefined;
 }

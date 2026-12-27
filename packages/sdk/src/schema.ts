@@ -1383,7 +1383,7 @@ export interface paths {
                     /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
                     market?: string;
                     page?: number;
-                    /** @description The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
+                    /** @description The words of the shopper. A product must have each word. The last word can be incomplete, and the products with the full word come first. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
                     q?: string;
                     /** @description The price is the lowest price of a product. Products without a price are last */
                     sort?: "relevance" | "price_asc" | "price_desc";
@@ -1503,7 +1503,7 @@ export interface paths {
                     /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
                     market?: string;
                     page?: number;
-                    /** @description The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
+                    /** @description The words of the shopper. A product must have each word. The last word can be incomplete, and the products with the full word come first. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
                     q?: string;
                     /** @description The price is the lowest price of a product. Products without a price are last */
                     sort?: "relevance" | "price_asc" | "price_desc";
@@ -2320,7 +2320,7 @@ export interface paths {
                     /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
                     market?: string;
                     page?: number;
-                    /** @description The words of the shopper. A product must have each word. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
+                    /** @description The words of the shopper. A product must have each word. The last word can be incomplete, and the products with the full word come first. When no product has them, a word can have a typing error. Then a product can have only some of the words, and the answer has `partial`. Without words, the answer has all products */
                     q?: string;
                     /** @description Shows the draft of the rules and not the published version. Only for a secret key */
                     rules?: "draft";

@@ -79,15 +79,16 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
       [
         { id: 1, title: "Boots", translations: { de: { title: "Stiefel" } } },
         { id: 2, title: "Scarf" },
-        { id: 3, title: "Hats", translations: { de: { title: "Hüte" } } },
+        { id: 3, title: "Berries", translations: { de: { title: "Beeren" } } },
       ],
       [{ ...collection, title: "Winter", translations: { de: { title: "Kälte" } } }],
     ),
   );
   const expectCorrectTexts = async (moment: string) => {
     expect(await titles(shop, "boots", "en"), moment).toEqual(["Boots"]);
-    // The rules for the English plural. The search accepts no typing error in a word of 3 letters.
-    expect(await titles(shop, "hat", "en"), moment).toEqual(["Hats"]);
+    // Only the rules for the English plural find it. "berry" is not the start of "berries", and 3
+    // letters are different.
+    expect(await titles(shop, "berry", "en"), moment).toEqual(["Berries"]);
     expect(await titles(shop, "stiefel", "de"), moment).toEqual(["Stiefel"]);
     expect(await titles(shop, "scarf", "de"), moment).toEqual(["Scarf"]);
   };
@@ -98,7 +99,7 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
     [
       { id: 1, title: "Stiefel", translations: { en: { title: "Boots" } } },
       { id: 2, title: "Schal", translations: { en: { title: "Scarf" } } },
-      { id: 3, title: "Hüte", translations: { en: { title: "Hats" } } },
+      { id: 3, title: "Beeren", translations: { en: { title: "Berries" } } },
     ],
     [{ ...collection, title: "Kälte", translations: { en: { title: "Winter" } } }],
   );
@@ -113,7 +114,7 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
   shop.source.isHeld = false;
   await expect.poll(() => stateOf(shop), TIMEOUT).toBe("done");
   await expect.poll(() => titles(shop, "schal", "de"), TIMEOUT).toEqual(["Schal"]);
-  expect(await titles(shop, "hat", "en")).toEqual(["Hats"]);
+  expect(await titles(shop, "berry", "en")).toEqual(["Berries"]);
   // A shopper with a language that the store does not have gets the primary one.
   expect(await titles(shop, "stiefel", "fr")).toEqual(["Stiefel"]);
 });
@@ -121,12 +122,12 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
 it("changes from German to English, with the rules for English words", {
   timeout: 90_000,
 }, async () => {
-  const products = [{ id: 1, title: "Knitted hats" }];
+  const products = [{ id: 1, title: "Dried berries" }];
   const shop = await install("to-english.myshopify.com", storeIn(["de"], products));
-  expect(await titles(shop, "hat", "en"), "German has no rules for a plural").toEqual([]);
+  expect(await titles(shop, "berry", "en"), "German has no rules for a plural").toEqual([]);
 
   shop.source.store = storeIn(["en"], products);
   await importAgain(shop);
   await expect.poll(() => stateOf(shop), TIMEOUT).toBe("done");
-  await expect.poll(() => titles(shop, "hat", "en"), TIMEOUT).toEqual(["Knitted hats"]);
+  await expect.poll(() => titles(shop, "berry", "en"), TIMEOUT).toEqual(["Dried berries"]);
 });

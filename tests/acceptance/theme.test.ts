@@ -1456,6 +1456,16 @@ it("suggests as many products as the merchant selected", async () => {
   expect(await page.locator("primrow-suggestions").getAttribute("data-key")).toBe(key);
 });
 
+it("shows each suggestion on the page with all results", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("lin");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await options().last().click();
+  await page.waitForURL(`${shop.url}/search?q=lin&type=product`);
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+});
+
 it("goes to all results, or to a product, with the mouse", async () => {
   withSearch();
   await go("/collections/socks");

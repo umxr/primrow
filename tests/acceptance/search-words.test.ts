@@ -200,6 +200,36 @@ describe("a number with letters", () => {
   });
 });
 
+// UMA-365: the shopper sees some products while they write, and wants to see all of them.
+describe("an incomplete last word", () => {
+  it("finds each product that the autocomplete shows", async () => {
+    const texts = [
+      "linen sh",
+      "red s",
+      "case for ph",
+      "kettlebell 16",
+      "wx-482",
+      "16k",
+      "creme br",
+    ];
+    const starts = ["snowboard", "scarf", "summer", "women"].flatMap((word) =>
+      Array.from(word, (_, at) => word.slice(0, at + 1)),
+    );
+    for (const text of [...texts, ...starts]) {
+      const [shown, found] = [await complete(text, { limit: "20" }), await search(text)];
+      expect(shown.length, text).toBeGreaterThan(0);
+      expect(found, text).toEqual(expect.arrayContaining(shown));
+    }
+  });
+
+  it("is only the last word, and does not permit a missing word", async () => {
+    expect(await search("snowb bag")).toEqual([]);
+    expect(await search("linen boo")).toEqual([]);
+    expect(await search("chem", { locale: "fr" })).toEqual([1]);
+    expect(await search("snowbaord b"), "an error in a complete word").toEqual([16]);
+  });
+});
+
 describe("the autocomplete", () => {
   it("finds the product after each letter", async () => {
     for (const title of ["running shoes", "Linen shirt", "Men's summer jacket", "crème brûlée"]) {

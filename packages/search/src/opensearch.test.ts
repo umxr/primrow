@@ -1119,10 +1119,18 @@ describe("with the real engine", () => {
     const { find } = await newStore([...pairs.flat(), ...others].map((word) => named(word)));
     for (const pair of pairs) {
       for (const word of pair) {
-        expect((await find(word)).toSorted(), word).toEqual(pair.toSorted());
+        // The words that only start with this one come after it.
+        const found = await find(word);
+        expect(found.slice(0, 2).toSorted(), word).toEqual(pair.toSorted());
+        for (const other of found.slice(2)) expect(other.startsWith(word), word).toBe(true);
       }
     }
-    for (const word of others) expect(await find(word), word).toEqual([word]);
+    expect(await find("dress")).toHaveLength(3);
+    for (const word of others) {
+      const [first, ...rest] = await find(word);
+      expect(first, word).toBe(word);
+      for (const other of rest) expect(other.startsWith(word), word).toBe(true);
+    }
   });
 
   it("accepts errors by the length of a word, and puts exact words first", async () => {
@@ -1168,6 +1176,111 @@ describe("with the real engine", () => {
     }
   });
 
+  it("completes the last word of a search, and gives the full words first", async () => {
+    const priced = (title: string, amount: string, changes: Partial<Product> = {}) =>
+      product(title, { uk: { amount, currency: "GBP" } }, { title: { en: title }, ...changes });
+    const { search, find, complete } = await newStore([
+      priced("Carpet", "1"),
+      priced("Cardigan", "2"),
+      priced("Toy car", "4"),
+      priced("Charger", "3", { description: { en: "For a phone in the car" } }),
+      priced("Red truck", "5"),
+      priced("Red carpet", "6"),
+      priced("Scarf", "7"),
+    ]);
+    // A full word in a description is better than the start of a word in a title.
+    expect((await find("car")).slice(0, 2)).toEqual(["Toy car", "Charger"]);
+    const all = ["Cardigan", "Carpet", "Charger", "Red carpet", "Toy car"];
+    expect((await find("car")).toSorted()).toEqual(all);
+    expect((await complete("car")).toSorted()).toEqual(all);
+    const counts = [{ by: "price" as const }];
+    const { total, counts: [price] = [] } = await search({ text: "car", counts, limit: 1 });
+    expect([total, price?.range]).toEqual([5, { min: 1, max: 6 }]);
+    const cheap = ["Carpet", "Cardigan", "Charger", "Toy car", "Red carpet"];
+    expect(await find("car", "en", { sort: "price_asc" })).toEqual(cheap);
+
+    // The word of a synonym is a full word too. In a title, it is better than "car" in a description.
+    const synonyms = await createSynonyms([{ from: ["car"], to: ["truck"] }]);
+    const withTruck = await find("car", "en", { synonyms });
+    expect(withTruck.slice(0, 3)).toEqual(["Toy car", "Red truck", "Charger"]);
+    expect(withTruck).toHaveLength(6);
+    expect(await find("red car", "en", { synonyms })).toEqual(["Red truck", "Red carpet"]);
+    // The first word has an error, and the last one is not complete.
+    expect(await find("rde carp")).toEqual([]);
+    expect(await find("trukc")).toEqual(["Red truck"]);
+    expect((await find("chargre", "en", { synonyms }))[0]).toBe("Charger");
+    // The last word is a small one, so "car" is complete.
+    expect(await find("car for", "en", { synonyms })).toEqual(["Toy car", "Red truck", "Charger"]);
+  });
+
+  it("gives a synonym the place of the full word also before a number", async () => {
+    const { find } = await newStore([
+      named("Sneaker 100 pack"),
+      named("Insole", { description: { en: "For a sneaker of size 10" } }),
+      named("Trainer 10"),
+      named("Trainer 105"),
+    ]);
+    const synonyms = await createSynonyms([{ from: ["sneaker"], to: ["trainer"] }]);
+    // "sneaker 10" can also be one word, and then "sneaker" is a part of the last word.
+    const found = await find("sneaker 10", "en", { synonyms });
+    expect(found.slice(0, 2)).toEqual(["Trainer 10", "Insole"]);
+    expect(found.slice(2).toSorted()).toEqual(["Sneaker 100 pack", "Trainer 105"]);
+  });
+
+  it("keeps the order of a number with its unit", async () => {
+    const { find } = await newStore([
+      named("Cast iron competition kettlebell with a handle 16kg"),
+      named("Kettlebell 16 kg"),
+      named("Kettlebell 160 kg"),
+    ]);
+    // The start of "16kg" is not better than "16" and "kg" in a short title.
+    for (const text of ["16 kg", "kettlebell 16 kg"]) {
+      const [first, second] = await find(text);
+      expect(first, text).toBe("Kettlebell 16 kg");
+      expect(second, text).toContain("16kg");
+    }
+    // The last word has the synonym, and is also a part of "16kg".
+    const synonyms = await createSynonyms([{ from: ["kg"], to: ["kilo"] }]);
+    expect((await find("16 kg", "en", { synonyms }))[0]).toBe("Kettlebell 16 kg");
+  });
+
+  it("gives each full word the same value when the search accepts typing errors", async () => {
+    const described = (title: string, en: string) => named(title, { description: { en } });
+    const { find } = await newStore([
+      described("Tablet", "With a strap"),
+      described("Tablet case", "With a belt"),
+      named("Table strip"),
+    ]);
+    const synonyms = await createSynonyms([{ from: ["strap"], to: ["belt"] }]);
+    // Each product has one full word. The last word of the text is not worth more than the first one.
+    const found = await find("table strap", "en", { synonyms });
+    expect(found[0]).toBe("Table strip");
+    expect(found.slice(1).toSorted()).toEqual(["Tablet", "Tablet case"]);
+  });
+
+  it("gives the full words first when no product has all words", async () => {
+    const { search } = await newStore([
+      named("Snowboard"),
+      named("Shovel", { description: { en: "A strong shovel for the garden, the yard and snow" } }),
+    ]);
+    const { products, partial } = await search({ text: "zebra snow" });
+    expect(partial).toBe(true);
+    expect(products.map(({ id }) => id)).toEqual(["Shovel", "Snowboard"]);
+  });
+
+  it("gives the last word no additional value when no product has all words", async () => {
+    const { search } = await newStore([
+      named("Backpack"),
+      named("Poster", { description: { en: "For a wall at school, with a map" } }),
+    ]);
+    for (const text of ["backpack school", "school backpack", "bakcpack school"]) {
+      const { products, partial } = await search({ text });
+      expect(partial, text).toBe(true);
+      const found = products.map(({ id }) => id);
+      expect(found[0], text).toBe(text.startsWith("bak") ? "Poster" : "Backpack");
+    }
+  });
+
   // Long texts use much time and memory of the engine, which all stores share.
   it("accepts errors only in the first words of a long text, and in no very long word", async () => {
     const words = [..."abcdefghijklmnopqrst"].map((letter) => letter.repeat(5));
@@ -1183,7 +1296,7 @@ describe("with the real engine", () => {
     const [short, tall] = ["スニーカーブルー", "スニーカーブルー".repeat(3)];
     const japanese = await newStore([named(short), named(tall)]);
     expect(await japanese.find(`${short}ア`, "ja")).toEqual([short]);
-    expect(await japanese.find(`${tall}ア`, "ja")).toEqual([]);
+    expect(await japanese.find(`ア${tall}`, "ja")).toEqual([]);
     // The parts of a very long code are no longer a phrase.
     expect(await find(words.slice(0, 6).join("-"))).toEqual([words.join(" ")]);
     expect(await find(words.join("-"))).toEqual([]);
@@ -1343,7 +1456,9 @@ describe("with the real engine", () => {
     );
     expect(await find("nouvel an", "fr")).toEqual(["2"]);
     expect(await find("les robes", "fr")).toEqual(["1"]);
-    expect((await find("robe", "fr")).toSorted(), "no plural in French").toEqual(["2", "3"]);
+    const robes = await find("robe", "fr");
+    expect(robes.slice(0, 2).toSorted(), "no plural in French").toEqual(["2", "3"]);
+    expect(robes.slice(2), "the start of a different word").toEqual(["1"]);
     expect(await find("a night dresses with example", "en")).toEqual(["1"]);
     expect(await find("nightgown", "en-GB")).toEqual(["1"]);
     // The small words count when a shopper writes in a different language.
@@ -1429,7 +1544,7 @@ describe("with the real engine", () => {
     expect(await complete("10.5m")).toEqual(["Tube 10.5 mm"]);
     expect(await complete("9b")).toEqual(["Lamp 9 b07x9"]);
     expect(await complete("6k")).toEqual([]);
-    expect(await find("16k")).toEqual([]);
+    expect((await find("16k")).toSorted()).toEqual(sixteen.toSorted());
   });
 
   it("answers each strange text", async () => {
