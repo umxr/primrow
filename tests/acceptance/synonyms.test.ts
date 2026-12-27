@@ -251,3 +251,14 @@ it("refuses synonyms that cannot operate, and keeps the old ones", async () => {
   }
   expect(await (await shop.send("GET", "rules/draft")).json()).toEqual(before);
 });
+
+it("tells the place of each wrong text", async () => {
+  const good = { words: ["sofa", "couch"] };
+  const synonyms = [good, { words: ["seat", "★"] }, good, { from: ["chair"], to: ["stool", " "] }];
+  const response = await shop.send("PUT", "rules/draft", { rules: [], synonyms });
+  expect(response.status).toBe(400);
+  const { error } = (await response.json()) as { error: string };
+  expect(error).toContain("synonyms.1.words.1");
+  expect(error).toContain("synonyms.3.to.1");
+  expect(error).not.toMatch(/synonyms\.[02]/);
+});
