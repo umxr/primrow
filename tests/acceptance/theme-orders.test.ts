@@ -345,6 +345,11 @@ it("tells what the shopper pays, also with a discount for the full order", async
   expect(await told((page) => page.order([["1", 3, 10]], { discount: 1 / 3 }))).toEqual([
     ["1", 9.6667, "GBP"],
   ]);
+  // A subtotal that is higher than its lines does not make a product more expensive.
+  expect(await told((page) => page.order(two, { discount: -20 }))).toEqual([
+    ["1", 80, "GBP"],
+    ["2", 20, "GBP"],
+  ]);
   // Lines without a price.
   expect(await told((page) => page.order([["1", 1, 0]]))).toEqual([["1", 0, "GBP"]]);
   // Shopify does not promise these values.

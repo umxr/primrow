@@ -120,7 +120,7 @@ The blocks have no part in the checkout. To count the cart and the orders, Primr
 
 - **Start:** in the app, open **Reports** and click **Count the cart and the orders**. Shopify asks you for a permission. Its dialog names all data that such an app can read, for example the IP address. A program can use `PUT /v1/order-tracking` after you gave the permission. `GET` shows the state.
 - **What the pixel sends:** the products with their number and the price that the shopper pays for all pieces, the currency, the country, and the random ID of the visit. It does not send the name, the address, the email address or the number of the order.
-- **The price:** it is before shipping. A discount for the full order is divided between the products in proportion to their prices.
+- **The price:** it comes from the subtotal of the checkout, which Shopify defines as the price before duties, shipping and taxes. A discount for the full order is divided between the products in proportion to their prices.
 - **Consent:** Shopify runs the pixel only when the shopper permits the analytics.
 - **The visit:** the pixel reads the entry `primrow:session` that the blocks keep, and sends nothing without it. A product in the cart makes the visit 30 minutes longer. An order that comes later is not counted. An order is also not counted when the checkout has a different domain from the shop, because the browser does not show the entry there.
 - **What is not counted:** a product that the shopper adds after the payment, because Shopify tells the order only one time. From an order with more than 200 different products, some can be missing, because of the limit for each shopper.
