@@ -335,6 +335,10 @@ export class PrimrowResults extends HTMLElement {
     const isSpecial = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
     if (!link || isSpecial) return false;
     event.preventDefault();
+    // A new list is on its way, and the link is for a page of the old one.
+    if (this.piece("pages")?.contains(link) && this.hasAttribute("aria-busy")) return false;
+    // A wrong number is only in its field.
+    forgetText();
     if (!(await this.#go(link.href))) return false;
     // The link can be away now.
     this.piece("status")?.focus({ preventScroll: true });
