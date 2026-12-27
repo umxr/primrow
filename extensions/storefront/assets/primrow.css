@@ -61,10 +61,17 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   overflow: auto;
   border: 0;
 }
+.primrow-filters a {
+  color: inherit;
+}
+.primrow-filters label,
+.primrow-filters legend {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .primrow-filters label {
   display: block;
   padding: 0.25em 0;
-  overflow-wrap: anywhere;
 }
 .primrow-filters input[type="number"] {
   width: 100%;
