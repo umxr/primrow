@@ -23,6 +23,8 @@ export interface Theme {
   collections: Record<string, number>;
   country: string;
   language: string;
+  /** The start of each address of the language, such as "/fr". The usual language has "/". */
+  root: string;
   /** The theme of the merchant. The block is at the place of `{block}`. */
   layout: string;
 }
@@ -90,7 +92,7 @@ export async function startTheme(theme: Theme) {
   });
 
   async function render(address: URL) {
-    const [, type, handle = ""] = address.pathname.split("/");
+    const [, type, handle = "", tag] = address.pathname.replace(theme.root, "/").split(/\/+/);
     const isSearch = type === "search";
     const words = (address.searchParams.get("q") ?? "").toLowerCase();
     const page = Number(address.searchParams.get("page") ?? 1);
@@ -99,7 +101,7 @@ export async function startTheme(theme: Theme) {
       .map((product) => ({
         ...product,
         object_type: "product",
-        url: `/products/${product.handle}`,
+        url: `${theme.root.replace(/\/$/, "")}/products/${product.handle}`,
         available: true,
         price_varies: false,
       }));
@@ -117,7 +119,8 @@ export async function startTheme(theme: Theme) {
         country: { iso_code: theme.country },
         language: { iso_code: theme.language },
       },
-      routes: { root_url: "/" },
+      routes: { root_url: theme.root },
+      current_tags: tag ? [tag] : null,
       request: { page_type: isSearch ? "search" : "collection", design_mode: false },
       ...(isSearch
         ? {
@@ -132,6 +135,9 @@ export async function startTheme(theme: Theme) {
             collection: {
               id: theme.collections[handle],
               title: handle,
+              // The pages of a vendor and of a type have no number.
+              current_vendor: handle === "vendors" ? address.searchParams.get("q") : null,
+              current_type: handle === "types" ? address.searchParams.get("q") : null,
               get products() {
                 return current();
               },
@@ -146,7 +152,7 @@ export async function startTheme(theme: Theme) {
 
   const server = createServer(async (request, response) => {
     const address = new URL(request.url ?? "/", "http://shop.example.com");
-    const [, folder, name = ""] = address.pathname.split("/");
+    const [, folder, name = ""] = address.pathname.replace(theme.root, "/").split(/\/+/);
     try {
       if (folder === "assets") {
         const file = await readFile(join(EXTENSION, "assets", name));
