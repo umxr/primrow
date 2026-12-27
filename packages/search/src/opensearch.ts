@@ -57,6 +57,7 @@ import {
   MAX_WORDS_WITH_TWO_ERRORS,
   phraseQueries,
   type Query,
+  type StartOrder,
   textTemplates,
   typeQueries,
   wordQueries,
@@ -518,11 +519,9 @@ export function createOpenSearchEngine({
       locales,
     );
     // The autocomplete does not need this order, and must be fast.
-    const matchesWith = (withErrors: boolean, hasFullWordsFirst = !isBrief): WordMatches => ({
-      words: phraseQueries(needed, query.locale, locales, synonyms, {
-        withErrors,
-        hasFullWordsFirst,
-      }),
+    const usualOrder = isBrief ? "mixed" : "after";
+    const matchesWith = (withErrors: boolean, starts: StartOrder = usualOrder): WordMatches => ({
+      words: phraseQueries(needed, query.locale, locales, synonyms, { withErrors, starts }),
       better: [...smallWords, ...typeQueries(needed, query.locale, locales, { withErrors })],
     });
     const options = { withTotal: !isBrief };
@@ -548,7 +547,7 @@ export function createOpenSearchEngine({
 
     /** In a partial answer, the last word must not be more important than the others. */
     async function countWords(withErrors: boolean) {
-      const matches = matchesWith(withErrors, false);
+      const matches = matchesWith(withErrors, "weak");
       const most = await findMostWords(shopper, query.market, matches.words).catch(ignoreRefusal);
       return { matches, most: most ?? 0, isComplete: most === matches.words.length };
     }
