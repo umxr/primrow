@@ -1,0 +1,329 @@
+// UMA-315: the theme tells Primrow the searches and the clicks, but only while the shopper permits it.
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { startBrowser } from "./browser.ts";
+import { shareOpenSearch } from "./opensearch.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { installShop, type Shop } from "./shop.ts";
+import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import { gid, type TestStore } from "./shopify-store.ts";
+import { startTheme, type Theme } from "./theme.ts";
+
+const WAIT = { timeout: 5000 };
+const TITLES = ["Linen shirt", "Linen shirt blue", "Linen shirt green", "Wool hat"];
+const STORE: TestStore = {
+  locales: [{ locale: "en", published: true }],
+  markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+  definitions: [],
+  products: TITLES.map((title, at) => ({
+    id: at + 1,
+    title,
+    vendor: "Example",
+    variants: [{ value: "One", price: 10 + at }],
+  })),
+  collections: [],
+};
+
+let database: TestDatabase;
+let shopify: FalseShopify;
+let server: PrimrowServer;
+let store: Shop;
+let browser: Browser;
+let theme: Theme;
+let shop: Awaited<ReturnType<typeof startTheme>>;
+
+beforeAll(async () => {
+  let engine: { url: string };
+  [database, engine, shopify, browser] = await Promise.all([
+    startPostgres(),
+    shareOpenSearch(),
+    startFalseShopify(),
+    startBrowser(),
+  ]);
+  const settings = { TRUSTED_PROXIES: "1" };
+  server = await createPrimrowServer(database.url, shopify.url, engine.url, settings);
+  await server.start();
+  store = await installShop(server, shopify, "theme-events.myshopify.com", STORE);
+  const isReady = async () => {
+    const answer = await store.search("search", { q: "linen" });
+    expect(answer.status).toBe(200);
+    expect(((await answer.json()) as { total: number }).total).toBe(3);
+  };
+  await vi.waitFor(isReady, { timeout: 30_000, interval: 200 });
+  const draft = await store.send("PUT", "rules/draft", {
+    rules: [],
+    redirects: [{ queries: ["delivery"], url: "/pages/delivery" }],
+  });
+  const { version } = (await draft.json()) as { version: number };
+  expect((await store.send("POST", "rules/publish", { version })).status).toBe(200);
+  const isPublished = async () =>
+    expect(await store.get("search", { q: "delivery" })).toHaveProperty("redirect");
+  await vi.waitFor(isPublished, { timeout: 30_000, interval: 200 });
+
+  theme = {
+    connection: { url: server.url, key: store.publicKey },
+    products: TITLES.map((title) => ({ handle: "shopify", title, price: 100 })),
+    collections: { all: 0 },
+    country: "GB",
+    language: "en",
+    root: "/",
+    settings: { limit: 2 },
+    layout: `<html><head></head><body>
+      <form action="/search"><input name="q" aria-label="Search"></form>{embed}{block}
+    </body></html>`,
+  };
+  shop = await startTheme(theme);
+}, 120_000);
+afterAll(async () => {
+  await Promise.all([browser?.close(), shop?.close(), server?.crash(), shopify?.close()]);
+  await database?.stop();
+});
+
+let context: BrowserContext;
+let page: Page;
+let errors: string[];
+/** The requests with events, also those that Primrow refuses. */
+let sent: string[];
+beforeEach(async () => {
+  [errors, sent] = [[], []];
+  await database.run("delete from event");
+  context = await browser.newContext();
+  context.setDefaultTimeout(WAIT.timeout);
+  context.on("request", (one) => {
+    if (one.url().startsWith(`${server.url}/v1/events`)) sent.push(one.postData() ?? "");
+  });
+  page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+});
+afterEach(async () => {
+  await context.close();
+  expect(errors).toEqual([]);
+});
+
+/**
+ * The part of Shopify on each page. It loads the answer of the shopper only when a script asks for
+ * it, and it keeps the answer for the next page.
+ */
+const addShopify = (isAllowed: boolean, designMode = false) =>
+  context.addInitScript(
+    ([isAllowed, designMode]) => {
+      if (!localStorage.getItem("answer")) localStorage.setItem("answer", String(isAllowed));
+      const analyticsProcessingAllowed = () => localStorage.getItem("answer") === "true";
+      const Shopify = {
+        designMode,
+        loadFeatures(features: { name: string }[], done: (error?: Error) => void) {
+          if (features[0]?.name !== "consent-tracking-api") return done(new Error("Unknown"));
+          setTimeout(() => {
+            Object.assign(Shopify, { customerPrivacy: { analyticsProcessingAllowed } });
+            done();
+          }, 50);
+        },
+      };
+      Object.assign(window, { Shopify });
+    },
+    [isAllowed, designMode],
+  );
+/** The shopper changes the answer in the banner of the shop. */
+const answer = (analyticsAllowed: boolean) =>
+  page.evaluate((analyticsAllowed) => {
+    localStorage.setItem("answer", String(analyticsAllowed));
+    const detail = { analyticsAllowed };
+    document.dispatchEvent(new CustomEvent("visitorConsentCollected", { detail }));
+  }, analyticsAllowed);
+/** What the browser of the shopper keeps for Primrow. */
+const kept = () =>
+  page.evaluate(() => Object.keys(localStorage).filter((name) => name.startsWith("primrow")));
+
+const search = async (words: string, more = "") => {
+  await page.goto(`${shop.url}/search?q=${encodeURIComponent(words)}${more}`);
+  await page.locator("[data-state=ready]").waitFor();
+};
+const product = (title: string) => page.getByRole("link", { name: title, exact: true });
+
+type Line = Record<string, unknown> & { id: string; session: string };
+async function lines(): Promise<Line[]> {
+  const rows = await database.run(
+    "select json_strip_nulls(to_json(event)) from event order by at, type desc",
+  );
+  return rows
+    .split("\n")
+    .filter(Boolean)
+    .map((row) => JSON.parse(row));
+}
+const waitForLines = (count: number) =>
+  vi.waitFor(async () => {
+    const all = await lines();
+    expect(all).toHaveLength(count);
+    return all;
+  }, WAIT);
+/** Lets a wrong script show its fault, such as an event without consent. */
+const pause = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+it("tells a search one time, and each click with its place on all pages", async () => {
+  await addShopify(true);
+  await search("Linen");
+  const [first] = await waitForLines(1);
+  expect(first).toMatchObject({ type: "search", text: "linen", locale: "en", total: 3 });
+  expect(first).toMatchObject({ market_id: gid("Market", 1) });
+
+  // The next page, a different order and the same text are the same search.
+  await page.getByRole("link", { name: "Next" }).click();
+  const titles = await vi.waitFor(async () => {
+    const all = await page.locator("[data-part=products] h3").allTextContents();
+    expect(all).toHaveLength(1);
+    return all.map((one) => one.trim());
+  }, WAIT);
+  await product(titles[0] ?? "").click();
+  await page.waitForURL(/\/products\//);
+  await search("linen ", "&sort=price_asc");
+  await product("Linen shirt blue").click({ modifiers: ["ControlOrMeta"] });
+  const [, second, third] = await waitForLines(3);
+  const { id, session } = first as Line;
+  const click = { type: "click", search_id: id, session };
+  const last = gid("Product", TITLES.indexOf(titles[0] ?? "") + 1);
+  expect(second).toMatchObject({ ...click, product_id: last, position: 3 });
+  expect(third).toMatchObject({ ...click, product_id: gid("Product", 2), position: 2 });
+  expect(sent).toHaveLength(3);
+});
+
+it("tells nothing before the consent, and forgets the visit after it ends", async () => {
+  await addShopify(false);
+  await search("linen");
+  await page.getByRole("link", { name: "Next" }).click();
+  await page.getByRole("link", { name: "Previous" }).click();
+  await product("Linen shirt").waitFor();
+  await pause();
+  expect([sent, await kept()]).toEqual([[], []]);
+
+  await answer(true);
+  const [first] = await waitForLines(1);
+  expect(first).toMatchObject({ type: "search", text: "linen", total: 3 });
+  expect(await kept()).toEqual(["primrow:session"]);
+
+  await answer(false);
+  expect(await kept()).toEqual([]);
+  await product("Linen shirt").click();
+  await page.waitForURL(/\/products\//);
+  await search("wool");
+  await pause();
+  expect([sent.length, await kept()]).toEqual([1, []]);
+
+  await answer(true);
+  const [, second] = await waitForLines(2);
+  expect(second?.session).not.toBe(first?.session);
+});
+
+it("starts a new visit after 30 minutes without an action", async () => {
+  await addShopify(true);
+  await search("linen");
+  await waitForLines(1);
+  const wait = (minutes: number) =>
+    page.evaluate((minutes) => {
+      const visit = JSON.parse(localStorage.getItem("primrow:session") ?? "");
+      visit.time -= minutes * 60_000;
+      localStorage.setItem("primrow:session", JSON.stringify(visit));
+    }, minutes);
+  await wait(29);
+  await search("wool");
+  const [first, second] = await waitForLines(2);
+  expect(second?.session).toBe(first?.session);
+  await wait(31);
+  await search("linen");
+  const [, , third] = await waitForLines(3);
+  expect(third).toMatchObject({ type: "search", text: "linen" });
+  expect(third?.session).not.toBe(first?.session);
+
+  // A different script can use the same name.
+  await page.evaluate(() => localStorage.setItem("primrow:session", '{"time":"now"}'));
+  await search("wool");
+  expect(await waitForLines(4)).toHaveLength(4);
+});
+
+it("tells a suggestion that the shopper opens, but not each text of the field", async () => {
+  await addShopify(true);
+  await page.goto(`${shop.url}/collections/all`);
+  await page.getByLabel("Search").fill("wool");
+  const options = page.getByRole("option");
+  await options.filter({ hasText: "Wool hat" }).waitFor();
+  await page.getByLabel("Search").fill("linen");
+  await options.filter({ hasText: "Linen shirt blue" }).waitFor();
+  await pause();
+  expect(sent).toEqual([]);
+  await options.nth(1).getByRole("link").click();
+  await page.waitForURL(/\/products\//);
+  const [first, second] = await waitForLines(2);
+  // Without the number of products, because Primrow does not count them for a suggestion.
+  expect(first).toMatchObject({ type: "search", text: "linen", locale: "en" });
+  expect(first).not.toHaveProperty("total");
+  expect(second).toMatchObject({ type: "click", search_id: first?.id, position: 2 });
+
+  // With the keys. The text is known now.
+  await page.goto(`${shop.url}/collections/all`);
+  await page.getByLabel("Search").pressSequentially("linen");
+  await options.first().waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/\/products\//);
+  const [, , third] = await waitForLines(3);
+  expect(third).toMatchObject({ type: "click", search_id: first?.id, position: 1 });
+
+  // The page with all results is a search with a number of products.
+  await search("linen");
+  const [, , , last] = await waitForLines(4);
+  expect(last).toMatchObject({ type: "search", text: "linen", total: 3 });
+});
+
+it("does not tell a search with a filter, a redirect or a collection", async () => {
+  await addShopify(true);
+  // The number of products would be wrong for this text.
+  await search("linen", "&filter.vendor=Nobody");
+  await page.goto(`${shop.url}/search?q=delivery`);
+  await page.waitForURL(/\/pages\/delivery/);
+  await page.goto(`${shop.url}/collections/all`);
+  await page.locator("[data-state=ready]").waitFor();
+  await product("Linen shirt").click();
+  await page.waitForURL(/\/products\//);
+  await pause();
+  expect(sent).toEqual([]);
+});
+
+it.each([
+  ["in the theme editor", () => addShopify(true, true)],
+  ["without the consent script of Shopify", async () => {}],
+  [
+    "when the browser keeps no data",
+    async () => {
+      await addShopify(true);
+      await context.addInitScript(() => {
+        Storage.prototype.setItem = () => {
+          throw new DOMException("Full", "QuotaExceededError");
+        };
+      });
+    },
+  ],
+  [
+    "when the browser blocks the script",
+    async () => {
+      await addShopify(true);
+      await context.route("**/primrow-events.js*", (route) => route.abort());
+    },
+  ],
+])("operates and tells nothing %s", async (_, prepare) => {
+  await prepare();
+  await search("linen");
+  await pause();
+  await product("Linen shirt").click();
+  await page.waitForURL(/\/products\//);
+  await pause();
+  expect(sent).toEqual([]);
+});
+
+it("operates when Primrow does not accept the events", async () => {
+  await addShopify(true);
+  await context.route("**/v1/events*", (route) => route.fulfill({ status: 503 }));
+  await search("linen");
+  await vi.waitFor(() => expect(sent).toHaveLength(1), WAIT);
+  await product("Linen shirt").click();
+  await page.waitForURL(/\/products\//);
+});

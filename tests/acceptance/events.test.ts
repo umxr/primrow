@@ -120,6 +120,17 @@ describe("an event with consent", () => {
     expect(await eventsOf(body.session)).toHaveLength(1);
   });
 
+  it("accepts a suggestion that the shopper opened, without a number of products", async () => {
+    const body = visit();
+    const events = ["Snow", "020 7946 0958"].map((text) => searched({ text, total: undefined }));
+    expect(await statusOf({ ...body, events })).toBe(204);
+    const saved = await eventsOf(body.session);
+    expect(saved).toHaveLength(2);
+    for (const event of saved) expect(event).not.toHaveProperty("total");
+    // Primrow does not know if a product has this number.
+    expect(saved.flatMap(({ text }) => text ?? [])).toEqual(["snow"]);
+  });
+
   it("accepts the usual content type and a secret key of a server", async () => {
     const body = { ...visit(), events: [searched()] };
     expect((await shop.send("POST", "events", body)).status).toBe(204);
