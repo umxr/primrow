@@ -34,7 +34,13 @@ const COOKIE = "primrow_session";
  * Shows that the answer of Google belongs to this browser. Each sign-in has its own cookie, because a
  * person can start one in more than one tab.
  */
-const googleCookieOf = (state: string) => `primrow_google_${state.slice(0, 8)}`;
+const GOOGLE_COOKIE = "primrow_google_";
+const googleCookieOf = (state: string) => GOOGLE_COOKIE + state.slice(0, 8);
+/**
+ * A page of a different site can start sign-ins in the browser of a person. Without this limit, their
+ * cookies become too large, and the server then refuses each request of this browser.
+ */
+const MAX_GOOGLE_COOKIES = 5;
 const GOOGLE_MINUTES = 10;
 export const STORE_HEADER = "Primrow-Store";
 const MAX_BYTES = 10_000;
@@ -257,16 +263,28 @@ export function addSignInRoutes(
 
   /** The browser opens these addresses, so each answer sends it to a page. */
   function addGoogleRoutes(google: Google) {
-    const fail = (c: Context, error: unknown) => {
-      log(`The sign-in with Google failed: ${codeOf(error)}`);
+    const fail = (c: Context, error: unknown, text = "The sign-in with Google failed") => {
+      log(`${text}: ${codeOf(error)}`);
       return c.redirect(problemPage("failed"));
     };
+
+    /** Makes a place for one more cookie. A browser sends the oldest one first. */
+    function deleteOldCookies(c: Context) {
+      const prefix = isSecure(publicUrl) ? "__Host-" : "";
+      const names = Object.keys(getCookie(c)).filter((name) =>
+        name.startsWith(prefix + GOOGLE_COOKIE),
+      );
+      for (const name of names.slice(0, 1 - MAX_GOOGLE_COOKIES)) {
+        deleteCookie(c, name.slice(prefix.length), cookie);
+      }
+    }
 
     app.get("/auth/google", async (c) => {
       try {
         const { url, flow } = await google.start();
         const value = [flow.state, flow.nonce, flow.verifier].join(".");
         const maxAge = GOOGLE_MINUTES * 60;
+        deleteOldCookies(c);
         setCookie(c, googleCookieOf(flow.state), value, { ...cookie, maxAge });
         return c.redirect(url);
       } catch (error) {
@@ -278,17 +296,23 @@ export function addSignInRoutes(
       const name = googleCookieOf(c.req.query("state") ?? "");
       const [state, nonce, verifier] = readCookie(c, publicUrl, name)?.split(".") ?? [];
       if (!state || !nonce || !verifier) return c.redirect(problemPage("failed"));
-      deleteCookie(c, name, cookie);
+      let email: string | undefined;
       try {
+        // A person can write a cookie with a name that this function refuses.
+        deleteCookie(c, name, cookie);
         const query = new URL(c.req.url).search;
-        const email = await google.readAddress(query, { state, nonce, verifier });
-        if (!email) return c.redirect(problemPage("no-proof"));
+        email = await google.readAddress(query, { state, nonce, verifier });
+      } catch (error) {
+        return isStoppedByPerson(error) ? c.redirect(problemPage("stopped")) : fail(c, error);
+      }
+      if (!email) return c.redirect(problemPage("no-proof"));
+      try {
         const session = await signIn.start(email);
         if (!session) return c.redirect(problemPage("no-access"));
         startSession(c, session);
         return c.redirect("/");
       } catch (error) {
-        return isStoppedByPerson(error) ? c.redirect(problemPage("stopped")) : fail(c, error);
+        return fail(c, error, "The server did not start a session");
       }
     });
   }
