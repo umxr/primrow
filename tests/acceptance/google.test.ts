@@ -57,6 +57,7 @@ let client = 0;
 let address: string;
 beforeEach(async () => {
   google.isDown = false;
+  google.isSilent = false;
   // Each test is a different person in a different network.
   address = `guest${++client}@example.com`;
   await invite(address);
@@ -236,7 +237,10 @@ describe("an answer that does not belong to this browser", () => {
     const [mine, other] = [await start(), await start()];
     const before = google.exchanges;
     const answer = google.select(other.url, company());
-    for (const cookie of [undefined, mine.cookie, "__Host-primrow_google=x", `${mine.cookie}x`]) {
+    // The name of a cookie belongs to one sign-in. The value must belong to it too.
+    const [name] = other.cookie.split("=");
+    const [, value] = mine.cookie.split("=");
+    for (const cookie of [undefined, mine.cookie, `${name}=x`, `${name}=${value}`]) {
       const back = await open(answer, cookie);
       expect(locationOf(back), cookie).toBe(problem("failed"));
       expect((await sessionOf(back))[0]).toBe(401);
@@ -253,12 +257,26 @@ describe("an answer that does not belong to this browser", () => {
     expect(await sessionOf(await open(answer, other.cookie))).toEqual([200, address]);
   });
 
+  it("does not stop a sign-in in a different tab of the same browser", async () => {
+    const [one, two] = [await start(), await start()];
+    const both = `${one.cookie}; ${two.cookie}`;
+    const first = await open(google.select(one.url, company()), both);
+    expect(await sessionOf(first)).toEqual([200, address]);
+    // The browser deletes the cookies that the answer deletes.
+    const deleted = first.headers.getSetCookie().filter((cookie) => /Max-Age=0/.test(cookie));
+    const isThere = ({ cookie }: { cookie: string }) =>
+      !deleted.some((text) => text.startsWith(`${cookie.split("=")[0]}=`));
+    expect([isThere(one), isThere(two)]).toEqual([false, true]);
+    const second = await open(google.select(two.url, company()), two.cookie);
+    expect(await sessionOf(second)).toEqual([200, address]);
+  });
+
   it("is refused the second time", async () => {
     const { url, cookie } = await start();
     const answer = google.select(url, company());
     const first = await open(answer, cookie);
     expect(await sessionOf(first)).toEqual([200, address]);
-    expect(first.headers.getSetCookie().join()).toMatch(/_google=;[^,]*Max-Age=0/);
+    expect(first.headers.getSetCookie().join()).toMatch(/_google_[\w-]+=;[^,]*Max-Age=0/);
     expect(locationOf(await open(answer, cookie))).toBe(problem("failed"));
   });
 
@@ -314,11 +332,39 @@ describe("a problem", () => {
     await late.crash();
   });
 
+  it("comes in time when Google gives no answer", async () => {
+    const { url, cookie } = await start();
+    const late = await createPrimrowServer(database.url, shopify.url, undefined, settings);
+    await late.start();
+    google.isSilent = true;
+    const started = performance.now();
+    const answers = await Promise.all([
+      open(google.select(url, company()), cookie),
+      fetch(`${late.url}/auth/google`, { redirect: "manual" }),
+    ]);
+    expect(answers.map(locationOf)).toEqual([problem("failed"), problem("failed")]);
+    expect(performance.now() - started).toBeLessThan(8000);
+    await late.crash();
+  });
+
+  it("is a page, also when the server cannot start the session", async () => {
+    const { url, cookie } = await start();
+    await database.run("alter table session rename to session_away");
+    try {
+      const back = await open(google.select(url, company()), cookie);
+      expect([back.status, locationOf(back)]).toEqual([302, problem("failed")]);
+      expect(cookiesOf(back)).toBe("");
+    } finally {
+      await database.run("alter table session_away rename to session");
+    }
+  });
+
   it("comes to a client that starts very many times", async () => {
-    const statuses = await Promise.all(
-      Array.from({ length: 60 }, async () => (await open(`${PUBLIC_URL}/auth/google`)).status),
+    // The browser shows the answer as a page, so the page must tell the problem.
+    const places = await Promise.all(
+      Array.from({ length: 60 }, async () => locationOf(await open(`${PUBLIC_URL}/auth/google`))),
     );
-    expect(statuses.filter((status) => status === 429).length).toBeGreaterThan(20);
+    expect(places.filter((place) => place === problem("busy")).length).toBeGreaterThan(20);
   });
 });
 

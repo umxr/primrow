@@ -5,6 +5,7 @@ const PROBLEM = "#sign-in-problem=";
 /** The server adds one of these names to the address when the person comes back from Google. */
 const PROBLEMS = new Map([
   ["failed", "The sign-in with Google did not operate. Try again."],
+  ["busy", "Your network started too many sign-ins. Wait one minute, then try again."],
   ["stopped", "You stopped the sign-in with Google."],
   [
     "no-proof",

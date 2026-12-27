@@ -23,7 +23,7 @@ function takeToken() {
   return token;
 }
 
-function AskForLink() {
+function AskForLink({ onAsk }: { onAsk: () => void }) {
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -31,6 +31,7 @@ function AskForLink() {
     event.preventDefault();
     setMessage(undefined);
     setError(undefined);
+    onAsk();
     const email = String(new FormData(event.currentTarget).get("email"));
     try {
       const { minutes } = await askForLink(email);
@@ -161,7 +162,9 @@ export function OutsideShopify() {
     // The earlier session can be at its end, and its page would then hide the answer for the link.
     setSession(undefined);
     // After a refusal, an earlier session can still be there. The page also ignored its late answer.
-    if (!(await show(startSession(token)))) update();
+    if ((await show(startSession(token))) || (await show(readSession()))) return;
+    // Without an answer, the person can still ask for a link.
+    setSession((now) => now ?? "none");
   }
 
   const alert = error && <p role="alert">{error}</p>;
@@ -181,7 +184,11 @@ export function OutsideShopify() {
   return (
     <>
       {alert}
-      {session === "none" ? <AskForLink /> : <SignedIn session={session} onEnd={signOut} />}
+      {session === "none" ? (
+        <AskForLink onAsk={() => setError(undefined)} />
+      ) : (
+        <SignedIn session={session} onEnd={signOut} />
+      )}
     </>
   );
 }
