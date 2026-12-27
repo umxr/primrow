@@ -1003,7 +1003,20 @@ it("suggests products in a dialog, and before a theme that also uses the keys", 
   // The shopper closed the list, so the key opens it again and is not for the theme.
   await field().press("ArrowDown");
   await waitForOptions([...LINEN, SHOW_ALL]);
+  // Two keys at the same time.
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("ArrowUp");
   expect(await page.evaluate("keys")).toEqual([]);
+  // Without a list, the theme can use the key for its own suggestions.
+  await field().fill("qqqqqqqq");
+  await waitForOptions([]);
+  await pause(300);
+  await field().press("ArrowDown");
+  expect(await page.evaluate("keys")).toEqual(["keydown-ArrowDown", "keyup-ArrowDown"]);
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
   await options().nth(1).click();
   await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
 
@@ -1088,6 +1101,11 @@ it("keeps the list at the field, and on the screen", async () => {
     return { top: y, bottom: y + height, right: x + width };
   };
   const list = page.getByRole("listbox");
+  // A small screen has little space below the field, but less above it.
+  await page.setViewportSize({ width: 300, height: 260 });
+  await vi.waitFor(async () => expect((await box(list)).right).toBeLessThanOrEqual(300), WAIT);
+  expect(Math.abs((await box(list)).top - (await box(field())).bottom)).toBeLessThan(2);
+  await page.setViewportSize({ width: 800, height: 400 });
   // The last suggestion moves into the view of a list that is too long for the screen.
   await field().press("ArrowUp");
   expect((await box(options().last())).bottom).toBeLessThanOrEqual((await box(list)).bottom);
@@ -1098,11 +1116,8 @@ it("keeps the list at the field, and on the screen", async () => {
       expect(Math.abs((await box(list)).top - (await box(field())).bottom)).toBeLessThan(2),
     WAIT,
   );
-  await page.setViewportSize({ width: 300, height: 400 });
-  await vi.waitFor(async () => expect((await box(list)).right).toBeLessThanOrEqual(300), WAIT);
 
   // A field at the end of the screen has its list above it.
-  await page.setViewportSize({ width: 800, height: 400 });
   theme.layout = theme.layout.replace("<h1>", `<div style="height: 330px"></div><h1>`);
   theme.layout = theme.layout.replace("<h1>Products</h1>", "");
   await go("/collections/socks");
@@ -1122,6 +1137,11 @@ it("suggests as many products as the merchant selected", async () => {
   await go("/collections/socks");
   await field().fill("sock");
   await vi.waitFor(async () => expect(await options().count()).toBe(3 + 1), WAIT);
+  // The connection is data, and not HTML.
+  const key = `"><b title='`;
+  theme.connection = { ...connection, key };
+  await go("/collections/socks");
+  expect(await page.locator("primrow-suggestions").getAttribute("data-key")).toBe(key);
 });
 
 it("goes to all results, or to a product, with the mouse", async () => {
