@@ -51,3 +51,21 @@ export async function openInShopify(
   );
   await page.goto(`${server.url}/?id_token=${server.idToken(shop, user)}`);
 }
+
+/**
+ * React shows an answer of the server after a message to itself, and a busy computer delivers that
+ * message late. Run this before the page opens. The function that it gives starts the delay.
+ */
+export async function prepareBusy(page: Page) {
+  await page.addInitScript(() => {
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...message: [unknown]) {
+      if (document.title.endsWith("busy")) window.setTimeout(() => send.apply(this, message), 1500);
+      else send.apply(this, message);
+    };
+  });
+  return () =>
+    page.evaluate(() => {
+      document.title += " busy";
+    });
+}

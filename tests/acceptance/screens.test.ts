@@ -2,7 +2,7 @@
 import { setTimeout } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildPages, startBrowser } from "./browser.ts";
+import { buildPages, prepareBusy, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -23,7 +23,7 @@ const PRODUCTS: TestProduct[] = [
   ...product,
   variants: [{ value: "One", price: product.id * 10, isSoldOut: product.id === 5 }],
 }));
-const SUMMER = gid("Collection", 1);
+const [SUMMER, WINTER] = [gid("Collection", 1), gid("Collection", 2)];
 const product = (id: number) => gid("Product", id);
 /** The order of the merchant in the collection "Summer". */
 const USUAL = ["Linen shirt", "Cotton shirt", "Wool hat", "Leather belt", "Rain coat"];
@@ -151,6 +151,17 @@ async function hold(address: string) {
     await route.continue();
   });
   return release;
+}
+/** Waits until the page has the next list from the server. React can show it later. */
+async function waitForList() {
+  const answers = await Promise.all([
+    page.waitForResponse("**/v1/preview/**"),
+    page.waitForResponse(
+      (answer) => answer.url().endsWith("/rules/draft") && answer.request().method() === "GET",
+    ),
+  ]);
+  await Promise.all(answers.map((answer) => answer.finished()));
+  await setTimeout(200);
 }
 async function openSummer(shop: Shop, user?: string) {
   await open(shop, user);
@@ -337,31 +348,42 @@ describe("a collection", () => {
   it("keeps a new rule when the next change comes before the page shows it", async () => {
     const shop = await newShop();
     await shop.save([{ collections: [SUMMER], boost: [{ filter: "vendor", values: ["Bolt"] }] }]);
-    // React shows the answer of the server after a message to itself. A busy computer delivers it late.
-    await page.addInitScript(() => {
-      const send = MessagePort.prototype.postMessage;
-      MessagePort.prototype.postMessage = function (this: MessagePort, ...message: [unknown]) {
-        if (document.title.endsWith("busy"))
-          window.setTimeout(() => send.apply(this, message), 1500);
-        else send.apply(this, message);
-      };
-    });
+    const makeBusy = await prepareBusy(page);
     await openSummer(shop);
     await waitForOrder(HAT, BELT, COAT, LINEN, COTTON);
     const form = page.getByRole("form", { name: "Add a rule for many products" });
     await form.getByRole("combobox", { name: "Products with" }).selectOption("type");
     await form.getByLabel("Value").fill("Not yet");
-    await page.evaluate(() => {
-      document.title += " busy";
-    });
-    const answered = page.waitForResponse("**/v1/preview/**");
+    await makeBusy();
+    const answered = waitForList();
     await form.getByRole("button", { name: "Add" }).click();
-    await (await answered).finished();
-    await setTimeout(200);
+    await answered;
     await button(/^Remove.*Bolt/).click();
     const rules = [{ collections: [SUMMER], boost: [{ filter: "type", values: ["Not yet"] }] }];
     await vi.waitFor(async () => expect((await shop.draft()).version).toBe(3), WAIT);
     expect((await shop.draft()).rules).toEqual(rules);
+  });
+
+  it("changes the list on the page when the next list comes late", async () => {
+    const shop = await newShop();
+    const boost = [{ filter: "vendor", values: ["Bolt"] }];
+    const [summer, winter] = [SUMMER, WINTER].map((id) => ({ collections: [id], boost }));
+    await shop.save([summer, winter] as object[]);
+    const makeBusy = await prepareBusy(page);
+    await openSummer(shop);
+    await waitForOrder(HAT, BELT, COAT, LINEN, COTTON);
+    await makeBusy();
+    const answered = waitForList();
+    await button(/^Winter/).click();
+    await answered;
+    // In one step, because the next list must not come between the look and the click.
+    const shown = await button(/^Remove.*Bolt/).evaluate((remove: HTMLElement) => {
+      const title = document.querySelector("#list")?.textContent;
+      remove.click();
+      return title;
+    });
+    await vi.waitFor(async () => expect((await shop.draft()).version).toBe(2), WAIT);
+    expect((await shop.draft()).rules, shown ?? "").toEqual([shown === "Summer" ? winter : summer]);
   });
 });
 

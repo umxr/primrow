@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { buildPages, openInShopify, prepareBusy, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -899,4 +899,28 @@ it("operates on a phone", async () => {
   await button("Add a group to Color").click();
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(320);
+});
+
+it("removes the group that the person selected when a new order of the groups comes late", async () => {
+  const shop = await newShop();
+  const red = { value: "Red", values: ["Red"] };
+  await shop.save({ name: COLOR, groups: [BLUE, red] });
+  const makeBusy = await prepareBusy(page);
+  await open(shop);
+  await button("Merchandising").click();
+  // A different person changes the order, and the page reads the filters again.
+  await shop.save({ name: COLOR, groups: [red, BLUE] });
+  const release = await hold("GET");
+  await button("Filters").click();
+  await groupsOf("Color").click();
+  await button("Remove the group Blue").waitFor();
+  await makeBusy();
+  const answered = page.waitForResponse("**/v1/filters");
+  release();
+  await (await answered).finished();
+  await sleep(200);
+  await button("Remove the group Blue").evaluate((remove: HTMLElement) => remove.click());
+  await button("Save").click();
+  await vi.waitFor(async () => expect((await shop.saved()).version).toBe(3), WAIT);
+  expect((await shop.saved()).filters).toEqual([{ name: COLOR, groups: [red] }]);
 });
