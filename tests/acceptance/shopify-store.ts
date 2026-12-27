@@ -59,7 +59,10 @@ export type TestVariant = {
 export type TestCollection = {
   id: number;
   title: string;
+  /** The members, in the order that the merchant gave them by hand. */
   productIds: number[];
+  /** Without it, the collection has the order of `productIds`. */
+  sortOrder?: string;
   channels?: ("online_store" | "pos")[];
   translations?: Translations;
   updatedAt?: Date;
@@ -94,6 +97,56 @@ const translator =
           market: null,
           outdated: false,
         }));
+
+const priceOf = ({ variants = [] }: TestProduct) => Math.min(...variants.map(({ price }) => price));
+/** The false Shopify knows no sales and no relevance, so these orders use the ID. */
+const BY_KEY: Record<string, (a: TestProduct, b: TestProduct) => number> = {
+  TITLE: (a, b) => (a.title < b.title ? -1 : 1),
+  PRICE: (a, b) => priceOf(a) - priceOf(b),
+  CREATED: (a, b) => a.id - b.id,
+  BEST_SELLING: (a, b) => (a.id % 3) - (b.id % 3),
+  RELEVANCE: (a, b) => (a.id % 4) - (b.id % 4),
+};
+/** The sort key that gives the same list. A real store gave the same list for each of them. */
+const KEY_OF_ORDER: Record<string, [key: string, reverse?: boolean]> = {
+  MOST_RELEVANT: ["RELEVANCE"],
+  BEST_SELLING: ["BEST_SELLING"],
+  ALPHA_ASC: ["TITLE"],
+  ALPHA_DESC: ["TITLE", true],
+  PRICE_ASC: ["PRICE"],
+  PRICE_DESC: ["PRICE", true],
+  CREATED: ["CREATED"],
+  CREATED_DESC: ["CREATED", true],
+};
+
+const indexes = new WeakMap<TestProduct[], Map<number, TestProduct>>();
+/** Keeps the index of each list, because a large collection has many pages. */
+function indexById(products: TestProduct[]) {
+  const known = indexes.get(products);
+  if (known) return known;
+  const index = new Map(products.map((product) => [product.id, product]));
+  indexes.set(products, index);
+  return index;
+}
+
+/** Gives the products of a collection as its page in the shop shows them. */
+export function listMembers(
+  { products }: Pick<TestStore, "products">,
+  { productIds, sortOrder = "MANUAL" }: TestCollection,
+  sortKey: unknown = "COLLECTION_DEFAULT",
+  reverse: unknown = false,
+): TestProduct[] {
+  const byId = indexById(products);
+  const members = productIds.flatMap((id) => byId.get(id) ?? []);
+  const isDefault = sortKey === "COLLECTION_DEFAULT";
+  const [key, isReversed] = isDefault ? (KEY_OF_ORDER[sortOrder] ?? []) : [String(sortKey)];
+  if (!key || key === "MANUAL") return members;
+  const compare = BY_KEY[key];
+  if (!compare) throw new Refusal(`The false Shopify cannot sort by ${key}`, "INVALID");
+  // A real store gave products without a sale in the same order each time, so the ID decides here.
+  const sorted = members.toSorted((a, b) => compare(a, b) || a.id - b.id);
+  return isReversed || reverse ? sorted.toReversed() : sorted;
+}
 
 type Listed = { id: number; updatedAt?: Date };
 
@@ -136,11 +189,7 @@ export function toRoot(
     bySize.find(({ countries }) => countries.includes((context as { country: string }).country));
   const publishedOn = (channels: readonly string[]) => (args: Record<string, unknown>) =>
     channels.some((channel) => publicationId(channel) === args.publicationId);
-  let byId: Map<number, TestProduct> | undefined;
-  const findProduct = (id: number) => {
-    byId ??= new Map(store.products.map((product) => [product.id, product]));
-    return byId.get(id);
-  };
+  const findProduct = (id: number) => indexById(store.products).get(id);
 
   const toMarket = ({ id, countries, currency, isActive = true }: TestMarket): Entity => ({
     __typename: "Market",
@@ -315,15 +364,16 @@ export function toRoot(
       handle: `collection-${id}`,
       descriptionHtml: "",
       description: "",
+      sortOrder: collection.sortOrder ?? "MANUAL",
       productsCount: count(productIds.length),
       publishedOnPublication: publishedOn(channels ?? ["online_store"]),
       publishedInContext: () => true,
       translations: translator(translations),
-      products: ({ first, after }: Record<string, unknown>) => {
+      products: ({ first, after, sortKey, reverse }: Record<string, unknown>) => {
         onCollectionRead(id);
         const start = Number(after ?? 0);
         const end = start + Number(first ?? Number.POSITIVE_INFINITY);
-        const products = productIds.flatMap((productId) => findProduct(productId) ?? []);
+        const products = listMembers(store, collection, sortKey, reverse);
         // Only the products of the page, because a large collection has many pages.
         return new Connection(
           products.map((product, index) =>
