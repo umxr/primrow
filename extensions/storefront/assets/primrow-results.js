@@ -1,10 +1,12 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
-import { Connection } from "./primrow-api.js";
+import { Connection, tell } from "./primrow-api.js";
 import { applyFilter, forgetText, isNumber, keepText, renderFilters } from "./primrow-filters.js";
 import { fillProduct, translate } from "./primrow-product.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
+/** @typedef {import("./primrow-api.js").Search} Search */
+/** @typedef {import("./primrow-api.js").Click} Click */
 
 /** Primrow gives the first 10,000 products of a list, and no page after them. */
 const MAX_PRODUCTS = 10_000;
@@ -56,6 +58,14 @@ export class PrimrowResults extends HTMLElement {
   #page = "";
   /** The address that the shopper wants to see. */
   #wanted = "";
+  /**
+   * The search with the products on the page. A collection has none.
+   *
+   * @type {Search | undefined}
+   */
+  #search;
+  /** @type {WeakMap<Element, Click>} */
+  #clicks = new WeakMap();
 
   connectedCallback() {
     if (!this.dataset.url) return;
@@ -64,6 +74,10 @@ export class PrimrowResults extends HTMLElement {
       this.#wanted = this.#page;
       this.piece("sort")?.addEventListener("change", this.#sort);
       this.piece("pages")?.addEventListener("click", this.#turn);
+      // The middle button of a mouse gives a different event.
+      for (const type of ["click", "auxclick"]) {
+        this.piece("products")?.addEventListener(type, this.#tellClick);
+      }
       const filters = this.piece("filters");
       filters?.addEventListener("input", keepText);
       filters?.addEventListener("change", ({ target }) => this.#filter(target, false));
@@ -144,6 +158,7 @@ export class PrimrowResults extends HTMLElement {
       this.render(results, url);
       this.dataset.state = "ready";
       this.dispatchEvent(new CustomEvent("primrow:results", { bubbles: true, detail: results }));
+      if (this.#search) tell(this.dataset, this.#search);
       return true;
     } catch (error) {
       if (this.#request !== request) return false;
@@ -184,9 +199,21 @@ export class PrimrowResults extends HTMLElement {
     const filterPart = this.piece("filters");
     if (filterPart) renderFilters(filterPart, filters, address);
 
-    this.piece("products")?.replaceChildren(...products.map((one, at) => this.card(one, at)));
-
+    const text = address.searchParams.get("q");
+    const isFiltered = [...address.searchParams].some(
+      ([name, value]) => value && name.startsWith("filter."),
+    );
+    this.#search =
+      text && !this.dataset.collection ? { text, isFiltered, total, partial } : undefined;
     const limit = Number(this.dataset.limit);
+    const cards = products.map((product, at) => {
+      const card = this.card(product, at);
+      const click = { product: product.id, position: (page - 1) * limit + at + 1 };
+      if (card) for (const element of card.children) this.#clicks.set(element, click);
+      return card;
+    });
+    this.piece("products")?.replaceChildren(...cards);
+
     const last = Math.min(Math.ceil(total / limit), Math.floor(MAX_PRODUCTS / limit));
     for (const [name, number] of /** @type {const} */ ([
       // An old link can go to a page after the last one.
@@ -217,6 +244,16 @@ export class PrimrowResults extends HTMLElement {
     fillProduct(card, product, this.dataset, at);
     return card;
   }
+
+  /** @param {Event} event */
+  #tellClick = (event) => {
+    const { target, button, detail } = /** @type {MouseEvent} */ (event);
+    // The right button opens a menu. The second click of two is not a new action.
+    if (button > 1 || detail > 1 || !(target instanceof Element) || !target.closest("a")) return;
+    const card = target.closest('[data-part="products"] > *');
+    const click = card && this.#clicks.get(card);
+    if (click && this.#search) tell(this.dataset, this.#search, click);
+  };
 
   /** @param {string} address */
   async #go(address) {

@@ -1,5 +1,5 @@
 // Products below the search field of the theme, while the shopper writes.
-import { Connection } from "./primrow-api.js";
+import { Connection, prepareEvents, tell } from "./primrow-api.js";
 import { fillProduct } from "./primrow-product.js";
 
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
@@ -40,6 +40,12 @@ export class PrimrowSuggestions extends HTMLElement {
   #used = new Set();
   /** Ends after a press on the list, because a new list would remove the product of the click. */
   #pressed = Promise.resolve();
+  /**
+   * The text and the products of the list.
+   *
+   * @type {{ text: string, products: { id: string }[] }}
+   */
+  #shown = { text: "", products: [] };
   /** The shopper closed the list with "Escape". */
   #isHidden = false;
   /**
@@ -66,6 +72,8 @@ export class PrimrowSuggestions extends HTMLElement {
     list.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
     list.addEventListener("pointerdown", this.#hold, { signal });
     list.addEventListener("click", this.#click, { signal });
+    // The middle button of a mouse opens a link in a new tab.
+    list.addEventListener("auxclick", this.#click, { signal });
     addEventListener("resize", this.#place, { signal });
     addEventListener("scroll", this.#place, { signal, capture: true, passive: true });
     addEventListener("pagehide", () => this.close(), { signal });
@@ -129,7 +137,7 @@ export class PrimrowSuggestions extends HTMLElement {
         request.signal,
       );
       await this.#pressed;
-      if (!request.signal.aborted) this.#show(field, results);
+      if (!request.signal.aborted) this.#show(field, text, results);
     } catch (error) {
       await this.#pressed;
       if (request.signal.aborted) return;
@@ -139,8 +147,12 @@ export class PrimrowSuggestions extends HTMLElement {
     }
   }
 
-  /** @param {HTMLInputElement} field @param {Pick<SearchResults, "products">} results */
-  #show(field, { products }) {
+  /**
+   * @param {HTMLInputElement} field
+   * @param {string} text
+   * @param {Pick<SearchResults, "products">} results
+   */
+  #show(field, text, { products }) {
     const list = this.#list;
     const template = this.querySelector("template");
     if (!list || !template || products.length === 0) return this.close();
@@ -159,6 +171,8 @@ export class PrimrowSuggestions extends HTMLElement {
       return option;
     });
     list.replaceChildren(...all);
+    this.#shown = { text, products };
+    prepareEvents();
     this.#active = -1;
     field.role = "combobox";
     field.autocomplete = "off";
@@ -284,17 +298,26 @@ export class PrimrowSuggestions extends HTMLElement {
 
   /** @param {MouseEvent} event */
   #click = (event) => {
-    if (!(event.target instanceof Element)) return;
-    // The browser follows a link, also into a new tab.
-    if (event.target.closest("a")) return;
+    if (!(event.target instanceof Element) || event.button > 1) return;
     const option = event.target.closest("[role=option]");
-    if (option) this.#open(option);
+    // The browser follows a link, also into a new tab.
+    if (event.target.closest("a")) this.#tellClick(option);
+    else if (option && event.button === 0) this.#open(option);
   };
+
+  /** @param {Element | null | undefined} option */
+  #tellClick(option) {
+    const { text, products } = this.#shown;
+    const at = this.#options.indexOf(/** @type {HTMLElement} */ (option));
+    const product = products[at];
+    if (product) tell(this.dataset, { text }, { product: product.id, position: at + 1 });
+  }
 
   /** @param {Element | undefined} option */
   #open(option, isForTab = false) {
     const link = option?.querySelector("a");
     const form = this.#field?.form;
+    this.#tellClick(option);
     if (link && isForTab) return void open(link.href, "_blank", "noopener");
     this.close();
     if (link) location.assign(link.href);
