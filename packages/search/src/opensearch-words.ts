@@ -182,6 +182,13 @@ function limitBytes(queriesOfWords: TextQuery[][], limit: number): TextQuery[][]
   );
 }
 
+/** The products of these queries keep their order, and come before all others. */
+const putFirst = (queries: Query[]): Query => ({
+  bool: {
+    must: [{ constant_score: { filter: anyOf(queries), boost: EXACT_WORD } }, anyOf(queries)],
+  },
+});
+
 /** Gives the joined words that a product can have in the place of each word. */
 function joinedWords(words: SearchWord[]): SearchWord[][] {
   const joined = words.map((): SearchWord[] => []);
@@ -195,11 +202,19 @@ function joinedWords(words: SearchWord[]): SearchWord[][] {
   return joined;
 }
 
-/** Gives one query for each word. A product must have each word in one or more fields. */
+/**
+ * Gives one query for each word. A product must have each word in one or more fields. With
+ * `isIncomplete`, the start of the last word is sufficient.
+ */
 export function wordQueries(
   words: SearchWord[],
   locales: Locale[],
-  { isIncomplete = false, withErrors = false, withBothSpellings = false } = {},
+  {
+    isIncomplete = false,
+    hasFullWordsFirst = false,
+    withErrors = false,
+    withBothSpellings = false,
+  } = {},
 ): Query[] {
   const inFields = (fields: readonly TextField[], part = "") =>
     fields.flatMap((field) =>
@@ -222,18 +237,24 @@ export function wordQueries(
   );
   const joinedOf = withBothSpellings ? joinedWords(words) : [];
   const exactQueries = words.map((own, index): Query[] => {
-    const isStart = isIncomplete && own.isLast;
+    const forms = [own, ...(joinedOf[index] ?? [])];
+    const parts = phrases[index] ?? [];
+    const full: Query[] = [
+      ...forms.map(({ word }) => find(withoutHyphens(word), all)),
+      ...parts.map(({ query }): Query => ({ multi_match: { query, type: "phrase", fields: all } })),
+    ];
+    if (!isIncomplete) return full;
+    const incomplete = forms.filter(({ isLast }) => isLast);
+    if (incomplete.length === 0) return full;
+    const joined = withoutHyphens(own.word);
     return [
-      ...[own, ...(joinedOf[index] ?? [])].flatMap(({ word, isLast }) => {
-        const joined = withoutHyphens(word);
-        return [find(joined, all), ...(isIncomplete && isLast ? [find(joined, starts)] : [])];
-      }),
-      ...(phrases[index] ?? []).flatMap(({ query }): Query[] => [
-        { multi_match: { query, type: "phrase", fields: all } },
-        ...(isStart ? [startOfPhrase(query, inFields(START_FIELDS))] : []),
-      ]),
-      ...(isStart && isNumberThenWord(withoutHyphens(own.word))
-        ? findNumberStart(withoutHyphens(own.word), locales)
+      ...(hasFullWordsFirst ? [putFirst(full)] : full),
+      ...incomplete.map(({ word }) => find(withoutHyphens(word), starts)),
+      ...(own.isLast
+        ? [
+            ...parts.map(({ query }) => startOfPhrase(query, inFields(START_FIELDS))),
+            ...(isNumberThenWord(joined) ? findNumberStart(joined, locales) : []),
+          ]
         : []),
     ];
   });
@@ -305,16 +326,23 @@ export function typeQueries(
  */
 const SYNONYM = 1 / 3;
 
-/** Gives one query for each word, or for some words together that have a synonym. */
+/**
+ * Gives one query for each word, or for some words together that have a synonym. The start of the last
+ * word is sufficient.
+ */
 export function phraseQueries(
   words: SearchWord[],
   locale: Locale,
   locales: Locale[],
   synonyms: Synonyms | undefined,
-  options: { isIncomplete?: boolean; withErrors: boolean },
+  options: { hasFullWordsFirst: boolean; withErrors: boolean },
 ): Query[] {
   // With both spellings of the synonyms, the engine refuses a long search.
-  const own = wordQueries(words, locales, { ...options, withBothSpellings: true });
+  const own = wordQueries(words, locales, {
+    ...options,
+    isIncomplete: true,
+    withBothSpellings: true,
+  });
   if (!synonyms) return own;
   let start = 0;
   return synonyms.split(words, locale).flatMap((phrase): Query[] => {
@@ -322,13 +350,16 @@ export function phraseQueries(
     const queries = own.slice(start, start + length);
     start += length;
     if (phrase.synonyms.length === 0) return queries;
+    // A synonym is a full word, and comes before a product with only the start of the last word.
+    const isLast = options.hasFullWordsFirst && words[start - 1]?.isLast;
+    const levels = (options.withErrors ? length : 0) + (isLast ? 1 : 0);
     const others = phrase.synonyms.map((other): Query => {
       const must = wordQueries(other, locales);
       // A text with more words has a higher score for the same place in a product.
       const byPlace: Query = { bool: { must, boost: (SYNONYM * length) / other.length } };
-      if (!options.withErrors) return byPlace;
+      if (levels === 0) return byPlace;
       const isThere = {
-        constant_score: { filter: { bool: { must } }, boost: EXACT_WORD * length },
+        constant_score: { filter: { bool: { must } }, boost: EXACT_WORD * levels },
       };
       return { bool: { must: [isThere, byPlace] } };
     });
