@@ -130,12 +130,12 @@ it("shows the numbers of the last 30 days, each day and each text", async () => 
     "Click rate": "47.9%",
     "Cart rate": "23.8%",
     "Order rate": "4.8%",
-    Revenue: "£2,410.50 €99.90",
+    Revenue: "€99.90 £2,410.50",
   });
   expect(await rows("Most frequent texts")).toEqual([
     ["linen", "1,200", "0", "50%", "25%", "5%", "£2,400.50"],
     ["snowbord", "30", "30", "0%", "0%", "0%", ""],
-    ["lin", "15", "0", "20%", "0%", "0%", "£10.00\n€99.90"],
+    ["lin", "15", "0", "20%", "0%", "0%", "€99.90\n£10.00"],
     ["red snowbord", "10", "0", "10%", "0%", "0%", ""],
   ]);
   await page.getByText("Each day as a table").click();
@@ -169,7 +169,7 @@ it("selects the time, the market and the texts without results", async () => {
   await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
   await waitForFacts({ Searches: "1,360", "Without results": "135" });
   expect(await page.locator("[data-day]").count()).toBe(90);
-  await page.getByLabel("Texts").selectOption({ label: "Without results" });
+  await page.getByRole("combobox", { name: "Texts" }).selectOption({ label: "Without results" });
   await vi.waitFor(async () => {
     const all = await rows("Most frequent texts without results");
     expect(all.map(([text]) => text)).toEqual(["old", "snowbord"]);
@@ -177,7 +177,7 @@ it("selects the time, the market and the texts without results", async () => {
   await page.getByLabel("Market").selectOption({ label: "EUR: FR" });
   await waitForFacts({ Searches: "15", Revenue: "€99.90" });
   await page.getByText("No text of these days was without results.").waitFor();
-  await page.getByLabel("Texts").selectOption({ label: "All" });
+  await page.getByRole("combobox", { name: "Texts" }).selectOption({ label: "All" });
   await vi.waitFor(async () => expect(await rows("Most frequent texts")).toHaveLength(1), WAIT);
   await page.getByLabel("Time").selectOption({ label: "Last 7 days" });
   await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(7), WAIT);
