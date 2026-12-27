@@ -15,6 +15,7 @@ import {
   type TestProduct,
 } from "../../../tests/acceptance/shopify-store.ts";
 import { markChange } from "./changes.ts";
+import { readMerchantOrders, updateMerchantOrder } from "./collection-order.ts";
 import { createShopify, migrations, type Shopify } from "./index.ts";
 
 const app = { clientId: "app", secret: "secret" };
@@ -114,6 +115,7 @@ async function installShop(products: TestProduct[], collections: TestCollection[
   const context = { locale: "en", market: gid("Market", 1) };
 
   return {
+    domain,
     shop,
     /** The IDs of the products as the page of the collection in the shop shows them. */
     shown(id: number) {
@@ -169,7 +171,7 @@ async function installShop(products: TestProduct[], collections: TestCollection[
   };
 }
 
-it("changes the order on Shopify, and the catalog keeps the order of the merchant", async () => {
+it.concurrent("changes the order on Shopify, and the catalog keeps the order of the merchant", async () => {
   const numbers = Array.from({ length: 9 }, (_, index) => index + 1);
   const merchant = await installShop(
     numbers.map((id) => product(id)),
@@ -199,7 +201,7 @@ it("changes the order on Shopify, and the catalog keeps the order of the merchan
   expect(shopify.mistakes).toEqual([]);
 }, 60_000);
 
-it("follows the changes of the merchant while Primrow gives the order", async () => {
+it.concurrent("follows the changes of the merchant while Primrow gives the order", async () => {
   const merchant = await installShop(
     [product(1, 10), product(2, 20), product(3, 30), product(4, 40), product(5, 25)],
     [
@@ -228,7 +230,7 @@ it("follows the changes of the merchant while Primrow gives the order", async ()
   expect(merchant.shown(2)).toEqual(toIds([3, 1, 2, 5]));
 }, 60_000);
 
-it("completes an import when the members change after Shopify wrote its file", async () => {
+it.concurrent("completes an import when the members change after Shopify wrote its file", async () => {
   const merchant = await installShop(
     [product(1, 10), product(2, 20), product(3, 30)],
     [{ id: 1, title: "Lamps", sortOrder: "PRICE_ASC", productIds: [2, 1] }],
@@ -243,10 +245,11 @@ it("completes an import when the members change after Shopify wrote its file", a
   await waitUntil(() => merchant.shop.operations.length === length + 2);
   merchant.change(1, { productIds: [2, 1, 3] });
   await importing;
+  expect(merchant.shop.operations, "no second try").toHaveLength(length + 2);
   expect(await merchant.inCatalog(1)).toEqual(toIds([1, 2, 3]));
 }, 60_000);
 
-it("uses a sort order that the merchant selects later", async () => {
+it.concurrent("uses a sort order that the merchant selects later", async () => {
   const merchant = await installShop(
     [product(1, 10), product(2, 20), product(3, 30)],
     [1, 2, 3].map((id) => ({ id, title: "Lamps", productIds: [2, 3, 1] })),
@@ -271,7 +274,177 @@ it("uses a sort order that the merchant selects later", async () => {
   }
 }, 60_000);
 
-it("writes a large collection in parts, and only the difference", async () => {
+it.concurrent("keeps the order of the merchant when a write moves the products during a read", async () => {
+  const numbers = Array.from({ length: 600 }, (_, index) => index + 1);
+  const theirs = numbers.toReversed();
+  const merchant = await installShop(
+    numbers.map((id) => product(id)),
+    [{ id: 1, title: "All", productIds: theirs }],
+  );
+  await merchant.order(1, toIds(numbers));
+  // Products of the last page go to the first one, which the server already has.
+  merchant.shop.onCollectionPage = () => {
+    merchant.shop.onCollectionPage = undefined;
+    merchant.change(1, { productIds: [...numbers.slice(500), ...numbers.slice(0, 500)] });
+  };
+  await merchant.follow(1);
+  expect(merchant.shop.onCollectionPage).toBeUndefined();
+  expect(await merchant.inCatalog(1)).toEqual(toIds(theirs));
+  await merchant.follow(1);
+  expect(await merchant.inCatalog(1)).toEqual(toIds(theirs));
+  await merchant.restore(1);
+  expect(merchant.shown(1)).toEqual(toIds(theirs));
+}, 60_000);
+
+it.concurrent("keeps each new product at the place that it got first", async () => {
+  const merchant = await installShop(
+    [1, 2, 3, 4, 5, 6].map((id) => product(id)),
+    [{ id: 1, title: "All", productIds: [4, 1] }],
+  );
+  await merchant.order(1, toIds([1, 4]));
+  merchant.change(1, { productIds: [1, 4, 6] });
+  await merchant.follow(1);
+  merchant.change(1, { productIds: [1, 4, 6, 5] });
+  await merchant.importAgain();
+  merchant.change(1, { productIds: [1, 4, 6, 5, 3] });
+  await merchant.importAgain();
+  expect(await merchant.inCatalog(1)).toEqual(toIds([4, 1, 6, 5, 3]));
+  await merchant.restore(1);
+  expect(merchant.shown(1)).toEqual(toIds([4, 1, 6, 5, 3]));
+}, 60_000);
+
+it.concurrent("does not take the order for its own before Shopify accepts a change", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30), product(4, 40)],
+    [
+      { id: 1, title: "By hand", productIds: [1, 2, 3, 4] },
+      { id: 2, title: "By price", sortOrder: "PRICE_DESC", productIds: [1, 2, 3, 4] },
+      { id: 3, title: "Also by hand", productIds: [1, 2, 3, 4] },
+    ],
+  );
+  const ours = toIds([4, 1, 2, 3]);
+  merchant.shop.canWrite = false;
+  for (const id of [1, 2, 3]) {
+    await expect(merchant.order(id, ours)).rejects.toThrow("ACCESS_DENIED");
+  }
+  // The merchant then moves the products of each collection by hand.
+  for (const id of [1, 2, 3]) {
+    merchant.change(id, { sortOrder: "MANUAL", productIds: [3, 1, 4, 2] });
+  }
+  await merchant.follow(1);
+  await merchant.importAgain();
+  for (const id of [1, 2, 3]) {
+    expect(await merchant.inCatalog(id)).toEqual(toIds([3, 1, 4, 2]));
+  }
+  merchant.shop.canWrite = true;
+  await merchant.restore(3);
+  expect(merchant.shown(3)).toEqual(toIds([3, 1, 4, 2]));
+  for (const id of [1, 2]) {
+    await merchant.order(id, ours);
+    expect(merchant.shown(id)).toEqual(ours);
+    await merchant.follow(id);
+    expect(await merchant.inCatalog(id)).toEqual(toIds([3, 1, 4, 2]));
+    await merchant.restore(id);
+    expect(merchant.shown(id)).toEqual(toIds([3, 1, 4, 2]));
+    expect(merchant.sortOrderOf(id)).toBe("MANUAL");
+  }
+}, 60_000);
+
+it.concurrent("knows its own change when the answer of Shopify is lost", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30), product(4, 40)],
+    [1, 2, 3, 4].map((id) => ({
+      id,
+      title: "All",
+      productIds: [1, 2, 3, 4],
+      ...(id > 2 && { sortOrder: "PRICE_DESC" }),
+    })),
+  );
+  const before = [1, 2, 3, 4].map(merchant.shown);
+  for (const id of [1, 2, 3, 4]) {
+    merchant.shop.lostAnswers = 1;
+    await expect(merchant.order(id, toIds([4, 1, 3, 2]))).rejects.toThrow();
+    expect(merchant.shop.lostAnswers).toBe(0);
+  }
+  await waitUntil(() => merchant.shown(2)[0] === gid("Product", 4));
+  // With a second lost answer, with an import between, and without a new write.
+  merchant.shop.lostAnswers = 1;
+  await expect(merchant.order(1, toIds([2, 1, 3, 4]))).rejects.toThrow();
+  await waitUntil(() => merchant.shown(1)[0] === gid("Product", 2));
+  await merchant.importAgain();
+  expect(await Promise.all([1, 2, 3, 4].map(merchant.inCatalog))).toEqual(before);
+  for (const id of [1, 3]) await merchant.order(id, toIds([2, 1, 4, 3]));
+  for (const id of [1, 2, 3, 4]) await merchant.restore(id);
+  expect([1, 2, 3, 4].map(merchant.shown)).toEqual(before);
+  expect([1, 4].map(merchant.sortOrderOf)).toEqual(["MANUAL", "PRICE_DESC"]);
+}, 60_000);
+
+it.concurrent("does not replace a newer choice of the merchant with an old read", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [{ id: 1, title: "All", sortOrder: "ALPHA_ASC", productIds: [2, 3, 1] }],
+  );
+  const id = gid("Collection", 1);
+  await merchant.order(1, toIds([3, 1, 2]));
+  const read = async () => {
+    const saved = (await readMerchantOrders(pool, merchant.domain, [id])).get(id);
+    if (!saved) throw new Error("Primrow saved no order");
+    return saved;
+  };
+  const old = await read();
+  merchant.change(1, { sortOrder: "PRICE_ASC" });
+  await merchant.order(1, toIds([3, 1, 2]));
+  await updateMerchantOrder(pool, merchant.domain, id, old, { ...old, sortOrder: "ALPHA_DESC" });
+  expect(await read()).toMatchObject({ sortOrder: "PRICE_ASC" });
+  await merchant.restore(1);
+  expect(merchant.sortOrderOf(1)).toBe("PRICE_ASC");
+}, 60_000);
+
+it.concurrent("completes an import with a bad collection and a collection whose members changed", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [
+      { id: 1, title: "Lamp", productIds: [1] },
+      { id: 2, title: "Lamps", sortOrder: "PRICE_ASC", productIds: [2, 1] },
+      { id: 3, title: "More lamps", productIds: [1] },
+    ],
+  );
+  // No collection of Shopify can break a rule of the database now, so this test adds a rule.
+  await pool.query(
+    "alter table collection add constraint test check (title->>'en' <> 'Refused') not valid",
+  );
+  await merchant.order(2, toIds([2, 1]));
+  merchant.change(1, { title: "Refused" });
+  merchant.shop.isHeld = true;
+  const { length } = merchant.shop.operations;
+  const importing = merchant.importAgain();
+  await waitUntil(() => merchant.shop.operations.length === length + 1);
+  merchant.shop.isHeld = false;
+  await waitUntil(() => merchant.shop.operations.length === length + 2);
+  merchant.change(2, { productIds: [2, 1, 3] });
+  await importing;
+  expect(merchant.shop.operations, "no second try").toHaveLength(length + 2);
+  expect(await merchant.inCatalog(2)).toEqual(toIds([1, 2, 3]));
+}, 60_000);
+
+it.concurrent("continues a write after Shopify asks for a pause", async () => {
+  const merchant = await installShop(
+    [product(1), product(2)],
+    [{ id: 1, title: "All", productIds: [1, 2] }],
+  );
+  // The next request after the read is the first change.
+  merchant.shop.onCollectionPage = () => {
+    merchant.shop.onCollectionPage = undefined;
+    setImmediate(() => {
+      merchant.shop.throttled = 1;
+    });
+  };
+  expect(await merchant.order(1, toIds([2, 1]))).toBe(true);
+  expect(merchant.shop.throttled).toBe(0);
+  expect(merchant.shown(1)).toEqual(toIds([2, 1]));
+}, 60_000);
+
+it.concurrent("writes a large collection in parts, and only the difference", async () => {
   const numbers = Array.from({ length: 600 }, (_, index) => index + 1);
   const merchant = await installShop(
     numbers.map((id) => product(id)),
@@ -290,7 +463,7 @@ it("writes a large collection in parts, and only the difference", async () => {
   expect(merchant.shop.reorders.slice(3)).toEqual([1]);
 }, 60_000);
 
-it("corrects the order when the members change during the write", async () => {
+it.concurrent("corrects the order when the members change during the write", async () => {
   const numbers = Array.from({ length: 400 }, (_, index) => index + 1);
   const merchant = await installShop(
     numbers.map((id) => product(id)),
@@ -304,7 +477,7 @@ it("corrects the order when the members change during the write", async () => {
   expect(merchant.shown(1)).toEqual(toIds(numbers.toReversed().filter((id) => id !== 200)));
 }, 60_000);
 
-it("lets only one process write a collection at a time", async () => {
+it.concurrent("lets only one process write a collection at a time", async () => {
   const merchant = await installShop(
     [product(1), product(2)],
     [{ id: 1, title: "All", productIds: [1, 2] }],
@@ -318,7 +491,7 @@ it("lets only one process write a collection at a time", async () => {
   expect(merchant.shown(1)).toEqual(toIds([1, 2]));
 }, 60_000);
 
-it("changes nothing without the permission, and nothing for a collection that is gone", async () => {
+it.concurrent("changes nothing without the permission, and nothing for a collection that is gone", async () => {
   const merchant = await installShop(
     [product(1), product(2)],
     [{ id: 1, title: "All", sortOrder: "CREATED", productIds: [1, 2] }],

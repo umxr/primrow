@@ -104,6 +104,7 @@ const BY_KEY: Record<string, (a: TestProduct, b: TestProduct) => number> = {
   TITLE: (a, b) => (a.title < b.title ? -1 : 1),
   PRICE: (a, b) => priceOf(a) - priceOf(b),
   CREATED: (a, b) => a.id - b.id,
+  ID: (a, b) => a.id - b.id,
   BEST_SELLING: (a, b) => (a.id % 3) - (b.id % 3),
   RELEVANCE: (a, b) => (a.id % 4) - (b.id % 4),
 };
