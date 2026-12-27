@@ -21,11 +21,17 @@ interface SlowEngine {
   running: number;
   /** The largest number that ran at the same time. */
   most: number;
+  /** The engine answers the slow searches only after the end of this promise. */
+  held: Promise<void> | undefined;
   close(): Promise<void>;
 }
 
 async function startSlowEngine(engineUrl: string): Promise<SlowEngine> {
-  const state = { running: 0, most: 0 };
+  const state: Pick<SlowEngine, "running" | "most" | "held"> = {
+    running: 0,
+    most: 0,
+    held: undefined,
+  };
   const proxy: Server = createServer(async (incoming, answer) => {
     const chunks: Buffer[] = [];
     for await (const chunk of incoming) chunks.push(chunk as Buffer);
@@ -34,6 +40,7 @@ async function startSlowEngine(engineUrl: string): Promise<SlowEngine> {
     if (isSlow) {
       state.most = Math.max(state.most, ++state.running);
       await sleep(SLOW_MS);
+      await state.held;
       state.running--;
     }
     const { method, headers } = incoming;
@@ -64,11 +71,15 @@ let server: PrimrowServer;
 let busy: Shop;
 let quiet: Shop;
 
+interface Answer {
+  status: number;
+  ms: number;
+}
 interface Shop {
   key: string;
   secretKey: string;
   /** Gives the status and the time of the answer. `address` is the list that the proxy sends. */
-  search(q: string, address: string, key?: string): Promise<{ status: number; ms: number }>;
+  search(q: string, address: string, key?: string): Promise<Answer>;
 }
 
 let shopCount = 0;
@@ -134,25 +145,55 @@ afterAll(async () => {
   await Promise.all([database?.stop(), engine?.stop()]);
 });
 
+/** How many searches of the last attack have an answer. */
+let attackAnswers = 0;
+
 /** Starts many slow searches at the same time, and waits until the engine has some of them. */
 async function attack(shop: Shop, addressOf: (request: number) => string, key?: string) {
   slowEngine.most = 0;
-  const answers = Array.from({ length: 100 }, (_, i) => shop.search("slow", addressOf(i), key));
+  attackAnswers = 0;
+  const answers = Array.from({ length: 100 }, (_, i) =>
+    shop.search("slow", addressOf(i), key).finally(() => attackAnswers++),
+  );
   await expect.poll(() => slowEngine.running).toBeGreaterThan(0);
   return Promise.all(answers);
+}
+
+/**
+ * Gives the status of a search that starts while the attack has all places that it can get. The
+ * engine holds the attack, so its first answers come when the server refuses them after 1 second.
+ * A search with an answer before them did not wait for a place or for the end of the attack.
+ */
+async function searchDuring(startAttack: () => Promise<unknown>, search: () => Promise<Answer>) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  slowEngine.held = promise;
+  try {
+    const attacked = startAttack();
+    for (let seen = -1; seen < slowEngine.running || seen === 0; await sleep(100)) {
+      seen = slowEngine.running;
+    }
+    const { status } = await search();
+    const answersBefore = attackAnswers;
+    resolve();
+    // An attack that continues would disturb the next test.
+    await attacked;
+    expect(answersBefore).toBe(0);
+    return status;
+  } finally {
+    resolve();
+    slowEngine.held = undefined;
+  }
 }
 
 it("lets a different shopper of the store search while one address sends many slow searches", {
   timeout: TEST_MS,
 }, async () => {
-  const attacked = attack(busy, () => "192.0.2.1");
-  await sleep(50);
-  // The other shopper also needs slow searches, and does not wait for a place.
-  const { status, ms } = await busy.search("slow", "192.0.2.2");
+  const status = await searchDuring(
+    () => attack(busy, () => "192.0.2.1"),
+    () => busy.search("tea", "192.0.2.2"),
+  );
   expect(status).toBe(200);
-  expect(ms).toBeLessThan(SLOW_MS * 1.75);
-  await attacked;
-  expect(slowEngine.most).toBeLessThanOrEqual(5);
+  expect(slowEngine.most).toBeLessThanOrEqual(4);
 });
 
 it("tells the client to wait when its searches wait too long", { timeout: TEST_MS }, async () => {
@@ -166,12 +207,11 @@ it("tells the client to wait when its searches wait too long", { timeout: TEST_M
 it("lets the shoppers of a different store search while one store has many addresses", {
   timeout: TEST_MS,
 }, async () => {
-  const attacked = attack(busy, (i) => `198.51.100.${i}`);
-  await sleep(50);
-  const { status, ms } = await quiet.search("slow", "192.0.2.4");
+  const status = await searchDuring(
+    () => attack(busy, (i) => `198.51.100.${i}`),
+    () => quiet.search("tea", "192.0.2.4"),
+  );
   expect(status).toBe(200);
-  expect(ms).toBeLessThan(SLOW_MS * 1.75);
-  await attacked;
 });
 
 it("ignores an address that the client wrote itself", { timeout: TEST_MS }, async () => {
