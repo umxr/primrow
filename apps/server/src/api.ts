@@ -24,6 +24,9 @@ import {
   type StoreId,
   UnknownKeyError,
   UnknownStoreError,
+  type Webhook,
+  WebhookLimitError,
+  type Webhooks,
 } from "@primrow/core";
 import {
   COLLECTION_SORT_ORDERS,
@@ -67,6 +70,7 @@ import {
   ruleSetShape,
 } from "./rules.ts";
 import { NoTurnError, type Turns } from "./turns.ts";
+import { refuseWebhookUrl } from "./webhooks.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
 const RETRY_AFTER_S = 5;
@@ -110,6 +114,10 @@ export interface ApiDependencies {
   >;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
+  /** Absent when the server has no key to encrypt the secrets. */
+  webhooks?: Webhooks | undefined;
+  /** Permits an address in the private network of the server. */
+  webhooksToPrivate?: boolean;
   /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
   trustedProxies?: number | undefined;
   logins: PersonLogin[];
@@ -585,6 +593,35 @@ const toKeyAnswer = <T extends ApiKey>({ createdAt, ...key }: T) => ({
   createdAt: createdAt.toISOString(),
 });
 
+const WebhookAnswer = z
+  .object({
+    id: z.string(),
+    url: z.string(),
+    createdAt: z.iso.datetime(),
+    waiting: z.number().int().openapi({
+      description: "The number of messages that your server did not accept until now",
+    }),
+    lastAttempt: z
+      .object({
+        at: z.iso.datetime(),
+        status: z.number().int().optional().openapi({ description: "The status of the answer" }),
+        error: z.string().optional().openapi({ description: "The reason when there is no answer" }),
+      })
+      .optional(),
+  })
+  .openapi("Webhook");
+const NewWebhook = WebhookAnswer.extend({
+  secret: z.string().openapi({
+    description: "Your server examines the signature of each message with it",
+    example: "whsec_...",
+  }),
+}).openapi("NewWebhook");
+const toWebhookAnswer = <T extends Webhook>({ createdAt, lastAttempt, ...webhook }: T) => ({
+  ...webhook,
+  createdAt: createdAt.toISOString(),
+  ...(lastAttempt && { lastAttempt: { ...lastAttempt, at: lastAttempt.at.toISOString() } }),
+});
+
 const refusals = {
   401: failure("The key is not valid, or a secret key is in the address"),
   429: failure(
@@ -612,6 +649,8 @@ export function addApi(
     ruleSets,
     engine,
     turns,
+    webhooks,
+    webhooksToPrivate = false,
     trustedProxies,
     logins,
     log = () => {},
@@ -1122,6 +1161,7 @@ export function addApi(
     ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
     ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
     ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/webhooks", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
   ] as const) {
@@ -1487,6 +1527,108 @@ export function addApi(
         return (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
           ? c.body(null, 204)
           : c.json({ error: "The store has no key with this ID" }, 404);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  const noEncryptionKey = (c: Context) =>
+    c.json({ error: "This server has no ENCRYPTION_KEY, so it has no webhooks" }, 503);
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/webhooks",
+      summary: "List the webhooks of the store",
+      description: "Only for an owner, because an address can contain a secret.",
+      ...forMerchants("owner"),
+      responses: {
+        200: {
+          description: "All webhooks. The oldest one is first",
+          content: content(z.object({ webhooks: z.array(WebhookAnswer) })),
+        },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!webhooks) return noEncryptionKey(c);
+      try {
+        const all = await webhooks.list(c.var.caller.storeId);
+        return c.json({ webhooks: all.map(toWebhookAnswer) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/webhooks",
+      summary: "Send a message for each publication of the rules to an address",
+      description:
+        "The messages have the format of standardwebhooks.com. The server cannot show the secret again, so save it immediately.",
+      ...forMerchants("owner"),
+      request: {
+        body: {
+          content: content(
+            z
+              .strictObject({
+                url: z.string().openapi({ example: "https://shop.example.com/primrow" }),
+              })
+              .openapi("WebhookAddress"),
+          ),
+          required: true,
+        },
+      },
+      responses: {
+        201: { description: "The new webhook", content: content(NewWebhook) },
+        400: failure("The server cannot send a message to this address"),
+        409: failure("The store has too many webhooks. Delete one first"),
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!webhooks) return noEncryptionKey(c);
+      const { url } = c.req.valid("json");
+      const reason = refuseWebhookUrl(url, webhooksToPrivate);
+      if (reason) return c.json({ error: `url: ${reason}` }, 400);
+      try {
+        return c.json(toWebhookAnswer(await webhooks.create(c.var.caller.storeId, url)), 201);
+      } catch (error) {
+        if (error instanceof WebhookLimitError) return c.json({ error: error.message }, 409);
+        // The store went away after the check.
+        if (error instanceof UnknownStoreError) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/v1/webhooks/{id}",
+      summary: "Delete a webhook",
+      description: "The messages that wait go away too.",
+      ...forMerchants("owner"),
+      request: { params: z.object({ id: z.string() }) },
+      responses: {
+        204: { description: "The webhook is deleted" },
+        404: failure("The store has no webhook with this ID"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!webhooks) return noEncryptionKey(c);
+      try {
+        return (await webhooks.remove(c.var.caller.storeId, c.req.valid("param").id))
+          ? c.body(null, 204)
+          : c.json({ error: "The store has no webhook with this ID" }, 404);
       } catch (error) {
         return databaseFailed(c, error);
       }

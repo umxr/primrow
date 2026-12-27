@@ -43,7 +43,7 @@ The server starts without Shopify. To use Shopify, set these two settings togeth
 | `SHOPIFY_APPS`   | `clientId:secret` for each app, with a comma between two apps                                   |
 | `ENCRYPTION_KEY` | The key that encrypts the access tokens. Make it with `openssl rand -base64 32`. Keep it secret |
 
-Keep a copy of `ENCRYPTION_KEY`. With a new key, the server cannot read the stored tokens. Then each merchant must open the app again.
+Keep a copy of `ENCRYPTION_KEY`. With a new key, the server cannot read the stored tokens. Then each merchant must open the app again, and make new webhooks. The key also encrypts the secrets of the webhooks.
 
 To change the secret of an app, set `clientId:newSecret,clientId:oldSecret`. The server then uses the new secret for each new token. A store gets a new token when its merchant opens the app, so do not revoke the old secret in the Dev Dashboard before that. If you revoke it too early, the merchant must open the app again. One hour after you revoke the old secret, remove it from the setting.
 
@@ -345,6 +345,32 @@ Shoppers do not see a draft. Do these steps to give it to them:
 - `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. Each version has the IDs of those who changed and published it.
 - `POST /v1/rules/versions/{version}/restore` with the body `{}` gives an old version to the shoppers again. When the draft has changes that nobody published, also send its version as `basedOn`, because the request removes them.
 - A save replaces the full set, so it removes the parts that you do not send.
+
+#### Get a message for each publication
+
+Your server can get a message when the rules change for the shoppers, for example to clear a cache. An owner or a secret key adds the address:
+
+```sh
+curl -X POST https://search.example.com/v1/webhooks \
+  -H 'Authorization: Bearer sk_...' -H 'Content-Type: application/json' \
+  -d '{ "url": "https://shop.example.com/primrow" }'
+```
+
+The answer has a `secret`. Save it immediately, because the server does not show it again. Each publication, and each old version that comes back, then sends this:
+
+```json
+{ "type": "rules.published", "timestamp": "2027-11-20T09:00:00.000Z", "data": { "version": 12 } }
+```
+
+- **Examine the signature.** All people can send a request to your address. The messages have the format of [Standard Webhooks](https://www.standardwebhooks.com), which has libraries for many languages. Give the library your secret and the full body as text.
+- Answer with a status from 200 to 299 in less than 10 seconds. After all other answers, the server tries again: after 2 seconds, 10 seconds, 1, 5 and 15 minutes, and then each hour. After an attempt without success, the server deletes the messages that are older than 3 days.
+- The messages come in the order of the publications. The next one waits until your server accepts the one before it.
+- One message can come two times, for example after a network fault. The header `webhook-id` is then the same.
+- Shoppers can get the old rules for 10 seconds after the message.
+- A rule with a start or an end sends no message at these times, because nobody publishes something then. The published version has the times.
+- `GET /v1/webhooks` tells the last attempt and the number of messages that wait. `DELETE /v1/webhooks/{id}` removes a webhook. A store can have 10.
+
+The address must start with `https://` and be on the public internet. Thus a merchant cannot use your server to reach your private network. When you know all merchants of your server, you can set `WEBHOOKS_TO_PRIVATE_ADDRESSES=true` to permit private addresses and `http://`.
 
 #### Build your own screen for the rules
 
