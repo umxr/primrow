@@ -923,6 +923,8 @@ export interface paths {
         get: {
             parameters: {
                 query: {
+                    /** @description Shows the list with the rules that operate at this time. The products, the prices and the stock are those of now. Without it, the time is now */
+                    at?: string;
                     /**
                      * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
                      * @example [
@@ -1056,6 +1058,8 @@ export interface paths {
         get: {
             parameters: {
                 query: {
+                    /** @description Shows the list with the rules that operate at this time. The products, the prices and the stock are those of now. Without it, the time is now */
+                    at?: string;
                     /**
                      * @description The filters whose values the answer has, with the number of products: vendor, type, tag, available, price, option.<name>, metafield.<key> and number.<key>. 10 at most. "store" means all filters that the merchant selected, in their order
                      * @example [
@@ -2279,6 +2283,12 @@ export interface components {
              *     ]
              */
             collections?: string[];
+            /**
+             * Format: date-time
+             * @description The rule stops at this time. Without it, it does not stop
+             * @example 2027-11-30T09:00:00Z
+             */
+            endsAt?: string;
             /** @description These products are not in the list */
             hide?: components["schemas"]["RuleProducts"][];
             /**
@@ -2296,6 +2306,12 @@ export interface components {
              *     ]
              */
             queries?: string[];
+            /**
+             * Format: date-time
+             * @description The rule operates from this time. Without it, it operates immediately
+             * @example 2027-11-26T09:00:00Z
+             */
+            startsAt?: string;
         };
         /** @description Absent for a version from before the server recorded this */
         RuleAuthor: {

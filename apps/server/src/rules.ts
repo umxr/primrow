@@ -78,6 +78,15 @@ const queriesSchema = z
   .array(wellFormed(200).refine((text) => text.trim() !== "", "The text is empty"))
   .max(MAX_LISTS);
 
+export const dateTime = z.iso.datetime({
+  offset: true,
+  error: 'Write a date and a time with a time zone, such as "2027-11-26T09:00:00Z"',
+});
+
+type Times = Pick<Rule, "startsAt" | "endsAt">;
+const startOf = ({ startsAt }: Times) => (startsAt ? Date.parse(startsAt) : -Infinity);
+const endOf = ({ endsAt }: Times) => (endsAt ? Date.parse(endsAt) : Infinity);
+
 const OneRule = z
   .strictObject({
     name: wellFormed(200).optional().openapi({ description: "Only for you", example: "Summer" }),
@@ -106,6 +115,14 @@ const OneRule = z
     hide: actions("These products are not in the list"),
     boost: actions("These products are before the normal products"),
     bury: actions("These products are after the normal products"),
+    startsAt: dateTime.optional().openapi({
+      description: "The rule operates from this time. Without it, it operates immediately",
+      example: "2027-11-26T09:00:00Z",
+    }),
+    endsAt: dateTime.optional().openapi({
+      description: "The rule stops at this time. Without it, it does not stop",
+      example: "2027-11-30T09:00:00Z",
+    }),
   })
   .refine(({ queries = [], collections = [] }) => queries.length + collections.length > 0, {
     message: "The rule has no search text and no collection",
@@ -115,6 +132,9 @@ const OneRule = z
       pin.length + hide.length + boost.length + bury.length > 0,
     { message: "The rule has no action" },
   )
+  .refine((rule) => startOf(rule) < endOf(rule), {
+    message: "The end of a rule must be after its start",
+  })
   .refine(
     ({ hide = [], boost = [], bury = [] }) =>
       hide.length + boost.length + bury.length <= MAX_TARGETS,
@@ -149,6 +169,28 @@ function isInFew(lists: Iterable<string>, max: number) {
   const counts = new Map<string, number>();
   for (const list of lists) counts.set(list, (counts.get(list) ?? 0) + 1);
   return [...counts.values()].every((count) => count <= max);
+}
+
+/** Finds a list with too many rules that operate at the same time. */
+function hasFewRulesAtOnce(rules: Rule[]) {
+  const changes = new Map<string, [time: number, change: 1 | -1][]>();
+  for (const rule of rules) {
+    for (const list of listsOf(rule)) {
+      const all = changes.get(list) ?? [];
+      changes.set(list, all);
+      all.push([startOf(rule), 1], [endOf(rule), -1]);
+    }
+  }
+  return [...changes.values()].every((all) => {
+    let count = 0;
+    // One rule can start at the time when a different one ends.
+    return all
+      .sort(([one, up], [other, down]) => (one === other ? up - down : one - other))
+      .every(([, change]) => {
+        count += change;
+        return count <= MAX_RULES_OF_LIST;
+      });
+  });
 }
 
 const synonymText = wellFormed(100)
@@ -228,12 +270,8 @@ export const ruleSetShape = {
     .array(OneRule)
     .max(MAX_RULES)
     .refine(
-      (rules) =>
-        isInFew(
-          rules.flatMap((rule) => [...listsOf(rule)]),
-          MAX_RULES_OF_LIST,
-        ),
-      `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at most`,
+      hasFewRulesAtOnce,
+      `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at the same time`,
     ),
   synonyms: z
     .array(OneSynonym)
@@ -271,9 +309,9 @@ export interface ActiveListRules extends ListRules {
 /** The rules in a form that answers a search fast. */
 export interface ActiveRules {
   version: number;
-  /** Gives undefined for a list without a rule. */
-  forText(text: string, locale: string): ActiveListRules | undefined;
-  forCollection(id: string): ActiveListRules | undefined;
+  /** Gives undefined for a list without a rule at this time, in milliseconds since 1970. */
+  forText(text: string, locale: string, at: number): ActiveListRules | undefined;
+  forCollection(id: string, at: number): ActiveListRules | undefined;
   /** The address of a page for this text. */
   redirectFor(text: string, locale: string): string | undefined;
   /** Absent when the store has none. */
@@ -296,9 +334,11 @@ export function activate(
     ),
   );
   // The lists of a rule share its content, because a rule can have many lists and many products.
-  const lists = new Map<string, ActiveListRules[]>();
+  const lists = new Map<string, (ActiveListRules & { start: number; end: number })[]>();
   for (const [place, rule] of rules.entries()) {
-    const own: ActiveListRules = {
+    const own = {
+      start: startOf(rule),
+      end: endOf(rule),
       places: [place],
       hide: toTargets(rule.hide),
       pin: rule.pin ?? [],
@@ -311,22 +351,22 @@ export function activate(
       else lists.set(list, [own]);
     }
   }
-  const find = (list: string): ActiveListRules | undefined => {
-    const all = lists.get(list);
-    return (
-      all && {
-        places: all.flatMap(({ places }) => places),
-        hide: all.flatMap(({ hide }) => hide),
-        pin: [...new Set(all.flatMap(({ pin }) => pin))],
-        bury: all.flatMap(({ bury }) => bury),
-        boost: all.flatMap(({ boost }) => boost),
-      }
-    );
+  const find = (list: string, at: number): ActiveListRules | undefined => {
+    const all = lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
+    return all.length === 0
+      ? undefined
+      : {
+          places: all.flatMap(({ places }) => places),
+          hide: all.flatMap(({ hide }) => hide),
+          pin: [...new Set(all.flatMap(({ pin }) => pin))],
+          bury: all.flatMap(({ bury }) => bury),
+          boost: all.flatMap(({ boost }) => boost),
+        };
   };
   return {
     version,
-    forText: (text, locale) => find(ofText(text, locale)),
-    forCollection: (id) => find(ofCollection(id)),
+    forText: (text, locale, at) => find(ofText(text, locale), at),
+    forCollection: (id, at) => find(ofCollection(id), at),
     redirectFor: (text, locale) => pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && { synonyms: createSynonyms(synonyms.map(toDirections)) }),
   };
