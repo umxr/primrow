@@ -631,7 +631,7 @@ export function createOpenSearchEngine({
   }
 
   /** The engine knows only the values with their options, and they are in the order of the alphabet. */
-  async function listOptions(shopper: Shopper): Promise<string[]> {
+  async function listOptions(shopper: Shopper): Promise<{ names: string[]; partial?: true }> {
     const names = new Set<string>();
     let after: { option: string } | undefined;
     for (let page = 0; page < MAX_OPTION_PAGES; page++) {
@@ -646,11 +646,11 @@ export function createOpenSearchEngine({
       const pairs = buckets.flatMap(({ key }) => key?.option ?? []);
       for (const one of pairs) names.add(nameOf(one));
       const last = pairs.at(-1);
-      if (last === undefined || pairs.length < OPTION_PAGE) break;
+      if (last === undefined || pairs.length < OPTION_PAGE) return { names: [...names] };
       // This is after each value of the last option.
       after = { option: pair(nameOf(last), "\u{10ffff}") };
     }
-    return [...names];
+    return { names: [...names], partial: true };
   }
 
   /** Each metafield has its own field. */
@@ -735,17 +735,18 @@ export function createOpenSearchEngine({
 
     async listFilters(storeId, inTurn) {
       const shopper = shopperOf(storeId, inTurn);
-      const [options, { metafields, numbers }] = await Promise.all([
+      const [{ names, ...partial }, { metafields, numbers }] = await Promise.all([
         listOptions(shopper),
         listFields(shopper),
       ]);
       const toFilters = (by: NamedFilter["by"], names: string[]) =>
         names.toSorted().map((name): NamedFilter => ({ by, name }));
-      return [
-        ...toFilters("option", options),
+      const filters = [
+        ...toFilters("option", names),
         ...toFilters("metafield", metafields),
         ...toFilters("number", numbers),
       ];
+      return { filters, ...partial };
     },
 
     async requestRebuild(storeId) {

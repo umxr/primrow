@@ -497,6 +497,10 @@ const NewStoreFilters = z
       description:
         "The version that you changed. When the filters have a different version now, the server refuses the request, and the changes of the other person stay",
     }),
+    // A client can send the answer of the server back.
+    version: versionNumber
+      .optional()
+      .openapi({ description: "Has no function. Send it as `basedOn`" }),
   })
   .openapi("NewStoreFilters");
 const SavedStoreFilters = z
@@ -506,7 +510,13 @@ const SavedStoreFilters = z
   })
   .openapi("StoreFilters");
 const AvailableFilters = z
-  .object({ filters: z.array(z.object({ name: z.string().openapi({ example: "option.Color" }) })) })
+  .object({
+    filters: z.array(z.object({ name: z.string().openapi({ example: "option.Color" }) })),
+    partial: z
+      .literal(true)
+      .optional()
+      .openapi({ description: "The store has more options than this list" }),
+  })
   .openapi("AvailableFilters");
 const NewDraft = z
   .strictObject({
@@ -1111,7 +1121,7 @@ export function addApi(
       path: "/v1/filters/available",
       summary: "List the filters that the storefront can have",
       description:
-        "The options and the metafields come from the products in the index. The values of a filter are in the preview with `count`.",
+        "The options and the metafields come from the products in the index, also from those that shoppers cannot see. A metafield stays in the list until the next new index. The values of a filter are in the preview with `count`.",
       ...forMerchants("viewer"),
       responses: {
         200: { description: "The names of the filters", content: content(AvailableFilters) },
@@ -1121,11 +1131,14 @@ export function addApi(
     async (c) => {
       const { storeId, shopper: client } = c.var.caller;
       try {
-        const named = await engine.listFilters(storeId, (search) =>
+        const { filters, ...partial } = await engine.listFilters(storeId, (search) =>
           turns.take({ storeId, client }, search),
         );
-        const names = [...FIXED_FILTERS, ...named.map(({ by, name }) => `${by}.${name}`)];
-        return c.json({ filters: names.map((name) => ({ name })) }, 200);
+        const named = filters.map(({ by, name }) => `${by}.${name}`);
+        const all = [...FIXED_FILTERS, ...named].map((name) => ({ name }));
+        // A name can be too long for a filter of the store.
+        const possible = all.filter((filter) => OneStoreFilter.safeParse(filter).success);
+        return c.json({ filters: possible, ...partial }, 200);
       } catch (error) {
         return searchFailed(c, storeId, error);
       }

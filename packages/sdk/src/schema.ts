@@ -574,7 +574,7 @@ export interface paths {
         };
         /**
          * List the filters that the storefront can have
-         * @description The options and the metafields come from the products in the index. The values of a filter are in the preview with `count`.
+         * @description The options and the metafields come from the products in the index, also from those that shoppers cannot see. A metafield stays in the list until the next new index. The values of a filter are in the preview with `count`.
          */
         get: {
             parameters: {
@@ -1941,6 +1941,11 @@ export interface components {
                 /** @example option.Color */
                 name: string;
             }[];
+            /**
+             * @description The store has more options than this list
+             * @enum {boolean}
+             */
+            partial?: true;
         };
         Collection: {
             id: string;
@@ -2051,6 +2056,8 @@ export interface components {
             basedOn?: number;
             /** @description The storefront gets them in this order */
             filters: components["schemas"]["StoreFilter"][];
+            /** @description Has no function. Send it as `basedOn` */
+            version?: number;
         };
         Preview: components["schemas"]["SearchResults"] & {
             /** @description The draft that gave this list */

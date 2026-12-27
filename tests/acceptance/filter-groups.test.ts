@@ -78,6 +78,8 @@ interface Shop {
   /** Gives the body of a correct answer. */
   get(path: string, parameters: Parameters): Promise<Results>;
   save(filters: unknown, key?: string, basedOn?: number): Promise<Response>;
+  /** Sends a body as it is. */
+  send(body: unknown): Promise<Response>;
   read(key?: string): Promise<Response>;
 }
 
@@ -107,6 +109,12 @@ async function installShop(domain: string): Promise<Shop> {
       headers: { "x-forwarded-for": address },
     });
   };
+  const send = (body: unknown, key = secretKey) =>
+    fetch(`${server.url}/v1/filters`, {
+      method: "PUT",
+      headers: { ...withKey(key), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
   return {
     domain,
     publicKey,
@@ -118,12 +126,8 @@ async function installShop(domain: string): Promise<Shop> {
       expect(response.status, `${JSON.stringify(parameters)} ${answer}`).toBe(200);
       return JSON.parse(answer) as Results;
     },
-    save: (filters, key = secretKey, basedOn) =>
-      fetch(`${server.url}/v1/filters`, {
-        method: "PUT",
-        headers: { ...withKey(key), "content-type": "application/json" },
-        body: JSON.stringify({ filters, basedOn }),
-      }),
+    save: (filters, key = secretKey, basedOn) => send({ filters, basedOn }, key),
+    send,
     read: (key = secretKey) => fetch(`${server.url}/v1/filters`, { headers: withKey(key) }),
   };
 }
@@ -185,6 +189,9 @@ it("starts without filters, and keeps those that the merchant saves", async () =
   ];
   await saveAndWait(filters);
   expect(await (await shop.read()).json()).toEqual({ filters, version });
+  // A client can change the answer and send it back.
+  const back = await shop.send(await (await shop.read()).json());
+  expect(back.status).toBe(200);
   // The admin page has no key.
   const read = await server.asMerchant(shop.domain, "/v1/filters");
   expect(await read.json()).toEqual({ filters, version });
