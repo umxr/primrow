@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Finds the usual mistakes before each push. `pnpm install` turns this hook on.
-# GitHub runs all of CI on each pull request, and `pnpm ci:local` does the same on this computer.
+# Runs lint and the type checks before each push. `pnpm install` turns this hook on.
+# It runs no tests, because no tool finds all tests that a change can break. GitHub runs them all.
 set -euo pipefail
 
 # Git gives one line for each branch. A line with only zeros as the local commit deletes a branch.
@@ -17,8 +17,6 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 # Git sets these variables for hooks. They can confuse other tools.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-echo "pre-push: lint, types and the unit tests of the changed files..."
+echo "pre-push: lint and types. This hook runs no tests..."
 pnpm lint
 pnpm typecheck
-# Vitest follows the imports. It does not find the tests in tests/acceptance/ that start the server.
-pnpm test --changed origin/main --passWithNoTests

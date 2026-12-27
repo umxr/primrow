@@ -344,7 +344,7 @@ pnpm dev            # server on port 3000, admin on port 5173
 | `pnpm ci:local` | All CI jobs but `speed`, at the same time      |
 | `pnpm format`   | Correct the format of all files                |
 
-GitHub runs the checks, `smoke` and `speed` on each pull request. Before each push, a hook runs lint, the type checks and the unit tests of the changed files. Two of the tests are about the search itself:
+GitHub runs all of CI on each pull request. Before each push, a hook runs only lint and the type checks. Two of the tests are about the search itself:
 
 - **Speed:** the 95th percentile of each type of request must be 50 ms or less on the server.
 - **Quality:** `tests/acceptance/quality-store.ts` has an invented store and the products that a person expects from each search. The test fails when the mean score decreases. When a change makes the results better, write the new scores with `SCORES=write pnpm test quality`.
