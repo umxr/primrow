@@ -471,7 +471,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["StoreFilters"];
+                    "application/json": components["schemas"]["NewStoreFilters"];
                 };
             };
             responses: {
@@ -504,6 +504,15 @@ export interface paths {
                 };
                 /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The filters now have a different version. Read them again */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -549,6 +558,81 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/filters/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the filters that the storefront can have
+         * @description The options and the metafields come from the products in the index. The values of a filter are in the preview with `count`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The names of the filters */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AvailableFilters"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1852,6 +1936,12 @@ export interface components {
              */
             type: "public" | "secret";
         };
+        AvailableFilters: {
+            filters: {
+                /** @example option.Color */
+                name: string;
+            }[];
+        };
         Collection: {
             id: string;
             /** @description Also counts the drafts */
@@ -1955,6 +2045,12 @@ export interface components {
             rules: components["schemas"]["Rule"][];
             /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
             synonyms?: components["schemas"]["Synonym"][];
+        };
+        NewStoreFilters: {
+            /** @description The version that you changed. When the filters have a different version now, the server refuses the request, and the changes of the other person stay */
+            basedOn?: number;
+            /** @description The storefront gets them in this order */
+            filters: components["schemas"]["StoreFilter"][];
         };
         Preview: components["schemas"]["SearchResults"] & {
             /** @description The draft that gave this list */
@@ -2143,6 +2239,8 @@ export interface components {
         StoreFilters: {
             /** @description The storefront gets them in this order */
             filters: components["schemas"]["StoreFilter"][];
+            /** @description 0 when the store saved no filters yet */
+            version: number;
         };
         Synonym: {
             /**

@@ -18,6 +18,8 @@ class FilterError extends Error {
 const isFilter = (name: string) => /^filter/i.test(name);
 /** Also finds "Count" and "count[]", but not "country". */
 const isCount = (name: string) => /^counts?(?![a-z])/i.test(name);
+/** Each store has these filters. */
+export const FIXED_FILTERS = ["vendor", "type", "tag", "available", "price"];
 const TEXTS = { vendor: "vendor", type: "productType", tag: "tag" } as const;
 type RangeFilter = Extract<Filter, Range>;
 

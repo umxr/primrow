@@ -158,6 +158,7 @@ describe("the permitted actions", () => {
   /** Each action, and the roles that can do it. */
   const ACTIONS: [method: string, path: string, body: unknown, roles: Role[]][] = [
     ["GET", "/v1/filters", undefined, ["owner", "editor", "viewer"]],
+    ["GET", "/v1/filters/available", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/draft", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions/1", undefined, ["owner", "editor", "viewer"]],
@@ -189,7 +190,8 @@ describe("the permitted actions", () => {
 
   it.each(ACTIONS)("%s %s", async (method, path, body, permitted) => {
     // This server has no search engine, so a permitted search has no answer.
-    const done = path.startsWith("/v1/preview/") ? [503] : [200, 201, 204, 404, 409];
+    const needsEngine = path.startsWith("/v1/preview/") || path === "/v1/filters/available";
+    const done = needsEngine ? [503] : [200, 201, 204, 404, 409];
     for (const [role, user] of [
       ["owner", OWNER],
       ["editor", EDA],
