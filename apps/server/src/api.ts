@@ -79,6 +79,8 @@ const LOG_AGAIN_MS = 10_000;
 const MAX_SMALL_REQUEST_BYTES = 10_000;
 const MAX_FILTERS_REQUEST_BYTES = 200_000;
 const MAX_RULES_REQUEST_BYTES = 1_000_000;
+/** Enough for all rules of one list. The server activates them again for each request. */
+const MAX_PREVIEW_REQUEST_BYTES = 200_000;
 /** Only some merchants examine their draft at the same time. */
 const MAX_DRAFTS = 100;
 const MAX_STORE_FILTERS = 25;
@@ -332,7 +334,7 @@ const Preview = SearchResults.extend({
   ),
   draft: z
     .object({
-      version: z.number().int(),
+      version: z.number().int().openapi({ description: "0 for rules that nobody saved" }),
       rules: z.array(z.number().int()).openapi({
         description:
           "The rules that operate in this list, as places in the `rules` of the draft. The first place is 0",
@@ -551,6 +553,7 @@ const NewDraft = z
     }),
   })
   .openapi("NewRuleDraft");
+const UnsavedRules = z.strictObject(ruleSetShape).openapi("UnsavedRules");
 const Draft = z
   .object({
     version: versionNumber.openapi({ description: "0 when the store has no rules yet" }),
@@ -833,7 +836,8 @@ export function addApi(
     at: number;
     inTurn: InTurn;
   }
-  type Wanted = Place & { rules?: "draft" | undefined; at?: string | undefined };
+  /** The rules are the published ones, the draft, or some that nobody saved. */
+  type Wanted = Place & { rules?: "draft" | ActiveRules | undefined; at?: string | undefined };
 
   function searchFailed(c: Context, storeId: StoreId, error: unknown) {
     if (error instanceof NoTurnError) {
@@ -860,7 +864,7 @@ export function addApi(
     try {
       const [market, rules] = await Promise.all([
         marketOf(storeId, place),
-        wanted ? readDraftRules(storeId) : findPublishedRules(storeId),
+        wanted === "draft" ? readDraftRules(storeId) : (wanted ?? findPublishedRules(storeId)),
       ]);
       if (market === undefined) {
         return c.json({ error: "country: The store has no market for this country" }, 400);
@@ -929,13 +933,14 @@ export function addApi(
       return { ...result, page };
     });
 
-  /** Also tells what the draft does in the list. A rule selects exact values, so it counts no groups. */
+  /** Also tells what the rules do in the list. A rule selects exact values, so it counts no groups. */
   const answerPreview = (
     c: PageContext,
     { page, country, market, at }: Omit<Wanted, "rules"> & { page: number },
     list: List,
+    unsaved?: ActiveRules,
   ) =>
-    answer(c, c.var.caller, { rules: "draft", country, market, at }, async (visit) => {
+    answer(c, c.var.caller, { rules: unsaved ?? "draft", country, market, at }, async (visit) => {
       const { rules, result } = await readPage(c.var, list, visit, { countGroups: false });
       const ids = result.products.map(({ id }) => id);
       const marks =
@@ -974,6 +979,20 @@ export function addApi(
     find: (parts, { inTurn }) =>
       engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
   });
+
+  for (const [path, maxSize] of [
+    ["/v1/preview/search", MAX_PREVIEW_REQUEST_BYTES],
+    ["/v1/keys", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
+    ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
+    ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/webhooks", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/people", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
+  ] as const) {
+    app.use(path, limitBody(maxSize));
+  }
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
@@ -1074,6 +1093,32 @@ export function addApi(
 
   app.openapi(
     createRoute({
+      method: "post",
+      path: "/v1/preview/search",
+      summary: "Search with rules that nobody saved",
+      description: `Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. ${FILTER_RULES}`,
+      security: merchantSecurity,
+      middleware: [allowMerchants, readFilters] as const,
+      parameters: filterParameters,
+      request: {
+        query: SearchPreviewParameters,
+        body: { content: content(UnsavedRules), required: true },
+      },
+      responses: {
+        ...previewed,
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+      },
+    }),
+    (c) => {
+      const query = c.req.valid("query");
+      const unsaved = activate(0, c.req.valid("json"));
+      return answerPreview(c, query, searchOf(c.var.caller, query), unsaved);
+    },
+  );
+
+  app.openapi(
+    createRoute({
       method: "get",
       path: "/v1/preview/collections/{id}/products",
       summary: "List the products of a collection with the draft of the rules",
@@ -1165,19 +1210,6 @@ export function addApi(
       }
     },
   );
-
-  for (const [path, maxSize] of [
-    ["/v1/keys", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
-    ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
-    ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/webhooks", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/people", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
-  ] as const) {
-    app.use(path, limitBody(maxSize));
-  }
 
   app.openapi(
     createRoute({
