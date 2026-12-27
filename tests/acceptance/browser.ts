@@ -25,13 +25,28 @@ export async function buildPages() {
   return { folder, remove: () => rm(folder, { recursive: true }) };
 }
 
-/** Opens the app in a false Shopify admin. */
-export async function openInShopify(page: Page, server: PrimrowServer, shop: string, user = "1") {
+/**
+ * Opens the app in a false Shopify admin. `askPermission` is the dialog that asks the merchant for
+ * more access. It gives true when the merchant agrees.
+ */
+export async function openInShopify(
+  page: Page,
+  server: PrimrowServer,
+  shop: string,
+  user = "1",
+  askPermission: (scopes: string[]) => boolean = () => false,
+) {
   await page.exposeFunction("newIdToken", () => server.idToken(shop, user));
+  await page.exposeFunction("askPermission", (scopes: string[]) => ({
+    result: askPermission(scopes) ? "granted-all" : "declined-all",
+  }));
   await page.route("https://cdn.shopify.com/**", (route) =>
     route.fulfill({
       contentType: "text/javascript",
-      body: "window.shopify = { idToken: () => window.newIdToken() };",
+      body: `window.shopify = {
+        idToken: () => window.newIdToken(),
+        scopes: { request: (scopes) => window.askPermission(scopes) },
+      };`,
     }),
   );
   await page.goto(`${server.url}/?id_token=${server.idToken(shop, user)}`);
