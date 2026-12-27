@@ -840,8 +840,25 @@ it("suggests products while the shopper writes", async () => {
   expect(await active.count()).toBe(0);
   await field().press("ArrowUp");
   expect(await active.innerText()).toContain(SHOW_ALL);
+  // The key can also select a word of a Japanese text.
+  await field().dispatchEvent("keydown", { key: "ArrowUp", isComposing: true });
+  expect(await active.innerText()).toContain(SHOW_ALL);
+  const status = page.locator("primrow-suggestions [role=status]");
+  expect(await status.textContent()).toBe("Suggestions : 2");
+  // The key closes the list first, and the menu of the theme after that.
+  await field().evaluate((one) => {
+    for (const type of ["keydown", "keyup"]) {
+      one.closest("div")?.addEventListener(type, (event) => {
+        if ((event as KeyboardEvent).key === "Escape") document.title += ` ${type}`;
+      });
+    }
+  });
   await field().press("Escape");
   await waitForOptions([]);
+  expect(await status.textContent()).toBe("");
+  expect(await page.title()).toBe("Shop");
+  await field().press("Escape");
+  expect(await page.title()).toBe("Shop keydown keyup");
   expect(await field().getAttribute("aria-expanded")).toBe("false");
   expect(await field().inputValue()).toBe("lin");
   await field().press("ArrowDown");
@@ -849,6 +866,17 @@ it("suggests products while the shopper writes", async () => {
   await field().press("ArrowDown");
   await field().press("Enter");
   await page.waitForURL(`${shop.url}/products/linen-shirt`);
+});
+
+it("suggests as many products as the merchant selected", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(6 + 1), WAIT);
+  theme.settings = { limit: 3 };
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(3 + 1), WAIT);
 });
 
 it("goes to all results, or to a product, with the mouse", async () => {
