@@ -1786,7 +1786,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description The draft now has a different version. Read it again */
+                /** @description The draft has changes that nobody published, or it now has a different version than `basedOn` */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -2234,7 +2234,7 @@ export interface components {
             vendor?: string;
         };
         PublishedRules: {
-            /** @description All who changed the draft after the version before this one */
+            /** @description All who changed the draft after the version before this one. Empty for a restored version, and for a version from before the server recorded this */
             changedBy: (components["schemas"]["RuleAuthor"] & unknown)[];
             /** Format: date-time */
             publishedAt: string;
