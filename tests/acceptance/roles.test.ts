@@ -153,22 +153,34 @@ describe("the first role of a person", () => {
 
 describe("the permitted actions", () => {
   const RULES = { rules: [], basedOn: 0 };
+  const ID = "6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11";
+  const PLACE = "market=1&locale=en";
   /** Each action, and the roles that can do it. */
   const ACTIONS: [method: string, path: string, body: unknown, roles: Role[]][] = [
     ["GET", "/v1/filters", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/draft", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions/1", undefined, ["owner", "editor", "viewer"]],
+    ["GET", "/v1/store", undefined, ["owner", "editor", "viewer"]],
+    ["GET", "/v1/collections", undefined, ["owner", "editor", "viewer"]],
+    ["GET", "/v1/products?id=1", undefined, ["owner", "editor", "viewer"]],
+    ["GET", `/v1/preview/search?${PLACE}`, undefined, ["owner", "editor", "viewer"]],
+    [
+      "GET",
+      `/v1/preview/collections/${ID}/products?${PLACE}`,
+      undefined,
+      ["owner", "editor", "viewer"],
+    ],
     ["GET", "/v1/keys", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/people", undefined, ["owner", "editor", "viewer"]],
     ["PUT", "/v1/filters", { filters: [] }, ["owner", "editor"]],
     ["PUT", "/v1/rules/draft", RULES, ["owner", "editor"]],
     ["POST", "/v1/rules/publish", { version: 0 }, ["owner", "editor"]],
     ["POST", "/v1/keys", { type: "public", name: "Test" }, ["owner"]],
-    ["DELETE", "/v1/keys/6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11", undefined, ["owner"]],
+    ["DELETE", `/v1/keys/${ID}`, undefined, ["owner"]],
     ["POST", "/v1/people", { email: "guest@example.com", role: "viewer" }, ["owner"]],
-    ["DELETE", "/v1/people/6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11", undefined, ["owner"]],
-    ["PUT", "/v1/people/6f1b4c1e-0f4e-4d0e-9d43-0c7d3c0f3a11", { role: "editor" }, ["owner"]],
+    ["DELETE", `/v1/people/${ID}`, undefined, ["owner"]],
+    ["PUT", `/v1/people/${ID}`, { role: "editor" }, ["owner"]],
   ];
   let shop: Awaited<ReturnType<typeof shopWithRoles>>;
   beforeAll(async () => {
@@ -176,13 +188,15 @@ describe("the permitted actions", () => {
   });
 
   it.each(ACTIONS)("%s %s", async (method, path, body, permitted) => {
+    // This server has no search engine, so a permitted search has no answer.
+    const done = path.startsWith("/v1/preview/") ? [503] : [200, 201, 204, 404, 409];
     for (const [role, user] of [
       ["owner", OWNER],
       ["editor", EDA],
       ["viewer", VIC],
     ] as const) {
       const { status } = await shop.send(user, method, path, body);
-      if (permitted.includes(role)) expect([200, 201, 204, 404, 409], role).toContain(status);
+      if (permitted.includes(role)) expect(done, role).toContain(status);
       else expect(status, role).toBe(403);
     }
   });
@@ -199,7 +213,7 @@ describe("the permitted actions", () => {
     );
     const tested = ACTIONS.map(
       ([method, path]) =>
-        `${method} ${path.replace(/[\da-f-]{36}/, "{id}").replace("versions/1", "versions/{version}")}`,
+        `${method} ${path.replace(/\?.*/, "").replace(ID, "{id}").replace("versions/1", "versions/{version}")}`,
     );
     // These two tell only the state of the app.
     const others = ["POST /shopify/session", "GET /shopify/import"];

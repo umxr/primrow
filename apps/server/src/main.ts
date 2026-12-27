@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import {
+  createCatalog,
   createKeys,
   createMarkets,
   createPeople,
@@ -77,7 +78,8 @@ const app = createApp({
     engine: search,
     keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
     people: createPeople(database),
-    markets: createMarkets(keyDatabase),
+    markets: { ...createMarkets(database), read: createMarkets(keyDatabase).read },
+    catalog: createCatalog(database),
     storeFilters: {
       ...createStoreFilters(database),
       read: createStoreFilters(keyDatabase).read,

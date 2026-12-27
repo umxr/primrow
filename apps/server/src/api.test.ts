@@ -5,6 +5,7 @@ import type {
   Markets,
   People,
   RuleSets,
+  StoreCatalog,
   StoreFilters,
   StoreId,
 } from "@primrow/core";
@@ -31,9 +32,12 @@ function start({
   readStoreFilters = async () => [],
   readRules = async () => ({ version: 0, content: { rules: [] } }),
   readMarkets = async () => ({ byCountry: new Map() }),
+  markRules = async () => new Map(),
+  store = {},
   ...changes
 }: Partial<Keys> &
-  Partial<Pick<SearchEngine, "search" | "complete" | "listCollection">> & {
+  Partial<Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules">> & {
+    store?: Partial<StoreCatalog>;
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
     readMarkets?: Markets["read"];
@@ -47,14 +51,15 @@ function start({
     remove: async () => true,
     ...changes,
   };
-  const engine = { search, complete, listCollection };
+  const engine = { search, complete, listCollection, markRules };
+  const catalog = { forStore: () => store as StoreCatalog };
   const turns = createTurns(limitsFor(4), 50);
   const storeFilters = { read: readStoreFilters, save: async () => {} };
   const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
-  const markets = { read: readMarkets };
+  const markets = { read: readMarkets, list: async () => [] };
   // Without a platform, the server has no people.
   const people = {} as People;
-  const api = { keys, people, storeFilters, markets, ruleSets, engine, turns };
+  const api = { keys, people, storeFilters, markets, catalog, ruleSets, engine, turns };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
@@ -538,6 +543,58 @@ it("gives the engine the rules of the text or the collection, also while the dat
   const down = start({ readRules });
   expect((await down.read()).status, "nobody knows the hidden products").toBe(503);
   expect(down.log).toHaveBeenCalledOnce();
+});
+
+it("tells the action of each product in a preview, and never to a shopper", async () => {
+  const card = (id: string) => ({ id, title: id, available: true });
+  const search = async () => ({ products: ["a", "b"].map(card), total: 2 });
+  const markRules = vi.fn(async () => new Map([["a", "pin" as const]]));
+  const readRules = vi.fn(async (_: StoreId, state: string) => ({
+    version: 1,
+    content: { rules: state === "draft" ? [{ queries: ["shirt"], pin: ["a"] }] : [] },
+  }));
+  const { app, read } = start({ search, markRules, readRules });
+  const ask = async (q: string, path = "preview/search?", key = secretKey) => {
+    const headers = { authorization: `Bearer ${key}` };
+    const answer = await app.request(`/v1/${path}q=${q}&market=uk&locale=en`, { headers });
+    return { status: answer.status, products: (await answer.json()).products };
+  };
+  const plain = ["a", "b"].map(card);
+  const [pinned, other] = plain;
+  expect((await ask("shirt")).products).toEqual([{ ...pinned, rule: "pin" }, other]);
+  const query = { ids: ["a", "b"], rules: { hide: [], pin: ["a"], bury: [], boost: [] } };
+  expect(markRules).toHaveBeenCalledExactlyOnceWith(storeId, query, expect.any(Function));
+  expect((await ask("hat")).products, "a text without a rule").toEqual(plain);
+  expect((await ask("shirt", "search?rules=draft&")).products).toEqual(plain);
+  expect((await (await read({ q: "shirt" })).json()).products).toEqual(plain);
+  expect((await ask("shirt", undefined, publicKey)).status).toBe(403);
+  expect(markRules).toHaveBeenCalledOnce();
+});
+
+it("refuses a wrong question about the collections and the products", async () => {
+  const findCollections = vi.fn(async () => ({ collections: [], total: 0 }));
+  const nameProducts = vi.fn(async () => []);
+  const { app } = start({ store: { findCollections, nameProducts } });
+  const statusOf = async (path: string) => {
+    const headers = { authorization: `Bearer ${secretKey}` };
+    return (await app.request(`/v1/${path}`, { headers })).status;
+  };
+  const wrong = ["limit=101", "limit=0", "page=0", "page=1e9", "q=%00", `q=${"a".repeat(201)}`];
+  for (const query of wrong) expect(await statusOf(`collections?${query}`), query).toBe(400);
+  for (const query of ["", "id=", "id=a%00", "id=a&id=", `id=${"a".repeat(201)}`]) {
+    expect(await statusOf(`products?${query}`), query).toBe(400);
+  }
+  expect(findCollections).not.toHaveBeenCalled();
+  expect(nameProducts).not.toHaveBeenCalled();
+  expect(await statusOf("collections?limit=100&q=a%20b")).toBe(200);
+  expect(findCollections).toHaveBeenCalledExactlyOnceWith({ text: "a b", page: 1, limit: 100 });
+
+  const down = start({ store: { nameProducts: () => Promise.reject(new Error("secret")) } });
+  const answer = await down.app.request("/v1/products?id=a", {
+    headers: { authorization: `Bearer ${secretKey}` },
+  });
+  expect([answer.status, answer.headers.get("retry-after")]).toEqual([503, "5"]);
+  expect(await answer.text()).not.toContain("secret");
 });
 
 it("finds the market of a country, also while the database is down", async () => {

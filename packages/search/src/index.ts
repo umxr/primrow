@@ -12,6 +12,7 @@ export {
   MAX_RESULTS,
   type ProductCard,
   type Range,
+  type RuleMark,
   type RuleTarget,
   type SearchEngine,
   SearchEngineError,
