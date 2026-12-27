@@ -8,18 +8,31 @@ const MAX_FILTERS = 10;
 const MAX_VALUES = 50;
 
 /**
- * The field with a text that is not complete. It stays when an answer arrives.
+ * The fields with a number that is not in the address yet. It stays when an answer arrives.
  *
- * @type {EventTarget | null}
+ * @type {Set<EventTarget | null>}
  */
-let written = null;
+const written = new Set();
 
 /** @param {Event} event */
 export function keepText({ target }) {
-  written = target;
+  if (isNumber(target)) written.add(target);
 }
 export function forgetText() {
-  written = null;
+  written.clear();
+}
+
+/** @param {EventTarget | null} target @returns {target is HTMLInputElement} */
+export function isNumber(target) {
+  return target instanceof HTMLInputElement && target.type === "number";
+}
+
+/** @param {URLSearchParams} searchParams */
+function readFilters(searchParams) {
+  const selected = [...searchParams].filter(([name, value]) => value && name.startsWith(PREFIX));
+  // The two numbers of a range are one filter.
+  const names = new Set(selected.map(([name]) => name.replace(/\.(min|max)$/, "")));
+  return { selected, names };
 }
 
 /**
@@ -55,7 +68,9 @@ function keepChildren(parent, keys, create) {
 function makeField(properties) {
   const label = document.createElement("label");
   const input = Object.assign(document.createElement("input"), properties);
-  label.append(input, document.createElement("span"));
+  const text = document.createElement("span");
+  // The name of a number is above its field.
+  label.append(...(isNumber(input) ? [text, input] : [input, text]));
   return label;
 }
 
@@ -70,9 +85,7 @@ export function renderFilters(element, filters, { searchParams }) {
   const form = element.querySelector("form");
   if (!form) return;
   const texts = element.dataset;
-  const selected = [...searchParams].filter(([name, value]) => value && name.startsWith(PREFIX));
-  // The two numbers of a range are one filter.
-  const names = new Set(selected.map(([name]) => name.replace(/\.(min|max)$/, "")));
+  const { selected, names } = readFilters(searchParams);
 
   const groups = keepChildren(
     form,
@@ -118,7 +131,7 @@ export function renderFilters(element, filters, { searchParams }) {
         text.textContent = `${shown} (${value.count})`;
       } else {
         const address = searchParams.get(input.name) ?? "";
-        if (input !== written) input.value = address;
+        if (!written.has(input)) input.value = address;
         input.placeholder = String((index === 0 ? min : max) ?? "");
         input.disabled = !address && !canAdd;
         text.textContent = (index === 0 ? texts.min : texts.max) ?? "";
@@ -144,32 +157,56 @@ function withoutFilters(old) {
 }
 
 /**
- * Writes one field into an address, which then starts at the first page. The other fields can be old,
- * because the last answer is possibly on its way. Gives false when the shopper must correct the field.
+ * Writes the change of the shopper into an address, which then starts at the first page. The other
+ * fields can be old, because the last answer is possibly on its way. Gives false when the address must
+ * stay the same.
  *
  * @param {HTMLInputElement} input
  * @param {URL} address
+ * @param {boolean} isReady The shopper completed the two numbers of a range.
  */
-export function applyFilter(input, { searchParams }) {
-  const { name, type, value, checked } = input;
-  if (type !== "checkbox" && !input.reportValidity()) return false;
-  forgetText();
-  searchParams.delete("page");
-  if (type === "checkbox") {
+export function applyFilter(input, { searchParams }, isReady) {
+  const { name, value, checked } = input;
+  if (isNumber(input)) {
+    if (!applyRange(input, searchParams, isReady)) return false;
+  } else {
     const others = searchParams.getAll(name).filter((one) => one && one !== value);
     searchParams.delete(name);
     for (const one of checked ? [...others, value] : others) searchParams.append(name, one);
-    return true;
   }
-  if (value) searchParams.set(name, toDigits(Number(value)));
-  else searchParams.delete(name);
-  const [lowest, highest] = ["min", "max"].map((end) => name.replace(/(min|max)$/, end));
-  const [min, max] = [lowest, highest].map((one) => searchParams.get(one ?? ""));
-  if (lowest && highest && min && max && Number(min) > Number(max)) {
-    searchParams.set(lowest, max);
-    searchParams.set(highest, min);
+  searchParams.delete("page");
+  // A second click can come before the answer to the first one.
+  const { selected, names } = readFilters(searchParams);
+  return selected.length <= MAX_VALUES && names.size <= MAX_FILTERS;
+}
+
+/** @param {HTMLInputElement} input @param {URLSearchParams} searchParams @param {boolean} isReady */
+function applyRange(input, searchParams, isReady) {
+  const fields = [
+    .../** @type {NodeListOf<HTMLInputElement>} */ (
+      input.closest("fieldset")?.querySelectorAll("input") ?? []
+    ),
+  ];
+  // The message moves the focus, so it is only for the field that the shopper uses.
+  if (!isReady && !input.reportValidity()) return false;
+  const changed = fields.filter((field) => written.has(field) && field.checkValidity());
+  const old = fields.map((field) => searchParams.get(field.name) ?? "");
+  let numbers = fields.map((field, at) =>
+    changed.includes(field) ? field.value && toDigits(Number(field.value)) : old[at],
+  );
+  const [min, max] = numbers;
+  if (min && max && Number(min) > Number(max)) {
+    // The shopper possibly moves the range, and writes the other number now.
+    if (!isReady) return false;
+    numbers = [max, min];
   }
-  return true;
+  for (const field of changed) written.delete(field);
+  for (const [at, { name }] of fields.entries()) {
+    const number = numbers[at];
+    if (number) searchParams.set(name, number);
+    else searchParams.delete(name);
+  }
+  return numbers.some((number, at) => number !== old[at]);
 }
 
 /** The server accepts no number such as "1e2". @param {number} number */

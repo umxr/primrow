@@ -73,6 +73,9 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   display: block;
   padding: 0.25em 0;
 }
+.primrow-filters input[type="checkbox"] {
+  margin-inline-end: 0.5em;
+}
 .primrow-filters input[type="number"] {
   width: 100%;
   box-sizing: border-box;
