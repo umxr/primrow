@@ -259,6 +259,23 @@ it("tells the truth while the rule is on its way, and in an order by price", asy
   await waitForTitles([first ?? ""]);
 });
 
+it("shows that a slow search is on its way", async () => {
+  await go("/search?q=coffee");
+  const isFree = Promise.withResolvers<void>();
+  await page.route("**/v1/search?*", async (route) => {
+    await isFree.promise;
+    await route.continue();
+  });
+  const isBusy = () => page.locator("main > [aria-busy]").getAttribute("aria-busy");
+  expect(await isBusy()).toBe("false");
+  await page.getByRole("combobox", { name: "Search" }).fill("couch");
+  await page.getByRole("combobox", { name: "Search" }).press("Enter");
+  await vi.waitFor(async () => expect(await isBusy()).toBe("true"), WAIT);
+  isFree.resolve();
+  await vi.waitFor(async () => expect(await titlesOf(page)).toContain("Corner Sofa Bed"), WAIT);
+  expect(await isBusy()).toBe("false");
+});
+
 it("keeps the keyboard in its place when a product or a button goes away", async () => {
   await go("/search?q=coffee");
   const focused = () => page.evaluate(() => document.activeElement?.textContent);
@@ -305,6 +322,9 @@ it("accepts only products of the demo in a rule, and no text of a visitor", asyn
   expect((await send("x".repeat(20_000))).status).toBe(413);
   expect((await send(correct, "/rule?q=coffee&page=0")).status).toBe(400);
   expect((await send(correct, "/rule")).status).toBe(400);
+  const logBefore = log;
+  expect((await fetch(`${url}/rule?q=coffee`)).status).toBe(405);
+  expect(log).toBe(logBefore);
 });
 
 it("uses the filters, the order and the synonyms of the shop with a rule", async () => {
@@ -369,11 +389,17 @@ it("does not start with wrong settings", async () => {
     ["VITE_PRIMROW_URL", "search.example.com:443"],
     ["VITE_PRIMROW_KEY", ""],
     ["PRIMROW_SECRET_KEY", ""],
+    // The pages show the public key to all people, so the two keys must not be in the wrong place.
+    ["VITE_PRIMROW_KEY", "sk_1"],
+    ["PRIMROW_SECRET_KEY", "pk_1"],
   ] as const) {
     const env = { ...correct, [name]: value };
     const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
     await expect(start, `${name}=${value}`).rejects.toThrow(name);
   }
+  const env = { ...correct, VITE_PRIMROW_URL: "localhost:3000" };
+  const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
+  await expect(start).rejects.toThrow("https://");
 });
 
 it("is usable on a phone and without a mouse", async () => {
