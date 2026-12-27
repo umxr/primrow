@@ -57,6 +57,8 @@ const button = (name: string | RegExp) => page.getByRole("button", { name });
 const told = (role: "alert" | "status", text: string | RegExp) =>
   page.getByRole(role).filter({ hasText: text }).waitFor();
 const section = (name: "Synonyms" | "Redirects") => page.getByRole("region", { name });
+const field = (name: "Synonyms" | "Redirects", label: string) =>
+  section(name).getByRole("textbox", { name: label });
 const rowsOf = (name: "Synonyms" | "Redirects") =>
   section(name).getByRole("listitem").locator("span").allTextContents();
 const waitForRows = (name: "Synonyms" | "Redirects", ...expected: string[]) =>
@@ -99,17 +101,17 @@ it("adds synonyms with the keyboard only, and a shopper finds more after the pub
   const shop = await newShop();
   await shop.save({});
   await open(shop);
-  await section("Synonyms").getByLabel("Texts that mean the same").focus();
+  await field("Synonyms", "Texts that mean the same").focus();
   await page.keyboard.type("sofa, couch ,");
   await page.keyboard.press("Enter");
   await waitForRows("Synonyms", "sofa = couch");
   // The person can write the next one immediately.
-  const field = section("Synonyms").getByLabel("Texts that mean the same");
-  expect(await field.inputValue()).toBe("");
-  expect(await field.evaluate((one) => one === document.activeElement)).toBe(true);
+  const words = field("Synonyms", "Texts that mean the same");
+  expect(await words.inputValue()).toBe("");
+  expect(await words.evaluate((one) => one === document.activeElement)).toBe(true);
 
-  await section("Synonyms").getByLabel("A search for").fill("laptop");
-  await section("Synonyms").getByLabel("Also finds").fill("notebook, portable computer");
+  await field("Synonyms", "A search for").fill("laptop");
+  await field("Synonyms", "Also finds").fill("notebook, portable computer");
   await page.keyboard.press("Enter");
   await waitForRows("Synonyms", "sofa = couch", "laptop → notebook, portable computer");
   expect(await shop.draft()).toMatchObject({
@@ -134,8 +136,8 @@ it("adds a redirect, and a shopper gets the page", async () => {
   const synonyms = [{ words: ["sofa", "couch"] }];
   await shop.save({ synonyms });
   await open(shop);
-  await section("Redirects").getByLabel("Search texts").fill("delivery, shipping costs");
-  await section("Redirects").getByLabel("Page").fill("/pages/delivery");
+  await field("Redirects", "Search texts").fill("delivery, shipping costs");
+  await field("Redirects", "Page").fill("/pages/delivery");
   await section("Redirects").getByRole("button", { name: "Add" }).click();
   await waitForRows("Redirects", "delivery, shipping costs → /pages/delivery");
   const redirects = [{ queries: ["delivery", "shipping costs"], url: "/pages/delivery" }];
@@ -176,23 +178,23 @@ it("keeps the text of the person when the server refuses it", async () => {
   const shop = await newShop();
   await shop.save({ redirects: [{ queries: ["delivery"], url: "/pages/delivery" }] });
   await open(shop);
-  const field = section("Redirects").getByLabel("Page");
-  await section("Redirects").getByLabel("Search texts").fill("returns");
-  await field.fill("javascript:alert(1)");
+  const address = field("Redirects", "Page");
+  await field("Redirects", "Search texts").fill("returns");
+  await address.fill("javascript:alert(1)");
   await page.keyboard.press("Enter");
   await told("alert", 'must start with "/" or "https://"');
-  expect(await field.inputValue()).toBe("javascript:alert(1)");
+  expect(await address.inputValue()).toBe("javascript:alert(1)");
   // The same text for a shopper cannot have two pages.
-  await field.fill("/pages/returns");
-  await section("Redirects").getByLabel("Search texts").fill("Delivery");
+  await address.fill("/pages/returns");
+  await field("Redirects", "Search texts").fill("Delivery");
   await page.keyboard.press("Enter");
   await told("alert", "two pages");
-  await section("Redirects").getByLabel("Search texts").fill("returns");
+  await field("Redirects", "Search texts").fill("returns");
   await page.keyboard.press("Enter");
   await waitForRows("Redirects", "delivery → /pages/delivery", "returns → /pages/returns");
   expect(await page.getByRole("alert").count()).toBe(0);
 
-  await section("Synonyms").getByLabel("Texts that mean the same").fill("sofa");
+  await field("Synonyms", "Texts that mean the same").fill("sofa");
   await page.keyboard.press("Enter");
   await told("alert", "two texts");
   expect((await shop.draft()).synonyms ?? []).toEqual([]);
@@ -202,9 +204,9 @@ it("saves and publishes nothing over the change of a different person", async ()
   const shop = await newShop();
   await shop.save({});
   await open(shop);
-  await section("Synonyms").getByLabel("Texts that mean the same").waitFor();
+  await field("Synonyms", "Texts that mean the same").waitFor();
   await shop.save({ synonyms: [{ words: ["hat", "cap"] }] });
-  await section("Synonyms").getByLabel("Texts that mean the same").fill("sofa, couch");
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
   await page.keyboard.press("Enter");
   await told("alert", "different person");
   await waitForRows("Synonyms", "hat = cap");
