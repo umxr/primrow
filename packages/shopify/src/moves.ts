@@ -6,6 +6,16 @@ export interface Move {
   newPosition: string;
 }
 
+/** Does the moves one after the other, as Shopify does. */
+export function applyMoves(present: readonly string[], moves: readonly Move[]): string[] {
+  const ids = [...present];
+  for (const { id, newPosition } of moves) {
+    ids.splice(ids.indexOf(id), 1);
+    ids.splice(Number(newPosition), 0, id);
+  }
+  return ids;
+}
+
 /**
  * Gives the fewest moves that change the list `present` to the order `wanted`. Shopify does them one
  * after the other, and each position is the place in the list at that time. The items that are not in

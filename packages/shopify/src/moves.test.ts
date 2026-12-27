@@ -1,15 +1,5 @@
 import { expect, it } from "vitest";
-import { toMoves } from "./moves.ts";
-
-/** Does the moves one after the other, as Shopify does. */
-function apply(present: string[], moves: ReturnType<typeof toMoves>) {
-  const list = [...present];
-  for (const { id, newPosition } of moves) {
-    const [item = ""] = list.splice(list.indexOf(id), 1);
-    list.splice(Number(newPosition), 0, item);
-  }
-  return list;
-}
+import { applyMoves, toMoves } from "./moves.ts";
 
 /** Gives the same numbers in each run. */
 function createRandom(seed: number) {
@@ -41,7 +31,7 @@ it("puts each list in the new order with the fewest moves", () => {
       wanted.splice(random(wanted.length + 1), 0, item);
     }
     const moves = toMoves(present, wanted);
-    expect(apply(present, moves), `${present} to ${wanted}`).toEqual(wanted);
+    expect(applyMoves(present, moves), `${present} to ${wanted}`).toEqual(wanted);
     expect(moves).toHaveLength(present.length - countInOrder(present, wanted));
   }
 });
@@ -49,7 +39,7 @@ it("puts each list in the new order with the fewest moves", () => {
 it("puts the items that the new order does not have at the end, and ignores unknown ones", () => {
   const present = ["a", "b", "c", "d", "e"];
   const wanted = ["x", "e", "c", "y", "e"];
-  expect(apply(present, toMoves(present, wanted))).toEqual(["e", "c", "a", "b", "d"]);
+  expect(applyMoves(present, toMoves(present, wanted))).toEqual(["e", "c", "a", "b", "d"]);
   expect(toMoves(present, [])).toEqual([]);
   expect(toMoves([], wanted)).toEqual([]);
 });

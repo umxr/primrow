@@ -8,6 +8,9 @@ create table shopify_collection_order (
   sort_order text not null,
   -- The products in the order that the merchant gave them by hand. Only for the manual order.
   product_ids text[] collate "C",
+  -- The hash of the order after our first change, until Shopify accepts that change. With a different
+  -- order, the collection has no change of ours, and its order is the one of the merchant.
+  first_change bytea,
   primary key (shop, collection_id),
   check ((sort_order = 'MANUAL') = (product_ids is not null))
 );
