@@ -121,6 +121,21 @@ describe("the collections", () => {
   const find = async (q: string) =>
     (await read<Collections>("collections", { q })).collections.map(({ title }) => title);
 
+  it("gives the titles of some collections, without those that do not exist", async () => {
+    const all = (await read<Collections>("collections")).collections;
+    const ids = [all[2]?.id, "gid://shopify/Collection/999", all[0]?.id].map(String);
+    const send = async (...id: string[]) => {
+      const query = new URLSearchParams(id.map((one) => ["id", one]));
+      return shop.send("GET", `collections?${query}`);
+    };
+    const { collections, total } = (await (await send(...ids)).json()) as Collections;
+    expect([collections, total]).toEqual([[all[0], all[2]], 2]);
+    const one = (await (await send(String(all[1]?.id))).json()) as Collections;
+    expect(one.collections).toEqual([all[1]]);
+    expect((await send("")).status).toBe(400);
+    expect((await send(...Array.from({ length: 101 }, (_, id) => `${id}`))).status).toBe(400);
+  });
+
   it("come by title, with the number of their products", async () => {
     expect(await read<Collections>("collections")).toEqual({
       collections: [
