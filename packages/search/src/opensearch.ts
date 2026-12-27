@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { type API, Client, errors } from "@opensearch-project/opensearch";
 import type { Locale, ShopperContext, StoreId, ValueGroup } from "@primrow/core";
 import {
@@ -80,6 +81,12 @@ const TRANSFER = { requestTimeout: 20_000 };
  * sudden crowd of shoppers would open hundreds of them, and the engine refuses some of these.
  */
 const MAX_CONNECTIONS = 64;
+/**
+ * How long a search waits before each new try when the engine is too busy. The memory of the engine
+ * can be full for some milliseconds, for example while it writes a product with 2,048 variants. It
+ * then refuses the searches of all stores, although most of this memory is free after a cleanup.
+ */
+const BUSY_WAITS_MS = [50, 100, 200];
 /** The texts of the filter values change rarely, and a change must be visible in 10 seconds. */
 const LABELS_MS = 5000;
 const MAX_LABELS = 1000;
@@ -262,6 +269,8 @@ const NO_RULES: ListRules = { hide: [], pin: [], bury: [], boost: [] };
 
 /** The engine refuses the content of the request, so the same request always fails. */
 class RefusedError extends SearchEngineError {}
+/** The engine has too much work or too little memory now, so the same request can operate later. */
+class BusyError extends SearchEngineError {}
 const isRefusal = (status: number | undefined) => status === 400 || status === 413;
 
 /** Gives the body of the answer. */
@@ -274,6 +283,7 @@ async function send<T>(request: Promise<{ body: T }>): Promise<T> {
     }
     const { statusCode, body } = error;
     const code = body?.error?.type ?? `status ${statusCode}`;
+    if (statusCode === 429) throw new BusyError(code);
     throw isRefusal(statusCode) ? new RefusedError(code) : new SearchEngineError(code);
   }
 }
@@ -318,13 +328,23 @@ export function createOpenSearchEngine({
   });
 
   const find = ({ storeId, inTurn, until }: Shopper, body: API.Search_RequestBody) =>
+    // A search keeps its turn while it waits, so a busy engine does not get more searches.
     inTurn(async () => {
-      const leftMs = until - performance.now();
-      if (leftMs <= 0) throw new SearchEngineError("TimeoutError");
-      const request = client.search({ index: searchAliasOf(storeId), body });
-      // The time limit of the client starts only when the request gets a connection.
-      const timer = setTimeout(() => request.abort(), leftMs);
-      return send(request).finally(() => clearTimeout(timer));
+      for (let tries = 0; ; tries++) {
+        const leftMs = until - performance.now();
+        if (leftMs <= 0) throw new SearchEngineError("TimeoutError");
+        const request = client.search({ index: searchAliasOf(storeId), body });
+        // The time limit of the client starts only when the request gets a connection.
+        const timer = setTimeout(() => request.abort(), leftMs);
+        try {
+          return await send(request).finally(() => clearTimeout(timer));
+        } catch (error) {
+          const waitMs = BUSY_WAITS_MS[tries];
+          const canTryAgain = waitMs !== undefined && performance.now() + waitMs < until;
+          if (!(error instanceof BusyError && canTryAgain)) throw error;
+          await sleep(waitMs);
+        }
+      }
     });
 
   const labels = new Map<string, { labels: Labels; until: number }>();
