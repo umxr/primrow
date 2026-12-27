@@ -2,7 +2,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connectDatabase } from "../../apps/server/src/database.ts";
 import {
@@ -933,7 +933,7 @@ it("suggests products while the shopper writes", async () => {
   // The key can also select a word of a Japanese text.
   await field().dispatchEvent("keydown", { key: "ArrowUp", isComposing: true });
   expect(await active.innerText()).toContain(SHOW_ALL);
-  const status = page.locator("primrow-suggestions [role=status]");
+  const status = page.locator(".primrow-suggestions [role=status]");
   expect(await status.textContent()).toBe("Suggestions : 2");
   // The theme gets a key only when the list did not use it. The theme can have its own suggestions, and
   // its menu closes with "Escape".
@@ -949,6 +949,7 @@ it("suggests products while the shopper writes", async () => {
   await field().press("Escape");
   await waitForOptions([]);
   expect(await status.textContent()).toBe("");
+  expect(await field().getAttribute("aria-activedescendant")).toBe(null);
   expect(await page.title()).toBe("Shop");
   expect(await field().getAttribute("aria-expanded")).toBe("false");
   expect(await field().inputValue()).toBe("lin");
@@ -969,6 +970,149 @@ it("suggests products while the shopper writes", async () => {
   await field().press("Enter");
   await product;
   expect(await page.title()).toBe("Shop");
+});
+
+it("suggests products in a dialog, and before a theme that also uses the keys", async () => {
+  withSearch();
+  // The theme Horizon has such a dialog. The browser then ignores all that is not in the dialog.
+  theme.layout = theme.layout
+    .replace(/<div style[^>]*>/, "<dialog>")
+    .replace("</div>{embed}", "</dialog><button>Recherche</button>{embed}")
+    .replace(
+      "</head>",
+      `<script>
+        const keys = [];
+        for (const type of ["keydown", "keyup"]) {
+          document.addEventListener(type, ({ key }) => {
+            keys.push(type + "-" + key);
+            if (key === "Escape") document.querySelector("dialog input").value = "";
+          }, { capture: true });
+        }
+        addEventListener("click", ({ target }) => {
+          if (target.matches("button")) document.querySelector("dialog").showModal();
+        });
+      </script></head>`,
+    );
+  await go("/collections/socks");
+  const open = () => page.getByRole("button", { name: "Recherche" }).click();
+  await open();
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  await field().press("Escape");
+  await waitForOptions([]);
+  expect(await field().inputValue()).toBe("linen");
+  // The shopper closed the list, so the key opens it again and is not for the theme.
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  expect(await page.evaluate("keys")).toEqual([]);
+  await options().nth(1).click();
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
+
+  // The same list is also for a field that is not in the dialog.
+  theme.layout = theme.layout.replace("<main>", `<form id="b" action="/search"></form><main>`);
+  theme.layout = theme.layout.replace(
+    "<main>",
+    `<input form="b" name="q" aria-label="Page"><main>`,
+  );
+  await go("/collections/socks");
+  await open();
+  await page.locator("dialog input[name=q]").fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await page.locator("dialog").evaluate((one) => (one as HTMLDialogElement).close());
+  await page.getByLabel("Page").fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await options().first().click();
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+});
+
+it("uses a key one time, and a text that is already there", async () => {
+  withSearch();
+  theme.layout = theme.layout.replace(`name="q"`, `name="q" value="linen"`);
+  theme.layout = theme.layout.replace(`type="search"`, `type="text"`);
+  await go("/collections/socks");
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // The shopper holds the key.
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await waitForOptions([]);
+  // "Escape" before the answer.
+  await delay(/autocomplete/, 300);
+  await field().fill("line");
+  await pause(200);
+  await field().press("Escape");
+  await pause(500);
+  expect(await options().count()).toBe(0);
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  await context.route("**/products/*", (route) => route.fulfill({ status: 204 }));
+  loads = [];
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await pause(300);
+  expect(loads).toEqual(["/products/linen-shirt"]);
+
+  // One request for a text that a fast person writes.
+  requests = [];
+  await field().evaluate(async (one: HTMLInputElement) => {
+    for (const text of ["s", "so", "soc", "sock"]) {
+      one.value = text;
+      one.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  });
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+  expect(requests).toHaveLength(1);
+  // The browser can keep the page, and show it again with "back".
+  await page.evaluate(() => dispatchEvent(new Event("pagehide")));
+  expect(await options().count()).toBe(0);
+});
+
+it("keeps the list at the field, and on the screen", async () => {
+  await context.close();
+  await open({ viewport: { width: 800, height: 400 } });
+  withSearch();
+  theme.layout = theme.layout.replace("<main>", `<div style="height: 1000px"></div><main>`);
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+  const box = async (one: Locator) => {
+    const { x, y, width, height } = (await one.boundingBox()) ?? {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    };
+    return { top: y, bottom: y + height, right: x + width };
+  };
+  const list = page.getByRole("listbox");
+  // The last suggestion moves into the view of a list that is too long for the screen.
+  await field().press("ArrowUp");
+  expect((await box(options().last())).bottom).toBeLessThanOrEqual((await box(list)).bottom);
+  expect((await box(list)).bottom).toBeLessThanOrEqual(400);
+  await page.evaluate(() => scrollBy(0, 40));
+  await vi.waitFor(
+    async () =>
+      expect(Math.abs((await box(list)).top - (await box(field())).bottom)).toBeLessThan(2),
+    WAIT,
+  );
+  await page.setViewportSize({ width: 300, height: 400 });
+  await vi.waitFor(async () => expect((await box(list)).right).toBeLessThanOrEqual(300), WAIT);
+
+  // A field at the end of the screen has its list above it.
+  await page.setViewportSize({ width: 800, height: 400 });
+  theme.layout = theme.layout.replace("<h1>", `<div style="height: 330px"></div><h1>`);
+  theme.layout = theme.layout.replace("<h1>Products</h1>", "");
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+  const [above, below] = [await box(list), await box(field())];
+  expect(Math.abs(above.bottom - below.top)).toBeLessThan(2);
+  expect(above.top).toBeGreaterThanOrEqual(0);
 });
 
 it("suggests as many products as the merchant selected", async () => {
