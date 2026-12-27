@@ -1,4 +1,5 @@
 // UMA-308: a person makes the synonyms and the redirects on a page, in a real browser.
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
@@ -183,6 +184,8 @@ it("keeps the text of the person when the server refuses it", async () => {
   await address.fill("javascript:alert(1)");
   await page.keyboard.press("Enter");
   await told("alert", 'must start with "/" or "https://"');
+  // The name of the place in the request tells the person nothing.
+  expect(await page.getByRole("alert").textContent()).not.toMatch(/redirects/);
   expect(await address.inputValue()).toBe("javascript:alert(1)");
   // The same text for a shopper cannot have two pages.
   await address.fill("/pages/returns");
@@ -198,6 +201,58 @@ it("keeps the text of the person when the server refuses it", async () => {
   await page.keyboard.press("Enter");
   await told("alert", "two texts");
   expect((await shop.draft()).synonyms ?? []).toEqual([]);
+});
+
+it("keeps the next text when the person writes it during a save", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/v1/rules/draft", async (route) => {
+    if (route.request().method() === "PUT") await held;
+    return route.continue();
+  });
+  const words = field("Synonyms", "Texts that mean the same");
+  await words.fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await words.fill("hat, cap");
+  release();
+  await waitForRows("Synonyms", "sofa = couch");
+  expect(await words.inputValue()).toBe("hat, cap");
+  await page.keyboard.press("Enter");
+  await waitForRows("Synonyms", "sofa = couch", "hat = cap");
+});
+
+it("publishes nothing when the save before it failed", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/v1/rules/draft", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    await held;
+    await route.abort();
+  });
+  await button("Remove: sofa = couch").click();
+  await button("Publish").click();
+  const read = page.waitForResponse((response) => response.url().endsWith("/v1/rules/draft"));
+  release();
+  await read;
+  await told("alert", "The server does not answer");
+  // Time for the request that must not occur.
+  await sleep(300);
+  const { published, synonyms } = await shop.draft();
+  expect({ published, synonyms }).toEqual({
+    published: false,
+    synonyms: [{ words: ["sofa", "couch"] }],
+  });
 });
 
 it("saves and publishes nothing over the change of a different person", async () => {
