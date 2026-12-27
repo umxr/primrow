@@ -97,9 +97,12 @@ async function newShop(other: Partial<TestStore> = {}) {
     ...other,
   };
   const shop = await installShop(server, shopify, `screens-${++shops}.myshopify.com`, store);
-  const total = async () => (await shop.search("search", { q: "shirt" })).json();
-  const count = store.products.filter(({ title }) => title.toLowerCase().includes("shirt")).length;
-  await vi.waitFor(async () => expect(await total()).toMatchObject({ total: count }), {
+  // The places in the collections come into the index after the products.
+  const path = `collections/${encodeURIComponent(SUMMER)}/products`;
+  const total = async () => (await shop.get(path)).total;
+  const inFirst = store.collections[0]?.productIds ?? [];
+  const drafts = store.products.filter(({ status }) => status === "DRAFT").length;
+  await vi.waitFor(async () => expect(await total()).toBe(inFirst.length - drafts), {
     timeout: 15_000,
     interval: 100,
   });
@@ -259,9 +262,9 @@ describe("a collection", () => {
     await waitForOrder(LINEN, HAT, COTTON, COAT);
     await button("Remove Draft scarf").click();
     await vi.waitUntil(async () => (await missing.getByText("Draft scarf").count()) === 0, WAIT);
-    expect((await shop.draft()).rules).toEqual([
-      { collections: [SUMMER], pin: [product(1), product(4), product(3)] },
-    ]);
+    // The page shows the change before the server has it.
+    const rules = [{ collections: [SUMMER], pin: [product(1), product(4), product(3)] }];
+    await vi.waitFor(async () => expect((await shop.draft()).rules).toEqual(rules), WAIT);
   });
 
   it("gets rules for many products", async () => {
@@ -447,6 +450,25 @@ describe("the draft", () => {
     await page.unroute("**/v1/rules/draft");
     await ruleOf(HAT).selectOption("Pin");
     await waitForOrder(HAT, LINEN, COTTON, BELT, COAT);
+  });
+
+  it("does not show the old list when the list that the person selected does not come", async () => {
+    await openSummer(await newShop());
+    await page.route("**/v1/preview/**", (route) => route.fulfill({ status: 503, body: "{}" }));
+    await button(/^Winter/).click();
+    await page.getByRole("alert").waitFor();
+    expect(await page.getByRole("heading", { name: "Summer" }).count()).toBe(0);
+    expect(await cards().count()).toBe(0);
+    await page.unroute("**/v1/preview/**");
+    await button(/^Winter/).click();
+    await waitForOrder(HAT, COAT);
+    expect(await page.getByRole("alert").count()).toBe(0);
+
+    // The prices of the old market must not stay below the name of the new one.
+    await page.route("**/v1/preview/**", (route) => route.fulfill({ status: 503, body: "{}" }));
+    await page.getByRole("combobox", { name: "Market" }).selectOption({ label: "USD: CA, US" });
+    await page.getByRole("alert").waitFor();
+    expect(await cards().count()).toBe(0);
   });
 });
 

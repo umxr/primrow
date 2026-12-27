@@ -692,8 +692,10 @@ describe("the people", () => {
     await openInShopify(domain, user);
     await section("API keys").getByText("Theme").waitFor();
     expect(await section("People").getByRole("row").count()).toBe(4);
+    // All persons can use the menu of the page. Nothing else on the page is an action.
+    const menu = page.getByRole("navigation");
     for (const role of ["button", "combobox", "checkbox", "textbox"] as const) {
-      expect(await page.getByRole(role).count(), role).toBe(0);
+      expect(await page.getByRole(role).count(), role).toBe(await menu.getByRole(role).count());
     }
   });
 
