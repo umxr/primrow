@@ -5,10 +5,12 @@ import {
   joinRules,
   type List,
   type ListRules,
+  plansOf,
   type Rule,
   splitRules,
 } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
+import { momentOf, type Times } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
 export interface Market {
@@ -36,7 +38,7 @@ export interface Preview {
   partial?: true;
   redirect?: string;
   filters?: { filter: string; values?: { value: string }[] }[];
-  draft: { version: number; rules: number[] };
+  draft: { version: number; rules: number[]; otherTimes: number[] };
 }
 export interface NamedProduct {
   id: string;
@@ -49,6 +51,8 @@ export interface Wanted {
   list: List;
   market: string;
   pages: number;
+  /** The rule of this plan, and the list at a time when it operates. */
+  plan?: Times | undefined;
 }
 
 /** The products and the rules of one version of the draft. */
@@ -56,6 +60,10 @@ export interface View extends Omit<Preview, "draft" | "filters"> {
   wanted: Wanted;
   draft: Draft;
   rules: ListRules;
+  /** The rule for this list only, for all times. */
+  usual?: Rule | undefined;
+  /** The rules for this list only, which have a start or an end. */
+  plans: Rule[];
   /** The products of the own rule that are not in the list. */
   others: Map<string, NamedProduct>;
   /** The values that the products of the list have, for example those of "vendor". */
@@ -88,9 +96,11 @@ async function readNames(callServer: CallServer, ids: string[]) {
 }
 
 async function readView(callServer: CallServer, locale: string, wanted: Wanted): Promise<View> {
-  const { list, market, pages } = wanted;
+  const { list, market, pages, plan } = wanted;
   const query = new URLSearchParams({ locale, market, limit: String(PAGE_SIZE) });
   if ("text" in list) query.set("q", list.text);
+  const moment = plan && momentOf(plan);
+  if (moment) query.set("at", moment);
   const path =
     "text" in list ? "search" : `collections/${encodeURIComponent(list.collection)}/products`;
   const counts = COUNTED.map((name) => `&count=${name}`).join("");
@@ -113,7 +123,9 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
     if (all.some((preview) => preview.draft.version !== draft.version)) continue;
 
     const { draft: used, filters = [], ...rest } = first;
-    const rules = splitRules(draft.rules, used.rules, list);
+    const rules = splitRules(draft.rules, used.rules, list, plan);
+    const { own: usual } = splitRules(draft.rules, used.rules, list);
+    const plans = plansOf(draft.rules, [...used.rules, ...used.otherTimes]);
     const products = all.flatMap((preview) => preview.products);
     const inList = new Set(products.map(({ id }) => id));
     const missing = [...(rules.own.pin ?? []), ...hiddenBy(rules.own)].filter(
@@ -126,7 +138,7 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
         values.map(({ value }) => value),
       ]),
     );
-    return { ...rest, products, wanted, draft, rules, others, values };
+    return { ...rest, products, wanted, draft, rules, usual, plans, others, values };
   }
   throw new Error("The rules change too often now. Try again.");
 }

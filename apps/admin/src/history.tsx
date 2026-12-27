@@ -4,6 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
+import { timeOf } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
 interface Author {
@@ -24,9 +25,6 @@ const MAX_VERSIONS = 100;
 const MAX_TITLES = 100;
 const VERSIONS = "/v1/rules/versions";
 const EMPTY: RuleSet = { rules: [] };
-
-const timeOf = (text: string) =>
-  new Date(text).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 async function readChanges(callServer: CallServer, version: number, before: number | undefined) {
   const read = (version: number) => callServer<RuleSet>("GET", `${VERSIONS}/${version}`);

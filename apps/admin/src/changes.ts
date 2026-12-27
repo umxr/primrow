@@ -9,6 +9,7 @@ import {
   type Rule,
   type RuleProducts,
 } from "./rules.ts";
+import { describeTimes, isPlan } from "./times.ts";
 
 export type RuleSet = Pick<Draft, "rules" | "synonyms" | "redirects">;
 
@@ -55,11 +56,16 @@ function describeRule(before: Rule, after: Rule) {
   return [...pins, ...others].join(" ");
 }
 
-/** Two rules are the same rule when they are for the same texts and collections. */
+/** Two rules are the same rule when they are for the same texts, collections and times. */
 function byLists(rules: Rule[]) {
   const all = new Map<string, Rule>();
   for (const rule of rules) {
-    const lists = JSON.stringify([rule.queries ?? [], rule.collections ?? []]);
+    const lists = JSON.stringify([
+      rule.queries ?? [],
+      rule.collections ?? [],
+      rule.startsAt,
+      rule.endsAt,
+    ]);
     let count = 0;
     while (all.has(`${lists} ${count}`)) count++;
     all.set(`${lists} ${count}`, rule);
@@ -73,8 +79,10 @@ export function describeChanges(
   after: RuleSet,
   titleOf: (collection: string) => string,
 ): string[] {
-  const nameOf = ({ queries = [], collections = [] }: Rule) =>
-    [...queries.map((text) => `“${text}”`), ...collections.map(titleOf)].join(", ");
+  const nameOf = ({ queries = [], collections = [], ...times }: Rule) => {
+    const lists = [...queries.map((text) => `“${text}”`), ...collections.map(titleOf)].join(", ");
+    return isPlan(times) ? `${lists} (${describeTimes(times)})` : lists;
+  };
   const [old, now] = [byLists(before.rules), byLists(after.rules)];
   const changed = [...now].flatMap(([lists, rule]) => {
     const text = describeRule(old.get(lists) ?? {}, rule);

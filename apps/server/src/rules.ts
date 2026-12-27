@@ -78,10 +78,8 @@ const queriesSchema = z
   .array(wellFormed(200).refine((text) => text.trim() !== "", "The text is empty"))
   .max(MAX_LISTS);
 
-export const dateTime = z.iso.datetime({
-  offset: true,
-  error: 'Write a date and a time with a time zone, such as "2027-11-26T09:00:00Z"',
-});
+const timeError = 'Write a date and a time with a time zone, such as "2027-11-26T09:00:00Z"';
+export const dateTime = z.iso.datetime({ offset: true, error: timeError }).max(40, timeError);
 
 type Times = Pick<Rule, "startsAt" | "endsAt">;
 const startOf = ({ startsAt }: Times) => (startsAt ? Date.parse(startsAt) : -Infinity);
@@ -132,7 +130,8 @@ const OneRule = z
       pin.length + hide.length + boost.length + bury.length > 0,
     { message: "The rule has no action" },
   )
-  .refine((rule) => startOf(rule) < endOf(rule), {
+  // A time that is not valid gives NaN, and has its own error.
+  .refine((rule) => !(startOf(rule) >= endOf(rule)), {
     message: "The end of a rule must be after its start",
   })
   .refine(
@@ -312,6 +311,9 @@ export interface ActiveRules {
   /** Gives undefined for a list without a rule at this time, in milliseconds since 1970. */
   forText(text: string, locale: string, at: number): ActiveListRules | undefined;
   forCollection(id: string, at: number): ActiveListRules | undefined;
+  /** The places of all rules of the list, also those that operate at a different time. */
+  placesForText(text: string, locale: string): number[];
+  placesForCollection(id: string): number[];
   /** The address of a page for this text. */
   redirectFor(text: string, locale: string): string | undefined;
   /** Absent when the store has none. */
@@ -351,6 +353,7 @@ export function activate(
       else lists.set(list, [own]);
     }
   }
+  const placesOf = (list: string) => (lists.get(list) ?? []).flatMap(({ places }) => places);
   const find = (list: string, at: number): ActiveListRules | undefined => {
     const all = lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
     return all.length === 0
@@ -367,6 +370,8 @@ export function activate(
     version,
     forText: (text, locale, at) => find(ofText(text, locale), at),
     forCollection: (id, at) => find(ofCollection(id), at),
+    placesForText: (text, locale) => placesOf(ofText(text, locale)),
+    placesForCollection: (id) => placesOf(ofCollection(id)),
     redirectFor: (text, locale) => pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && { synonyms: createSynonyms(synonyms.map(toDirections)) }),
   };

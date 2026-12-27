@@ -150,6 +150,19 @@ p[role="status"] {
 .bar > .buttons {
   margin-left: auto;
 }
+.plans {
+  margin: 0.75rem 0;
+}
+.plans select {
+  max-width: 100%;
+}
+.plans form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+  margin: 0.5rem 0;
+}
 .wide {
   overflow-x: auto;
 }
