@@ -221,6 +221,31 @@ it("loses no message when the server stops, and a slow receiver stops no other o
   slow.close();
 }, 120_000);
 
+it("does not count a stop of the server as a failure of the receiver", async () => {
+  await add();
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  answer = async () => {
+    await released;
+    return 200;
+  };
+  const version = await publish();
+  await waitForVersions(version);
+  expect(await server.stop()).toBe(0);
+  release();
+  await server.start();
+  const [webhook] = await list();
+  expect(webhook).toMatchObject({ waiting: 1 });
+  expect(webhook).not.toHaveProperty("lastAttempt");
+  // The next server sends it, when it is sure that the first one does not send it now.
+  await vi.waitFor(async () => expect((await list())[0]?.waiting).toBe(0), {
+    ...WAIT,
+    timeout: 40_000,
+  });
+}, 60_000);
+
 it("gives the webhooks only to an owner, and shows the secret one time", async () => {
   const { secret, id } = await add();
   expect(JSON.stringify(await list())).not.toContain(secret.slice(6));
