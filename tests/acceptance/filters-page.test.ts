@@ -348,6 +348,14 @@ it("shows the saved filters when the search engine does not answer", async () =>
   await told("alert", "not available now");
   await waitForNames("Material");
   expect(await page.getByText("No product has this now.").count()).toBe(0);
+  // The server does not tell all names, so the page cannot know if a product has this.
+  await page.unroute("**/v1/filters/available");
+  await page.route("**/v1/filters/available", (route) =>
+    route.fulfill({ json: { filters: [{ name: "vendor" }], partial: true } }),
+  );
+  await page.reload();
+  await page.getByText("more options than this page can show").waitFor();
+  expect(await page.getByText("No product has this now.").count()).toBe(0);
   await button("Remove Material").click();
   await button("Save").click();
   await told("status", /^Saved/);
