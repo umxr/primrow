@@ -1,0 +1,81 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+body {
+  margin: 0 auto;
+  max-width: 70rem;
+  padding: 1rem;
+}
+header {
+  align-items: center;
+  display: flex;
+  gap: 1rem;
+}
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.25rem 0.5rem;
+}
+img {
+  height: auto;
+  max-width: 100%;
+}
+
+.search {
+  display: flex;
+  flex: 1;
+  gap: 0.5rem;
+  position: relative;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+}
+[role="listbox"]:not([hidden]) {
+  background: Canvas;
+  border: 1px solid GrayText;
+  display: grid;
+  inset: 100% 0 auto;
+  position: absolute;
+  z-index: 1;
+}
+[role="option"] {
+  color: inherit;
+  padding: 0.5rem;
+  text-decoration: none;
+}
+[role="option"]:hover,
+[role="option"][aria-selected="true"] {
+  background: Highlight;
+  color: HighlightText;
+}
+
+.filters {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.filters fieldset {
+  border: 1px solid GrayText;
+}
+.filters fieldset label {
+  margin-inline-end: 1rem;
+}
+.filters input[type="number"] {
+  width: 6rem;
+}
+
+.products {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  list-style: none;
+  padding: 0;
+}
+.products h2 {
+  font-size: 1rem;
+}
