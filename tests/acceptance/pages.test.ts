@@ -539,6 +539,10 @@ describe("the sign-in page", () => {
     await button("Save").click();
     await told("alert", "Your session ended");
     expect(await names()).toEqual(["Vendor"]);
+    // A link in this tab would replace the page.
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await vi.waitFor(() => expect(questions).toHaveLength(3), WAIT);
+    expect(await names()).toEqual(["Vendor"]);
     await context.addCookies(cookies);
     await button("Save").click();
     await told("status", /^Saved/);
@@ -547,12 +551,12 @@ describe("the sign-in page", () => {
     // Nothing waits, so the page does not ask.
     await store.selectOption({ label: two.domain });
     await section("Filters").getByText("Your store has no filters.").waitFor();
-    expect(questions).toHaveLength(2);
+    expect(questions).toHaveLength(3);
     await add();
     isAccepted = true;
     await button("Sign out").click();
     await button("Send the link").waitFor();
-    expect(questions).toHaveLength(3);
+    expect(questions).toHaveLength(4);
   });
 
   it("does not exist on a server without its settings", async () => {
