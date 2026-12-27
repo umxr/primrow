@@ -6,8 +6,9 @@ import { defineConfig } from "vite";
 if (existsSync(".env")) process.loadEnvFile(".env");
 
 // The build writes this value into the files for the browser, and all people can read them.
-if (process.env.VITE_PRIMROW_KEY?.startsWith("sk_")) {
-  throw new Error("VITE_PRIMROW_KEY has a secret key. Use the public key, which starts with pk_.");
+const key = process.env.VITE_PRIMROW_KEY;
+if (key && !key.startsWith("pk_")) {
+  throw new Error("VITE_PRIMROW_KEY must have a public key, which starts with pk_.");
 }
 
 export default defineConfig({
