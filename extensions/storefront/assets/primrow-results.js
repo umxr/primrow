@@ -1,5 +1,6 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
 import { Connection } from "./primrow-api.js";
+import { applyFilter, forgetText, isNumber, keepText, renderFilters } from "./primrow-filters.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
@@ -26,6 +27,18 @@ const here = () => location.pathname + location.search;
 const TRAIL = "primrow:redirects";
 const TRAIL_MS = 10_000;
 
+/** @returns {[string, number][]} */
+function readTrail() {
+  try {
+    /** @type {[string, number][]} */
+    const all = JSON.parse(sessionStorage.getItem(TRAIL) ?? "[]");
+    return all.filter(([, time]) => Math.abs(Date.now() - time) < TRAIL_MS);
+  } catch {
+    // A different script can use the same name.
+    return [];
+  }
+}
+
 /**
  * Tells if a redirect from one search to a different one has no end.
  *
@@ -35,11 +48,9 @@ const TRAIL_MS = 10_000;
 function isEndless(target, search) {
   if (target.origin !== search.origin || target.pathname !== search.pathname) return false;
   const [to, from] = [target, search].map((one) => one.searchParams.get("q"));
+  const trail = readTrail();
+  trail.push([from ?? "", Date.now()]);
   try {
-    /** @type {[string, number][]} */
-    const all = JSON.parse(sessionStorage.getItem(TRAIL) ?? "[]");
-    const trail = all.filter(([, time]) => Date.now() - time < TRAIL_MS);
-    trail.push([from ?? "", Date.now()]);
     sessionStorage.setItem(TRAIL, JSON.stringify(trail));
     return trail.some(([one]) => one === to);
   } catch {
@@ -62,6 +73,17 @@ export class PrimrowResults extends HTMLElement {
       this.#wanted = this.#page;
       this.piece("sort")?.addEventListener("change", this.#sort);
       this.piece("pages")?.addEventListener("click", this.#turn);
+      const filters = this.piece("filters");
+      filters?.addEventListener("input", keepText);
+      filters?.addEventListener("change", ({ target }) => this.#filter(target, false));
+      filters?.addEventListener("focusout", this.#leave);
+      filters?.addEventListener("mousedown", this.#hold);
+      filters?.addEventListener("keydown", ({ key, target }) => {
+        if (key === "Enter" && isNumber(target)) this.#filter(target, true);
+      });
+      // The key "Enter" gives this event too. Each change is already in the address.
+      filters?.addEventListener("submit", (event) => event.preventDefault());
+      filters?.addEventListener("click", this.#clear);
     }
     addEventListener("popstate", this.#return);
     // The script can come after the time limit of the block.
@@ -111,6 +133,8 @@ export class PrimrowResults extends HTMLElement {
       const isKnown = name === "sort" || name === "page" || name.startsWith("filter.");
       if (value && (isKnown || (name === "q" && !collection))) parameters.push([name, value]);
     }
+    // Each count makes the search slower.
+    if (this.piece("filters")) parameters.push(["count", "store"]);
     const path = collection ? `collections/${encodeURIComponent(collection)}/products` : "search";
     this.setAttribute("aria-busy", "true");
     // The shopper must not wait for a server that does not answer.
@@ -155,7 +179,7 @@ export class PrimrowResults extends HTMLElement {
   }
 
   /** @param {SearchResults} results @param {URL} address */
-  render({ products, total, page, partial }, address) {
+  render({ products, total, page, partial, filters = [] }, address) {
     const status = this.piece("status");
     if (status) {
       const { some = "", none = "" } = status.dataset;
@@ -165,6 +189,9 @@ export class PrimrowResults extends HTMLElement {
     if (partialText) partialText.hidden = !partial;
     const sort = this.piece("sort");
     if (sort instanceof HTMLSelectElement) sort.value = address.searchParams.get("sort") ?? "";
+
+    const filterPart = this.piece("filters");
+    if (filterPart) renderFilters(filterPart, filters, address);
 
     this.piece("products")?.replaceChildren(...products.map((one, at) => this.card(one, at)));
 
@@ -273,21 +300,59 @@ export class PrimrowResults extends HTMLElement {
     this.#go(address.href);
   };
 
+  /** @param {EventTarget | null} target @param {boolean} isReady */
+  async #filter(target, isReady) {
+    // A browser also sends the events when a theme removes the block, and only then removes it.
+    await null;
+    if (!this.isConnected || !(target instanceof HTMLInputElement)) return;
+    const address = new URL(here(), location.href);
+    if (applyFilter(target, address, isReady)) this.#go(address.href);
+  }
+
+  /** The shopper leaves the two fields of a range. @param {FocusEvent} event */
+  #leave = ({ target, relatedTarget }) => {
+    if (!isNumber(target)) return;
+    const isInside =
+      relatedTarget instanceof Node && target.closest("fieldset")?.contains(relatedTarget);
+    if (!isInside) this.#filter(target, true);
+  };
+
+  /** A click on the name of a field must not remove the focus for a moment. @param {MouseEvent} event */
+  #hold = (event) => {
+    const { target } = event;
+    if (
+      target instanceof Element &&
+      target.closest("label") &&
+      !(target instanceof HTMLInputElement)
+    )
+      event.preventDefault();
+  };
+
   /** @param {MouseEvent} event */
-  #turn = async (event) => {
+  async #follow(event) {
     const link = event.target instanceof Element && event.target.closest("a");
     // The browser opens a new tab for these.
     const isSpecial = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-    if (!link || isSpecial) return;
+    if (!link || isSpecial) return false;
     event.preventDefault();
-    if (!(await this.#go(link.href))) return;
-    this.scrollIntoView();
+    if (!(await this.#go(link.href))) return false;
+    // The link can be away now.
     this.piece("status")?.focus({ preventScroll: true });
+    return true;
+  }
+
+  /** @param {MouseEvent} event */
+  #turn = async (event) => {
+    if (await this.#follow(event)) this.scrollIntoView();
   };
+
+  /** @param {MouseEvent} event */
+  #clear = (event) => this.#follow(event);
 
   #return = () => {
     if (here() === this.#wanted) return;
     this.#wanted = here();
+    forgetText();
     if (this.dataset.state === "shop") this.#useShopify();
     else this.show(location.href);
   };

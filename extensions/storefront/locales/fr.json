@@ -13,5 +13,20 @@
     "previous": "Page précédente",
     "next": "Page suivante"
   },
-  "card": { "from": "À partir de", "sold_out": "Épuisé" }
+  "card": {
+    "from": "À partir de",
+    "sold_out": "Épuisé"
+  },
+  "filters": {
+    "title": "Filtres",
+    "clear": "Tout effacer",
+    "vendor": "Marque",
+    "type": "Type",
+    "tag": "Étiquette",
+    "available": "Disponibilité",
+    "in_stock": "En stock",
+    "price": "Prix",
+    "min": "Minimum",
+    "max": "Maximum"
+  }
 }

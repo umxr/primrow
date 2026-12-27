@@ -27,6 +27,12 @@ const TITLES = [...SHIRTS, ...Array.from({ length: 50 }, (_, i) => `Sock ${i + 1
 const handleOf = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const idOf = (title: string) => `gid://shopify/Product/${TITLES.indexOf(title) + 1}`;
 
+const COLORS = [
+  { en: "Red", fr: "Rouge" },
+  { en: "Blue", fr: "Bleu" },
+  { en: "<i>Green</i>", fr: "<i>Vert</i>" },
+];
+
 const toProduct = (title: string, index: number): Product => {
   const price = { amount: index === 0 ? "1234.50" : `${100 - index}.00`, currency: "EUR" };
   return {
@@ -35,8 +41,8 @@ const toProduct = (title: string, index: number): Product => {
     title: { en: title },
     description: { en: "" },
     vendor: "Example",
-    productType: { en: "" },
-    tags: [],
+    productType: { en: index < 3 ? "Cloth" : "" },
+    tags: index < 3 ? [] : [`Tag ${index + 7}`],
     images: [
       {
         url: `https://cdn.example.com/${index}.jpg?v=1`,
@@ -50,7 +56,8 @@ const toProduct = (title: string, index: number): Product => {
         id: `gid://shopify/ProductVariant/${index + 1}`,
         sku: "",
         available: index !== 1,
-        options: [],
+        options:
+          index < 3 ? [{ name: { en: "Color", fr: "Couleur" }, value: COLORS[index] ?? {} }] : [],
         prices: {
           [MARKET]: index === 1 ? { ...price, compareAt: "120.00" } : price,
         },
@@ -100,6 +107,8 @@ beforeAll(async () => {
     expect(answer.status).toBe(200);
     return (await answer.json()) as { version: number };
   };
+  const filters = ["option.Color", "available", "price", "vendor", "tag"].map((name) => ({ name }));
+  await send("PUT", "filters", { filters });
   const { version } = await send("PUT", "rules/draft", {
     rules: [{ collections: [collection(SUMMER)], pin: [idOf(ATTACK)] }],
     redirects: [
@@ -125,7 +134,16 @@ beforeAll(async () => {
     price: 100,
   }));
   const collections = { summer: SUMMER, socks: SOCKS, all: 0, vendors: 0, types: 0 };
-  usual = { connection, products, collections, country: "FR", language: "fr", root: "/", layout };
+  usual = {
+    connection,
+    products,
+    collections,
+    country: "FR",
+    language: "fr",
+    root: "/",
+    settings: {},
+    layout,
+  };
   theme = { ...usual };
   shop = await startTheme(theme);
   const first = async () => {
@@ -268,6 +286,303 @@ it("shows each page of a long list, and goes back", async () => {
   expect(await link("Page précédente").getAttribute("href")).toContain("page=415");
 });
 
+it("filters the products, and keeps the filters in the address", async () => {
+  const merchant = [ATTACK, "Linen shirt", "Linen shirt blue"];
+  await go("/collections/summer?utm_source=mail");
+  await waitForTitles(merchant);
+  const colors = page.getByRole("group", { name: "Couleur" });
+  const [red, blue] = ["Rouge (1)", "Bleu (1)"].map((name) => colors.getByLabel(name));
+  // The name of a value is not HTML.
+  await colors.getByLabel("<i>Vert</i> (1)").waitFor();
+  await page.getByRole("group", { name: "Marque" }).getByLabel("Example (3)").waitFor();
+  await page.getByLabel("En stock (2)").waitFor();
+
+  await red?.focus();
+  await page.keyboard.press("Space");
+  await waitForTitles(["Linen shirt"]);
+  expect(page.url()).toBe(`${shop.url}/collections/summer?utm_source=mail&filter.option.Color=Red`);
+  await page.getByRole("status").getByText("Produits : 1").waitFor();
+  // A person without a mouse continues at the same place.
+  expect(await red?.evaluate((one) => one === document.activeElement)).toBe(true);
+  await blue?.check();
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  await page.getByText("Filtres (2)").waitFor();
+  await page.goBack();
+  await waitForTitles(["Linen shirt"]);
+  expect([await red?.isChecked(), await blue?.isChecked()]).toEqual([true, false]);
+  await page.reload();
+  await waitForTitles(["Linen shirt"]);
+  expect(await red?.isChecked()).toBe(true);
+  await link("Tout effacer").click();
+  await waitForTitles(merchant);
+  expect(page.url()).toBe(`${shop.url}/collections/summer?utm_source=mail`);
+  expect(await link("Tout effacer").count()).toBe(0);
+
+  // A price, also when the shopper exchanges the two numbers.
+  const prices = page.getByRole("group", { name: "Prix" });
+  await prices.getByLabel("Minimum").fill("1300");
+  const steps = await page.evaluate(() => history.length);
+  await prices.getByLabel("Minimum").press("Enter");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  // Without a field for a number, the key "Enter" sends the form.
+  await page.locator("primrow-results form").evaluate((one) => {
+    if (one instanceof HTMLFormElement) one.requestSubmit();
+  });
+  expect(await page.evaluate(() => history.length)).toBe(steps + 1);
+  await prices.getByLabel("Maximum").fill("98.5");
+  await prices.getByLabel("Maximum").press("Tab");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  expect(page.url()).toContain("filter.price.min=98.5&filter.price.max=1300");
+  await prices.getByLabel("Maximum").fill("");
+  await prices.getByLabel("Maximum").press("Tab");
+  await vi.waitFor(() => expect(page.url()).not.toContain("price.max"), WAIT);
+  expect(loads).toHaveLength(2);
+
+  // A new filter starts at the first page, and keeps the order.
+  await go("/collections/all?page=2&sort=price_asc&filter.type=");
+  await page.getByLabel("Example (53)").check();
+  await vi.waitFor(() => expect(page.url()).toContain("filter.vendor=Example"), WAIT);
+  expect(page.url()).toContain("sort=price_asc");
+  expect(page.url()).not.toContain("page=");
+});
+
+/** Delays the answers of Primrow. */
+const delay = (part: RegExp, time: number) =>
+  context.route(part, async (route) => {
+    await pause(time);
+    await route.continue().catch(() => {});
+  });
+
+it("does not use a number before the shopper completes it", async () => {
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await delay(/price/, 400);
+  const prices = page.getByRole("group", { name: "Prix" });
+  const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
+  await min.fill("99");
+  await min.press("Tab");
+  await page.keyboard.type("1");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  await pause(300);
+  await page.keyboard.type("50");
+  await page.keyboard.press("Enter");
+  await waitForTitles(["Linen shirt blue"]);
+  expect(page.url()).toContain("?filter.price.min=99&filter.price.max=150");
+
+  // The fields show the address, also after an exchange and after "back".
+  await max.fill("98");
+  await max.press("Enter");
+  await waitForTitles([ATTACK, "Linen shirt blue"]);
+  expect(page.url()).toContain("?filter.price.min=98&filter.price.max=99");
+  expect([await min.inputValue(), await max.inputValue()]).toEqual(["98", "99"]);
+  await page.goBack();
+  await waitForTitles(["Linen shirt blue"]);
+  expect([await min.inputValue(), await max.inputValue()]).toEqual(["99", "150"]);
+
+  // A text without "Enter" does not cancel "back".
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await page.getByLabel("En stock (2)").check();
+  await waitForTitles([ATTACK, "Linen shirt"]);
+  await min.fill("15");
+  await page.goBack();
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await pause(300);
+  await min.press("Tab");
+  await pause(300);
+  expect(page.url()).toBe(`${shop.url}/collections/summer`);
+  expect(await min.inputValue()).toBe("");
+});
+
+it("moves a range of prices up and down", async () => {
+  await go("/collections/summer?filter.price.min=90&filter.price.max=98");
+  await waitForTitles([ATTACK]);
+  const prices = page.getByRole("group", { name: "Prix" });
+  const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
+  // The name of a field is above it, and not above the other field.
+  for (const [name, field] of [
+    ["Minimum", min],
+    ["Maximum", max],
+  ] as const) {
+    const [text, place] = [await prices.getByText(name).boundingBox(), await field.boundingBox()];
+    expect((text?.y ?? 0) + (text?.height ?? 0)).toBeLessThanOrEqual((place?.y ?? 0) + 1);
+  }
+  requests = [];
+  await min.fill("99");
+  await page.keyboard.press("Tab");
+  await pause(300);
+  // The lowest price is above the highest price now, but the shopper is not ready.
+  expect(requests).toEqual([]);
+  await page.keyboard.type("2000");
+  await page.keyboard.press("Enter");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  expect(page.url()).toContain("?filter.price.min=99&filter.price.max=2000");
+  expect(requests).toHaveLength(1);
+
+  await max.fill("98");
+  await page.keyboard.press("Shift+Tab");
+  await pause(300);
+  await page.keyboard.type("90");
+  // To leave the two fields is sufficient.
+  await page.keyboard.press("Shift+Tab");
+  await waitForTitles([ATTACK]);
+  expect(page.url()).toContain("?filter.price.min=90&filter.price.max=98");
+
+  // A click on the name of the other field.
+  await min.fill("99");
+  await prices.getByText("Maximum").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("2000");
+  await page.getByLabel(/^En stock/).check();
+  await waitForTitles(["Linen shirt"]);
+  expect(page.url()).toContain("?filter.price.min=99&filter.price.max=2000&filter.available=true");
+  // The same number again is not a new step.
+  const steps = await page.evaluate(() => history.length);
+  await min.fill("99");
+  await min.press("Enter");
+  await pause(200);
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+  // The shopper leaves the fields with exchanged numbers.
+  await min.fill("3000");
+  await page.getByRole("heading", { name: "Products" }).click();
+  await vi.waitFor(() => expect(page.url()).toContain("price.min=2000"), WAIT);
+  expect(page.url()).toContain("price.max=3000");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect([await min.inputValue(), await max.inputValue()]).toEqual(["2000", "3000"]);
+});
+
+it("keeps the place in a long list of values, and the focus", async () => {
+  await go("/collections/socks?filter.tag=Nothing&filter.tag=Tag+11");
+  await waitForTitles(["Sock 11"]);
+  const tags = page.getByRole("group", { name: "Étiquette" });
+  const last = tags.getByLabel("Tag 59 (1)");
+  await last.scrollIntoViewIfNeeded();
+  const top = () => tags.evaluate((one) => one.scrollTop);
+  const before = await top();
+  expect(before).toBeGreaterThan(200);
+  await last.focus();
+  await page.keyboard.press("Space");
+  await page.getByRole("status").getByText("Produits : 2").waitFor();
+  expect(await top()).toBe(before);
+  expect(await last.evaluate((one) => one === document.activeElement)).toBe(true);
+
+  // This value goes away, because no product has it.
+  await tags.getByLabel("Nothing (0)").focus();
+  await page.keyboard.press("Space");
+  await vi.waitFor(async () => expect(await tags.getByLabel("Nothing").count()).toBe(0), WAIT);
+  expect(await tags.evaluate((one) => one === document.activeElement)).toBe(true);
+});
+
+it("keeps each click, also while Primrow prepares an answer", async () => {
+  await go("/collections/summer?filter.option.Color=Red&filter.type=&utm_source=a%20b");
+  await waitForTitles(["Linen shirt"]);
+  await page.getByText("Filtres (1)").waitFor();
+  await delay(/v1/, 1000);
+  await link("Tout effacer").click();
+  await page.getByLabel(/^En stock/).check();
+  expect(await titles()).toHaveLength(1);
+  await waitForTitles([ATTACK, "Linen shirt"]);
+  expect(page.url()).not.toContain("Color");
+  expect(await page.getByLabel("Rouge (1)").isChecked()).toBe(false);
+
+  // The block does not show this filter, and a page after the first one.
+  await go("/collections/all?filter.type=Cloth&page=2");
+  await page.getByRole("status").getByText("Produits : 3").waitFor();
+  await page.getByLabel("En stock (2)").check();
+  await vi.waitFor(() => expect(page.url()).toContain("available=true"), WAIT);
+  expect(page.url()).toContain("filter.type=Cloth");
+  await page.goBack();
+  await vi.waitFor(() => expect(page.url()).toContain("page=2"), WAIT);
+  await link("Tout effacer").click();
+  await page.getByRole("status").getByText("Produits : 53").waitFor();
+  expect(page.url()).toBe(`${shop.url}/collections/all`);
+});
+
+it("sends only values that Primrow accepts", async () => {
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+  const prices = page.getByRole("group", { name: "Prix" });
+  const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
+  expect(await min.getAttribute("placeholder")).toBe("48");
+  await max.fill("1e2");
+  await max.press("Enter");
+  await vi.waitFor(() => expect(page.url()).toContain("filter.price.max=100"), WAIT);
+  requests = [];
+  await min.fill("-5");
+  await min.press("Tab");
+  await pause(300);
+  // The browser shows its message at the field.
+  expect(await min.evaluate((one) => one === document.activeElement)).toBe(true);
+  expect(requests).toEqual([]);
+  expect(page.url()).not.toContain("min");
+  // 50 values at most.
+  const tags = TITLES.slice(3, 52).map((_, at) => `filter.tag=Tag+${at + 10}`);
+  await go(`/collections/socks?${tags.join("&")}`);
+  await page.getByRole("status").getByText("Produits : 49").waitFor();
+  await page.getByLabel("Tag 59 (1)").check();
+  await page.getByRole("status").getByText("Produits : 50").waitFor();
+  expect(await page.getByLabel("En stock").isDisabled()).toBe(true);
+  expect(await page.getByLabel("Tag 59 (1)").isEnabled()).toBe(true);
+  expect([await min.isDisabled(), await max.isDisabled()]).toEqual([true, true]);
+  expect(loads).toHaveLength(2);
+  // Two clicks before the answer.
+  await page.goBack();
+  await page.getByRole("status").getByText("Produits : 49").waitFor();
+  await delay(/v1/, 300);
+  await page.getByLabel("Tag 59 (1)").check();
+  await page.getByLabel(/^En stock/).click();
+  await page.getByRole("status").getByText("Produits : 50").waitFor();
+  expect(page.url()).not.toContain("available");
+  expect(await page.getByLabel(/^En stock/).isChecked()).toBe(false);
+  expect(loads).toHaveLength(2);
+  // 10 filters at most. The two numbers of a price are one filter.
+  const others = Array.from({ length: 10 }, (_, at) => `filter.option.Size+${at}=M`);
+  await go(`/collections/summer?${others.join("&")}`);
+  await page.getByText("Filtres (10)").waitFor();
+  expect([await min.isDisabled(), await max.isDisabled()]).toEqual([true, true]);
+  await go(`/collections/summer?${others.slice(1).join("&")}&filter.price.min=1`);
+  await page.getByText("Filtres (10)").waitFor();
+  expect([await min.isDisabled(), await max.isDisabled()]).toEqual([false, false]);
+});
+
+it("lets the shopper remove a filter that the store does not show", async () => {
+  await context.route(`${server.url}/**`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), filters: [] } });
+  });
+  await go("/collections/summer?filter.option.Color=Red");
+  await waitForTitles(["Linen shirt"]);
+  await link("Tout effacer").click();
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(await page.getByText("Filtres").isVisible()).toBe(false);
+});
+
+it("keeps a number that the shopper writes while the last answer arrives", async () => {
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await context.route(/price\.min/, async (route) => {
+    await pause(500);
+    await route.continue().catch(() => {});
+  });
+  const prices = page.getByRole("group", { name: "Prix" });
+  await prices.getByLabel("Minimum").fill("99");
+  await prices.getByLabel("Minimum").press("Tab");
+  await page.keyboard.type("120");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  await page.keyboard.type("0");
+  await page.keyboard.press("Enter");
+  await waitForTitles(["Linen shirt blue"]);
+  expect(page.url()).toContain("filter.price.min=99&filter.price.max=1200");
+});
+
+it("does not ask for the filters when the merchant hides them", async () => {
+  theme.settings = { filters: false };
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(await page.getByRole("group").count()).toBe(0);
+  expect(requests[0]).not.toContain("count=");
+});
+
 it("goes back while Primrow prepares an answer", async () => {
   await go("/collections/summer");
   const merchant = [ATTACK, "Linen shirt", "Linen shirt blue"];
@@ -317,6 +632,15 @@ it("shows the products of Shopify after a click that does not leave the page", a
 it("does not load the page again when a theme removes the block", async () => {
   await go("/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  // The browser sends an event for the text that is not complete.
+  await page.getByLabel("Minimum").pressSequentially("15");
+  requests = [];
+  await page.locator("primrow-results").evaluate((one) => one.remove());
+  await pause(300);
+  expect(requests).toEqual([]);
+  expect(page.url()).toBe(`${shop.url}/collections/summer`);
+  await page.reload();
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   await context.route(`${server.url}/**`, () => {});
   await page.getByRole("combobox").selectOption("price_asc");
   loads = [];
@@ -347,6 +671,10 @@ it("tells that no product has all the words, and shows a page in place of produc
   await page.waitForURL(`${shop.url}/fr/pages/delivery`);
   await go("/fr/search?q=home");
   await page.waitForURL(`${shop.url}/fr?from=search`);
+  theme.root = "/en-gb";
+  await go("/en-gb/search?q=home");
+  await page.waitForURL(`${shop.url}/fr?from=search`);
+  theme.root = "/fr";
   await go("/fr/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   expect(await link("Linen shirt").getAttribute("href")).toMatch(/\d\/fr\/products\/linen-shirt$/);
@@ -360,6 +688,17 @@ it("goes to a different search, also from that search", async () => {
   await vi.waitFor(() => expect(loads).toHaveLength(3), WAIT);
   await waitForTitles(linen);
   expect(page.url()).toBe(`${shop.url}/search?q=linen`);
+  // A different script can use the same name.
+  const minute = 60_000;
+  // An old redirect does not count, also when the clock of the shopper changed.
+  const old = [-minute, minute].map((time) => JSON.stringify([["linen", Date.now() + time]]));
+  for (const value of ["null", "{}", "[null]", "5", "text", ...old]) {
+    await page.evaluate((one) => sessionStorage.setItem("primrow:redirects", one), value);
+    loads = [];
+    await page.evaluate(() => location.assign("/search?q=sale"));
+    await vi.waitFor(() => expect(loads).toHaveLength(2), WAIT);
+    await waitForTitles(linen);
+  }
 });
 
 it("does not go to a page again and again", async () => {
@@ -555,6 +894,34 @@ it("is small, usable on a phone, and has only files that Shopify accepts", async
     client: document.documentElement.clientWidth,
   }));
   expect(scroll).toBeLessThanOrEqual(client);
+  // The card has the design of the theme, and two products are side by side.
+  const card = page.getByRole("listitem").first();
+  expect((await card.boundingBox())?.width).toBeGreaterThan(140);
+  const color = (one: Element) => getComputedStyle(one).color;
+  expect(await card.getByRole("link").evaluate(color)).toBe("rgb(50, 50, 50)");
+  // The shopper sees that the filters open.
+  const marker = await page.locator("summary").evaluate((one) => getComputedStyle(one).listStyle);
+  expect(marker).toContain("disclosure-closed");
+  // A long name must not make the page wider, also with large text.
+  await page
+    .locator("legend")
+    .first()
+    .evaluate((one) => {
+      one.textContent = "Couleurprincipaledutissu".repeat(3);
+    });
+  await page.addStyleTag({ content: "body { font-size: 32px !important; }" });
+  await page.locator("details").evaluate((one) => one.setAttribute("open", ""));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  const clear = page.locator("[data-part=filters] a");
+  expect(await clear.evaluate(color)).toBe("rgb(50, 50, 50)");
+  await page.reload();
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  // The filters must not hide the products.
+  expect(await page.getByLabel("Rouge (1)").isVisible()).toBe(false);
+  await page.getByText("Filtres", { exact: true }).tap();
+  await page.getByLabel("Rouge (1)").tap();
+  await waitForTitles(["Linen shirt"]);
+  expect(await page.getByLabel("Rouge (1)").isVisible()).toBe(true);
 
   const files = await readdir(EXTENSION, { recursive: true, withFileTypes: true });
   let size = 0;

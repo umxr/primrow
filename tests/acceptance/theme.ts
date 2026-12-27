@@ -25,6 +25,8 @@ export interface Theme {
   language: string;
   /** The start of each address of the language, such as "/fr". The usual language has "/". */
   root: string;
+  /** What the merchant changed in the settings of the block. */
+  settings: Record<string, unknown>;
   /** The theme of the merchant. The block is at the place of `{block}`. */
   layout: string;
 }
@@ -114,7 +116,7 @@ export async function startTheme(theme: Theme) {
     );
     const html = await engine.parseAndRender(block, {
       app: { metafields: { primrow: { connection: { value: theme.connection } } } },
-      block: { id: "1", settings, shopify_attributes: "" },
+      block: { id: "1", settings: { ...settings, ...theme.settings }, shopify_attributes: "" },
       localization: {
         country: { iso_code: theme.country },
         language: { iso_code: theme.language },
