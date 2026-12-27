@@ -34,7 +34,8 @@ When pstack and this file disagree, this file wins:
 ## Checks
 
 - `scripts/check.sh` runs lint, types, tests and build. It must pass before you stop, because CI runs the same script.
-- A `pre-push` hook runs all of CI on this computer (`pnpm ci:local`), and GitHub Actions runs the same jobs and a speed test on each pull request. Correct the cause when one fails, and merge only when both pass. Put the result in the pull request description.
+- GitHub Actions runs all of CI on each pull request. Correct the cause when a job fails, and merge only when all jobs pass for the last commit. Look at the last run of `main` first. When it failed, correct `main` before you merge a different change, because a new failure hides behind the old one.
+- A `pre-push` hook runs lint, types and the unit tests of the changed files. It does not find the related files in `tests/acceptance/`, because those tests start the server as a separate process. Run those files yourself before the push. `pnpm ci:local` runs all jobs but the speed test on this computer, for when GitHub does not answer.
 - Run `pnpm smoke` after a change to Docker, configuration or startup, because `check.sh` starts only PostgreSQL and OpenSearch for the tests, not the full system.
 - Files in `tests/acceptance/` define what "done" means. Write and commit them before the code. After that, change one only when the test is wrong, not when the code fails it. Use a separate commit, and give the reason in the pull request, because the agent that verifies the work must examine it.
 
