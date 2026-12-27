@@ -187,8 +187,21 @@ it("tells when the permission is gone, and takes it again", async () => {
   shop.source.canWrite = false;
   await button(TURN_OFF).click();
   await told("alert", "Primrow has no permission");
+  // The server can complete the end before the page asks for it the second time.
+  let ends = 0;
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    if (++ends === 2) {
+      await vi.waitFor(async () => {
+        const answer = await shop.send("GET", "collection-orders");
+        expect(await answer.json()).toMatchObject({ collections: [] });
+      }, IN_TIME);
+    }
+    await route.continue();
+  });
   await button("Give the permission").click();
   await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  expect(ends).toBe(2);
+  expect(await part().getByRole("alert").count()).toBe(0);
   expect(shop.shown()).toEqual(products(1, 2, 3));
 }, 120_000);
 
