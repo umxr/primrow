@@ -214,6 +214,19 @@ it("tells nothing before the consent, and forgets the visit after it ends", asyn
   expect(second?.session).not.toBe(first?.session);
 });
 
+it("forgets the visit also on a page without a search", async () => {
+  await addShopify(true);
+  await search("linen");
+  await waitForLines(1);
+  await page.goto(`${shop.url}/collections/all`);
+  await page.locator("[data-state=ready]").waitFor();
+  expect(await kept()).toEqual(["primrow:session"]);
+  await answer(false);
+  await vi.waitFor(async () => expect(await kept()).toEqual([]), WAIT);
+  await pause();
+  expect(sent).toHaveLength(1);
+});
+
 it("starts a new visit after 30 minutes without an action", async () => {
   await addShopify(true);
   await search("linen");
