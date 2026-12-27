@@ -22,6 +22,16 @@ variable "domain" {
   }
 }
 
+variable "dns_zone" {
+  description = "The Route 53 zone that gets the DNS records, such as example.com. Empty: the owner makes the records from the output dns_records."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.dns_zone == "" || var.domain == var.dns_zone || endswith(var.domain, ".${var.dns_zone}")
+    error_message = "The domain must be in this zone."
+  }
+}
+
 variable "zone" {
   description = "The availability zone. The provider must use its region."
   type        = string
