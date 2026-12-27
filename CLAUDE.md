@@ -29,6 +29,7 @@ When pstack and this file disagree, this file wins:
 - **`control-ui` and `control-cli`:** use the `verify` skill of this project. **`/deslop`:** use `/simplify`. The plugin that contains the originals is not installed.
 - **Subagents:** if the agent list has no `pstack:poteto-agent`, use `general-purpose`, and start its brief with "Read `.claude/skills/pstack/agents/poteto-agent.md` and obey it". The plugin loads only in a trusted folder, and cloud sessions never load it.
 - **Model choices:** they are in `.claude/rules/pstack-models.md`. Change them there, not in `~/.claude/`, because pstack belongs to this project only.
+- **Models of other companies:** `.claude/rules/models.md` tells when a second review by Gemini is necessary, and how to start it. `AGENTS.md` has the limits for an agent that is not Claude Code.
 - **Updates:** use `scripts/update-pstack.sh`. Do not edit the files in `.claude/skills/pstack/`, because an update replaces them.
 
 ## Checks
