@@ -168,6 +168,24 @@ it("does not remove changes that nobody published, but when the person knows the
   expect(next.changedBy).toEqual([await personOf(OWNER)]);
 });
 
+it("does not replace a publication that the person did not see", async () => {
+  const old = await saveAndPublish(pin(1));
+  const seen = await saveAndPublish(pin(2));
+  const version = await save(EDITOR, pin(3));
+  // The publication does not change the number of the draft.
+  await publish(OWNER, version);
+  const before = [await draft(), await versions()];
+  const late = await restore(old.version, { basedOn: version, replaces: seen.version });
+  expect(late.status).toBe(409);
+  expect(late.body).toEqual({ error: expect.stringContaining(`version ${version}`) });
+  expect([await draft(), await versions()]).toEqual(before);
+  expect((await restore(old.version, { replaces: 1.5 })).status).toBe(400);
+  // The draft is not a publication.
+  const next = await save(EDITOR, pin(2));
+  expect((await restore(old.version, { basedOn: next, replaces: next })).status).toBe(409);
+  expect((await restore(old.version, { basedOn: next, replaces: version })).status).toBe(200);
+});
+
 it("refuses a version that is not in the history", async () => {
   const live = await saveAndPublish(pin(1));
   const version = await save(OWNER, pin(2));

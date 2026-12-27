@@ -364,7 +364,23 @@ const searchText = z
   .string()
   .max(200)
   .refine((text) => !text.includes("\0"), "The text has a character that is not permitted");
+const MAX_NAMED = 100;
+const idsOf = (type: "Product" | "Collection") =>
+  z
+    // One value in the address is a text, and more values are a list.
+    .preprocess(
+      (value) => (typeof value === "string" ? [value] : value),
+      z.array(searchText.min(1)).min(1).max(MAX_NAMED),
+    )
+    .openapi({
+      type: "array",
+      items: { type: "string" },
+      maxItems: MAX_NAMED,
+      description: `Repeat the parameter for more IDs. ${MAX_NAMED} at most`,
+      example: [`gid://shopify/${type}/1`],
+    });
 const FindCollections = z.object({
+  id: idsOf("Collection").optional(),
   q: searchText.trim().optional().openapi({
     description: "A part of the title. Without it, the answer has all collections",
   }),
@@ -386,22 +402,7 @@ const Collections = z
     page: z.number().int(),
   })
   .openapi("Collections");
-const MAX_NAMED = 100;
-const ProductIds = z.object({
-  id: z
-    // One value in the address is a text, and more values are a list.
-    .preprocess(
-      (value) => (typeof value === "string" ? [value] : value),
-      z.array(searchText.min(1)).min(1).max(MAX_NAMED),
-    )
-    .openapi({
-      type: "array",
-      items: { type: "string" },
-      maxItems: MAX_NAMED,
-      description: `Repeat the parameter for more products. ${MAX_NAMED} at most`,
-      example: ["gid://shopify/Product/1"],
-    }),
-});
+const ProductIds = z.object({ id: idsOf("Product") });
 const NamedProducts = z
   .object({
     products: z.array(
@@ -1120,10 +1121,10 @@ export function addApi(
       },
     }),
     async (c) => {
-      const { q: text, page, limit } = c.req.valid("query");
+      const { q: text, id: ids, page, limit } = c.req.valid("query");
       try {
         const store = catalog.forStore(c.var.caller.storeId);
-        return c.json({ ...(await store.findCollections({ text, page, limit })), page }, 200);
+        return c.json({ ...(await store.findCollections({ text, ids, page, limit })), page }, 200);
       } catch (error) {
         return databaseFailed(c, error);
       }
@@ -1419,6 +1420,10 @@ export function addApi(
                   description:
                     "The version of the draft that you saw. It is necessary when the draft has changes that nobody published, because this request removes them",
                 }),
+                replaces: versionNumber.optional().openapi({
+                  description:
+                    "The version that shoppers had when you decided. When a different person published after that, the status is 409",
+                }),
               })
               .openapi("RulesToRestore"),
           ),
@@ -1430,7 +1435,7 @@ export function addApi(
         404: failure("The store has no published version with this number"),
         ...bodyRefusals,
         409: failure(
-          "The draft has changes that nobody published, or it now has a different version than `basedOn`",
+          "The draft has changes that nobody published, it now has a different version than `basedOn`, or shoppers have a different version than `replaces`",
         ),
         ...merchantRefusals,
       },
@@ -1439,7 +1444,7 @@ export function addApi(
       const { caller } = c.var;
       const { version } = c.req.valid("param");
       try {
-        const options = { by: authorOf(caller), basedOn: c.req.valid("json").basedOn };
+        const options = { by: authorOf(caller), ...c.req.valid("json") };
         const restored = await ruleSets.restore(caller.storeId, version, options);
         return restored
           ? c.json(toPublishedAnswer(restored), 200)

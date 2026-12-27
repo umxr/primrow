@@ -2,7 +2,7 @@ import { type FormEvent, type ReactNode, useId, useRef } from "react";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { useDraft } from "./draft.ts";
 import { DraftBar } from "./draft-bar.tsx";
-import type { Draft, Redirect, Synonym } from "./rules.ts";
+import { type Draft, describeRedirect, describeSynonym } from "./rules.ts";
 import type { CallServer } from "./server.ts";
 
 /** The limits of the server for one entry. */
@@ -18,11 +18,6 @@ const toTexts = (value: string) => [
       .filter(Boolean),
   ),
 ];
-const toText = (texts: string[]) => texts.join(", ");
-
-const describeSynonym = (one: Synonym) =>
-  "words" in one ? one.words.join(" = ") : `${toText(one.from)} → ${toText(one.to)}`;
-const describeRedirect = ({ queries, url }: Redirect) => `${toText(queries)} → ${url}`;
 
 interface EntriesProps<T> {
   title: string;

@@ -184,6 +184,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Repeat the parameter for more IDs. 100 at most */
+                    id?: string[];
                     limit?: number;
                     page?: number;
                     /** @description A part of the title. Without it, the answer has all collections */
@@ -1192,7 +1194,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description Repeat the parameter for more products. 100 at most */
+                    /** @description Repeat the parameter for more IDs. 100 at most */
                     id: string[];
                 };
                 header?: never;
@@ -1790,7 +1792,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description The draft has changes that nobody published, or it now has a different version than `basedOn` */
+                /** @description The draft has changes that nobody published, it now has a different version than `basedOn`, or shoppers have a different version than `replaces` */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -2620,6 +2622,8 @@ export interface components {
         RulesToRestore: {
             /** @description The version of the draft that you saw. It is necessary when the draft has changes that nobody published, because this request removes them */
             basedOn?: number;
+            /** @description The version that shoppers had when you decided. When a different person published after that, the status is 409 */
+            replaces?: number;
         };
         SearchResults: {
             /** @description Only when the request has `count`, and in the same order */
