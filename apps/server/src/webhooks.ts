@@ -99,7 +99,7 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
     return Promise.resolve({ error: "The server has a new ENCRYPTION_KEY. Make a new webhook" });
   }
   const timeout = AbortSignal.timeout(MAX_WAIT_S * 1000);
-  const { protocol, hostname, port } = new URL(message.url);
+  const { protocol, hostname, port, host: name } = new URL(message.url);
   const isTls = protocol === "https:";
   const host = hostname.replace(/^\[|\]$/g, "");
   return new Promise((resolve) => {
@@ -116,6 +116,8 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
       method: "POST",
       headers: {
         ...headers,
+        // Without an agent, Node does not know the usual port, and adds port 80 to the name.
+        host: name,
         "content-type": "application/json",
         "content-length": Buffer.byteLength(message.body),
         "user-agent": "Primrow",

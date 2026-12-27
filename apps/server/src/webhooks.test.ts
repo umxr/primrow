@@ -4,13 +4,25 @@ import { Resolver } from "node:dns/promises";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
-import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
+import {
+  type AddressInfo,
+  connect,
+  createServer,
+  type NetConnectOpts,
+  type Server,
+  type Socket,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import type { Outcome, WebhookMessage, Webhooks } from "@primrow/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { runWebhooks } from "./webhooks.ts";
+
+vi.mock("node:net", async (original) => {
+  const net = await original<typeof import("node:net")>();
+  return { ...net, connect: vi.fn(net.connect) };
+});
 
 const WAIT = { timeout: 5000, interval: 20 };
 const stopping: (() => Promise<unknown>)[] = [];
@@ -20,14 +32,14 @@ afterEach(async () => {
 });
 
 /** A receiver that can write bytes that are not a usual answer. */
-async function startReceiver(onRequest: (socket: Socket) => void) {
+async function startReceiver(onRequest: (socket: Socket, head: string) => void) {
   const sockets = new Set<Socket>();
   let connections = 0;
   const receiver: Server = createServer((socket) => {
     connections++;
     sockets.add(socket);
     socket.on("error", () => {}).on("close", () => sockets.delete(socket));
-    socket.once("data", () => onRequest(socket));
+    socket.once("data", (data) => onRequest(socket, String(data)));
   }).listen(0, "127.0.0.1");
   await once(receiver, "listening");
   stopping.push(async () => {
@@ -171,6 +183,28 @@ it("stops a receiver that sends empty lines without an end", async () => {
   await vi.waitFor(() => expect(isOpen).toBe(false), WAIT);
 });
 
+it("names the receiver as the address does, and gives no port when the address has none", async () => {
+  const heads: string[] = [];
+  const receiver = await startReceiver((socket, head) => {
+    heads.push(/^host: (.*)\r$/im.exec(head)?.[1] ?? "");
+    socket.end("HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n");
+  });
+  // A test cannot always listen at port 80, so these connections go to the port of the receiver.
+  const net = await vi.importActual<typeof import("node:net")>("node:net");
+  const ports: unknown[] = [];
+  vi.mocked(connect).mockImplementation(((options: NetConnectOpts) => {
+    ports.push("port" in options && options.port);
+    return net.connect({ ...options, port: receiver.port });
+  }) as typeof connect);
+  stopping.push(async () => void vi.mocked(connect).mockImplementation(net.connect));
+  for (const url of ["http://127.0.0.1/", "http://localhost:80/", "http://127.0.0.1:8080/"]) {
+    const { outcomes } = deliver([url]);
+    await vi.waitFor(() => expect(outcomes.get(url)).toEqual({ status: 204 }), WAIT);
+  }
+  expect(ports).toEqual([80, 80, 8080]);
+  expect(heads).toEqual(["127.0.0.1", "localhost", "127.0.0.1:8080"]);
+});
+
 it("sends only to a receiver whose certificate is for the address", async () => {
   const folder = mkdtempSync(join(tmpdir(), "primrow-webhooks-"));
   const [keyFile, certFile] = [join(folder, "key.pem"), join(folder, "cert.pem")];
@@ -185,12 +219,14 @@ it("sends only to a receiver whose certificate is for the address", async () => 
   const cert = readFileSync(certFile, "utf8");
   setDefaultCACertificates([...usual, cert]);
   const names: string[] = [];
+  const hosts: unknown[] = [];
   const SNICallback = (name: string, callback: (error: null) => void) => {
     names.push(name);
     callback(null);
   };
   const key = readFileSync(keyFile);
   const receiver = createHttpsServer({ key, cert, SNICallback }, (request, response) => {
+    hosts.push(request.headers.host);
     request.resume();
     response.end("x".repeat(5_000_000));
   }).listen(0, "127.0.0.1");
@@ -205,6 +241,7 @@ it("sends only to a receiver whose certificate is for the address", async () => 
     error: "No connection (ERR_TLS_CERT_ALTNAME_INVALID)",
   });
   expect(names).toEqual(["localhost"]);
+  expect(hosts).toEqual([`127.0.0.1:${port}`]);
 });
 
 it("stops a receiver that sends one TLS record in small parts", async () => {
