@@ -10,7 +10,7 @@ You need a Primrow server with a connected Shopify store. The [README of Primrow
 
 1. In the Primrow app, make a public key and a secret key.
 2. In this folder, copy `.env.example` to `.env` and write your values in it.
-3. Set the country and the language of your shop in [`app/market.ts`](app/market.ts).
+3. Set the country and the language of your shop in [`app/market.ts`](app/market.ts). Shopify must know the language, for example `en`, `fr` or `pt-BR`, but not `en-GB`.
 4. Run `pnpm install` and `pnpm dev`, and open http://localhost:5173.
 
 | Setting                       | Value                                                                                                 |

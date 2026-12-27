@@ -25,12 +25,13 @@ interface Props {
 
 export function ProductList({ results, orders, q }: Props) {
   const { products, total, filters = [], isFromShopify } = results;
+  const { pathname } = useLocation();
   return (
     <>
       {isFromShopify ? (
         <p>The filters and the order do not operate now. These are the first products:</p>
       ) : (
-        <Filters filters={filters} orders={orders} q={q} />
+        <Filters key={pathname} filters={filters} orders={orders} q={q} />
       )}
       <p role="status">
         {total === 0 ? "No products found" : total === 1 ? "1 product" : `${total} products`}
@@ -45,6 +46,17 @@ export function ProductList({ results, orders, q }: Props) {
   );
 }
 
+/** Primrow refuses a negative number, "1e2", and a lowest number above the highest one. */
+function hasCorrectNumbers(form: HTMLFormElement) {
+  for (const field of form.querySelectorAll<HTMLInputElement>("[type=number]")) {
+    if (field.value) field.value = String(field.valueAsNumber);
+    const lowest = form.elements.namedItem(field.name.replace(/max$/, "min"));
+    if (lowest !== field && lowest instanceof HTMLInputElement) field.min = lowest.value || "0";
+  }
+  // The browser shows the fault next to the field.
+  return form.reportValidity();
+}
+
 /**
  * The address contains the selected filters, so that the shopper can share it and go back. The fields
  * keep each click immediately, also while the results of the last one are on their way.
@@ -52,23 +64,24 @@ export function ProductList({ results, orders, q }: Props) {
 function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: FilterValues[] }) {
   const submit = useSubmit();
   const form = useRef<HTMLFormElement>(null);
-  const { pathname, search } = useLocation();
-  const address = new URLSearchParams(search);
+  const location = useLocation();
+  const address = new URLSearchParams(location.search);
   /** The address that agrees with the fields. */
   const shown = useRef(address.toString());
 
   /** The address gets only the fields with a value. A new filter starts again at the first page. */
   function apply() {
-    const fields = [...new FormData(form.current ?? undefined)].filter(([, value]) => value);
+    if (!form.current || !hasCorrectNumbers(form.current)) return;
+    const fields = [...new FormData(form.current)].filter(([, value]) => value);
     const address = new URLSearchParams(fields as [string, string][]);
     shown.current = address.toString();
-    submit(address, { action: pathname, preventScrollReset: true });
+    submit(address, { action: location.pathname, preventScrollReset: true });
   }
 
   // The address can also change without the form, for example when the shopper goes back. After a
   // change by the form, the fields can already have a newer text, which must stay.
   useEffect(() => {
-    const address = new URLSearchParams(search);
+    const address = new URLSearchParams(location.search);
     if (address.toString() === shown.current) return;
     shown.current = address.toString();
     for (const field of form.current?.querySelectorAll<HTMLInputElement>("[name]") ?? []) {
@@ -78,13 +91,23 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
         field.value = address.get(field.name) ?? "";
       }
     }
-  }, [search]);
+  }, [location]);
+
+  // Only one time: the shopper can use the fields before the scripts of the page operate.
+  useEffect(() => {
+    const fields = form.current?.querySelectorAll<HTMLInputElement>("[name]") ?? [];
+    const isChanged = [...fields].some(({ type, name, value, checked, defaultChecked }) =>
+      type === "checkbox" ? checked !== defaultChecked : value !== (address.get(name) ?? ""),
+    );
+    if (isChanged) apply();
+  }, []);
 
   return (
     <Form
       ref={form}
       className="filters"
       autoComplete="off"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         apply();

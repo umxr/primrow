@@ -1,4 +1,10 @@
-import { createPrimrow, type Filters, type Primrow, type SearchResults } from "@primrow/sdk";
+import {
+  createPrimrow,
+  type Filters,
+  type Primrow,
+  PrimrowError,
+  type SearchResults,
+} from "@primrow/sdk";
 import { COUNTRY, LOCALE } from "./market.ts";
 
 export const PAGE_SIZE = 24;
@@ -49,7 +55,9 @@ export async function askPrimrow<T>(
   } catch (error) {
     // The shopper left the page.
     signal.throwIfAborted();
-    console.error(`Primrow: ${error instanceof Error ? error.message : error}`);
+    // The message of Primrow can contain text from the address, which must not go into a log.
+    const isRefusal = error instanceof PrimrowError;
+    console.error("Primrow:", isRefusal ? `status ${error.status}` : String(error));
     return other();
   }
 }

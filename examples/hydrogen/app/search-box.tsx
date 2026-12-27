@@ -1,6 +1,6 @@
 import type { Product } from "@primrow/sdk";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { Form, Link, useNavigate, useSearchParams } from "react-router";
+import { Form, Link, useLocation, useNavigate } from "react-router";
 import { primrow } from "./primrow.ts";
 
 const toPage = ({ handle }: Product) => `/products/${handle}`;
@@ -8,8 +8,8 @@ const toPage = ({ handle }: Product) => `/products/${handle}`;
 /** Shows the best products while the shopper writes. Without JavaScript, it is a usual form. */
 export function SearchBox() {
   const navigate = useNavigate();
-  const [address] = useSearchParams();
-  const q = address.get("q") ?? "";
+  const location = useLocation();
+  const q = new URLSearchParams(location.search).get("q") ?? "";
   const field = useRef<HTMLInputElement>(null);
   /** The text of the address that the field showed or sent. */
   const shown = useRef(q);
@@ -29,12 +29,13 @@ export function SearchBox() {
   }
 
   // The address can also change without the field, for example when the shopper goes back. After a
-  // search from the field, it can already have a newer text, which must stay.
+  // search from the field, it can already have a newer text, which must stay. A new
+  // search can also stop another one, and `q` then stays the same.
   useEffect(() => {
     if (q === shown.current) return;
     shown.current = q;
     if (field.current) field.current.value = q;
-  }, [q]);
+  }, [location]);
 
   function send() {
     shown.current = field.current?.value ?? "";
