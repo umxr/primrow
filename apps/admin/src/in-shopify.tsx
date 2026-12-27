@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CatalogImport } from "./catalog.tsx";
 import { type AppBridge, callFromShopify, readSession } from "./server.ts";
 import { Store } from "./store.tsx";
+import { ThemeSetup } from "./theme-setup.tsx";
 
 /** The page in a frame of the Shopify admin. */
 export function InShopify({ shopify }: { shopify: AppBridge }) {
@@ -31,6 +32,7 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
     <>
       <p>Connected store: {result.shop}</p>
       <CatalogImport callServer={callServer} />
+      <ThemeSetup callServer={callServer} shop={result.shop} />
       <Store {...{ callServer, hasSignIn, askPermission }} />
     </>
   );

@@ -14,6 +14,7 @@ export {
   type KeyOwner,
   type Keys,
   type KeyType,
+  MAX_KEYS,
   UnknownKeyError,
 } from "./keys.ts";
 export { tryLock } from "./lock.ts";
