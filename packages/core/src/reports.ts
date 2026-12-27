@@ -125,7 +125,7 @@ export const createReports = (pool: Pool): Reports => ({
     const [days, texts] = await Promise.all([
       pool.query<Row<"day">>(
         `select to_char(one.day, 'YYYY-MM-DD') as day, ${NUMBERS}
-         from generate_series($2::date, $3::date, interval '1 day') as one (day)
+         from generate_series($2::timestamp, $3::timestamp, interval '1 day') as one (day)
          left join search_total on search_total.day = one.day and ${SELECTED.replace("day between", "search_total.day between")}
          group by 1 order by 1`,
         place,
