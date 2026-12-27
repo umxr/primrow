@@ -1061,10 +1061,12 @@ it("keeps the search field usable without suggestions", async () => {
 
   // Primrow does not answer.
   await context.route(/autocomplete/, (route) => route.abort());
-  await field().fill("sock");
+  await field().fill("scarf");
   await waitForOptions([]);
   await field().press("Enter");
-  await page.waitForURL(`${shop.url}/search?q=sock&type=product`);
+  await page.waitForURL(`${shop.url}/search?q=scarf&type=product`);
+  // The request of this page must not count for the next one.
+  await waitForTitles([ATTACK]);
   theme.connection = undefined;
   [requests] = [[]];
   await go("/collections/socks");
