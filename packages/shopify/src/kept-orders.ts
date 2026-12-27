@@ -3,7 +3,7 @@ import { inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import { NoAccessError, ShopifyError } from "./api.ts";
-import type { CollectionOrders } from "./collection-order.ts";
+import { type CollectionOrders, MAX_DELAY_S } from "./collection-order.ts";
 import { describeError } from "./errors.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { Installation } from "./shopify.ts";
@@ -93,16 +93,17 @@ export function createKeptOrders(
         await client.query("select from shopify_shop where store_id = $1 for no key update", [
           storeId,
         ]);
+        // With a new `seen_at`, an active check of the previous order cannot save its result.
         const { rowCount } = await client.query(
-          `insert into shopify_collection_order (shop, collection_id)
-           select domain, $2 from shopify_shop
+          `insert into shopify_collection_order (shop, collection_id, seen_at)
+           select domain, $2, clock_timestamp() from shopify_shop
            where store_id = $1 and (
              select count(*) from shopify_collection_order
              where shop = domain and collection_id <> $2
            ) < ${MAX_KEPT_ORDERS}
            on conflict (shop, collection_id) do update
-             set is_wanted = true, due_at = now(), written_at = null, attempts = 0,
-               failure = null`,
+             set is_wanted = true, due_at = now(), seen_at = excluded.seen_at,
+               written_at = null, attempts = 0, failure = null`,
           [storeId, collectionId],
         );
         return rowCount === 0 ? "too_many" : "started";
@@ -156,10 +157,15 @@ const COMPLETE = update(`
   written_at = coalesce(written_at, now()), attempts = 0, failure = null,
   due_at = now() + $6 * interval '1 second'`);
 const SKIP = update("due_at = now() + $4 * interval '1 second'");
+/** `least` ignores null. Without an answer to a change, a try before the end of its time fails. */
 const FAIL = update(`
   attempts = attempts + 1,
   failure = coalesce($4, case when attempts + 1 >= ${MANY_ATTEMPTS} then 'unavailable' end),
-  due_at = now() + least(power(2, attempts), ${MAX_WAIT_S}) * interval '1 second'`);
+  due_at = least(
+    now() + least(power(2, attempts), ${MAX_WAIT_S}) * interval '1 second',
+    case when sent_at > now() - ${MAX_DELAY_S} * interval '1 second'
+      then sent_at + ${MAX_DELAY_S} * interval '1 second' end
+  )`);
 
 /** Gives undefined for a failure that can disappear without an action. */
 function failureOf(error: unknown): OrderFailure | undefined {
