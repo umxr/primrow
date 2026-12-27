@@ -268,10 +268,14 @@ describe("the preview", () => {
       version: number;
     };
     // The server decides that "shirt" and "Shirts" are one text, so a screen does not need to know.
-    expect(await draftOf("preview/search", "shirt")).toEqual({ version, rules: [1, 3] });
-    expect(await draftOf("preview/search")).toEqual({ version, rules: [] });
+    expect(await draftOf("preview/search", "shirt")).toEqual({
+      version,
+      rules: [1, 3],
+      otherTimes: [],
+    });
+    expect(await draftOf("preview/search")).toEqual({ version, rules: [], otherTimes: [] });
     const path = `preview/collections/${encodeURIComponent(ALL)}/products`;
-    expect(await draftOf(path)).toEqual({ version, rules: [2] });
+    expect(await draftOf(path)).toEqual({ version, rules: [2], otherTimes: [] });
     const shoppers = await (await shop.search("search", { q: "shirt", rules: "draft" })).json();
     expect(shoppers).not.toHaveProperty("draft");
   });

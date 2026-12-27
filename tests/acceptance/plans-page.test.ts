@@ -238,16 +238,28 @@ it("lets a viewer look at the plans on a phone, and change nothing", async () =>
   expect(changed.status).toBe(200);
   await page.setViewportSize({ width: 320, height: 640 });
   await open(shop, VIEWER);
-  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await when().waitFor();
+  expect(await page.getByText("Plan a sale").count()).toBe(0);
   await when().selectOption(SALE_NAME);
   await waitForOrder(HAT, BELT, LINEN);
-  for (const name of ["Plan a sale", "Change the times", "Remove the plan"]) {
+  for (const name of ["Change the times", "Remove the plan"]) {
     expect(await page.getByText(name).count(), name).toBe(0);
   }
-  expect(await width()).toBeLessThanOrEqual(320);
-  await page.reload();
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(320);
+});
+
+it("operates on a phone", async () => {
+  const shop = await newShop();
+  await shop.save(sale, usual);
+  await page.setViewportSize({ width: 320, height: 640 });
   await open(shop);
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
   await page.getByText("Plan a sale").click();
+  await field("End").waitFor();
+  expect(await width()).toBeLessThanOrEqual(320);
+  await when().selectOption(SALE_NAME);
+  await page.getByText("Change the times").click();
   await field("End").waitFor();
   expect(await width()).toBeLessThanOrEqual(320);
 });
