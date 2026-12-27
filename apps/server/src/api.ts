@@ -145,12 +145,9 @@ const KeptOrders = z
           description:
             'The order is not in the shop yet ("waiting"), it was there ("written"), the server tries again ("failed"), or the shop gets the order of the merchant again ("ending")',
         }),
-        failure: z
-          .enum(["not_permitted", "refused", "unavailable"])
-          .optional()
-          .openapi({
-            description: "The reason that the order, or its end, is not in the shop yet",
-          }),
+        failure: z.enum(["not_permitted", "refused", "unavailable"]).optional().openapi({
+          description: "The reason that the order, or its end, is not in the shop yet",
+        }),
       }),
     ),
   })
