@@ -21,7 +21,12 @@ function stop(reason: string): never {
 }
 // Without them, each search or each rule fails, and only a visitor sees it.
 const { VITE_PRIMROW_URL: primrow = "", VITE_PRIMROW_KEY, PRIMROW_SECRET_KEY } = process.env;
-if (!URL.canParse(primrow) || !VITE_PRIMROW_KEY || !PRIMROW_SECRET_KEY) {
+if (
+  !/^https?:\/\/./.test(primrow) ||
+  !URL.canParse(primrow) ||
+  !VITE_PRIMROW_KEY ||
+  !PRIMROW_SECRET_KEY
+) {
   stop(
     "Set PRIMROW_SECRET_KEY, and build the demo with the address VITE_PRIMROW_URL and with VITE_PRIMROW_KEY.",
   );
