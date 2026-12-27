@@ -53,8 +53,13 @@ export interface FalseShop {
   refusesMetafields: boolean;
   /** The number of moves in each request that changes the order of a collection. */
   reorders: number[];
-  /** Runs at each page of the products of a collection. A change is then only in the next page. */
-  onCollectionPage?: (() => void) | undefined;
+  /**
+   * Runs at each page of the products of a collection. A change is then only in the next page. The
+   * answer waits for its promise.
+   */
+  onCollectionPage?: (() => unknown) | undefined;
+  /** The time in milliseconds that Shopify needs for the moves of one request. */
+  reorderMs: number;
   /** The number of the next changes of a collection that Shopify does without an answer. */
   lostAnswers: number;
   /** While it is false, the app has no permission to change products and collections. */
@@ -209,7 +214,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
           }
           change(collection.id, { productIds });
           job.isDone = true;
-        }, REORDER_MS);
+        }, shop.reorderMs);
         return { job: { id: jobId, done: false }, userErrors: [] };
       },
     };
@@ -348,12 +353,13 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         shop.throttled--;
         throw new Refusal("Throttled", "THROTTLED");
       }
+      let hold: unknown;
       const store = toRoot(
         shop.store,
         (first) => shop.pricePages.push(first),
         (id) => {
           shop.collectionPages.push(id);
-          shop.onCollectionPage?.();
+          hold = shop.onCollectionPage?.();
         },
       );
       const operations = toOperations(shop);
@@ -366,6 +372,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         node: (args: { id: string }) => (node(args) as (args: object) => unknown)(args),
       };
       const data = await execute(query, variables, root);
+      await hold;
       if (shop.lostAnswers > 0 && String(query).startsWith("mutation")) {
         shop.lostAnswers--;
         response.destroy();
@@ -418,6 +425,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         metafieldWrites: 0,
         refusesMetafields: false,
         reorders: [],
+        reorderMs: REORDER_MS,
         lostAnswers: 0,
         canWrite: true,
       };
