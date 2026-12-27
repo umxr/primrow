@@ -205,9 +205,15 @@ it("changes the times of a plan, and removes a plan", async () => {
   expect(await page.getByRole("alert").count()).toBe(0);
   await waitForOrder(HAT, BELT, LINEN);
 
+  // The end of a double click and a held key are not a decision.
   await button("Remove the plan").click();
+  await button("Confirm: remove the plan").dispatchEvent("click", { detail: 2 });
   await button("Keep the plan").click();
   expect(await isFocused(button("Remove the plan"))).toBe(true);
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await button("Keep the plan").click();
   await button("Remove the plan").click();
   await button("Confirm: remove the plan").click();
   await shop.waitForRules(usual);
