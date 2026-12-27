@@ -8,7 +8,7 @@ import {
   type Rule,
   splitRules,
 } from "./rules.ts";
-import { type CallServer, ServerError } from "./server.ts";
+import { type CallServer, isStale } from "./server.ts";
 
 export interface Market {
   id: string;
@@ -247,5 +247,3 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     publish,
   };
 }
-
-const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;

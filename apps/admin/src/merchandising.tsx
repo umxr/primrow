@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useAnswer } from "./answer.ts";
+import { DraftBar } from "./draft-bar.tsx";
 import { type Market, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
@@ -93,7 +94,6 @@ function Lists({
     if (text) select({ text });
   }
 
-  const alert = error && <p role="alert">{error}</p>;
   const list = wanted?.list;
   /** After an error, the old list must not stay below the name of the list that the person selected. */
   const isOther =
@@ -140,7 +140,7 @@ function Lists({
           )}
         </div>
       </section>
-      {!shown && (alert || (wanted && <p>Reading the products…</p>))}
+      {!shown && (error ? <p role="alert">{error}</p> : wanted && <p>Reading the products…</p>)}
       {shown && (
         <ProductList
           // The fields of a list belong to this list only.
@@ -148,25 +148,7 @@ function Lists({
           {...{ callServer, locale, canEdit, view: shown, change, isBusy }}
           onMore={() => setWanted({ ...shown.wanted, pages: shown.wanted.pages + 1 })}
         >
-          <div className="bar draft">
-            {alert}
-            <p role="status" className={isPublished ? "" : "note"}>
-              {isPublished
-                ? "Published. Shoppers see a change after 10 seconds at most."
-                : canPublish && "Shoppers do not see your last changes."}
-            </p>
-            {canEdit && (
-              // With "disabled", the button would lose the focus after the person used it.
-              <button
-                type="button"
-                className="main"
-                aria-disabled={!canPublish}
-                onClick={() => canPublish && publish()}
-              >
-                Publish
-              </button>
-            )}
-          </div>
+          <DraftBar {...{ canEdit, isPublished, canPublish, publish, error }} />
         </ProductList>
       )}
     </>

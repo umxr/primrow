@@ -211,6 +211,9 @@ p.note[role="status"]:not(:empty) {
   border-bottom: 1px solid #ebebeb;
   overflow-wrap: anywhere;
 }
+.rows button {
+  flex: none;
+}
 /* The button to publish stays in view in a long list, and does not cover an element with the focus. */
 .draft {
   position: sticky;
@@ -218,6 +221,9 @@ p.note[role="status"]:not(:empty) {
   z-index: 1;
   padding: 0.5rem 0;
   background: #fff;
+}
+main > .draft {
+  background: #f1f1f1;
 }
 .draft p {
   margin: 0;
