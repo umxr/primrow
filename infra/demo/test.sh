@@ -71,12 +71,17 @@ expect "a false address does not remove the limit of the demo" yes \
 # Without this setting, all visitors share one limit.
 expect "Primrow knows that Caddy is in front of it" 1 \
   "$(docker compose exec -T server printenv TRUSTED_PROXIES)"
+expect "the demo knows that Caddy is in front of it" 1 \
+  "$(docker compose exec -T demo printenv TRUSTED_PROXIES)"
 
+errors() { docker compose logs caddy | grep -c '"status":502' || true; }
+errors_before="$(errors)"
 docker compose stop --timeout 5 demo
 expect "a visitor gets an error when the demo does not answer" 502 \
   "$(status demo.internal '/search?q=private-words')"
+for _ in $(seq 10); do [ "$(errors)" -gt "$errors_before" ] && break; sleep 1; done
+expect "Caddy writes the error into its log" yes "$([ "$(errors)" -gt "$errors_before" ] && echo yes || echo no)"
 log="$(docker compose logs caddy)"
-expect "Caddy writes the error into its log" yes "$(grep -q '"status":502' <<<"$log" && echo yes || echo no)"
 expect "the log has no address and no words of a visitor" no \
   "$(grep -qE 'private-words|remote_ip|client_ip' <<<"$log" && echo yes || echo no)"
 
