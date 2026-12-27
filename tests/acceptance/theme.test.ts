@@ -1121,18 +1121,49 @@ it("leaves a key with a modifier to the browser, but opens a product in a new ta
   await field().press("ArrowDown");
   const active = page.getByRole("listbox").getByRole("option", { selected: true });
   await page.evaluate(() => {
-    const keep = (event: KeyboardEvent) => (document.title = `kept ${event.defaultPrevented}`);
-    addEventListener("keydown", keep, { capture: true, once: true });
+    const keep = ({ key, defaultPrevented }: KeyboardEvent) => {
+      if (key === "ArrowUp") document.title += ` ${defaultPrevented}`;
+    };
+    addEventListener("keydown", keep, { capture: true });
   });
-  // This selects the text of the field.
-  await field().press("Shift+ArrowUp");
-  expect(await page.title()).toBe("kept false");
+  // These keys move the cursor or select the text of the field.
+  for (const key of ["Shift", "Alt", "Control", "Meta"]) await field().press(`${key}+ArrowUp`);
+  expect(await page.title()).toBe("Shop false false false false");
   expect(await active.innerText()).toContain("Linen shirt");
 
-  const tab = context.waitForEvent("page", WAIT);
-  await field().press("ControlOrMeta+Enter");
-  await (await tab).waitForURL(`${shop.url}/products/linen-shirt`);
+  // The shopper holds the key, and the theme does not get it.
+  await field().evaluate((one) => {
+    for (const type of ["keydown", "keyup"]) {
+      one.addEventListener(type, (event) => {
+        if ((event as KeyboardEvent).key === "Enter") document.title = `theme ${type}`;
+      });
+    }
+  });
+  const tabs: Page[] = [];
+  context.on("page", (tab) => tabs.push(tab));
+  await page.keyboard.down("ControlOrMeta");
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await page.keyboard.up("ControlOrMeta");
+  await vi.waitFor(() => expect(tabs[0]?.url()).toBe(`${shop.url}/products/linen-shirt`), WAIT);
+  await pause(300);
+  expect(tabs).toHaveLength(1);
   expect(page.url()).toBe(`${shop.url}/collections/socks`);
+  expect(await page.title()).not.toContain("theme");
+
+  // The results have no address of a tab, so the usual search shows them.
+  await field().press("ArrowUp");
+  await field().press("ArrowUp");
+  expect(await active.innerText()).toContain(SHOW_ALL);
+  await field().press("ControlOrMeta+Enter");
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  await field().press("Shift+Enter");
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
 });
 
 it("keeps a click while a new list arrives", async () => {
@@ -1171,6 +1202,73 @@ it("keeps a click while a new list arrives", async () => {
   await page.mouse.move(1, 1);
   await page.mouse.up();
   await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+});
+
+it("shows the new list after a press that is not a click", async () => {
+  await context.close();
+  await open({ hasTouch: true });
+  withSearch();
+  const start = async () => {
+    await go("/collections/socks");
+    await field().fill("linen");
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    await delay(/autocomplete/, 300);
+    const place = await options().nth(1).boundingBox();
+    if (!place) throw new Error("The suggestion must have a place");
+    return { x: place.x + 60, y: place.y + place.height / 2 };
+  };
+  const hasSocks = () =>
+    vi.waitFor(async () => expect(await options().count()).toBe(7), { timeout: 2000 });
+
+  // The menu of the browser can hide the end of the press from the page.
+  let place = await start();
+  await field().fill("sock");
+  await page.mouse.move(place.x, place.y);
+  await page.mouse.down({ button: "right" });
+  await hasSocks();
+  await page.mouse.up({ button: "right" });
+
+  // A new text is newer than each press.
+  place = await start();
+  await page.mouse.move(place.x, place.y);
+  await page.mouse.down();
+  await field().fill("sock");
+  await hasSocks();
+  await page.mouse.up();
+
+  // The shopper closes the list during the press.
+  place = await start();
+  await field().fill("sock");
+  await page.mouse.move(place.x, place.y);
+  await page.mouse.down();
+  await pause(600);
+  await field().press("Escape");
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  await pause(600);
+  expect(await options().count()).toBe(0);
+
+  // A finger moves the list or the page.
+  const touch = await context.newCDPSession(page);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", y = 0) =>
+    touch.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x: place.x, y }],
+    });
+  place = await start();
+  await field().fill("sock");
+  await send("touchStart", place.y);
+  for (let i = 1; i <= 6; i++) await send("touchMove", place.y - 10 * i);
+  await hasSocks();
+  await send("touchEnd");
+
+  // A tap opens the product that the shopper saw.
+  place = await start();
+  await field().fill("sock");
+  await send("touchStart", place.y);
+  await pause(600);
+  await send("touchEnd");
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
 });
 
 it("operates after the theme removes a part of it", async () => {
