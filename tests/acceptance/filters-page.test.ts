@@ -488,6 +488,143 @@ it("does not lose a change during a save that brings the old filters back", asyn
   expect((await shop.saved()).filters).toEqual(filters);
 });
 
+it("does not tell that it is saved when a different person saved and the change goes back", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await button("Move Vendor later").click();
+  await shop.save({ name: "tag" });
+  // The page can also not read the newest filters after the refusal.
+  const release = await hold("GET");
+  await button("Save").click();
+  await told("alert", "different person");
+  await button("Move Vendor earlier").click();
+  await waitForNames("Vendor", "Price");
+  await told("status", "not saved");
+  expect(await button("Save").getAttribute("aria-disabled")).toBe("false");
+  await button("Discard").click();
+  await told("status", "Reading the newest filters");
+  release();
+  await waitForNames("Tag");
+  await told("status", /^Saved/);
+});
+
+it("does not tell that it is saved when the answer of a save is lost", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await button("Move Vendor later").click();
+  await page.route("**/v1/filters", async (route) => {
+    if (route.request().method() === "PUT") await route.fetch();
+    await route.abort();
+  });
+  await button("Save").click();
+  await told("alert", "The server does not answer");
+  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
+  await button("Move Vendor earlier").click();
+  await waitForNames("Vendor", "Price");
+  await told("status", "not saved");
+  await page.unroute("**/v1/filters");
+  await button("Discard").click();
+  await waitForNames("Price", "Vendor");
+  await told("status", /^Saved/);
+  // The page knows the state again, so a move and its opposite are no change.
+  await button("Move Vendor earlier").click();
+  await told("status", "not saved");
+  await button("Move Vendor later").click();
+  await told("status", /^Saved/);
+});
+
+it("does not trust an answer from before the failure of a save", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await waitForNames("Vendor", "Price");
+  const late = Promise.withResolvers<void>();
+  await page.route("**/v1/filters", async (route) => {
+    const response = await route.fetch();
+    if (route.request().method() === "PUT") return route.abort();
+    await late.promise;
+    await route.fulfill({ response });
+  });
+  // The server answers this question before the save, but the answer comes after it.
+  await button("People and keys").click();
+  const isAsked = page.waitForRequest("**/v1/filters");
+  await button("Filters").click();
+  await isAsked;
+  await sleep(300);
+  await button("Move Vendor later").click();
+  await button("Save").click();
+  await told("alert", "The server does not answer");
+  late.resolve();
+  await sleep(300);
+  await button("Move Vendor earlier").click();
+  await told("status", "not saved");
+});
+
+it("has nothing to save when a different person saved the same filters", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await another().selectOption("Tag");
+  await button("Add").click();
+  await shop.save({ name: "price" }, { name: "vendor" }, { name: "tag" });
+  await button("People and keys").click();
+  const isRead = page.waitForResponse("**/v1/filters");
+  await button("Filters").click();
+  await isRead;
+  await told("status", "not saved");
+  await button("Move Vendor later").click();
+  await waitForNames("Price", "Vendor", "Tag");
+  await told("status", /^Saved/);
+  await button("Remove Tag").click();
+  await button("Save").click();
+  await told("status", /^Saved/);
+  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
+});
+
+it("shows the newest filters after Discard", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await button("Move Vendor later").click();
+  await shop.save({ name: "tag" });
+  await button("Discard").click();
+  await waitForNames("Tag");
+});
+
+it("keeps a text that the person writes while an answer is on its way", async () => {
+  const shop = await newShop();
+  await shop.save({ name: COLOR, groups: [BLUE] });
+  await open(shop);
+  await groupsOf("Color").click();
+  await button("Remove Sky from Blue").click();
+  const releaseSave = await hold("PUT");
+  await button("Save").click();
+  await valueField(group("Blue")).fill("Red");
+  releaseSave();
+  await told("status", "not saved");
+  expect((await shop.saved()).version).toBe(2);
+  expect(await valueField(group("Blue")).inputValue()).toBe("Red");
+  await button("Discard").click();
+
+  // A different person changes the same group, and the page reads the filters slowly.
+  await button("People and keys").click();
+  const changed = { ...BLUE, values: ["Navy", "Teal"] };
+  const green = { value: "Green", values: ["Olive"] };
+  await shop.save({ name: COLOR, groups: [green, changed] });
+  const releaseRead = await hold("GET");
+  await button("Filters").click();
+  await groupsOf("Color").click();
+  await valueField(group("Blue")).fill("Mint");
+  releaseRead();
+  await group("Green").waitFor();
+  await button("Remove Teal from Blue").waitFor();
+  expect(await valueField(group("Blue")).inputValue()).toBe("Mint");
+  expect(await valueField(group("Green")).inputValue()).toBe("");
+  await told("status", "not saved");
+});
+
 it("does not show an old answer after a save", async () => {
   const shop = await newShop();
   await shop.save({ name: "vendor" });
