@@ -3,8 +3,13 @@ import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
+import { Words } from "./words.tsx";
 
-const VIEWS = { merchandising: "Merchandising", people: "People and keys" };
+const VIEWS = {
+  merchandising: "Merchandising",
+  words: "Synonyms and redirects",
+  people: "People and keys",
+};
 type ViewName = keyof typeof VIEWS;
 /** The browser remembers the view that the person used last. */
 const SELECTED_VIEW = "primrow-view";
@@ -12,7 +17,8 @@ const SELECTED_VIEW = "primrow-view";
 // A browser can refuse the storage to a page in a frame, such as the Shopify admin.
 function readSelected(): ViewName {
   try {
-    return localStorage.getItem(SELECTED_VIEW) === "people" ? "people" : "merchandising";
+    const name = localStorage.getItem(SELECTED_VIEW) ?? "";
+    return Object.hasOwn(VIEWS, name) ? (name as ViewName) : "merchandising";
   } catch {
     return "merchandising";
   }
@@ -30,6 +36,8 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [error, setError] = useState<string>();
+  /** The work of a view that is not open now. */
+  const [lost, setLost] = useState<string>();
 
   const readPeople = useCallback(async () => {
     setPeople((await callServer<{ people: Person[] }>("GET", "/v1/people")).people);
@@ -40,6 +48,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
 
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
+  const canEdit = isOwner || role === "editor";
+  const onLostIn = (view: ViewName) => (message: string) =>
+    setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
   return (
     <>
       <nav aria-label="Primrow">
@@ -51,6 +62,7 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
             onClick={() => {
               remember(name);
               setView(name);
+              setLost(undefined);
             }}
           >
             {VIEWS[name]}
@@ -58,9 +70,12 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
         ))}
       </nav>
       {error && <p role="alert">{error}</p>}
-      {view === "merchandising" ? (
-        <Merchandising callServer={callServer} canEdit={isOwner || role === "editor"} />
-      ) : (
+      {lost && <p role="alert">{lost}</p>}
+      {view === "merchandising" && (
+        <Merchandising {...{ callServer, canEdit }} onLost={onLostIn("merchandising")} />
+      )}
+      {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
+      {view === "people" && (
         <>
           {people ? (
             <People {...{ callServer, people, isOwner, hasSignIn }} onChange={readPeople} />

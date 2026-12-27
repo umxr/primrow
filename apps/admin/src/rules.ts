@@ -15,13 +15,19 @@ export interface Rule {
   endsAt?: string;
 }
 
-/** The page changes only the rules, and the server gets the rest back as it was. */
+export type Synonym = { words: string[] } | { from: string[]; to: string[] };
+export interface Redirect {
+  queries: string[];
+  url: string;
+}
+
+/** Each view changes one part, and the server gets the rest back as it was. */
 export interface Draft {
   version: number;
   published: boolean;
   rules: Rule[];
-  synonyms?: unknown[];
-  redirects?: unknown[];
+  synonyms?: Synonym[];
+  redirects?: Redirect[];
 }
 
 /** The products that a person looks at: a collection, or the answer to a search. */

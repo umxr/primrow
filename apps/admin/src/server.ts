@@ -15,6 +15,9 @@ export class ServerError extends Error {
   }
 }
 
+/** A different person saved a newer version. */
+export const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;
+
 /** The browser gives only a technical text when there is no connection. */
 const ask = (path: string, init?: RequestInit) =>
   fetch(path, init).catch(() => {
