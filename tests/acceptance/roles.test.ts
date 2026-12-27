@@ -166,6 +166,8 @@ describe("the permitted actions", () => {
     ["GET", "/v1/collections", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/products?id=1", undefined, ["owner", "editor", "viewer"]],
     ["GET", `/v1/preview/search?${PLACE}`, undefined, ["owner", "editor", "viewer"]],
+    // It saves nothing, so a person who can only read can also use it.
+    ["POST", `/v1/preview/search?${PLACE}`, { rules: [] }, ["owner", "editor", "viewer"]],
     [
       "GET",
       `/v1/preview/collections/${ID}/products?${PLACE}`,
