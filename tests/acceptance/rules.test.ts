@@ -569,6 +569,13 @@ describe("a refusal", () => {
     const { error } = (await refused.json()) as { error: string };
     expect(error).toContain("rules.0.queries.0");
     expect(error.length).toBeLessThan(50_000);
+    // One entry can also have too many faults.
+    for (const part of ["rules", "synonyms", "redirects"]) {
+      const body = { rules: [], [part]: [{ queries: Array(100_000).fill(1) }] };
+      const response = await shop.send("PUT", "rules/draft", body);
+      expect(response.status).toBe(400);
+      expect((await response.text()).length).toBeLessThan(1000);
+    }
     const large = { rules: [{ ...good, name: "x".repeat(2_000_000) }] };
     expect((await shop.send("PUT", "rules/draft", large)).status).toBe(413);
     expect(await readDraft()).toEqual(before);
