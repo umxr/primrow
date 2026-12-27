@@ -64,12 +64,9 @@ const saveMerchantOrder = (
   { sortOrder, productIds, firstChange }: MerchantOrder,
 ) =>
   database.query(
-    `insert into shopify_collection_order
-       (shop, collection_id, sort_order, product_ids, first_change, sent_at)
-     values ($1, $2, $3, $4, $5, now())
-     on conflict (shop, collection_id) do update set sort_order = excluded.sort_order,
-       product_ids = excluded.product_ids, first_change = excluded.first_change,
-       sent_at = excluded.sent_at, revision = excluded.revision`,
+    `update shopify_collection_order set sort_order = $3, product_ids = $4, first_change = $5,
+       sent_at = now(), revision = gen_random_uuid()
+     where shop = $1 and collection_id = $2`,
     [shop, id, sortOrder, productIds, firstChange],
   );
 
@@ -114,6 +111,15 @@ export const forgetMerchantOrder = (database: Database, shop: string, id: string
     shop,
     id,
   ]);
+
+/** Only the process with the lock removes a row, so a wanted one stays during a write. */
+async function isWanted(database: Database, shop: string, id: string) {
+  const { rowCount } = await database.query(
+    "select from shopify_collection_order where shop = $1 and collection_id = $2 and is_wanted",
+    [shop, id],
+  );
+  return rowCount === 1;
+}
 
 /** The merchant can want our order again during the restore. */
 async function endOrder(database: Database, shop: string, id: string) {
@@ -247,7 +253,8 @@ export interface CollectionOrders {
   /**
    * Gives a collection on Shopify this order. The products that are not in the list go to the end.
    * Before the first change, it saves the order of the merchant, and the import continues to use that
-   * one. Gives false when a different process changes the order of this collection now.
+   * one. Gives false when a different process changes the order of this collection now, or when the
+   * merchant does not want our order.
    */
   orderCollection(
     installation: Installation,
@@ -310,7 +317,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
     { shop, clientId }: Installation,
     id: string,
     signal: AbortSignal | undefined,
-    work: (tools: Tools) => Promise<void>,
+    work: (tools: Tools) => Promise<boolean>,
   ) {
     const lock = await tryLock(pool, "order", JSON.stringify([shop, id]));
     if (!lock) return false;
@@ -326,8 +333,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       const end = signal ? AbortSignal.any([signal, timeout]) : timeout;
       const graphql = connectApi({ shop, clientId }, end);
       const read = () => readItem(graphql, plan, id);
-      await work({ client, read, writer: createWriter(graphql, id) });
-      return true;
+      return await work({ client, read, writer: createWriter(graphql, id) });
     } finally {
       await lock.release();
     }
@@ -338,6 +344,8 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       withLock(installation, id, signal, async (tools) => {
         const { client, writer } = tools;
         const { shop } = installation;
+        // The merchant can turn our order off while the caller calculates it.
+        if (!(await isWanted(client, shop, id))) return false;
         let isFirst = false;
         /** The first change is the one that takes the order of the merchant away. */
         async function send<T>(request: () => Promise<T>): Promise<T> {
@@ -372,6 +380,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
           return true;
         };
         await writeUntilEqual(tools, productIds, prepare, send);
+        return true;
       }),
 
     restoreCollection: (installation, id, signal) =>
@@ -379,11 +388,10 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
         const { client, read, writer } = tools;
         const { shop } = installation;
         const saved = (await readMerchantOrders(client, shop, [id])).get(id);
-        if (!saved) return endOrder(client, shop, id);
-        const present = await read();
-        const owner = present ? ownerOf(present, saved) : "merchant";
+        const present = saved && (await read());
+        const owner = present && ownerOf(present, saved);
         if (owner === "not sure") throw notSure();
-        if (owner === "us") {
+        if (saved && owner === "us") {
           // After a crash, the collection can have a part of each order. That is also ours.
           await endFirstChange(client, shop, id, true);
           if (saved.productIds) {
@@ -394,6 +402,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
           }
         }
         await endOrder(client, shop, id);
+        return true;
       }),
   };
 }
