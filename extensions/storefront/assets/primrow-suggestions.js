@@ -36,6 +36,8 @@ export class PrimrowSuggestions extends HTMLElement {
    * @type {Set<string>}
    */
   #used = new Set();
+  /** Ends when the shopper releases the mouse button, because a new list would remove the click. */
+  #pressed = Promise.resolve();
   /** The shopper closed the list with "Escape". */
   #isHidden = false;
   /**
@@ -60,6 +62,7 @@ export class PrimrowSuggestions extends HTMLElement {
     addEventListener("focusout", this.#leave, { signal });
     // A click must not move the focus away from the field, because the list then closes too early.
     list.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
+    list.addEventListener("pointerdown", this.#hold, { signal });
     list.addEventListener("click", this.#click, { signal });
     addEventListener("resize", this.#place, { signal });
     addEventListener("scroll", this.#place, { signal, capture: true, passive: true });
@@ -75,8 +78,11 @@ export class PrimrowSuggestions extends HTMLElement {
   get #list() {
     return /** @type {HTMLElement | null} */ (this.#box?.querySelector("[role=listbox]") ?? null);
   }
+  /** Empty while the shopper does not see the list. A theme can remove it with its dialog. */
   get #options() {
-    return [.../** @type {NodeListOf<HTMLElement>} */ (this.#list?.querySelectorAll("li") ?? [])];
+    const list = this.#list;
+    if (!list?.matches(":popover-open")) return [];
+    return [.../** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll("li"))];
   }
 
   /** @param {string} text */
@@ -120,8 +126,10 @@ export class PrimrowSuggestions extends HTMLElement {
         parameters,
         request.signal,
       );
-      this.#show(field, results);
+      await this.#pressed;
+      if (!request.signal.aborted) this.#show(field, results);
     } catch (error) {
+      await this.#pressed;
       if (request.signal.aborted) return;
       // The search field operates without suggestions.
       console.error(error);
@@ -201,11 +209,31 @@ export class PrimrowSuggestions extends HTMLElement {
     if (target === this.#field) this.close();
   };
 
+  #hold = () => {
+    this.#pressed = new Promise((resolve) => {
+      const end = new AbortController();
+      // The click comes directly after this event.
+      const release = () => {
+        end.abort();
+        setTimeout(resolve);
+      };
+      for (const type of ["pointerup", "pointercancel"]) {
+        addEventListener(type, release, { signal: end.signal, capture: true });
+      }
+    });
+  };
+
   /** @param {KeyboardEvent} event */
   #press = (event) => {
     // The key can also select a word of a Japanese or Chinese text.
     if (event.isComposing || !this.#use(event.target)) return;
     const { key } = event;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+      const link = this.#options[this.#active]?.querySelector("a");
+      if (key !== "Enter" || !link || !(event.ctrlKey || event.metaKey)) return;
+      if (!event.repeat) open(link.href, "_blank", "noopener");
+      return keep(event);
+    }
     const isArrow = key === "ArrowDown" || key === "ArrowUp";
     if (!event.repeat) this.#used.delete(key);
     // The shopper holds a key that closed the list.
