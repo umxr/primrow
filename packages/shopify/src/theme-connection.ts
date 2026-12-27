@@ -29,13 +29,22 @@ interface Options {
   url: string;
 }
 
+/** A value that is not correct gives nothing, so that the server writes a new one. */
+function parse(value = ""): { url?: unknown; key?: unknown } {
+  try {
+    return JSON.parse(value) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Gives the block of the theme the address of the server and a public key. Makes a new key when the
  * merchant deleted the last one. Two calls for one shop must not run at the same time.
  */
 export async function connectTheme(graphql: Graphql, { keys, storeId, url }: Options) {
   const { currentAppInstallation: app } = await graphql<Installed>(READ);
-  const known = JSON.parse(app.metafield?.value ?? "{}") as { url?: string; key?: string };
+  const known = parse(app.metafield?.value);
   const all = await keys.list(storeId);
   const usable = all.filter(({ type, name }) => type === "public" && name === KEY_NAME);
   const present = usable.find(({ key }) => key === known.key) ?? usable[0];

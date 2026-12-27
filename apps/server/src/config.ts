@@ -71,10 +71,11 @@ const schema = z
     const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = settings;
     const names = GOOGLE_CLIENT_ID || GOOGLE_CLIENT_SECRET ? [...SIGN_IN, ...GOOGLE] : SIGN_IN;
     const present = names.filter((name) => settings[name] !== undefined);
-    // The address of the server is also for the themes.
-    if (present.every((name) => name === "PUBLIC_URL")) return;
+    // The address of the server is also for the themes, so it does not need the other settings.
+    const reason = present.find((name) => name !== "PUBLIC_URL");
+    if (!reason) return;
     for (const name of names.filter((name) => !present.includes(name))) {
-      const message = `Necessary, because ${present[0]} has a value`;
+      const message = `Necessary, because ${reason} has a value`;
       context.addIssue({ code: "custom", path: [name], message });
     }
   })
