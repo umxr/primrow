@@ -674,6 +674,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tell what a shopper did, with the consent of the shopper
+         * @description The server keeps the events for 90 days. It accepts each content type, because a browser asks for permission before it sends `application/json` to a different site.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewEvents"];
+                };
+            };
+            responses: {
+                /** @description The server has the events */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The body is not valid, or it does not tell the consent */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/filters": {
         parameters: {
             query?: never;
@@ -2868,6 +2954,89 @@ export interface components {
              * @enum {string}
              */
             type: "public" | "secret";
+        };
+        NewEvents: {
+            /**
+             * @description Send events only when the shopper permits the analytics
+             * @enum {boolean}
+             */
+            consent: true;
+            /**
+             * @description The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries
+             * @example GB
+             */
+            country?: string;
+            events: ({
+                /**
+                 * Format: uuid
+                 * @description A new random ID. A second attempt with the same ID does not count two times
+                 */
+                id: string;
+                locale: string;
+                /** @description `partial` of the answer */
+                partial?: boolean;
+                /** @description Primrow does not keep a text with "@", or with a long number that finds nothing, because it can be personal */
+                text: string;
+                /** @description `total` of the answer */
+                total: number;
+                /** @enum {string} */
+                type: "search";
+            } | {
+                /**
+                 * Format: uuid
+                 * @description A new random ID. A second attempt with the same ID does not count two times
+                 */
+                id: string;
+                /** @description The place in the list, on all pages. The first product has 1 */
+                position: number;
+                /** @description The ID that the search gave */
+                product: string;
+                /**
+                 * Format: uuid
+                 * @description The `id` of the event of this search
+                 */
+                search: string;
+                /** @enum {string} */
+                type: "click";
+            } | {
+                /**
+                 * Format: uuid
+                 * @description A new random ID. A second attempt with the same ID does not count two times
+                 */
+                id: string;
+                /** @description The ID that the search gave */
+                product: string;
+                quantity: number;
+                /** @enum {string} */
+                type: "cart";
+            } | {
+                /** @example GBP */
+                currency: string;
+                /**
+                 * Format: uuid
+                 * @description A new random ID. A second attempt with the same ID does not count two times
+                 */
+                id: string;
+                products: {
+                    /**
+                     * @description For all pieces together
+                     * @example 39.80
+                     */
+                    amount: string;
+                    /** @description The ID that the search gave */
+                    product: string;
+                    quantity: number;
+                }[];
+                /** @enum {string} */
+                type: "order";
+            })[];
+            /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
+            market?: string;
+            /**
+             * Format: uuid
+             * @description A random ID that ends with the visit. It must not tell who the shopper is
+             */
+            session: string;
         };
         NewRuleDraft: {
             /** @description The version that you changed. When the draft has a different version now, the server refuses the request, and the changes of the other person stay */

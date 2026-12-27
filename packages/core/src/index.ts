@@ -7,6 +7,13 @@ export {
   type StoreCatalog,
 } from "./catalog.ts";
 export {
+  createEvents,
+  EVENT_DAYS,
+  type Events,
+  type ShopperEvent,
+  type Visit,
+} from "./events.ts";
+export {
   type ApiKey,
   createKeys,
   hasKeyFormat,

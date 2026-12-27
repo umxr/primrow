@@ -4,6 +4,7 @@ import {
   type ApiKey,
   type Author,
   type Catalog,
+  type Events,
   hasKeyFormat,
   hasRole,
   KeyLimitError,
@@ -49,6 +50,7 @@ import { HTTPException } from "hono/http-exception";
 import { limitBody } from "./body-limit.ts";
 import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
+import { countLines, EVENTS_DESCRIPTION, NewEvents } from "./events.ts";
 import {
   FILTER_RULES,
   FIXED_FILTERS,
@@ -59,7 +61,16 @@ import {
   toCountable,
   useStoreFilters,
 } from "./filters.ts";
-import { bearerTokenOf, content, failure, isUnique, wellFormed } from "./http.ts";
+import {
+  bearerTokenOf,
+  content,
+  failure,
+  isUnique,
+  problemsOf,
+  readJson,
+  wellFormed,
+} from "./http.ts";
+import { isOnePlace, NOT_ONE_PLACE, type Place, placeFields } from "./place.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 import {
   type ActiveListRules,
@@ -75,10 +86,13 @@ import { createTurns, NoTurnError, type Turns } from "./turns.ts";
 import { refuseWebhookUrl } from "./webhooks.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
+/** Some shoppers can share one address. One of them makes a few events for each page. */
+const EVENT_RATE = { perSecond: 5, burst: 300 };
 const RETRY_AFTER_S = 5;
 const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
 const MAX_SMALL_REQUEST_BYTES = 10_000;
+const MAX_EVENTS_REQUEST_BYTES = 50_000;
 const MAX_FILTERS_REQUEST_BYTES = 200_000;
 const MAX_RULES_REQUEST_BYTES = 1_000_000;
 /** The check of so many rules can need half a second, so a store has one such request at a time. */
@@ -114,6 +128,7 @@ export interface ApiDependencies {
   markets: Markets;
   catalog: Pick<Catalog, "forStore">;
   ruleSets: RuleSets;
+  events: Events;
   engine: Pick<
     SearchEngine,
     "search" | "complete" | "listCollection" | "markRules" | "listFilters"
@@ -176,19 +191,7 @@ const loginOf = ({ id, isOutsidePlatform = true }: Caller): Login => ({ id, isOu
 const PRICE_SORT = "The price is the lowest price of a product. Products without a price are last";
 /** For each endpoint that gives products to a storefront. */
 const shopperParameters = {
-  country: z
-    .string()
-    .regex(/^[A-Za-z0-9]{2}$/, 'A country has two letters, such as "GB"')
-    .transform((code) => code.toUpperCase())
-    .optional()
-    .openapi({
-      description:
-        "The country of the shopper (ISO 3166-1). The answer has only the products and the prices of its market. A country without a market gets the market that the merchant selected for these countries",
-      example: "GB",
-    }),
-  market: z.string().min(1).max(200).optional().openapi({
-    description: 'The ID of the market, if you know it. Send "country" or "market", and not both',
-  }),
+  ...placeFields,
   locale: z.string().min(1).max(35).openapi({
     description: "The language. A text without a translation is in the default language",
     example: "en",
@@ -206,13 +209,6 @@ const previewParameter = {
       "Shows the list with the rules that operate at this time. The products, the prices and the stock are those of now. Without it, the time is now",
     example: "2027-11-26T09:00:00Z",
   }),
-};
-type Place = { country?: string | undefined; market?: string | undefined };
-const isOnePlace = ({ country, market }: Place) =>
-  (country === undefined) !== (market === undefined);
-const NOT_ONE_PLACE = {
-  path: ["country"],
-  message: 'Send "country" or "market", and not both',
 };
 const listParameters = {
   ...shopperParameters,
@@ -688,6 +684,7 @@ export function addApi(
     markets,
     catalog,
     ruleSets,
+    events,
     engine,
     turns,
     collectionOrders,
@@ -714,6 +711,7 @@ export function addApi(
   const drafts = new Map<StoreId, ActiveRules>();
   const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   const limitRequests = createRateLimiter(RATE);
+  const limitEvents = createRateLimiter(EVENT_RATE);
 
   let logAgainAt = 0;
   /** A failure of the engine or the database stops each request, and one line tells it. */
@@ -844,6 +842,16 @@ export function addApi(
       }),
     );
   }
+  app.use(
+    "/v1/events",
+    cors({
+      origin: "*",
+      allowMethods: ["POST"],
+      allowHeaders: ["Authorization", "Content-Type"],
+      exposeHeaders: ["Retry-After"],
+      maxAge: 86_400,
+    }),
+  );
 
   /** Many previews at the same time prepare a new draft one time. */
   const readDraftRules = shareReads(async (storeId: StoreId) => {
@@ -1018,6 +1026,7 @@ export function addApi(
   });
 
   for (const [path, maxSize] of [
+    ["/v1/events", MAX_EVENTS_REQUEST_BYTES],
     ["/v1/preview/search", MAX_PREVIEW_REQUEST_BYTES],
     ["/v1/keys", MAX_SMALL_REQUEST_BYTES],
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
@@ -1113,6 +1122,58 @@ export function addApi(
     (c) => {
       const query = c.req.valid("query");
       return answerPage(c, query, collectionOf(c.var.caller, c.req.valid("param").id, query));
+    },
+  );
+
+  app.openAPIRegistry.register("NewEvents", NewEvents);
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/events",
+      summary: "Tell what a shopper did, with the consent of the shopper",
+      description: EVENTS_DESCRIPTION,
+      security,
+      middleware: allowShoppers,
+      request: {
+        body: {
+          required: true,
+          // With the schema itself, the server would refuse a body with a different content type.
+          content: { "application/json": { schema: { $ref: "#/components/schemas/NewEvents" } } },
+        },
+      },
+      responses: {
+        204: { description: "The server has the events" },
+        400: failure("The body is not valid, or it does not tell the consent"),
+        413: failure("The request is too large"),
+        ...refusals,
+      },
+    }),
+    async (c) => {
+      const body = NewEvents.safeParse(await readJson(c));
+      if (!body.success) return c.json({ error: problemsOf(body.error) }, 400);
+      const { session, events: all, ...place } = body.data;
+      const { id, storeId, shopper } = c.var.caller;
+      try {
+        const market = await marketOf(storeId, place);
+        const markets = await findMarkets(storeId);
+        const known = [...(markets?.byCountry.values() ?? []), markets?.fallback];
+        if (market === undefined || !known.includes(market)) {
+          return c.json({ error: "The store has no such market" }, 400);
+        }
+        // Without the address of the shopper, the limit would be one for all shoppers together.
+        const waitS = shopper === undefined ? 0 : limitEvents(`${id} ${shopper}`, countLines(all));
+        if (waitS > 0) {
+          c.header("Retry-After", String(Math.ceil(waitS)));
+          return c.json({ error: "Too many events" }, 429);
+        }
+        await events.save(storeId, { session, market }, all);
+        return c.body(null, 204);
+      } catch (error) {
+        // The cache keeps a deleted key for some seconds.
+        if (error instanceof UnknownStoreError)
+          return c.json({ error: "The key is not valid" }, 401);
+        return databaseFailed(c, error);
+      }
     },
   );
 

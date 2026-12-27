@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import {
   createCatalog,
+  createEvents,
   createKeys,
   createMarkets,
   createPeople,
@@ -37,6 +38,9 @@ const keyDatabase = connect({ max: 4, connectionTimeoutMillis: 1000, query_timeo
 const shopifyDatabase = connect({ max: 20, connectionTimeoutMillis: 10_000 });
 // The indexer keeps connections while it waits for the search engine.
 const indexerDatabase = connect({ max: 8, connectionTimeoutMillis: 10_000 });
+
+// Many events at the same time must not take the connections of the merchants.
+const eventDatabase = connect({ max: 3, connectionTimeoutMillis: 1000 });
 
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)
@@ -80,6 +84,7 @@ const log = (message: string) => console.log(message);
 const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database);
+const events = createEvents(eventDatabase);
 
 const app = createApp({
   checks: {
@@ -106,6 +111,7 @@ const app = createApp({
       ...createRuleSets(database),
       readNewer: createRuleSets(keyDatabase).readNewer,
     },
+    events,
     turns,
     webhooks,
     collectionOrders: shopify?.collectionOrders,
@@ -164,12 +170,17 @@ async function followEngine(signal: AbortSignal) {
 }
 void followEngine(stopping.signal);
 
-const forgetSessions = () =>
-  signIn.forgetExpired().catch((error: Error & { code?: string }) => {
-    log(`The server did not delete the old sessions: ${error.code ?? error.name}`);
-  });
-void forgetSessions();
-setInterval(forgetSessions, 3_600_000).unref();
+/** Deletes old data now and then each hour. */
+function forgetEachHour(name: string, forget: () => Promise<unknown>) {
+  const run = () =>
+    forget().catch((error: Error & { code?: string }) => {
+      log(`The server did not delete the old ${name}: ${error.code ?? error.name}`);
+    });
+  void run();
+  setInterval(run, 3_600_000).unref();
+}
+forgetEachHour("sessions", signIn.forgetExpired);
+forgetEachHour("events", events.forgetOld);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;
@@ -186,7 +197,7 @@ async function stop() {
     indexer,
     webhookJobs,
   ]);
-  const pools = [database, keyDatabase, shopifyDatabase, indexerDatabase];
+  const pools = [database, keyDatabase, shopifyDatabase, indexerDatabase, eventDatabase];
   await Promise.all([...pools.map((pool) => pool.end()), search.close()]);
 }
 process.on("SIGTERM", stop);

@@ -215,6 +215,29 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
 - The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.
 
+### Tell Primrow what the shoppers do
+
+Primrow can count the searches, the clicks, the products in the cart and the orders. The reports are not ready yet. The theme does not send events yet, so only your own storefront can do it now:
+
+```sh
+curl "http://localhost:3000/v1/events?key=pk_..." -d '{
+  "consent": true,
+  "session": "0b7a5c0e-5d0b-4a57-9b1c-6f1f0f5b9a11",
+  "country": "GB",
+  "events": [
+    { "id": "5f0b3c1e-8a52-4c3e-9d63-0c1b7a9e4d21", "type": "search", "text": "linen shirt", "locale": "en", "total": 12 }
+  ]
+}'
+```
+
+- **Consent:** send events only when the shopper permits the analytics. Without `"consent": true`, the server refuses the request and keeps nothing.
+- **`session`** is a random UUID that ends with the visit. Make a new one after 30 minutes without an action. Do not use an ID that tells who the shopper is.
+- **`id`** is a new random UUID for each event. Send the same `id` again after a failure, and the event counts only one time.
+- **Types:** `search` has `text`, `locale`, `total` and `partial` of the answer. `click` has `product`, its `position`, and in `search` the `id` of the search event. `cart` has `product` and `quantity`. `order` has `currency` and `products`, each with `product`, `quantity` and `amount` for all its pieces.
+- **Personal data:** Primrow does not keep the address, the browser or the number of the order. It does not keep a search text with "@", or a long number that finds nothing, because it can be an address or a telephone number.
+- **Deletion:** the server deletes each event after 90 days, and all events together with the store.
+- **Limits:** a request has 20 events at most, and an order 100 products. One shopper can send 5 events each second, and 300 at once. After status 429, a page can ignore the events.
+
 ### Filters
 
 | Parameter                                            | A product must have                                                 |
