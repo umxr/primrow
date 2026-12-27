@@ -120,6 +120,8 @@ export interface ApiDependencies {
   >;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
+  /** Absent when the server has no connection to a shop platform. */
+  collectionOrders?: CollectionOrders | undefined;
   /** Absent when the server has no key to encrypt the secrets. */
   webhooks?: Webhooks | undefined;
   /** Permits an address in the private network of the server. */
@@ -129,6 +131,34 @@ export interface ApiDependencies {
   logins: PersonLogin[];
   /** Gets only IDs and error codes. */
   log?: ((message: string) => void) | undefined;
+}
+
+const KeptOrders = z
+  .object({
+    permitted: z.boolean().openapi({
+      description: "True when the app has the permission to change collections in the shop",
+    }),
+    collections: z.array(
+      z.object({
+        id: z.string(),
+        state: z.enum(["waiting", "written", "failed", "ending"]).openapi({
+          description:
+            'The order is not in the shop yet ("waiting"), it was there ("written"), the server tries again ("failed"), or the shop gets the order of the merchant again ("ending")',
+        }),
+        failure: z
+          .enum(["not_permitted", "refused", "unavailable"])
+          .optional()
+          .openapi({ description: "Only for a failed one" }),
+      }),
+    ),
+  })
+  .openapi("CollectionOrders");
+
+/** The order of the collections on the pages of the shop platform, such as Shopify. */
+interface CollectionOrders {
+  read(storeId: StoreId): Promise<z.infer<typeof KeptOrders>>;
+  start(storeId: StoreId, collectionId: string): Promise<"started" | "not_permitted" | "too_many">;
+  stop(storeId: StoreId, collectionId: string): Promise<boolean>;
 }
 
 /** A person can do what the role permits, but cannot search. */
@@ -661,6 +691,7 @@ export function addApi(
     ruleSets,
     engine,
     turns,
+    collectionOrders,
     webhooks,
     webhooksToPrivate = false,
     trustedProxies,
@@ -1604,6 +1635,98 @@ export function addApi(
 
   const noEncryptionKey = (c: Context) =>
     c.json({ error: "This server has no ENCRYPTION_KEY, so it has no webhooks" }, 503);
+
+  const noPlatform = (c: Context) =>
+    c.json({ error: "This server has no connection to a shop platform" }, 503);
+  const orderParameters = z.object({ id: wellFormed(200) });
+  const noOrder = failure("The store has no such collection, or it has no order from Primrow");
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/collection-orders",
+      summary: "List the collections whose order in the shop comes from Primrow",
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The collections and their state", content: content(KeptOrders) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!collectionOrders) return noPlatform(c);
+      try {
+        return c.json(await collectionOrders.read(c.var.caller.storeId), 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/v1/collection-orders/{id}",
+      summary: "Give a collection in the shop the order of the published rules",
+      description:
+        "The pages of the shop then have the pinned, boosted and buried products at their places. A hidden product is last, because the shop has no function to hide it in one collection. The server saves the order of the merchant first. It continues to write each new order, usually less than a minute after a change.",
+      ...forMerchants("editor"),
+      request: { params: orderParameters },
+      responses: {
+        204: { description: "The server writes the order soon" },
+        400: failure("A parameter is not valid"),
+        404: noOrder,
+        409: failure("The app has no permission to change collections, or too many have an order"),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!collectionOrders) return noPlatform(c);
+      const { storeId } = c.var.caller;
+      const { id } = c.req.valid("param");
+      try {
+        const store = catalog.forStore(storeId);
+        const { total } = await store.findCollections({ ids: [id], page: 1, limit: 1 });
+        if (total === 0) return c.json({ error: "The store has no such collection" }, 404);
+        const result = await collectionOrders.start(storeId, id);
+        if (result === "started") return c.body(null, 204);
+        const error =
+          result === "too_many"
+            ? "Too many collections have an order from Primrow. Turn one off first"
+            : "The app has no permission to change collections. Give it in the app";
+        return c.json({ error }, 409);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/v1/collection-orders/{id}",
+      summary: "Give a collection in the shop the order of the merchant again",
+      description:
+        "Do this before you uninstall the app. After that, Primrow has no access and the last order stays in the shop.",
+      ...forMerchants("editor"),
+      request: { params: orderParameters },
+      responses: {
+        204: { description: "The server restores the order soon" },
+        400: failure("A parameter is not valid"),
+        404: noOrder,
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!collectionOrders) return noPlatform(c);
+      try {
+        return (await collectionOrders.stop(c.var.caller.storeId, c.req.valid("param").id))
+          ? c.body(null, 204)
+          : c.json({ error: "The collection has no order from Primrow" }, 404);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
 
   app.openapi(
     createRoute({

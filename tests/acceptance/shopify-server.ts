@@ -173,6 +173,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       },
       collectionUpdate: ({ input }: Record<string, unknown>) => {
         const { id, sortOrder } = input as { id: string; sortOrder: string };
+        if (!sortOrder) throw new Refusal("Expected sortOrder to not be null", "INVALID_VARIABLE");
         const collection = find(id);
         if (!collection) return refuse("Collection does not exist");
         // As the real Shopify, the change to the manual order keeps the order that shoppers see.
@@ -338,7 +339,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       return reply(200, {
         access_token: secret("shpat_"),
         refresh_token: secret("shprt_"),
-        scope: "read_products,read_locales,read_markets,read_translations,read_publications",
+        scope: [
+          "read_products,read_locales,read_markets,read_translations,read_publications",
+          ...(shop.canWrite ? ["write_products"] : []),
+        ].join(","),
         expires_in: 3600,
         refresh_token_expires_in: 7_776_000,
       });
