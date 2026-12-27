@@ -189,7 +189,8 @@ export function useList(
     setWaiting((count) => count + 1);
     queue.current = queue.current
       .then(work)
-      .catch((error: Error) => setError(error.message))
+      // Before the next click, because the page can show the new rules already.
+      .catch((error: Error) => flushSync(() => setError(error.message)))
       .finally(() => setWaiting((count) => count - 1));
   }, []);
 
