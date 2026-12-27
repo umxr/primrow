@@ -14,8 +14,9 @@ import {
   type TestCollection,
   type TestProduct,
 } from "../../../tests/acceptance/shopify-store.ts";
+import { NoAccessError, refusedQuery, ShopifyError } from "./api.ts";
 import { markChange } from "./changes.ts";
-import { readMerchantOrders, updateMerchantOrder } from "./collection-order.ts";
+import { isRefusal, readMerchantOrders, updateMerchantOrder } from "./collection-order.ts";
 import { createShopify, migrations, type Shopify } from "./index.ts";
 
 const app = { clientId: "app", secret: "secret" };
@@ -639,6 +640,70 @@ it.concurrent("uses the order that Shopify shows when a change did not arrive in
   for (const id of [1, 2]) await merchant.restore(id);
   expect([1, 2].map(merchant.shown)).toEqual([toIds([3, 1, 4, 2]), toIds([3, 1, 4, 2])]);
 }, 60_000);
+
+it.concurrent("knows the owner of a collection with no product, or with only new ones", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30), product(4, 40), product(5, 50)],
+    [
+      { id: 1, title: "By price", sortOrder: "PRICE_DESC", productIds: [] },
+      { id: 2, title: "By hand", productIds: [1, 2] },
+    ],
+  );
+  for (const id of [1, 2]) {
+    merchant.shop.lostAnswers = 1;
+    await expect(merchant.order(id, toIds([2, 1]))).rejects.toThrow();
+  }
+  await waitUntil(() => merchant.shown(2)[0] === gid("Product", 2));
+  for (const id of [1, 2]) merchant.change(id, { productIds: [5, 3, 4] });
+  await merchant.order(1, toIds([3, 5, 4]));
+  expect(merchant.shown(1)).toEqual(toIds([3, 5, 4]));
+  await pool.query(
+    "update shopify_collection_order set sent_at = now() - interval '1 hour' where shop = $1",
+    [merchant.domain],
+  );
+  await merchant.follow(2);
+  expect(await merchant.inCatalog(2)).toEqual(toIds([5, 3, 4]));
+  for (const id of [1, 2]) await merchant.restore(id);
+  expect(merchant.sortOrderOf(1)).toBe("PRICE_DESC");
+  expect(merchant.shown(2)).toEqual(toIds([5, 3, 4]));
+}, 60_000);
+
+it.concurrent("tries again immediately when a new sort order of the merchant stops its moves", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [{ id: 1, title: "By hand", productIds: [2, 3, 1] }],
+  );
+  merchant.shop.onCollectionPage = () => {
+    merchant.shop.onCollectionPage = undefined;
+    merchant.change(1, { sortOrder: "PRICE_DESC" });
+  };
+  await expect(merchant.order(1, toIds([1, 3, 2]))).rejects.toThrow("Can't reorder products");
+  await merchant.order(1, toIds([1, 3, 2]));
+  expect(merchant.shown(1)).toEqual(toIds([1, 3, 2]));
+  await merchant.restore(1);
+  expect(merchant.sortOrderOf(1)).toBe("PRICE_DESC");
+}, 60_000);
+
+it("trusts only an answer that proves that Shopify did nothing", () => {
+  const sure = [
+    new NoAccessError("The merchant must open the app"),
+    refusedQuery(["THROTTLED"]),
+    refusedQuery(["ACCESS_DENIED"]),
+    refusedQuery(["USER_ERROR"]),
+    ...[401, 403, 429].map((status) => new ShopifyError("Refused", status)),
+  ];
+  const unsure = [
+    new TypeError("No change in the answer"),
+    new ShopifyError("Shopify did not answer"),
+    ...["no code", "no data", "INTERNAL_SERVER_ERROR", "TIMEOUT"].map((code) =>
+      refusedQuery([code]),
+    ),
+    refusedQuery(["ACCESS_DENIED", "INTERNAL_SERVER_ERROR"]),
+    ...[200, 408, 500, 502].map((status) => new ShopifyError("Refused", status)),
+  ];
+  expect(sure.filter((error) => !isRefusal(error))).toEqual([]);
+  expect(unsure.filter(isRefusal)).toEqual([]);
+});
 
 it.concurrent("keeps its order when a read ends before the answer of Shopify", async () => {
   const merchant = await installShop(
