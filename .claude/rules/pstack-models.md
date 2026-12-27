@@ -15,3 +15,4 @@ arena runners: fable high, opus high, inherit-parent
 arena cross-judge pool: opus high, inherit-parent
 swarm workers: opus high
 interrogate reviewers: fable high, opus high, inherit-parent
+# One more reviewer for a change with a high risk: Gemini, through `delegate_task`. See `models.md` in this folder.
