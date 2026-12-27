@@ -300,7 +300,7 @@ export class PrimrowResults extends HTMLElement {
     if (!form) return;
     const address = new URL(here(), location.href);
     applyFilters(form, address);
-    // The key "Enter" in a number gives two events.
+    // The key "Enter" can send the form without a change.
     if (address.pathname + address.search !== this.#wanted) this.#go(address.href);
   };
 
