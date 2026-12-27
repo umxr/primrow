@@ -360,6 +360,8 @@ export function Filters(props: FiltersProps) {
   useEffect(lookForText);
   useEffect(() => (hasText ? askBeforeClose(false) : undefined), [hasText]);
   const canSave = (hasChanges || hasText) && !isSaving;
+  // "Discard" also reads the filters again, after a read that failed.
+  const canDiscard = canSave || (isUnsure && !isSaving);
 
   function saveAll() {
     if (!canSave) return;
@@ -373,7 +375,7 @@ export function Filters(props: FiltersProps) {
     void save();
   }
   function discardAll() {
-    if (!canSave) return;
+    if (!canDiscard) return;
     for (const form of formsWithText()) form.reset();
     lookForText();
     discard();
@@ -401,7 +403,7 @@ export function Filters(props: FiltersProps) {
         {canEdit && (
           // With "disabled", a button would lose the focus after the person used it.
           <div className="buttons">
-            <button type="button" aria-disabled={!canSave} onClick={discardAll}>
+            <button type="button" aria-disabled={!canDiscard} onClick={discardAll}>
               Discard
             </button>
             <button type="button" className="main" aria-disabled={!canSave} onClick={saveAll}>

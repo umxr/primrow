@@ -133,7 +133,8 @@ export function useFilters(callServer: CallServer) {
       const { saved } = newest.current;
       if (next.version >= (saved?.version ?? 0)) show({ saved: withKeys(next, saved?.filters) });
       // An answer to a question from before the failure proves nothing.
-      if (before === failures.current) show({ isUnsure: false });
+      if (before !== failures.current) return;
+      show({ isUnsure: false });
       setReadError(undefined);
     } catch (error) {
       setReadError((error as Error).message);
@@ -173,6 +174,7 @@ export function useFilters(callServer: CallServer) {
       const now = newest.current.changed;
       const later = now && now !== changed ? { ...now, version: next.version } : undefined;
       show({ saved: withKeys(next, sent), changed: later, isUnsure: false });
+      setReadError(undefined);
     } catch (error) {
       failures.current++;
       show({ isUnsure: true });
