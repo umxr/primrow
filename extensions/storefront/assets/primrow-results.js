@@ -1,6 +1,6 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
 import { Connection } from "./primrow-api.js";
-import { applyFilters, renderFilters } from "./primrow-filters.js";
+import { applyFilter, forgetText, keepText, renderFilters } from "./primrow-filters.js";
 import { fillProduct, translate } from "./primrow-product.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
@@ -23,7 +23,7 @@ function readTrail() {
   try {
     /** @type {[string, number][]} */
     const all = JSON.parse(sessionStorage.getItem(TRAIL) ?? "[]");
-    return all.filter(([, time]) => Date.now() - time < TRAIL_MS);
+    return all.filter(([, time]) => Math.abs(Date.now() - time) < TRAIL_MS);
   } catch {
     // A different script can use the same name.
     return [];
@@ -65,8 +65,10 @@ export class PrimrowResults extends HTMLElement {
       this.piece("sort")?.addEventListener("change", this.#sort);
       this.piece("pages")?.addEventListener("click", this.#turn);
       const filters = this.piece("filters");
+      filters?.addEventListener("input", keepText);
       filters?.addEventListener("change", this.#filter);
-      filters?.addEventListener("submit", this.#filter);
+      // The key "Enter" gives this event too. Each change is already in the address.
+      filters?.addEventListener("submit", (event) => event.preventDefault());
       filters?.addEventListener("click", this.#clear);
     }
     addEventListener("popstate", this.#return);
@@ -229,13 +231,9 @@ export class PrimrowResults extends HTMLElement {
 
   /** @param {Event} event */
   #filter = (event) => {
-    event.preventDefault();
-    const form = this.piece("filters")?.querySelector("form");
-    if (!form) return;
     const address = new URL(here(), location.href);
-    applyFilters(form, address);
-    // The key "Enter" can send the form without a change.
-    if (address.pathname + address.search !== this.#wanted) this.#go(address.href);
+    const { target } = event;
+    if (target instanceof HTMLInputElement && applyFilter(target, address)) this.#go(address.href);
   };
 
   /** @param {MouseEvent} event */
@@ -262,6 +260,7 @@ export class PrimrowResults extends HTMLElement {
   #return = () => {
     if (here() === this.#wanted) return;
     this.#wanted = here();
+    forgetText();
     if (this.dataset.state === "shop") this.#useShopify();
     else this.show(location.href);
   };
