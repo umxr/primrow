@@ -272,7 +272,7 @@ export async function runChanges(
     try {
       await save(claim, item?.updatedAt, async (store, client) => {
         await operation(store);
-        if (order) await updateMerchantOrder(client, shop, itemId, order);
+        if (saved && order) await updateMerchantOrder(client, shop, itemId, saved, order);
         else if (saved) await forgetMerchantOrder(client, shop, itemId);
       });
     } catch (error) {

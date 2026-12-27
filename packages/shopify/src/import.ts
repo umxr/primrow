@@ -235,7 +235,7 @@ async function readOrdered(
   { step, plan }: FileState,
   all: Group[],
 ) {
-  const orders = new Map<string, MerchantOrder>();
+  const orders = new Map<string, { saved: MerchantOrder; order: MerchantOrder }>();
   if (step === "products") return { groups: all, orders };
   const ids = all.map(({ id }) => id);
   const groups = [...all];
@@ -243,7 +243,7 @@ async function readOrdered(
     const found = await readInMerchantOrder(graphql, plan, id, saved);
     // Shopify sends a webhook for a collection that is not there now.
     if (!found) continue;
-    orders.set(id, found.order);
+    orders.set(id, { saved, order: found.order });
     groups.forEach((group, index) => {
       if (group.id === id) groups[index] = { ...group, ...found.item };
     });
@@ -273,8 +273,8 @@ async function saveBatch(run: Run, state: FileState, all: Group[]): Promise<File
       const groupsToSave = uniqueById(groups).filter(({ id }) => !refreshed.has(id));
       const saved = await saveItems(run, state, groupsToSave);
       for (const { id } of groupsToSave) {
-        const order = orders.get(id);
-        if (order) await updateMerchantOrder(run.client, run.shop, id, order);
+        const found = orders.get(id);
+        if (found) await updateMerchantOrder(run.client, run.shop, id, found.saved, found.order);
       }
       const next = after(refreshed.size + saved, groupsToSave.length - saved);
       await saveProgress(run, next);
@@ -282,12 +282,12 @@ async function saveBatch(run: Run, state: FileState, all: Group[]): Promise<File
     });
   } catch (error) {
     if (!isAboutData(error)) throw error;
-    if (groups.length > 1) {
-      const middle = Math.floor(groups.length / 2);
-      const next = await saveBatch(run, state, groups.slice(0, middle));
-      return saveBatch(run, next, groups.slice(middle));
+    if (all.length > 1) {
+      const middle = Math.floor(all.length / 2);
+      const next = await saveBatch(run, state, all.slice(0, middle));
+      return saveBatch(run, next, all.slice(middle));
     }
-    const id = groups[0]?.id ?? "";
+    const id = all[0]?.id ?? "";
     run.log(`skips ${id}: ${describeError(error)}`);
     const { lost = 0 } = state;
     const next = { ...after(0, 1), lost: (await isInCatalog(run, state, id)) ? lost + 1 : lost };

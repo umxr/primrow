@@ -77,10 +77,11 @@ const inOnlineStore = ({ publicationId }: Plan) =>
 
 /**
  * The orders that a merchant can select for a collection. The sort arguments give the same list,
- * also when the collection has the manual order now.
+ * also when the collection has the manual order now. We change the manual order ourselves. A product
+ * that moves between two pages would be absent, so there the pages have the order of the IDs.
  */
 const SORT_ARGUMENTS = {
-  MANUAL: "sortKey: MANUAL",
+  MANUAL: "sortKey: ID",
   MOST_RELEVANT: "sortKey: RELEVANCE",
   BEST_SELLING: "sortKey: BEST_SELLING",
   ALPHA_ASC: "sortKey: TITLE",

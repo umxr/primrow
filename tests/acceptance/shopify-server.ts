@@ -53,6 +53,10 @@ export interface FalseShop {
   refusesMetafields: boolean;
   /** The number of moves in each request that changes the order of a collection. */
   reorders: number[];
+  /** Runs at each page of the products of a collection. A change is then only in the next page. */
+  onCollectionPage?: (() => void) | undefined;
+  /** The number of the next changes of a collection that Shopify does without an answer. */
+  lostAnswers: number;
   /** While it is false, the app has no permission to change products and collections. */
   canWrite: boolean;
   operations: Operation[];
@@ -351,7 +355,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       const store = toRoot(
         shop.store,
         (first) => shop.pricePages.push(first),
-        (id) => shop.collectionPages.push(id),
+        (id) => {
+          shop.collectionPages.push(id);
+          shop.onCollectionPage?.();
+        },
       );
       const operations = toOperations(shop);
       const node = ({ id }: { id: string }) =>
@@ -362,7 +369,13 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         ...toCollectionChanges(shop),
         node: (args: { id: string }) => (node(args) as (args: object) => unknown)(args),
       };
-      reply(200, { data: await execute(query, variables, root) });
+      const data = await execute(query, variables, root);
+      if (shop.lostAnswers > 0 && String(query).startsWith("mutation")) {
+        shop.lostAnswers--;
+        response.destroy();
+        return;
+      }
+      reply(200, { data });
     } catch (error) {
       const code = error instanceof Refusal ? error.code : "GRAPHQL_PARSE_FAILED";
       if (!["ACCESS_DENIED", "THROTTLED"].includes(code)) mistakes.push(`${error}`);
@@ -409,6 +422,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         metafieldWrites: 0,
         refusesMetafields: false,
         reorders: [],
+        lostAnswers: 0,
         canWrite: true,
       };
       shops.set(domain, shop);
