@@ -276,7 +276,26 @@ curl -X PUT http://localhost:3000/v1/rules/draft \
 - **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
 - **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. In English, "shirt" and "shirts" are the same text. "T-shirt" is equal to "tshirt", and not to "t shirt".
 - **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
-- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. A search text or a collection can be in 5 rules.
+- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. A search text or a collection can be in 5 rules at the same time.
+
+#### Plan a rule for a sale
+
+A rule can have a start and an end:
+
+```json
+{
+  "queries": ["shirt"],
+  "pin": ["gid://shopify/Product/7"],
+  "startsAt": "2027-11-26T09:00:00Z",
+  "endsAt": "2027-11-30T09:00:00Z"
+}
+```
+
+- Save and publish the rule before its start. Shoppers then get it at the start, and lose it at the end. You do not need a request at these times.
+- Write each time with a time zone, such as `Z` or `+01:00`. One of the two can be absent.
+- A plan changes only its own rule. You can publish other changes before the start.
+- To see the list of a different time, add `at=2027-11-26T09:00:00Z` to a preview. The products, the prices and the stock are those of now.
+- Synonyms and redirects have no start and no end.
 
 #### Synonyms
 
