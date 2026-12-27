@@ -271,6 +271,8 @@ it("refuses days that are not correct", async () => {
 });
 
 it("counts an order that comes after the first count", async () => {
+  // The day of the search is over.
+  await visit(0, [{ search: "today", as: "a", total: 1 }]);
   await visit(1, [
     { search: "late", as: "a", total: 1 },
     { click: "a", product: 1 },
