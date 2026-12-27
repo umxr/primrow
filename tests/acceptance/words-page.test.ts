@@ -339,6 +339,27 @@ it("shows the draft of a different person and the alert before the next click", 
   ]);
 });
 
+it("shows the draft of a different person that comes after a publication before the next click", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  const makeBusy = await prepareBusy(page);
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  const release = await hold("**/v1/rules/draft", "GET");
+  const published = page.waitForResponse("**/v1/rules/publish");
+  await button("Publish").click();
+  await published;
+  // No alert comes, because the publication was correct.
+  await shop.save({ synonyms: [{ words: ["hat", "cap"] }] });
+  await makeBusy();
+  const answered = page.waitForResponse("**/v1/rules/draft");
+  release();
+  await (await answered).finished();
+  await sleep(200);
+  expect(await rowsOf("Synonyms")).toEqual(["hat = cap"]);
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
 it("publishes only the changes before the button", async () => {
   const shop = await newShop();
   await shop.save({});
