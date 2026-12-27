@@ -2,7 +2,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connectDatabase } from "../../apps/server/src/database.ts";
 import {
@@ -912,6 +912,383 @@ it("lets a developer replace the card and the full list", async () => {
   await go("/collections/summer");
   await page.getByText(`Own list of ${collection(SUMMER)}`).waitFor();
   expect(requests).toEqual([]);
+});
+
+/** A theme with a search field on each page, in a menu that cuts its content. */
+const withSearch = () => {
+  theme.layout = usual.layout.replace(
+    "<main>",
+    `<div style="overflow: hidden; height: 3em">
+      <form action="${theme.root.replace(/\/$/, "")}/search">
+        <input type="search" name="q" aria-label="Recherche">
+        <input type="hidden" name="type" value="product">
+      </form>
+    </div>{embed}<main>`,
+  );
+};
+const field = () => page.locator("input[name=q]");
+const options = () => page.getByRole("listbox", { name: "Suggestions" }).getByRole("option");
+const waitForOptions = (expected: string[]) =>
+  vi.waitFor(async () => {
+    const all = await options().allInnerTexts();
+    expect(all.map((one) => one.replace(/\s+/g, " ").trim())).toEqual(expected);
+  }, WAIT);
+const LINEN = ["Linen shirt 1 234,50 €", "Linen shirt blue 99,00 € 120,00 € Épuisé"];
+const SHOW_ALL = "Afficher tous les résultats";
+
+it("suggests products while the shopper writes", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().pressSequentially("lin", { delay: 20 });
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  expect(await field().getAttribute("role")).toBe("combobox");
+  expect(await field().getAttribute("aria-expanded")).toBe("true");
+  // One request for the products of the page. A fast person does not send one for each letter.
+  expect(requests.filter((one) => one.includes("/autocomplete")).length).toBeLessThan(3);
+
+  // The keyboard moves in the list, and the text of the shopper stays.
+  await field().press("ArrowDown");
+  await field().press("ArrowDown");
+  const active = page.getByRole("listbox").getByRole("option", { selected: true });
+  expect(await active.count()).toBe(1);
+  expect(await active.innerText()).toContain("Linen shirt blue");
+  expect(await field().getAttribute("aria-activedescendant")).toBe(await active.getAttribute("id"));
+  expect(await field().inputValue()).toBe("lin");
+  await field().press("ArrowUp");
+  await field().press("ArrowUp");
+  // This place is the field, and the last suggestion is before it.
+  expect(await active.count()).toBe(0);
+  await field().press("ArrowUp");
+  expect(await active.innerText()).toContain(SHOW_ALL);
+  // The key can also select a word of a Japanese text.
+  await field().dispatchEvent("keydown", { key: "ArrowUp", isComposing: true });
+  expect(await active.innerText()).toContain(SHOW_ALL);
+  const status = page.locator(".primrow-suggestions [role=status]");
+  expect(await status.textContent()).toBe("Suggestions : 2");
+  // The theme gets a key only when the list did not use it. The theme can have its own suggestions, and
+  // its menu closes with "Escape".
+  await field().evaluate((one) => {
+    for (const type of ["keydown", "keyup"]) {
+      one.closest("div")?.addEventListener(type, (event) => {
+        document.title += ` ${type}-${(event as KeyboardEvent).key}`;
+      });
+    }
+  });
+  await field().press("ArrowUp");
+  await field().press("ArrowDown");
+  await field().press("Escape");
+  await waitForOptions([]);
+  expect(await status.textContent()).toBe("");
+  expect(await field().getAttribute("aria-activedescendant")).toBe(null);
+  expect(await page.title()).toBe("Shop");
+  expect(await field().getAttribute("aria-expanded")).toBe("false");
+  expect(await field().inputValue()).toBe("lin");
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("Escape");
+  await field().press("Escape");
+  expect(await page.title()).toBe("Shop keydown-Escape keyup-Escape");
+  await field().fill("lin");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await page.evaluate(() => (document.title = "Shop"));
+  await field().press("ArrowDown");
+  // The browser must stay on the page, so that the test sees the key.
+  await context.route("**/products/*", (route) => route.fulfill({ status: 204 }));
+  const product = page.waitForRequest(`${shop.url}/products/linen-shirt`);
+  await field().press("Enter");
+  await product;
+  expect(await page.title()).toBe("Shop");
+});
+
+it("suggests products in a dialog, and before a theme that also uses the keys", async () => {
+  withSearch();
+  // The theme Horizon has such a dialog. The browser then ignores all that is not in the dialog.
+  theme.layout = theme.layout
+    .replace(/<div style[^>]*>/, "<dialog>")
+    .replace("</div>{embed}", "</dialog><button>Recherche</button>{embed}")
+    .replace(
+      "</head>",
+      `<script>
+        const keys = [];
+        for (const type of ["keydown", "keyup"]) {
+          document.addEventListener(type, ({ key }) => {
+            keys.push(type + "-" + key);
+            if (key === "Escape") document.querySelector("dialog input").value = "";
+          }, { capture: true });
+        }
+        addEventListener("click", ({ target }) => {
+          if (target.matches("button")) document.querySelector("dialog").showModal();
+        });
+      </script></head>`,
+    );
+  await go("/collections/socks");
+  const open = () => page.getByRole("button", { name: "Recherche" }).click();
+  await open();
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  await field().press("Escape");
+  await waitForOptions([]);
+  expect(await field().inputValue()).toBe("linen");
+  // The shopper closed the list, so the key opens it again and is not for the theme.
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // Two keys at the same time.
+  await page.keyboard.down("ArrowDown");
+  await page.keyboard.down("ArrowUp");
+  await page.keyboard.up("ArrowDown");
+  await page.keyboard.up("ArrowUp");
+  expect(await page.evaluate("keys")).toEqual([]);
+  // Without a list, the theme can use the key for its own suggestions.
+  await field().fill("qqqqqqqq");
+  await waitForOptions([]);
+  await pause(300);
+  await field().press("ArrowDown");
+  expect(await page.evaluate("keys")).toEqual(["keydown-ArrowDown", "keyup-ArrowDown"]);
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await options().nth(1).click();
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
+
+  // The same list is also for a field that is not in the dialog.
+  theme.layout = theme.layout.replace("<main>", `<form id="b" action="/search"></form><main>`);
+  theme.layout = theme.layout.replace(
+    "<main>",
+    `<input form="b" name="q" aria-label="Page"><main>`,
+  );
+  await go("/collections/socks");
+  await open();
+  await page.locator("dialog input[name=q]").fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await page.locator("dialog").evaluate((one) => (one as HTMLDialogElement).close());
+  await page.locator("input[form=b]").fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await options().first().click();
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+});
+
+it("uses a key one time, and a text that is already there", async () => {
+  withSearch();
+  theme.layout = theme.layout.replace(`name="q"`, `name="q" value="linen"`);
+  theme.layout = theme.layout.replace(`type="search"`, `type="text"`);
+  await go("/collections/socks");
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // The shopper holds the key.
+  await page.keyboard.down("Escape");
+  await page.keyboard.down("Escape");
+  await page.keyboard.up("Escape");
+  await waitForOptions([]);
+  // "Escape" before the answer.
+  await delay(/autocomplete/, 300);
+  await field().fill("line");
+  await pause(200);
+  await field().press("Escape");
+  await pause(500);
+  expect(await options().count()).toBe(0);
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  await context.route("**/products/*", (route) => route.fulfill({ status: 204 }));
+  loads = [];
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await pause(300);
+  expect(loads).toEqual(["/products/linen-shirt"]);
+
+  // One request for a text that a fast person writes.
+  requests = [];
+  await field().evaluate(async (one: HTMLInputElement) => {
+    for (const text of ["s", "so", "soc", "sock"]) {
+      one.value = text;
+      one.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  });
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+  expect(requests).toHaveLength(1);
+  // The browser can keep the page, and show it again with "back".
+  await page.evaluate(() => dispatchEvent(new Event("pagehide")));
+  expect(await options().count()).toBe(0);
+});
+
+it("keeps the list at the field, and on the screen", async () => {
+  await context.close();
+  await open({ viewport: { width: 800, height: 400 } });
+  withSearch();
+  theme.layout = theme.layout.replace("<main>", `<div style="height: 1000px"></div><main>`);
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+  const box = async (one: Locator) => {
+    const { x, y, width, height } = (await one.boundingBox()) ?? {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    };
+    return { top: y, bottom: y + height, right: x + width };
+  };
+  const list = page.getByRole("listbox");
+  // A small screen has little space below the field, but less above it.
+  await page.setViewportSize({ width: 300, height: 260 });
+  await vi.waitFor(async () => expect((await box(list)).right).toBeLessThanOrEqual(300), WAIT);
+  expect(Math.abs((await box(list)).top - (await box(field())).bottom)).toBeLessThan(2);
+  await page.setViewportSize({ width: 800, height: 400 });
+  // The last suggestion moves into the view of a list that is too long for the screen.
+  await field().press("ArrowUp");
+  expect((await box(options().last())).bottom).toBeLessThanOrEqual((await box(list)).bottom);
+  expect((await box(list)).bottom).toBeLessThanOrEqual(400);
+  await page.evaluate(() => scrollBy(0, 40));
+  await vi.waitFor(
+    async () =>
+      expect(Math.abs((await box(list)).top - (await box(field())).bottom)).toBeLessThan(2),
+    WAIT,
+  );
+
+  // A field at the end of the screen has its list above it.
+  theme.layout = theme.layout.replace("<h1>", `<div style="height: 330px"></div><h1>`);
+  theme.layout = theme.layout.replace("<h1>Products</h1>", "");
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+  const [above, below] = [await box(list), await box(field())];
+  expect(Math.abs(above.bottom - below.top)).toBeLessThan(2);
+  expect(above.top).toBeGreaterThanOrEqual(0);
+});
+
+it("suggests as many products as the merchant selected", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(6 + 1), WAIT);
+  theme.settings = { limit: 3 };
+  await go("/collections/socks");
+  await field().fill("sock");
+  await vi.waitFor(async () => expect(await options().count()).toBe(3 + 1), WAIT);
+  // The connection is data, and not HTML.
+  const key = `"><b title='`;
+  theme.connection = { ...connection, key };
+  await go("/collections/socks");
+  expect(await page.locator("primrow-suggestions").getAttribute("data-key")).toBe(key);
+});
+
+it("goes to all results, or to a product, with the mouse", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("linen");
+  await options().last().click();
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  theme.root = "/fr";
+  withSearch();
+  await go("/fr/collections/socks");
+  await field().fill("linen");
+  // The full place of a suggestion is a link, also for a new tab.
+  const place = await options().nth(1).boundingBox();
+  if (!place) throw new Error("The suggestion must have a place");
+  const position = { x: place.width - 5, y: 5 };
+  const tab = context.waitForEvent("page", WAIT);
+  await options()
+    .nth(1)
+    .click({ position, modifiers: ["ControlOrMeta"] });
+  await (await tab).waitForURL(`${shop.url}/fr/products/linen-shirt-blue`);
+  expect(page.url()).toBe(`${shop.url}/fr/collections/socks`);
+  await options().nth(1).click();
+  await page.waitForURL(`${shop.url}/fr/products/linen-shirt-blue`);
+});
+
+it("keeps the search field usable without suggestions", async () => {
+  withSearch();
+  await go("/collections/socks");
+  // The usual search, when no suggestion is active.
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // No products, no text, and a click on a different place.
+  await field().fill("qqqqqqqq");
+  await waitForOptions([]);
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().fill(" ");
+  await waitForOptions([]);
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await page.getByRole("heading", { name: "Products" }).click();
+  await waitForOptions([]);
+
+  // An old answer that comes after a newer text.
+  await context.route(/autocomplete.*q=linen/, async (route) => {
+    await pause(600);
+    await route.continue().catch(() => {});
+  });
+  await field().fill("linen");
+  await pause(200);
+  await field().fill("scarf");
+  await waitForOptions([`${ATTACK} 98,00 €`, SHOW_ALL]);
+  await pause(600);
+  expect(await options().count()).toBe(2);
+  expect(await page.title()).toBe("Shop");
+
+  // A new text, or a new list, has no active suggestion. The key then starts the search.
+  await field().press("ArrowDown");
+  await field().press("s");
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=scarfs&type=product`);
+  await go("/collections/socks");
+  await field().fill("scarf");
+  await waitForOptions([`${ATTACK} 98,00 €`, SHOW_ALL]);
+  await field().fill("linen");
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  await go("/collections/socks");
+
+  // Primrow does not answer, and the list has the products of the last text.
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await context.route(/autocomplete/, (route) => route.abort());
+  await field().fill("scarf");
+  await waitForOptions([]);
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=scarf&type=product`);
+  // The request of this page must not count for the next one.
+  await waitForTitles([ATTACK]);
+  theme.connection = undefined;
+  [requests] = [[]];
+  await go("/collections/socks");
+  await field().fill("linen");
+  await pause(500);
+  expect(requests).toEqual([]);
+  expect(await page.locator("primrow-suggestions").count()).toBe(0);
+});
+
+it("shows the suggestions in front of a small menu, also on a phone", async () => {
+  await context.close();
+  await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  withSearch();
+  await go("/collections/socks");
+  await field().tap();
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  const list = await page.getByRole("listbox").boundingBox();
+  const input = await field().boundingBox();
+  if (!list || !input) throw new Error("The list and the field must have a place");
+  expect(list.x).toBeGreaterThanOrEqual(0);
+  expect(list.x + list.width).toBeLessThanOrEqual(360);
+  expect(list.width).toBeGreaterThan(280);
+  expect(Math.abs(list.y - input.y - input.height)).toBeLessThan(12);
+  expect(list.height).toBeGreaterThan(150);
+  // A tap on a result operates in front of the theme.
+  await options().first().tap();
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
 });
 
 it("is small, usable on a phone, and has only files that Shopify accepts", async () => {

@@ -1,0 +1,60 @@
+{%- comment -%}
+  Products below the search field of the theme, while the shopper writes. Without Primrow, the field
+  operates as before.
+{%- endcomment -%}
+{%- assign connection = app.metafields.primrow.connection.value -%}
+{%- if connection.url != blank -%}
+  <primrow-suggestions
+    data-url="{{ connection.url | escape }}"
+    data-key="{{ connection.key | escape }}"
+    data-country="{{ localization.country.iso_code }}"
+    data-locale="{{ localization.language.iso_code }}"
+    data-root="{{ routes.root_url }}"
+    data-limit="{{ block.settings.limit }}"
+    data-all="{{ 'suggestions.all' | t | escape }}"
+    data-some="{{ 'suggestions.some' | t: number: 0 | escape }}"
+    {{ block.shopify_attributes }}
+  >
+    {%- comment -%} The script puts this part into a dialog, when the search field is in one. {%- endcomment -%}
+    <div class="primrow-suggestions">
+      <ul
+        id="primrow-suggestions"
+        role="listbox"
+        popover="manual"
+        aria-label="{{ 'suggestions.title' | t | escape }}"
+      ></ul>
+      <p role="status"></p>
+    </div>
+    <template>
+      <img data-field="image" alt="" sizes="3em" width="48" height="48">
+      <span>
+        <a data-field="link" tabindex="-1" href="?"><span data-field="title"></span></a><br>
+        <span data-field="from">{{ 'card.from' | t }}</span>
+        <span data-field="price"></span>
+        <s data-field="compareAt"></s>
+        <span data-field="soldOut">{{ 'card.sold_out' | t }}</span>
+      </span>
+    </template>
+    <script type="module" src="{{ 'primrow-suggestions.js' | asset_url }}"></script>
+  </primrow-suggestions>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Search suggestions",
+  "target": "body",
+  "stylesheet": "primrow-suggestions.css",
+  "settings": [
+    {
+      "type": "range",
+      "id": "limit",
+      "label": "Number of products",
+      "info": "Turn off the search suggestions of the theme, if it has them",
+      "min": 3,
+      "max": 10,
+      "step": 1,
+      "default": 6
+    }
+  ]
+}
+{% endschema %}

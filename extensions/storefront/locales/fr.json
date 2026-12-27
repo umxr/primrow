@@ -28,5 +28,10 @@
     "price": "Prix",
     "min": "Minimum",
     "max": "Maximum"
+  },
+  "suggestions": {
+    "title": "Suggestions",
+    "some": "Suggestions : {{ number }}",
+    "all": "Afficher tous les résultats"
   }
 }
