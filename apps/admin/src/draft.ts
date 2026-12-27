@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale, withoutPlace } from "./server.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
@@ -20,7 +21,8 @@ export function useDraft(callServer: CallServer, onLost: (message: string) => vo
 
   const show = useCallback((next: Draft) => {
     newest.current = next;
-    setDraft(next);
+    // Without a wait, because “Publish” sends this draft from now on.
+    flushSync(() => setDraft(next));
   }, []);
   const load = useCallback(async () => {
     const next = await callServer<Draft>("GET", "/v1/rules/draft");
@@ -54,7 +56,8 @@ export function useDraft(callServer: CallServer, onLost: (message: string) => vo
         await load().catch(() => {});
         if (isChange) failures.current++;
         const text = isStale(error) ? textOfStale : withoutPlace((error as Error).message);
-        setError(text);
+        // Before the next click, because the page shows the new draft already.
+        flushSync(() => setError(text));
         tellLost(text);
         return false;
       } finally {

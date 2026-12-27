@@ -505,6 +505,23 @@ describe("the draft", () => {
     expect(await page.getByRole("alert").count()).toBe(0);
   });
 
+  it("shows the rules of a different person and the alert before the next click", async () => {
+    const shop = await newShop();
+    const makeBusy = await prepareBusy(page);
+    await openSummer(shop);
+    await waitForOrder(...USUAL);
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await makeBusy();
+    const answered = waitForList();
+    await ruleOf(HAT).selectOption("Pin");
+    await answered;
+    // Without a wait, because “Publish” sends these rules from now on.
+    expect(await titles()).toEqual([BELT, LINEN, COTTON, HAT, COAT]);
+    expect(await page.getByRole("alert").allTextContents()).toEqual([
+      expect.stringContaining("different person"),
+    ]);
+  });
+
   it("saves all actions of a fast person, also when the server is slow", async () => {
     const shop = await newShop();
     await openSummer(shop);
