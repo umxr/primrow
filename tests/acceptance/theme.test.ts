@@ -1,0 +1,571 @@
+// UMA-312: a theme of Shopify shows the products of Primrow, and those of Shopify without Primrow.
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { connectDatabase } from "../../apps/server/src/database.ts";
+import {
+  createCatalog,
+  createKeys,
+  migrate,
+  type Product,
+  type StoreId,
+} from "../../packages/core/src/index.ts";
+import { startBrowser } from "./browser.ts";
+import { shareOpenSearch } from "./opensearch.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { EXTENSION, startTheme, type Theme } from "./theme.ts";
+
+const WAIT = { timeout: 5000 };
+const MARKET = "gid://shopify/Market/1";
+const [SUMMER, SOCKS] = [11, 12];
+const ATTACK = `Scarf <img src=x onerror="document.title='attack'">`;
+const SHIRTS = ["Linen shirt", "Linen shirt blue", ATTACK];
+const TITLES = [...SHIRTS, ...Array.from({ length: 50 }, (_, i) => `Sock ${i + 10}`)];
+const handleOf = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const idOf = (title: string) => `gid://shopify/Product/${TITLES.indexOf(title) + 1}`;
+
+const toProduct = (title: string, index: number): Product => {
+  const price = { amount: index === 0 ? "1234.50" : `${100 - index}.00`, currency: "EUR" };
+  return {
+    id: idOf(title),
+    handle: { en: handleOf(title) },
+    title: { en: title },
+    description: { en: "" },
+    vendor: "Example",
+    productType: { en: "" },
+    tags: [],
+    images: [
+      {
+        url: `https://cdn.example.com/${index}.jpg?v=1`,
+        ...(index === 1 && { alt: { en: "A blue shirt" } }),
+      },
+    ],
+    publishedIn: [MARKET],
+    metafields: {},
+    variants: [
+      {
+        id: `gid://shopify/ProductVariant/${index + 1}`,
+        sku: "",
+        available: index !== 1,
+        options: [],
+        prices: {
+          [MARKET]: index === 1 ? { ...price, compareAt: "120.00" } : price,
+        },
+      },
+    ],
+  };
+};
+
+let database: TestDatabase;
+let pool: ReturnType<typeof connectDatabase>;
+let server: PrimrowServer;
+let browser: Browser;
+let usual: Theme;
+let theme: Theme;
+let shop: Awaited<ReturnType<typeof startTheme>>;
+let connection: { url: string; key: string };
+
+const collection = (id: number) => `gid://shopify/Collection/${id}`;
+
+beforeAll(async () => {
+  browser = await startBrowser();
+  const [postgres, engine] = await Promise.all([startPostgres(), shareOpenSearch()]);
+  database = postgres;
+  pool = connectDatabase(database.url);
+  await migrate(pool);
+  const catalog = createCatalog(pool);
+  const id: StoreId = await catalog.createStore({ defaultLocale: "en" });
+  const store = catalog.forStore(id);
+  await store.saveMarkets([{ id: MARKET, currency: "EUR", countries: ["FR", "CH"] }]);
+  await store.saveProducts(TITLES.map(toProduct));
+  await store.saveCollections([
+    { id: collection(SUMMER), title: { en: "Summer" }, productIds: SHIRTS.map(idOf) },
+    { id: collection(SOCKS), title: { en: "Socks" }, productIds: TITLES.slice(3).map(idOf) },
+  ]);
+  server = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url);
+  await server.start();
+  const keys = createKeys(pool);
+  const { key } = await keys.create(id, { type: "public", name: "Theme" });
+  const { key: secret } = await keys.create(id, { type: "secret", name: "Test" });
+  connection = { url: server.url, key };
+  const send = async (method: string, path: string, body: object) => {
+    const answer = await fetch(`${server.url}/v1/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(answer.status).toBe(200);
+    return (await answer.json()) as { version: number };
+  };
+  const { version } = await send("PUT", "rules/draft", {
+    rules: [{ collections: [collection(SUMMER)], pin: [idOf(ATTACK)] }],
+    redirects: [
+      { queries: ["delivery"], url: "/pages/delivery" },
+      { queries: ["loop"], url: "/search?q=loop" },
+      { queries: ["sock"], url: "/search?q=socks" },
+      { queries: ["north"], url: "/search?q=south" },
+      { queries: ["south"], url: "/search?q=north" },
+      { queries: ["spring"], url: "/search?q=autumn" },
+      { queries: ["autumn"], url: "/search?q=winter" },
+      { queries: ["winter"], url: "/search?q=spring" },
+      { queries: ["sale"], url: "/search?q=linen" },
+      { queries: ["home"], url: "/fr?from=search" },
+    ],
+  });
+  await send("POST", "rules/publish", { version });
+
+  const layout = await readFile(new URL("./theme.html", import.meta.url), "utf8");
+  // Shopify has a different order, so that a test sees which products the page shows.
+  const products = TITLES.toReversed().map((title) => ({
+    handle: handleOf(title),
+    title,
+    price: 100,
+  }));
+  const collections = { summer: SUMMER, socks: SOCKS, all: 0, vendors: 0, types: 0 };
+  usual = { connection, products, collections, country: "FR", language: "fr", root: "/", layout };
+  theme = { ...usual };
+  shop = await startTheme(theme);
+  const first = async () => {
+    const query = new URLSearchParams({ key, market: MARKET, locale: "en" });
+    const list = encodeURIComponent(collection(SUMMER));
+    const answer = await fetch(`${server.url}/v1/collections/${list}/products?${query}`);
+    return ((await answer.json()) as { products?: { id: string }[] }).products?.[0]?.id;
+  };
+  await vi.waitFor(async () => expect(await first()).toBe(idOf(ATTACK)), { timeout: 30_000 });
+}, 120_000);
+afterAll(async () => {
+  await Promise.all([browser?.close(), shop?.close(), server?.crash(), pool?.end()]);
+  await database?.stop();
+});
+
+let context: BrowserContext;
+let page: Page;
+let errors: string[];
+/** The requests to Primrow. */
+let requests: string[];
+/** The pages of the shop that the browser loaded. */
+let loads: string[];
+async function open(options: Parameters<Browser["newContext"]>[0] = {}) {
+  context = await browser.newContext(options);
+  page = await context.newPage();
+  page.setDefaultTimeout(WAIT.timeout);
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (one) => {
+    if (one.url().startsWith(server.url)) requests.push(one.url());
+    if (one.isNavigationRequest()) loads.push(one.url().slice(shop.url.length));
+  });
+  await context.route("https://cdn.example.com/**", (route) => route.fulfill({ body: "" }));
+}
+beforeEach(async () => {
+  [errors, requests, loads] = [[], [], []];
+  Object.assign(theme, usual);
+  await open();
+});
+afterEach(async () => {
+  await context.close();
+  expect(errors).toEqual([]);
+});
+
+const go = (path: string) => page.goto(shop.url + path);
+/** The products that the shopper sees. */
+const titles = () => page.getByRole("listitem").getByRole("heading").allTextContents();
+const waitForTitles = (expected: string[], wait = WAIT) =>
+  vi.waitFor(async () => expect((await titles()).map((one) => one.trim())).toEqual(expected), wait);
+/** The products on one page of the collection "socks". */
+const socks = (number: number) => TITLES.slice(3).slice((number - 1) * 24, number * 24);
+const shopify = (number: number) =>
+  theme.products.slice((number - 1) * 24, number * 24).map(({ title }) => title);
+/** Lets a wrong script show its fault, such as a page that loads again. */
+const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
+const byPrice = [...SHIRTS.slice(1).toReversed(), "Linen shirt"];
+const link = (name: string) => page.getByRole("link", { name, exact: true });
+const FROM_SHOPIFY = [ATTACK, "Linen shirt blue", "Linen shirt"];
+
+it("shows the products of a search, with the prices of the country", async () => {
+  await go("/search?q=linen&utm_source=mail");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  const [first, second] = [0, 1].map((at) => page.getByRole("listitem").nth(at));
+  await first?.getByText(/^1\s234,50\s€$/).waitFor();
+  await second?.getByText(/^99,00\s€$/).waitFor();
+  await second?.getByText(/^120,00\s€$/).waitFor();
+  await second?.getByText("Épuisé").waitFor();
+  expect(await first?.getByText("Épuisé").count()).toBe(0);
+  await page.getByRole("status").getByText("Produits : 2").waitFor();
+  expect(await first?.getByRole("img").count()).toBe(0);
+  expect(await first?.locator("img").getAttribute("src")).toContain("0.jpg?v=1&width=");
+  await second?.getByRole("img", { name: "A blue shirt" }).waitFor();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).not.toContain("utm_source");
+  await first?.getByRole("link").click();
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+
+  theme.country = "CH";
+  await go("/search?q=linen");
+  await page.getByText(/^1.234\.50\s€$/).waitFor();
+});
+
+it("shows a collection in the order of the merchant, and sorts it", async () => {
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(await page.title()).toBe("Shop");
+  const sort = page.getByRole("combobox", { name: "Trier par" });
+  await sort.focus();
+  await sort.selectOption({ label: "Prix : croissant" });
+  await waitForTitles(byPrice);
+  expect(page.url()).toBe(`${shop.url}/collections/summer?sort=price_asc`);
+  expect(await sort.evaluate((one) => one === document.activeElement)).toBe(true);
+
+  // The address keeps the order.
+  await page.reload();
+  await waitForTitles(byPrice);
+  expect(await sort.inputValue()).toBe("price_asc");
+  await sort.selectOption({ index: 0 });
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(page.url()).toBe(`${shop.url}/collections/summer`);
+
+  await go("/collections/all");
+  await page.getByRole("status").getByText("Produits : 53").waitFor();
+});
+
+it("shows each page of a long list, and goes back", async () => {
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+  expect(await link("Page précédente").count()).toBe(0);
+  await link("Page suivante").click();
+  await waitForTitles(socks(2));
+  expect(page.url()).toBe(`${shop.url}/collections/socks?page=2`);
+  // A person without a mouse continues at the start of the list.
+  expect(await page.getByRole("status").evaluate((one) => one === document.activeElement)).toBe(
+    true,
+  );
+  await link("Page suivante").click();
+  await waitForTitles(socks(3));
+  expect(await link("Page suivante").count()).toBe(0);
+  await page.goBack();
+  await waitForTitles(socks(2));
+  // A new order starts at the first page.
+  await page.getByRole("combobox").selectOption("price_desc");
+  await waitForTitles(socks(1));
+  expect(page.url()).toBe(`${shop.url}/collections/socks?sort=price_desc`);
+
+  // An old link to a page that is not there now.
+  await go("/collections/socks?page=99");
+  await page.getByRole("status").getByText("Produits : 50").waitFor();
+  expect(await link("Page suivante").count()).toBe(0);
+  await link("Page précédente").click();
+  await waitForTitles(socks(3));
+  // Primrow gives the first 10,000 products only, and page 417 has products after them.
+  await context.route(`${server.url}/**`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), total: 10_050 } });
+  });
+  await go("/collections/all?page=416");
+  await page.getByRole("status").getByText("Produits : 10050").waitFor();
+  expect(await link("Page suivante").count()).toBe(0);
+  expect(await link("Page précédente").getAttribute("href")).toContain("page=415");
+});
+
+it("goes back while Primrow prepares an answer", async () => {
+  await go("/collections/summer");
+  const merchant = [ATTACK, "Linen shirt", "Linen shirt blue"];
+  await waitForTitles(merchant);
+  await context.route(/price_asc/, async (route) => {
+    await pause(500);
+    await route.continue().catch(() => {});
+  });
+  await page.getByRole("combobox").selectOption("price_asc");
+  expect(page.url()).toContain("price_asc");
+  await page.goBack();
+  await pause(1000);
+  expect(page.url()).toBe(`${shop.url}/collections/summer`);
+  await waitForTitles(merchant);
+  expect(await page.getByRole("combobox").inputValue()).toBe("");
+  expect(await page.locator("[aria-busy]").count()).toBe(0);
+  expect(loads).toHaveLength(1);
+});
+
+it("lets the shopper go to a product while Primrow does not answer", async () => {
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await context.route(`${server.url}/**`, () => {});
+  await context.route("**/products/*", async (route) => {
+    await pause(3000);
+    await route.continue();
+  });
+  await page.getByRole("combobox").selectOption("price_asc");
+  await link("Linen shirt").click({ noWaitAfter: true });
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+  expect(loads).toEqual(["/collections/summer", "/products/linen-shirt"]);
+});
+
+it("shows the products of Shopify after a click that does not leave the page", async () => {
+  // The link gives a file, for example.
+  await context.route("**/file", (route) => route.fulfill({ status: 204 }));
+  theme.layout = theme.layout.replace("{block}", `<a href="/file">File</a>{block}`);
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await context.route(`${server.url}/**`, () => {});
+  await page.getByRole("combobox").selectOption("price_asc");
+  await link("File").click();
+  await waitForTitles(shopify(1), { timeout: 15_000 });
+  expect(page.url()).toContain("sort=price_asc");
+});
+
+it("does not load the page again when a theme removes the block", async () => {
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await context.route(`${server.url}/**`, () => {});
+  await page.getByRole("combobox").selectOption("price_asc");
+  loads = [];
+  await page.locator("primrow-results").evaluate((one) => one.remove());
+  await pause(500);
+  expect(loads).toEqual([]);
+});
+
+it("tells that no product has all the words, and shows a page in place of products", async () => {
+  const partial = page.getByText("Aucun produit ne contient tous ces mots");
+  await go("/search?q=linen");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  expect(await partial.isVisible()).toBe(false);
+  await go("/search?q=linen+shirt+zebra+umbrella");
+  await partial.waitFor();
+  await go("/search?q=qqqqqqqq");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect(await titles()).toEqual([]);
+  await go("/search?q=delivery");
+  await page.waitForURL(`${shop.url}/pages/delivery`);
+  // The same search, from the page that it shows.
+  loads = [];
+  await page.evaluate(() => location.assign("/search?q=delivery"));
+  await vi.waitFor(() => expect(loads).toEqual(["/search?q=delivery", "/pages/delivery"]), WAIT);
+  await page.waitForURL(`${shop.url}/pages/delivery`);
+  theme.root = "/fr";
+  await go("/fr/search?q=delivery");
+  await page.waitForURL(`${shop.url}/fr/pages/delivery`);
+  await go("/fr/search?q=home");
+  await page.waitForURL(`${shop.url}/fr?from=search`);
+  await go("/fr/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(await link("Linen shirt").getAttribute("href")).toMatch(/\d\/fr\/products\/linen-shirt$/);
+});
+
+it("goes to a different search, also from that search", async () => {
+  const linen = ["Linen shirt", "Linen shirt blue"];
+  await go("/search?q=linen");
+  await waitForTitles(linen);
+  await page.evaluate(() => location.assign("/search?q=sale"));
+  await vi.waitFor(() => expect(loads).toHaveLength(3), WAIT);
+  await waitForTitles(linen);
+  expect(page.url()).toBe(`${shop.url}/search?q=linen`);
+});
+
+it("does not go to a page again and again", async () => {
+  // A theme can hide the last address from the script.
+  theme.layout = theme.layout.replace("<meta", `<meta name="referrer" content="origin"><meta`);
+  for (const [words, count, last] of [
+    ["loop", 1, "loop"],
+    ["loop&sort=price_asc", 1, "loop&sort=price_asc"],
+    ["sock", 2, "socks"],
+    ["north", 2, "south"],
+    ["spring", 3, "winter"],
+  ] as const) {
+    loads = [];
+    await go(`/search?q=${words}`).catch(() => {});
+    await vi.waitFor(() => expect(loads.length).toBeGreaterThanOrEqual(count), WAIT);
+    await page.locator("[data-state=ready]").waitFor();
+    await pause(300);
+    expect(loads).toHaveLength(count);
+    expect(page.url()).toBe(`${shop.url}/search?q=${last}`);
+  }
+  // A browser can refuse to keep data.
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      get() {
+        throw new Error("Refused");
+      },
+    });
+  });
+  loads = [];
+  await go("/search?q=north");
+  await page.locator("[data-state=ready]").waitFor();
+  await pause(300);
+  expect(loads).toHaveLength(1);
+});
+
+it("shows the products of Shopify for a tag, a vendor and a type", async () => {
+  // Shopify made this selection of products, and Primrow does not know it.
+  for (const path of ["summer/blue", "vendors?q=delivery", "types?q=delivery"]) {
+    await go(`/collections/${path}`);
+    await waitForTitles(shopify(1));
+  }
+  expect(requests).toEqual([]);
+});
+
+it("shows the products of Shopify when Primrow does not answer", async () => {
+  const primrow = `${server.url}/**`;
+  const expectShopify = async () => {
+    await waitForTitles(FROM_SHOPIFY.slice(1));
+    await page.getByText("Shopify 1.00").first().waitFor();
+    expect(await page.getByRole("combobox").count()).toBe(0);
+  };
+  for (const fail of [
+    (route: { abort(): Promise<void> }) => route.abort(),
+    // No answer.
+    () => {},
+  ]) {
+    await context.route(primrow, fail);
+    await go("/search?q=linen");
+    await expectShopify();
+    await context.unroute(primrow);
+  }
+  // An order that Primrow does not know, and a wrong key.
+  await go("/search?q=linen&sort=unknown");
+  await expectShopify();
+  theme.connection = { ...connection, key: "pk_unknown" };
+  await go("/search?q=linen");
+  await expectShopify();
+  // The merchant did not connect the app.
+  theme.connection = undefined;
+  await go("/search?q=linen");
+  await expectShopify();
+  theme.connection = connection;
+  // The browser cannot get the script.
+  await context.route("**/assets/*.js", (route) => route.abort());
+  await go("/search?q=linen");
+  await expectShopify();
+  await context.unroute("**/assets/*.js");
+
+  // A text in the name of a product is not HTML.
+  theme.connection = undefined;
+  await go("/search?q=scarf");
+  await waitForTitles([ATTACK]);
+  expect(await page.title()).toBe("Shop");
+});
+
+it("shows the next page of Shopify when Primrow stops while the shopper is on the page", async () => {
+  const primrow = `${server.url}/**`;
+  await go("/collections/socks");
+  await waitForTitles(TITLES.slice(3, 27));
+  await context.route(primrow, (route) => route.abort());
+  await link("Page suivante").click();
+  await waitForTitles(shopify(2));
+  expect(page.url()).toBe(`${shop.url}/collections/socks?page=2`);
+  // The shopper does not wait for Primrow before the page loads.
+  requests = [];
+  await page.goBack();
+  await waitForTitles(shopify(1));
+  expect(requests).toHaveLength(1);
+
+  // The link to the content of a page adds the last part.
+  await context.unroute(primrow);
+  await go("/pages/delivery");
+  await go("/collections/socks#main");
+  await waitForTitles(socks(1));
+  await context.route(primrow, () => {});
+  [requests, loads] = [[], []];
+  await link("Page suivante").click();
+  await waitForTitles(shopify(2), { timeout: 10_000 });
+  await pause(500);
+  expect(loads).toHaveLength(1);
+  expect(requests).toHaveLength(2);
+  // The browser does not load the page again for an address with "#", but the script must.
+  await page.goBack();
+  expect(page.url()).toContain("#main");
+  await waitForTitles(shopify(1), { timeout: 10_000 });
+});
+
+it("loads the page one time when the script is late and Primrow does not answer", async () => {
+  await context.route(`${server.url}/**`, () => {});
+  await context.route("**/assets/primrow-results.js", async (route) => {
+    await pause(1500);
+    await route.continue();
+  });
+  const end = page.waitForEvent("requestfailed", (one) => one.url().startsWith(server.url));
+  await go("/collections/socks");
+  await waitForTitles(shopify(1));
+  await end;
+  await pause(500);
+  await waitForTitles(shopify(1));
+  expect(loads).toHaveLength(1);
+
+  // The answer comes when the shopper sees the products of Shopify. They must not change then.
+  await context.unroute(`${server.url}/**`);
+  await context.route(`${server.url}/**`, async (route) => {
+    await pause(1400);
+    await route.continue();
+  });
+  const answer = page.waitForEvent("requestfinished", (one) => one.url().startsWith(server.url));
+  await go("/collections/socks");
+  await answer;
+  await pause(300);
+  await waitForTitles(shopify(1));
+  expect(loads).toHaveLength(2);
+});
+
+it("operates without JavaScript", async () => {
+  await context.close();
+  await open({ javaScriptEnabled: false });
+  await go("/collections/socks");
+  await waitForTitles(shopify(1));
+  await link("Page suivante").click();
+  await waitForTitles(shopify(2));
+});
+
+it("lets a developer replace the card and the full list", async () => {
+  const { layout } = theme;
+  const merchant = [ATTACK, "Linen shirt", "Linen shirt blue"];
+  theme.layout = layout.replace(
+    "{block}",
+    `<script>addEventListener("primrow:results", (event) => {
+        document.title = event.detail.total + " products";
+      });</script>
+      <template id="primrow-card"><li><h4 data-field="title"></h4><b>Own</b></li></template>{block}`,
+  );
+  await go("/collections/summer");
+  await waitForTitles(merchant);
+  expect(await page.getByText("Own", { exact: true }).count()).toBe(3);
+  expect(await page.title()).toBe("3 products");
+  // This element is not a template.
+  theme.layout = layout.replace("{block}", `<div id="primrow-card"></div>{block}`);
+  await go("/collections/summer");
+  await waitForTitles(merchant);
+  requests = [];
+
+  theme.layout = layout.replace(
+    "{block}",
+    `<script>customElements.define("primrow-results", class extends HTMLElement {
+        connectedCallback() { this.replaceChildren("Own list of " + this.dataset.collection); }
+      });</script>{block}`,
+  );
+  await go("/collections/summer");
+  await page.getByText(`Own list of ${collection(SUMMER)}`).waitFor();
+  expect(requests).toEqual([]);
+});
+
+it("is small, usable on a phone, and has only files that Shopify accepts", async () => {
+  await context.close();
+  await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  const { scroll, client } = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+  }));
+  expect(scroll).toBeLessThanOrEqual(client);
+
+  const files = await readdir(EXTENSION, { recursive: true, withFileTypes: true });
+  let size = 0;
+  for (const file of files.filter((one) => one.isFile())) {
+    const folder = file.parentPath.slice(EXTENSION.length + 1);
+    if (!folder) continue;
+    expect(["assets", "blocks", "snippets", "locales"]).toContain(folder);
+    if (file.name.endsWith(".js")) {
+      size += gzipSync(await readFile(join(file.parentPath, file.name))).length;
+    }
+  }
+  expect(size).toBeGreaterThan(500);
+  expect(size).toBeLessThan(20_000);
+});

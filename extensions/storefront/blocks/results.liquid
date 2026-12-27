@@ -1,0 +1,117 @@
+{%- comment -%}
+  The products of a search or a collection. The page always contains the products of Shopify. The
+  shopper sees them when Primrow does not answer in time, and without JavaScript. The page
+  "/collections/all" has no number, and Primrow then gives all products. Primrow does not know the
+  products of a tag, a vendor or a type, so those pages have only the products of Shopify.
+{%- endcomment -%}
+{%- liquid
+  assign connection = app.metafields.primrow.connection.value
+  assign limit = block.settings.limit
+  assign is_search = false
+  if request.page_type == 'search'
+    assign is_search = true
+  endif
+  assign is_ours = true
+  if connection.url == blank or current_tags.size > 0 or collection.current_vendor or collection.current_type
+    assign is_ours = false
+  endif
+-%}
+<primrow-results
+  {% if is_ours %}data-url="{{ connection.url | escape }}" data-key="{{ connection.key | escape }}"{% endif %}
+  data-country="{{ localization.country.iso_code }}"
+  data-locale="{{ localization.language.iso_code }}"
+  data-root="{{ routes.root_url }}"
+  data-limit="{{ limit }}"
+  data-timeout="2000"
+  {% if collection.id > 0 %}data-collection="gid://shopify/Collection/{{ collection.id }}"{% endif %}
+  {{ block.shopify_attributes }}
+>
+  {%- if is_ours -%}
+    <link rel="preconnect" href="{{ connection.url | escape }}" crossorigin>
+    <script type="module" src="{{ 'primrow-results.js' | asset_url }}"></script>
+    <script>
+      {
+        const own = document.currentScript.parentElement;
+        own.dataset.state = "loading";
+        // The script of Primrow can also be missing.
+        setTimeout(() => {
+          if (own.dataset.state === "loading") own.dataset.state = "shop";
+        }, 2500);
+      }
+    </script>
+  {%- elsif request.design_mode and connection.url == blank -%}
+    <p>
+      Open the Primrow app one time. Primrow connects this block some minutes after the import of the catalog. The
+      shoppers see the products of Shopify until then.
+    </p>
+  {%- endif -%}
+  <div data-part="primrow">
+    <div class="primrow-bar">
+      <p
+        role="status"
+        tabindex="-1"
+        data-part="status"
+        data-some="{{ 'results.some' | t: number: 0 | escape }}"
+        data-none="{{ 'results.none' | t | escape }}"
+      ></p>
+      <label>
+        {{ 'results.sort' | t }}
+        <select data-part="sort" autocomplete="off">
+          <option value="">
+            {%- if is_search %}{{ 'results.relevance' | t }}{% else %}{{ 'results.featured' | t }}{% endif -%}
+          </option>
+          <option value="price_asc">{{ 'results.price_asc' | t }}</option>
+          <option value="price_desc">{{ 'results.price_desc' | t }}</option>
+        </select>
+      </label>
+    </div>
+    <p data-part="partial" hidden>{{ 'results.partial' | t }}</p>
+    <ul class="primrow-grid" role="list" data-part="products" aria-label="{{ 'results.products' | t | escape }}"></ul>
+    <nav class="primrow-pages" data-part="pages" aria-label="{{ 'results.pages' | t | escape }}">
+      <a data-part="previous" href="?" rel="prev" hidden>{{ 'results.previous' | t }}</a>
+      <a data-part="next" href="?" rel="next" hidden>{{ 'results.next' | t }}</a>
+    </nav>
+    <template data-part="card">{% render 'primrow-card' %}</template>
+  </div>
+  <div data-part="shop">
+    {%- if is_search -%}
+      {%- paginate search.results by limit -%}
+        <ul class="primrow-grid" role="list" aria-label="{{ 'results.products' | t | escape }}">
+          {%- for item in search.results -%}
+            {%- if item.object_type == 'product' -%}{% render 'primrow-card', item: item %}{%- endif -%}
+          {%- endfor -%}
+        </ul>
+        {% render 'primrow-pages', paginate: paginate %}
+      {%- endpaginate -%}
+    {%- else -%}
+      {%- paginate collection.products by limit -%}
+        <ul class="primrow-grid" role="list" aria-label="{{ 'results.products' | t | escape }}">
+          {%- for item in collection.products -%}
+            {% render 'primrow-card', item: item %}
+          {%- endfor -%}
+        </ul>
+        {% render 'primrow-pages', paginate: paginate %}
+      {%- endpaginate -%}
+    {%- endif -%}
+  </div>
+</primrow-results>
+
+{% schema %}
+{
+  "name": "Primrow products",
+  "target": "section",
+  "stylesheet": "primrow.css",
+  "enabled_on": { "templates": ["search", "collection"] },
+  "settings": [
+    {
+      "type": "range",
+      "id": "limit",
+      "label": "Products on one page",
+      "min": 12,
+      "max": 48,
+      "step": 4,
+      "default": 24
+    }
+  ]
+}
+{% endschema %}

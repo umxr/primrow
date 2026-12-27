@@ -13,7 +13,7 @@
     "dev:shopify": "pnpm --filter @primrow/admin build && pnpm --filter @primrow/server dev:shopify",
     "lint": "biome ci .",
     "format": "biome check --write .",
-    "typecheck": "pnpm -r typecheck && tsc -p tests",
+    "typecheck": "pnpm -r typecheck && tsc -p extensions && tsc -p tests",
     "test": "./scripts/start-docker.sh && vitest run ${TEST_PART:+--shard=$TEST_PART}",
     "build": "pnpm -r build",
     "check": "./scripts/check.sh",
@@ -26,6 +26,7 @@
     "@biomejs/biome": "2.6.11",
     "@types/node": "^24.0.0",
     "graphql": "^16.15.0",
+    "liquidjs": "10.31.0",
     "playwright-core": "~1.66.1",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

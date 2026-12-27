@@ -1,0 +1,7 @@
+{%- comment -%} The links to the other pages of Shopify. {%- endcomment -%}
+{%- if paginate.pages > 1 -%}
+  <nav class="primrow-pages" aria-label="{{ 'results.pages' | t | escape }}">
+    {% if paginate.previous %}<a rel="prev" href="{{ paginate.previous.url }}">{{ 'results.previous' | t }}</a>{% endif %}
+    {% if paginate.next %}<a rel="next" href="{{ paginate.next.url }}">{{ 'results.next' | t }}</a>{% endif %}
+  </nav>
+{%- endif -%}

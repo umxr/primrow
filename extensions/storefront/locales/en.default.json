@@ -1,0 +1,17 @@
+{
+  "results": {
+    "products": "Products",
+    "some": "Products: {{ number }}",
+    "none": "No products found",
+    "partial": "No product has all these words. These products have some of them.",
+    "sort": "Sort by",
+    "relevance": "Best match",
+    "featured": "Featured",
+    "price_asc": "Price: low to high",
+    "price_desc": "Price: high to low",
+    "pages": "Pages",
+    "previous": "Previous page",
+    "next": "Next page"
+  },
+  "card": { "from": "From", "sold_out": "Sold out" }
+}

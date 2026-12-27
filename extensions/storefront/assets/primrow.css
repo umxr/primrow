@@ -1,0 +1,84 @@
+/* The theme gives the fonts and the colors. */
+primrow-results {
+  --primrow-column: 10rem;
+  --primrow-gap: 1rem;
+  --primrow-image-ratio: 1;
+  display: block;
+}
+primrow-results [hidden],
+primrow-results[data-state="loading"] [data-part="shop"],
+primrow-results[data-state="ready"] [data-part="shop"],
+primrow-results[data-state="shop"] [data-part="primrow"],
+primrow-results:not([data-state]) [data-part="primrow"] {
+  /* biome-ignore lint/complexity/noImportantStyles: a rule of the theme must not show them. */
+  display: none !important;
+}
+/* The rest of the page must not move when the products come. */
+primrow-results[data-state="loading"] {
+  min-height: 100vh;
+}
+primrow-results[data-state="loading"] [data-part="primrow"] {
+  visibility: hidden;
+}
+primrow-results [data-part="products"] {
+  transition: opacity 0.2s 0.3s;
+}
+primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
+  /* A text must stay easy to read. */
+  opacity: 0.7;
+}
+.primrow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--primrow-gap);
+}
+.primrow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--primrow-column), 100%), 1fr));
+  gap: calc(2 * var(--primrow-gap)) var(--primrow-gap);
+  margin: var(--primrow-gap) 0;
+  padding: 0;
+  list-style: none;
+}
+.primrow-card {
+  position: relative;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.primrow-card__image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: var(--primrow-image-ratio);
+  object-fit: contain;
+}
+.primrow-card__title {
+  margin: 0.5rem 0 0;
+  font-size: 1em;
+}
+/* The full card is a link, but its name is only the title. */
+.primrow-card__link::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.primrow-card p {
+  margin: 0.25rem 0 0;
+}
+.primrow-pages {
+  display: flex;
+  justify-content: center;
+  gap: var(--primrow-gap);
+}
+@media (min-width: 48rem) {
+  primrow-results {
+    --primrow-column: 15rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  primrow-results [data-part="products"] {
+    transition-duration: 0s;
+  }
+}
