@@ -195,6 +195,9 @@ it("tells a search one time, and each click with its place on all pages", async 
   expect(second).toMatchObject({ ...click, product_id: last, position: 3 });
   expect(third).toMatchObject({ ...click, product_id: gid("Product", 2), position: 2 });
   expect(sent).toHaveLength(3);
+  // The pixel of the cart and the orders needs both.
+  const visit = await page.evaluate(() => localStorage.getItem("primrow:session"));
+  expect(JSON.parse(visit ?? "")).toMatchObject({ id: session, country: "GB" });
 });
 
 it("tells nothing before the consent, and forgets the visit after it ends", async () => {
