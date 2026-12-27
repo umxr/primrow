@@ -75,6 +75,25 @@ const translationFields = ({ translations }: Plan) =>
 const inOnlineStore = ({ publicationId }: Plan) =>
   `isInOnlineStore: publishedOnPublication(publicationId: ${quote(publicationId)})`;
 
+/**
+ * The orders that a merchant can select for a collection. The sort arguments give the same list,
+ * also when the collection has the manual order now. We change the manual order ourselves. A product
+ * that moves between two pages would be absent, so there the pages have the order of the IDs.
+ */
+const SORT_ARGUMENTS = {
+  MANUAL: "sortKey: ID",
+  MOST_RELEVANT: "sortKey: RELEVANCE",
+  BEST_SELLING: "sortKey: BEST_SELLING",
+  ALPHA_ASC: "sortKey: TITLE",
+  ALPHA_DESC: "sortKey: TITLE, reverse: true",
+  PRICE_ASC: "sortKey: PRICE",
+  PRICE_DESC: "sortKey: PRICE, reverse: true",
+  CREATED: "sortKey: CREATED",
+  CREATED_DESC: "sortKey: CREATED, reverse: true",
+};
+export type SortOrder = keyof typeof SORT_ARGUMENTS;
+export const isSortOrder = (text: string): text is SortOrder => Object.hasOwn(SORT_ARGUMENTS, text);
+
 /** The bulk query and the read of one item use the same fields, so that they give the same item. */
 export interface Selection {
   fields: string;
@@ -118,12 +137,15 @@ export function selectProduct(plan: Plan): Selection {
   };
 }
 
-export const selectCollection = (plan: Plan): Selection => ({
+/** Without `sortOrder`, the products have the order that the collection has now. */
+export const selectCollection = (plan: Plan, sortOrder?: SortOrder): Selection => ({
   fields: `
     id handle title descriptionHtml
     ${inOnlineStore(plan)}
     ${translationFields(plan)}`,
-  connections: [{ name: "products", fields: "id" }],
+  connections: [
+    { name: "products", ...(sortOrder && { filter: SORT_ARGUMENTS[sortOrder] }), fields: "id" },
+  ],
 });
 
 const bulkQuery = (name: string, { fields, connections }: Selection) => `{ ${name} { edges { node {

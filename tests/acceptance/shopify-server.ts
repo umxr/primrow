@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Entity, execute, executeBulk, Refusal } from "./shopify-graphql.ts";
-import { gid, type TestStore, toRoot } from "./shopify-store.ts";
+import { gid, listMembers, type TestCollection, type TestStore, toRoot } from "./shopify-store.ts";
 
 /** A person who can sign in to the Shopify admin of a store. */
 export interface StaffMember {
@@ -51,6 +51,19 @@ export interface FalseShop {
   metafieldReads: number;
   metafieldWrites: number;
   refusesMetafields: boolean;
+  /** The number of moves in each request that changes the order of a collection. */
+  reorders: number[];
+  /**
+   * Runs at each page of the products of a collection. A change is then only in the next page. The
+   * answer waits for its promise.
+   */
+  onCollectionPage?: (() => unknown) | undefined;
+  /** The time in milliseconds that Shopify needs for the moves of one request. */
+  reorderMs: number;
+  /** The number of the next changes of a collection that Shopify does without an answer. */
+  lostAnswers: number;
+  /** While it is false, the app has no permission to change products and collections. */
+  canWrite: boolean;
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -76,6 +89,8 @@ export interface FalseShopify {
 }
 
 const LINES_BETWEEN_PAUSES = 1000;
+/** The real Shopify needed less than 4 seconds for two moves. */
+const REORDER_MS = 50;
 
 export async function startFalseShopify(): Promise<FalseShopify> {
   const folder = await mkdtemp(join(tmpdir(), "primrow-shopify-"));
@@ -127,6 +142,81 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       rootObjectCount: String(roots),
       url: status === "COMPLETED" && objects > 0 ? link : null,
       partialDataUrl: status === "FAILED" ? link : null,
+    };
+  }
+
+  /** The changes of the order of a collection, by their ID. */
+  const jobs = new Map<string, { shop: FalseShop; collection: number; isDone: boolean }>();
+
+  /** The mutations of a collection. Each one changes the time of the collection. */
+  function toCollectionChanges(shop: FalseShop): Entity {
+    const refuse = (message: string) => ({
+      job: null,
+      collection: null,
+      userErrors: [{ field: ["id"], message }],
+    });
+    function find(id: unknown) {
+      if (!shop.canWrite) throw new Refusal("Access denied", "ACCESS_DENIED");
+      return shop.store.collections.find((each) => gid("Collection", each.id) === id);
+    }
+    function change(id: number, changes: Partial<TestCollection>) {
+      const { store } = shop;
+      const collections = store.collections.map((each) =>
+        each.id === id ? { ...each, ...changes, updatedAt: new Date() } : each,
+      );
+      shop.store = { ...store, collections };
+    }
+    return {
+      job: ({ id }: Record<string, unknown>) => {
+        const job = jobs.get(String(id));
+        return job ? { id, done: job.isDone } : null;
+      },
+      collectionUpdate: ({ input }: Record<string, unknown>) => {
+        const { id, sortOrder } = input as { id: string; sortOrder: string };
+        const collection = find(id);
+        if (!collection) return refuse("Collection does not exist");
+        // As the real Shopify, the change to the manual order keeps the order that shoppers see.
+        const members = listMembers(shop.store, collection).map((product) => product.id);
+        change(collection.id, {
+          sortOrder,
+          ...(sortOrder === "MANUAL" && { productIds: members }),
+        });
+        return { collection: { id, sortOrder }, userErrors: [] };
+      },
+      collectionReorderProducts: ({ id, moves }: Record<string, unknown>) => {
+        const collection = find(id);
+        if (!collection) return refuse("Collection does not exist");
+        if ((collection.sortOrder ?? "MANUAL") !== "MANUAL") {
+          return refuse("Can't reorder products unless collection is manually sorted");
+        }
+        const all = moves as { id: string; newPosition: unknown }[];
+        const isWrong = all.some(({ newPosition }) => !/^\d+$/.test(String(newPosition)));
+        if (isWrong || all.length === 0 || all.length > 250) {
+          throw new Refusal("Use 1 to 250 moves, with a position from 0", "INVALID");
+        }
+        const isRunning = [...jobs.values()].some(
+          (job) => job.shop === shop && job.collection === collection.id && !job.isDone,
+        );
+        if (isRunning) {
+          throw new Refusal("A job for this collection is not complete", "INVALID");
+        }
+        shop.reorders.push(all.length);
+        const job = { shop, collection: collection.id, isDone: false };
+        const jobId = gid("Job", randomBytes(6).readUIntBE(0, 6));
+        jobs.set(jobId, job);
+        setTimeout(() => {
+          const present = find(id)?.productIds ?? [];
+          const productIds = [...present];
+          for (const { id: productId, newPosition } of all) {
+            const from = productIds.findIndex((each) => gid("Product", each) === productId);
+            if (from < 0) continue;
+            productIds.splice(Number(newPosition), 0, ...productIds.splice(from, 1));
+          }
+          change(collection.id, { productIds });
+          job.isDone = true;
+        }, shop.reorderMs);
+        return { job: { id: jobId, done: false }, userErrors: [] };
+      },
     };
   }
 
@@ -263,10 +353,14 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         shop.throttled--;
         throw new Refusal("Throttled", "THROTTLED");
       }
+      let hold: unknown;
       const store = toRoot(
         shop.store,
         (first) => shop.pricePages.push(first),
-        (id) => shop.collectionPages.push(id),
+        (id) => {
+          shop.collectionPages.push(id);
+          hold = shop.onCollectionPage?.();
+        },
       );
       const operations = toOperations(shop);
       const node = ({ id }: { id: string }) =>
@@ -274,9 +368,17 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       const root = {
         ...store,
         ...operations,
+        ...toCollectionChanges(shop),
         node: (args: { id: string }) => (node(args) as (args: object) => unknown)(args),
       };
-      reply(200, { data: await execute(query, variables, root) });
+      const data = await execute(query, variables, root);
+      await hold;
+      if (shop.lostAnswers > 0 && String(query).startsWith("mutation")) {
+        shop.lostAnswers--;
+        response.destroy();
+        return;
+      }
+      reply(200, { data });
     } catch (error) {
       const code = error instanceof Refusal ? error.code : "GRAPHQL_PARSE_FAILED";
       if (!["ACCESS_DENIED", "THROTTLED"].includes(code)) mistakes.push(`${error}`);
@@ -322,6 +424,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         metafieldReads: 0,
         metafieldWrites: 0,
         refusesMetafields: false,
+        reorders: [],
+        reorderMs: REORDER_MS,
+        lostAnswers: 0,
+        canWrite: true,
       };
       shops.set(domain, shop);
       return shop;

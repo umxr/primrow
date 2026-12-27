@@ -20,7 +20,7 @@ interface Run {
  * Marks the longest list of positions that is already in order. An item without a position is not in
  * it. Each entry of `ends` is the smallest last position of a list with that length.
  */
-function findOrdered(positions: Float64Array): Uint8Array {
+export function findOrdered(positions: Float64Array): Uint8Array {
   const ends: number[] = [];
   const previous = new Int32Array(positions.length);
   const at = (length: number) => positions[ends[length] as number] as number;
