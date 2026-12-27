@@ -22,8 +22,9 @@ const values = (text = "") => text.match(/\{\{.*?\}\}/g) ?? [];
 it("has each text in each language", async () => {
   const english = await read("en.default.json");
   expect(english.size).toBeGreaterThan(20);
-  const files = LANGUAGES.map((language) => `${language}.json`);
-  expect((await readdir(FOLDER)).toSorted()).toEqual([...files, "en.default.json"].toSorted());
+  // A person can add a language, and this test then examines it too.
+  const files = (await readdir(FOLDER)).filter((file) => file !== "en.default.json");
+  expect(files).toEqual(expect.arrayContaining(LANGUAGES.map((language) => `${language}.json`)));
   for (const file of files) {
     const texts = await read(file);
     expect([...texts.keys()], file).toEqual([...english.keys()]);
