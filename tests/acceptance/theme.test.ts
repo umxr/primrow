@@ -957,9 +957,7 @@ it("suggests products while the shopper writes", async () => {
   await waitForOptions([...LINEN, SHOW_ALL]);
   await field().press("Escape");
   await field().press("Escape");
-  expect(await page.title()).toBe(
-    "Shop keydown-ArrowDown keyup-ArrowDown keydown-Escape keyup-Escape",
-  );
+  expect(await page.title()).toBe("Shop keydown-Escape keyup-Escape");
   await field().fill("lin");
   await waitForOptions([...LINEN, SHOW_ALL]);
   await page.evaluate(() => (document.title = "Shop"));
@@ -1020,7 +1018,7 @@ it("suggests products in a dialog, and before a theme that also uses the keys", 
   await page.locator("dialog input[name=q]").fill("linen");
   await waitForOptions([...LINEN, SHOW_ALL]);
   await page.locator("dialog").evaluate((one) => (one as HTMLDialogElement).close());
-  await page.getByLabel("Page").fill("linen");
+  await page.locator("input[form=b]").fill("linen");
   await waitForOptions([...LINEN, SHOW_ALL]);
   await options().first().click();
   await page.waitForURL(`${shop.url}/products/linen-shirt`);
