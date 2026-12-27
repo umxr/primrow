@@ -248,7 +248,8 @@ export function wordQueries(
     if (incomplete.length === 0) return full;
     const joined = withoutHyphens(own.word);
     return [
-      ...(hasFullWordsFirst ? [putFirst(full)] : full),
+      // The word before the last one can be a part of it, as in "sneaker 10", but it is complete.
+      ...(hasFullWordsFirst && own.isLast ? [putFirst(full)] : full),
       ...incomplete.map(({ word }) => find(withoutHyphens(word), starts)),
       ...(own.isLast
         ? [
