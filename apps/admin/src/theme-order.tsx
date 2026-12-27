@@ -21,6 +21,14 @@ const READ_AGAIN_AFTER_FAILURE_MS = 10_000;
 /** A permission can go away, and a different person can turn the order off. */
 const READ_AGAIN_WHEN_WRITTEN_MS = 30_000;
 
+/** A read without an answer must not stop the later ones. */
+const LONGEST_READ_MS = 15_000;
+const noAnswer = () =>
+  new Promise<never>((_, reject) => {
+    const error = new Error("The server does not answer. Try again later.");
+    setTimeout(() => reject(error), LONGEST_READ_MS);
+  });
+
 /** Reads the state again and again while this collection has our order, or gets it. */
 function useOrder(callServer: CallServer, collectionId: string) {
   const [orders, setOrders] = useState<CollectionOrders | "none">();
@@ -33,15 +41,17 @@ function useOrder(callServer: CallServer, collectionId: string) {
   const read = useCallback(async () => {
     const number = ++newest.current;
     try {
-      const answer = await callServer<CollectionOrders>("GET", "/v1/collection-orders");
-      if (number !== newest.current) return;
+      const question = callServer<CollectionOrders>("GET", "/v1/collection-orders");
+      const answer = await Promise.race([question, noAnswer()]);
+      if (number !== newest.current) return answer;
       setOrders(answer);
       setError(undefined);
       setAnswers(number);
+      return answer;
     } catch (error) {
       if (number !== newest.current) return;
       // This server has no connection to Shopify.
-      if (error instanceof ServerError && error.status === 501) return setOrders("none");
+      if (error instanceof ServerError && error.status === 501) return void setOrders("none");
       setError((error as Error).message);
       setAnswers(number);
     }
@@ -126,7 +136,18 @@ export function ThemeOrder(props: ThemeOrderProps) {
       summary.current?.focus({ preventScroll: true });
     }
   }
-  const path = `/v1/collection-orders/${encodeURIComponent(collectionId)}`;
+  /** The answer can get lost after the server did the work. A 404 tells that the order is gone. */
+  async function send(method: "PUT" | "DELETE") {
+    try {
+      await callServer(method, `/v1/collection-orders/${encodeURIComponent(collectionId)}`);
+    } catch (error) {
+      if (error instanceof ServerError && error.status !== 404) throw error;
+      const now = await read();
+      const found = now?.collections.find(({ id }) => id === collectionId);
+      const isWanted = found !== undefined && found.state !== "ending";
+      if (!now || isWanted !== (method === "PUT")) throw error;
+    }
+  }
   /** Gives false when the merchant refused. */
   async function getPermission() {
     if (isPermitted || !askPermission) return true;
@@ -140,18 +161,16 @@ export function ThemeOrder(props: ThemeOrderProps) {
       if (!(await getPermission())) {
         throw new Error("Without this permission, nothing changes in Shopify.");
       }
-      await callServer("PUT", path);
+      await send("PUT");
     });
   /** The server must know the wish of the merchant also without the permission. */
   const turnOff = () =>
     run(async () => {
-      await callServer("DELETE", path);
+      await send("DELETE");
       // After a refusal, the state tells that the server waits for the permission.
       if (isPermitted || !(await getPermission())) return;
-      // The next try of the server can be late. The order can also be gone now.
-      await callServer("DELETE", path).catch((error) => {
-        if (!(error instanceof ServerError && error.status === 404)) throw error;
-      });
+      // The next try of the server can be late.
+      await send("DELETE");
     });
 
   const mayAsk = isPermitted || askPermission !== undefined;
