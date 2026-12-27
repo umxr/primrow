@@ -97,6 +97,10 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
     "search",
     [["q", `${1 + random(40)}${pick(["kg", " kg"])} ${pick(KINDS)}`]],
   ],
+  "incomplete word with 4 counts": () => [
+    "search",
+    [["q", pick(NAMES).slice(0, 1 + random(5))], ...COUNTS],
+  ],
   "sort by price": () => [
     "search",
     [
