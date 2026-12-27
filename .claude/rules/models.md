@@ -2,12 +2,13 @@
 
 For each thread of this project in T3 Code. Claude writes most of the code, and a model of a different company finds faults that Claude does not see.
 
-| Role                       | Provider               | Model             | Level  |
-| -------------------------- | ---------------------- | ----------------- | ------ |
-| Main work and first review | `claudeAgent`          | `claude-opus-5-6` | `high` |
-| Second review              | `antigravity` (Google) | `gemini-4-carbon` | `high` |
+The models of Claude for each role are in `pstack-models.md`. The second reviewer is Gemini:
 
-`gemini-4-carbon` with `high` is our equivalent of Opus 5.6 with `high`. It has no higher level.
+| Provider               | Model             | Level  |
+| ---------------------- | ----------------- | ------ |
+| `antigravity` (Google) | `gemini-4-carbon` | `high` |
+
+`high` is the highest level of this model, and our equivalent of Opus 5.6 with `high`.
 
 ## When to use it
 
@@ -40,11 +41,22 @@ Use `delegate_task` of T3 Code. The `Agent` tool has only Claude models.
 }
 ```
 
-- **Independent:** give both reviewers the same brief at the same time. Do not give one the result of the other, and tell them not to read the comments on the pull request.
-- **Limits in the brief:** the deny rules in `.claude/settings.json` work only for Claude Code. Tell Gemini to read `AGENTS.md` first, and write each limit that is important for the task into the brief.
-- **Private data:** the brief and all files that the agent reads go to Google. The code is public. Do not send the content of Linear, names of merchants, secrets or personal data.
-- **You decide:** repeat the proof of each fault before you change the code. When the two reviewers disagree, the proof wins and not the model.
+The child does not see this chat, and its worktree has only commits. So write these into the brief:
+
+- **Code:** the full SHA, the commands to get it, and the base to compare with.
+- **Purpose and questions:** what the change must do, and what you are least sure of.
+- **Rules:** tell Gemini to read `AGENTS.md` first. Write each rule that is important for the task again, because the deny rules in `.claude/settings.json` work only for Claude Code.
+- **Result:** the first line is PASS, PASS+NOTES or FAIL with the full SHA. Then each fault with a file, a line, a concrete case and its proof.
+
+Do not write the content of Linear, names of merchants, secrets or personal data into the brief. The brief and all files that the agent reads go to Google.
+
+## Independent reviews
+
+- Start both reviews at the same time, with the same brief. Tell both not to read the comments on the pull request.
+- If a result of Claude is the reason for the second review, give Gemini the same brief with the new SHA. Do not tell it the result.
+- The review by Claude gives the verdict for the merge. Prove or refute each fault of Gemini before the merge, and write the result in the pull request.
+- When the two reviewers disagree, the proof wins and not the model.
 
 ## When it does not operate
 
-`orchestrator_capabilities` shows the state. If the provider is not signed in or its limit is used, tell the owner, continue with the Claude review, and write in the pull request that the second review is missing. Do not change to a different model without a word.
+If `canRunChildTask` in `orchestrator_capabilities` is false, or the review stops with an error about the sign-in or the quota, tell the owner. Continue with the review by Claude, and write in the pull request that the second review is missing. Do not use a different model without telling the owner.
