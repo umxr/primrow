@@ -1113,6 +1113,106 @@ it("uses a key one time, and a text that is already there", async () => {
   expect(await options().count()).toBe(0);
 });
 
+it("leaves a key with a modifier to the browser, but opens a product in a new tab", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  const active = page.getByRole("listbox").getByRole("option", { selected: true });
+  await page.evaluate(() => {
+    const keep = (event: KeyboardEvent) => (document.title = `kept ${event.defaultPrevented}`);
+    addEventListener("keydown", keep, { capture: true, once: true });
+  });
+  // This selects the text of the field.
+  await field().press("Shift+ArrowUp");
+  expect(await page.title()).toBe("kept false");
+  expect(await active.innerText()).toContain("Linen shirt");
+
+  const tab = context.waitForEvent("page", WAIT);
+  await field().press("ControlOrMeta+Enter");
+  await (await tab).waitForURL(`${shop.url}/products/linen-shirt`);
+  expect(page.url()).toBe(`${shop.url}/collections/socks`);
+});
+
+it("keeps a click while a new list arrives", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await delay(/autocomplete/, 300);
+  await field().fill("sock");
+  await options().nth(1).hover();
+  await page.mouse.down();
+  await pause(700);
+  await page.mouse.up();
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
+
+  // Also when Primrow does not answer.
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await context.route(/autocomplete/, (route) => route.abort(), { times: 1 });
+  await field().fill("sock");
+  await options().nth(1).hover();
+  await page.mouse.down();
+  await pause(300);
+  await page.mouse.up();
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
+
+  // Without a click on a product, the new list comes after the mouse button.
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().fill("sock");
+  await options().nth(1).hover();
+  await page.mouse.down();
+  await pause(700);
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
+});
+
+it("operates after the theme removes a part of it", async () => {
+  withSearch();
+  theme.layout = theme.layout
+    .replace(/<div style[^>]*>/, "<dialog open>")
+    .replace("</div>{embed}", "</dialog>{embed}");
+  await go("/collections/socks");
+  const box = page.locator(".primrow-suggestions");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  // The theme draws its dialog again. The list that nobody sees must not get the key.
+  await box.evaluate((one) => one.remove());
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await box.evaluate((one) => one.remove());
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+
+  // The theme editor removes the full block, and adds it again.
+  await page.evaluate(() => {
+    const block = document.querySelector("primrow-suggestions") as HTMLElement;
+    block.remove();
+    addEventListener("add-block", () => document.body.append(block));
+  });
+  expect(await box.count()).toBe(0);
+  expect(await field().getAttribute("aria-expanded")).toBe("false");
+  requests = [];
+  await field().fill("line");
+  await field().press("ArrowDown");
+  await pause(300);
+  expect(requests).toEqual([]);
+  await page.evaluate(() => dispatchEvent(new Event("add-block")));
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+});
+
 it("keeps the list at the field, and on the screen", async () => {
   await context.close();
   await open({ viewport: { width: 800, height: 400 } });
