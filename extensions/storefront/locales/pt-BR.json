@@ -3,7 +3,7 @@
     "products": "Produtos",
     "some": "Produtos: {{ number }}",
     "none": "Nenhum produto encontrado",
-    "partial": "Nenhum produto contém todas estas palavras. Estes produtos contêm algumas delas.",
+    "partial": "Nenhum produto contém todas essas palavras. Estes produtos contêm algumas delas.",
     "sort": "Ordenar por",
     "relevance": "Mais relevantes",
     "featured": "Em destaque",
