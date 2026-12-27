@@ -391,6 +391,86 @@ code {
   overflow-wrap: anywhere;
 }
 
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+.tiles dt {
+  color: #616161;
+}
+.tiles dd {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 600;
+}
+.numbers :is(td, thead th:not(:first-child)) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.chart {
+  margin: 1.5rem 0 1rem;
+}
+.chart figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  /* The numbers of a day must not move the chart on a phone. */
+  min-height: 1.45em;
+  font-weight: 550;
+}
+/* Three lines: the largest number, its half and zero. */
+.plot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 10rem;
+  margin-top: 1rem;
+}
+.plot > span {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  height: 0;
+  color: #616161;
+  font-size: 0.8rem;
+}
+.plot > span::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid #ebebeb;
+}
+.plot > div {
+  position: absolute;
+  inset: 0 0 0 3.5rem;
+  display: flex;
+}
+.plot [data-day] {
+  flex: 1;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+}
+.plot [data-day]:hover {
+  background: #00000008;
+}
+.plot i {
+  width: calc(100% - 2px);
+  max-width: 24px;
+  background: #005bd3;
+  border-radius: 4px 4px 0 0;
+}
+.chart .ends {
+  display: flex;
+  justify-content: space-between;
+  max-width: none;
+  margin: 0.4rem 0 0 3.5rem;
+  color: #616161;
+  font-size: 0.8rem;
+}
+
 /* The table is wider than a phone. The buttons for a change must stay visible. */
 @media (max-width: 40rem) {
   .cards {

@@ -249,7 +249,7 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 
 ### See what the shoppers search
 
-With a secret key, `GET /v1/reports/searches` gives the numbers of all searches, of each day and of each text. The app has no page for it yet:
+In the app, **Reports** shows the numbers of all searches, of each day and of each text. A program can read the same numbers with a secret key:
 
 ```sh
 curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."

@@ -1,20 +1,11 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useAnswer } from "./answer.ts";
 import { DraftBar } from "./draft-bar.tsx";
-import { type Market, type StoreFacts, useList, type Wanted } from "./list.ts";
+import { labelOf, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
 import type { CallServer } from "./server.ts";
 import { type AskPermission, ThemeOrder } from "./theme-order.tsx";
-
-const MAX_COUNTRIES = 5;
-
-/** A market has no name here, so its currency and its countries tell it. */
-function labelOf({ currency, countries }: Market) {
-  const more = countries.length - MAX_COUNTRIES;
-  const names = countries.toSorted().slice(0, MAX_COUNTRIES).join(", ");
-  return `${currency}: ${names}${more > 0 ? ` and ${more} more` : ""}`;
-}
 
 interface Collections {
   collections: { id: string; title: string; products: number }[];

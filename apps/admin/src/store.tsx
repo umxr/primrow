@@ -5,6 +5,7 @@ import { History } from "./history.tsx";
 import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person } from "./people.tsx";
+import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import type { AskPermission } from "./theme-order.tsx";
 import { Words } from "./words.tsx";
@@ -13,6 +14,7 @@ const VIEWS = {
   merchandising: "Merchandising",
   words: "Synonyms and redirects",
   filters: "Filters",
+  reports: "Reports",
   history: "History",
   people: "People and keys",
 };
@@ -99,6 +101,7 @@ export function Store({ callServer, hasSignIn, askPermission }: StoreProps) {
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
       {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
+      {view === "reports" && <Reports callServer={callServer} />}
       {view === "history" && (
         <History {...{ callServer, canEdit, people }} onLost={onLostIn("history")} />
       )}
