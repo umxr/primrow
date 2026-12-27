@@ -1,5 +1,6 @@
 import {
   createCatalog,
+  createKeys,
   createPeople,
   createVault,
   inTransaction,
@@ -32,6 +33,7 @@ import {
   verifyWebhook,
   type Webhook,
 } from "./signature.ts";
+import { readThemeState, type ThemeState } from "./theme-connection.ts";
 
 /** Apply these after the migrations of the core. */
 export const migrations: Migrations = {
@@ -105,6 +107,11 @@ export interface Shopify extends CollectionOrders {
   /** Gives undefined when the shop never had an import. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
+   * Tells if the blocks of the theme can use this server. Asks Shopify each time. Gives undefined
+   * without an installed app.
+   */
+  readThemeState(installation: Installation): Promise<ThemeState | undefined>;
+  /**
    * Keeps the catalogs of all shops equal to Shopify until the signal stops it. Each server process
    * runs it one time.
    */
@@ -176,6 +183,7 @@ export function createShopify({
 }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const people = createPeople(pool);
+  const keys = createKeys(pool);
   const vault = createVault(encryptionKey);
   const imports = createImports(pool, catalog, connectApi);
   const orders = createCollectionOrders(pool, connectApi);
@@ -562,6 +570,21 @@ export function createShopify({
     ...orders,
     collectionOrders: createKeptOrders(webhookPool, readScopes),
     readImport: ({ shop }) => imports.readStatus(shop),
+    async readThemeState(installation) {
+      const { rows } = await pool.query<{ storeId: StoreId }>(
+        'select store_id as "storeId" from shopify_shop where domain = $1',
+        [installation.shop],
+      );
+      if (!rows[0]) return undefined;
+      if (!publicUrl) return "no_address";
+      const ask: Graphql = (query, variables) => graphql(installation, query, variables);
+      try {
+        return await readThemeState(ask, { keys, storeId: rows[0].storeId, url: publicUrl });
+      } catch (error) {
+        if (error instanceof NoAccessError) return undefined;
+        throw error;
+      }
+    },
     async runJobs(options) {
       await Promise.all([
         imports.run(options),

@@ -88,10 +88,12 @@ The folder `extensions/storefront` has two blocks for a Shopify theme. One shows
 
 1. Set `PUBLIC_URL` to the address of your server, such as `https://search.example.com`. The browsers of the shoppers must be able to use this address. Start the server again.
 2. Deploy the app, as in [Use your own app](#use-your-own-app). This also deploys the blocks.
-3. In the theme editor, open the template for the search results. Hide the product list of the theme, click **Add section** > **Apps**, and add **Products and filters**. Do the same with the template for the collections.
-4. Click **App embeds**, turn on **Search suggestions**, and save. The search field of the theme then shows products while the shopper writes. Turn off the search suggestions of the theme, if it has them.
+3. Open the app in the Shopify admin, then open **Primrow in your Shopify theme**. Click **Add the products to the search page**. The theme editor opens with the block **Products and filters**. Hide the product list of the theme there, and save. Do the same with the link for the collection pages.
+4. Click **Turn on the search suggestions**, and save in the theme editor. The search field of the theme then shows products while the shopper writes. Turn off the search suggestions of the theme, if it has them.
 
-The server connects the blocks approximately 5 minutes after the import of the catalog. It makes a public key with the name `Theme` and writes it into a metafield of the app, together with `PUBLIC_URL`. A store can have 50 keys, so delete one if the store has no space for this key.
+The links open the theme that your shoppers see. Each click on a link for the products adds one more block. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.
+
+The server connects the blocks approximately 5 minutes after the import of the catalog. It makes a public key with the name `Theme` and writes it into a metafield of the app, together with `PUBLIC_URL`. A store can have 50 keys, so delete one if the store has no space for this key. The app shows the state of the connection.
 
 When you change `PUBLIC_URL` or delete the key, the server corrects the connection in approximately 5 minutes, or 5 minutes after the end of an active import. When the old address or the old key does not operate, the shoppers see the products of Shopify until then.
 

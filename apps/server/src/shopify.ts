@@ -7,6 +7,7 @@ import {
   InvalidIdTokenError,
   InvalidWebhookError,
   type Shopify,
+  THEME_STATES,
 } from "@primrow/shopify";
 import type { Context } from "hono";
 import type { PersonLogin } from "./api.ts";
@@ -33,6 +34,7 @@ const ImportStatus = z
     collections: ImportCount,
   })
   .openapi("ShopifyImport");
+const Theme = z.object({ state: z.enum(THEME_STATES) }).openapi("ShopifyTheme");
 const ID_TOKEN = "shopifyIdToken";
 
 const sessionRoute = createRoute({
@@ -56,6 +58,19 @@ const importRoute = createRoute({
     200: { description: "The last import of the store", content: content(ImportStatus) },
     401: { description: "The ID token is not valid. Get a new one", content: content(Failure) },
     404: { description: "The store has no import. Open a session", content: content(Failure) },
+  },
+});
+
+const themeRoute = createRoute({
+  method: "get",
+  path: "/shopify/theme",
+  summary: "Tell if the blocks of the theme can use this server",
+  security: [{ [ID_TOKEN]: [] }],
+  responses: {
+    200: { description: "The state of the connection", content: content(Theme) },
+    401: { description: "The ID token is not valid. Get a new one", content: content(Failure) },
+    404: { description: "The app is not installed. Open a session", content: content(Failure) },
+    502: { description: "Shopify does not answer", content: content(Failure) },
   },
 });
 
@@ -103,6 +118,15 @@ export function addShopifyRoutes(
     try {
       const status = await shopify.readImport(shopify.verifyIdToken(idTokenOf(c)));
       return status ? c.json(status, 200) : c.json({ error: "The store has no import" }, 404);
+    } catch (error) {
+      return refuseIdToken(c, error);
+    }
+  });
+
+  app.openapi(themeRoute, async (c) => {
+    try {
+      const state = await shopify.readThemeState(shopify.verifyIdToken(idTokenOf(c)));
+      return state ? c.json({ state }, 200) : c.json({ error: "The app is not installed" }, 404);
     } catch (error) {
       return refuseIdToken(c, error);
     }
