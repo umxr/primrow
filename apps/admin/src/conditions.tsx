@@ -36,11 +36,14 @@ export function Conditions({ rule, canEdit, values, onAdd, onRemove }: Condition
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
     const value = String(data.get("value")).trim();
     if (value === "") return;
     onAdd(data.get("action") as GroupAction, { filter, values: [value] });
-    event.currentTarget.reset();
+    // The next rule is frequently of the same type.
+    const field = form.elements.namedItem("value");
+    if (field instanceof HTMLInputElement) field.value = "";
   }
 
   return (

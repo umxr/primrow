@@ -125,14 +125,15 @@ export function ProductList(props: ProductListProps) {
   const visible = pinned.filter((id) => titles.has(id));
 
   /** An element with the focus can go away after a change. The next Tab key must not start at the top. */
-  const mustKeepFocus = useRef(false);
+  const nextFocus = useRef<typeof heading>(undefined);
+  const end = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    if (!mustKeepFocus.current || document.activeElement !== document.body) return;
-    heading.current?.focus({ preventScroll: true });
-    mustKeepFocus.current = false;
+    if (!nextFocus.current || document.activeElement !== document.body) return;
+    nextFocus.current.current?.focus({ preventScroll: true });
+    nextFocus.current = undefined;
   });
   function edit(next: (rule: Rule) => Rule) {
-    mustKeepFocus.current = document.activeElement !== document.body;
+    nextFocus.current = document.activeElement === document.body ? undefined : heading;
     change(next);
   }
   const act = (id: string, action: Action | undefined) =>
@@ -168,7 +169,7 @@ export function ProductList(props: ProductListProps) {
       )}
       {shared.length > 0 && (
         <p className="note">
-          Rules for more than one list also operate here, and you cannot change them on this page:{" "}
+          Other rules also operate here, and you cannot change them on this page:{" "}
           {shared.map(({ name }) => name ?? "a rule without a name").join(", ")}.
         </p>
       )}
@@ -205,10 +206,24 @@ export function ProductList(props: ProductListProps) {
           );
         })}
       </ul>
-      {hasMore(view) && (
-        <button type="button" onClick={onMore}>
+      {hasMore(view) ? (
+        <button
+          type="button"
+          onClick={() => {
+            nextFocus.current = end;
+            onMore();
+          }}
+        >
           Show more products
         </button>
+      ) : (
+        wanted.pages > 1 && (
+          <p className="detail" ref={end} tabIndex={-1}>
+            {products.length < total
+              ? "This page cannot show more products."
+              : "These are all products."}
+          </p>
+        )
       )}
       {canEdit && "text" in wanted.list && (
         <PinAnother
@@ -226,8 +241,8 @@ export function ProductList(props: ProductListProps) {
         onAction={(id) => act(id, undefined)}
       >
         <p className="detail">
-          These products are drafts, or they are not in this market or collection. They get their
-          place when a shopper can see them.
+          These products are drafts, are not in this market or collection, or a rule hides them.
+          They get their place when a shopper can see them.
         </p>
       </NamedList>
       <NamedList

@@ -280,6 +280,16 @@ describe("the preview", () => {
         ],
       },
     ]);
+    // A shopper can select the group, and the preview shows what the shopper gets.
+    const collection = `collections/${encodeURIComponent(ALL)}/products`;
+    for (const path of ["search", collection]) {
+      const parameters = { ...place, "filter.tag": "All" };
+      // The server reads the saved filters again after some seconds.
+      const total = async () => (await shop.get(path, parameters)).total;
+      await expect.poll(total, { timeout: 15_000 }).toBeGreaterThan(0);
+      const expected = { total: await total() };
+      expect(await read(`preview/${path}`, parameters), path).toMatchObject(expected);
+    }
   });
 });
 
