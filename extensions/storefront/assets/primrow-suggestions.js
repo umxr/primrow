@@ -6,6 +6,8 @@ import { fillProduct } from "./primrow-product.js";
 
 /** A fast person does not need the products for each letter. */
 const PAUSE_MS = 100;
+/** The click of a finger can come some time after its end. */
+const CLICK_MS = 300;
 /** The list is wider than a small field, and has this distance from the edges of the screen. */
 const [MIN_WIDTH, EDGE] = [320, 8];
 /** With less space below the field, the list can be above it. */
@@ -36,6 +38,8 @@ export class PrimrowSuggestions extends HTMLElement {
    * @type {Set<string>}
    */
   #used = new Set();
+  /** Ends after a press on the list, because a new list would remove the product of the click. */
+  #pressed = Promise.resolve();
   /** The shopper closed the list with "Escape". */
   #isHidden = false;
   /**
@@ -60,6 +64,7 @@ export class PrimrowSuggestions extends HTMLElement {
     addEventListener("focusout", this.#leave, { signal });
     // A click must not move the focus away from the field, because the list then closes too early.
     list.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
+    list.addEventListener("pointerdown", this.#hold, { signal });
     list.addEventListener("click", this.#click, { signal });
     addEventListener("resize", this.#place, { signal });
     addEventListener("scroll", this.#place, { signal, capture: true, passive: true });
@@ -75,8 +80,11 @@ export class PrimrowSuggestions extends HTMLElement {
   get #list() {
     return /** @type {HTMLElement | null} */ (this.#box?.querySelector("[role=listbox]") ?? null);
   }
+  /** Empty while the shopper does not see the list. A theme can remove it with its dialog. */
   get #options() {
-    return [.../** @type {NodeListOf<HTMLElement>} */ (this.#list?.querySelectorAll("li") ?? [])];
+    const list = this.#list;
+    if (!list?.matches(":popover-open")) return [];
+    return [.../** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll("li"))];
   }
 
   /** @param {string} text */
@@ -120,8 +128,10 @@ export class PrimrowSuggestions extends HTMLElement {
         parameters,
         request.signal,
       );
-      this.#show(field, results);
+      await this.#pressed;
+      if (!request.signal.aborted) this.#show(field, results);
     } catch (error) {
+      await this.#pressed;
       if (request.signal.aborted) return;
       // The search field operates without suggestions.
       console.error(error);
@@ -191,6 +201,8 @@ export class PrimrowSuggestions extends HTMLElement {
   #write = ({ target }) => {
     if (!this.#use(target)) return;
     this.#isHidden = false;
+    // A new text is newer than each press.
+    this.#pressed = Promise.resolve();
     // The key "Enter" must search for the new text, and not open an old suggestion.
     this.#select(-1);
     this.#ask();
@@ -201,11 +213,29 @@ export class PrimrowSuggestions extends HTMLElement {
     if (target === this.#field) this.close();
   };
 
+  #hold = () => {
+    this.#pressed = new Promise((resolve) => {
+      const listeners = new AbortController();
+      /** @param {Event} event */
+      const end = ({ type }) => {
+        listeners.abort();
+        // The click comes after "pointerup", and not after the other events.
+        setTimeout(resolve, type === "pointerup" ? CLICK_MS : 0);
+      };
+      // With the menu of the browser, the page possibly does not get the end of the press.
+      for (const type of ["pointerup", "pointercancel", "contextmenu"]) {
+        addEventListener(type, end, { signal: listeners.signal, capture: true });
+      }
+    });
+  };
+
   /** @param {KeyboardEvent} event */
   #press = (event) => {
     // The key can also select a word of a Japanese or Chinese text.
     if (event.isComposing || !this.#use(event.target)) return;
     const { key } = event;
+    const isForTab = event.ctrlKey || event.metaKey;
+    if (key !== "Enter" && (isForTab || event.shiftKey || event.altKey)) return;
     const isArrow = key === "ArrowDown" || key === "ArrowUp";
     if (!event.repeat) this.#used.delete(key);
     // The shopper holds a key that closed the list.
@@ -227,7 +257,7 @@ export class PrimrowSuggestions extends HTMLElement {
       this.close();
       this.#isHidden = true;
     } else if (key === "Enter" && this.#active >= 0) {
-      this.#open(options[this.#active]);
+      this.#open(options[this.#active], isForTab);
     } else {
       return;
     }
@@ -262,9 +292,10 @@ export class PrimrowSuggestions extends HTMLElement {
   };
 
   /** @param {Element | undefined} option */
-  #open(option) {
+  #open(option, isForTab = false) {
     const link = option?.querySelector("a");
     const form = this.#field?.form;
+    if (link && isForTab) return void open(link.href, "_blank", "noopener");
     this.close();
     if (link) location.assign(link.href);
     else form?.requestSubmit();
