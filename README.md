@@ -257,7 +257,7 @@ With a secret key, `GET /v1/reports/searches` gives the numbers of all searches,
 curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."
 ```
 
-- **One search** is one text in one visit. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
+- **One search** is one text in one visit. When the shopper searches the same text again, it does not count again on the same day in UTC. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
 - **An order** goes to the last click on the same product before it, in the same visit. `revenue` has only these products, and not the full order. It counts for the day of the search, also when the order comes after midnight.
 - **A suggestion** that a shopper opens is in `suggestions` and in `revenue`, but not in `searches`, because a suggestion without a click is not known.
 - **`only=withoutResults`** gives only the texts that found no product. `partial` counts the searches whose products have only some of the words.

@@ -32,3 +32,6 @@ export const wellFormed = (max: number) =>
     .min(1)
     .max(max)
     .refine((text) => text.isWellFormed(), "The text has a broken character");
+/** PostgreSQL cannot use a text with the character 0. */
+export const storable = (max: number) =>
+  wellFormed(max).refine((text) => !text.includes("\0"), "The text has a broken character");

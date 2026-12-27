@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { EVENT_DAYS } from "@primrow/core";
-import { isUnique, wellFormed } from "./http.ts";
+import { isUnique, storable } from "./http.ts";
 import { isOnePlace, NOT_ONE_PLACE, placeFields } from "./place.ts";
 
 const MAX_EVENTS = 20;
@@ -9,12 +9,9 @@ const MAX_ORDERED = 100;
 const MAX_LINES = 200;
 const MAX_COUNT = 1_000_000;
 
-/** PostgreSQL cannot keep a text with this character. */
-const text = (max: number) =>
-  wellFormed(max).refine((value) => !value.includes("\0"), "The text has a broken character");
 /** Without a space and "@", so that it is not a name or an address. */
 const product = () =>
-  text(200)
+  storable(200)
     .regex(/^[^\s@]+$/, "This is not the ID of a product")
     .openapi({ description: "The ID that the search gave" });
 const quantity = () => z.number().int().min(1).max(MAX_COUNT);
@@ -26,13 +23,13 @@ const Event = z.discriminatedUnion("type", [
   z.strictObject({
     id,
     type: z.literal("search"),
-    text: text(200)
+    text: storable(200)
       .refine((value) => value.trim() !== "", "The text is empty")
       .openapi({
         description:
           'Primrow does not keep a text with "@", or with a long number that finds nothing, because it can be personal',
       }),
-    locale: text(35).regex(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, "This is not a language"),
+    locale: storable(35).regex(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, "This is not a language"),
     total: z.number().int().min(0).max(2_000_000_000).optional().openapi({
       description: "`total` of the answer. Absent when the shopper opened a suggestion",
     }),

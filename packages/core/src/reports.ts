@@ -3,7 +3,7 @@ import { EVENT_DAYS } from "./events.ts";
 import { tryLock } from "./lock.ts";
 import type { StoreId } from "./model.ts";
 
-/** The number of searches. A search is one text in one visit. */
+/** The number of searches. A search is one text in one visit. After midnight in UTC, it is a new one. */
 export interface SearchNumbers {
   searches: number;
   withoutResults: number;
@@ -41,43 +41,57 @@ export interface Reports {
 
 export const TOTAL_MONTHS = 25;
 
+/** The day in UTC, also when the database has a different time zone. */
+const TODAY = "(now() at time zone 'UTC')::date";
+/** A count of all stores needs some seconds. A longer one must not use the database without an end. */
+const MAX_COUNT_TIME = "5min";
+
 /**
  * Counts each day again from its events, so that a second run gives the same numbers. An order goes
  * to the last click on the same product in the same visit, and to the day of the search of this click.
+ *
+ * A program can send many thousands of events in one visit. A join of the clicks with the orders
+ * would then need the square of this number, so "led" reads the actions one time in their order:
+ * each click starts a new group, and the actions after it belong to it.
  */
 const COUNT = `
-  with searched as materialized (
-    select store_id, id, (at at time zone 'UTC')::date as day, market_id, coalesce(text, '') as text,
-           total, partial
-    from event where type = 'search' and at >= $1::date at time zone 'UTC'
-  ), action as materialized (
-    select store_id, id, line, session, type, product_id, search_id, currency, amount, at
-    from event where type <> 'search' and at >= $1::date at time zone 'UTC'
+  with action as (
+    select *, count(*) filter (where type = 'click') over (
+             partition by store_id, session, product_id order by at, type <> 'click', id, line
+           ) as clicks
+    from event where type <> 'search' and at >= $1::timestamp at time zone 'UTC'
   ), led as materialized (
-    select distinct on (later.store_id, later.id, later.line)
-           later.store_id, click.search_id, later.type, later.currency, later.amount
-    from action later join action click using (store_id, session, product_id)
-    where later.type in ('cart', 'order') and click.type = 'click' and click.at <= later.at
-    order by later.store_id, later.id, later.line, click.at desc
+    select store_id, type, currency, amount, first_value(search_id) over (
+             partition by store_id, session, product_id, clicks order by at, type <> 'click', id, line
+           ) as search_id
+    from action where clicks > 0
   ), outcome as (
-    select store_id, search_id, bool_or(type = 'click') as clicked, bool_or(type = 'cart') as carted,
-           bool_or(type = 'order') as ordered
-    from (
-      select store_id, search_id, type from action where type = 'click'
-      union all select store_id, search_id, type from led
-    ) as step group by 1, 2
+    select store_id, search_id, bool_or(type = 'cart') as carted, bool_or(type = 'order') as ordered
+    from led group by 1, 2
   ), result as materialized (
-    select searched.*, clicked, carted, ordered
-    from searched
-    left join outcome on (searched.store_id, searched.id) = (outcome.store_id, outcome.search_id)
+    select event.store_id, id, (at at time zone 'UTC')::date as day, market_id,
+           coalesce(text, '') as text, total, partial,
+           -- One text counts one time in a visit. Without the text, each search is a different one.
+           case when text is null then id else session end as visit,
+           outcome.search_id is not null as clicked, carted, ordered
+    from event left join outcome on (event.store_id, id) = (outcome.store_id, outcome.search_id)
+    where type = 'search' and at >= $1::timestamp at time zone 'UTC'
+  ), once as (
+    select store_id, day, market_id, text, count(total) > 0 as searched,
+           bool_or(total = 0) as without_results, bool_or(partial and total > 0) as partial,
+           count(total) < count(*) as suggested,
+           bool_or(clicked and total is not null) as clicked,
+           bool_or(carted and total is not null) as carted,
+           bool_or(ordered and total is not null) as ordered
+    from result group by 1, 2, 3, 4, visit
   ), counted as (
     insert into search_total as old
       (store_id, day, market_id, text, searches, without_results, partial, suggestions, clicked, carted, ordered)
-    select store_id, day, market_id, text, count(total), count(*) filter (where total = 0),
-           count(total) filter (where partial and total > 0), count(*) - count(total),
-           count(total) filter (where clicked), count(total) filter (where carted),
-           count(total) filter (where ordered)
-    from result group by 1, 2, 3, 4
+    select store_id, day, market_id, text, count(*) filter (where searched),
+           count(*) filter (where without_results), count(*) filter (where partial),
+           count(*) filter (where suggested), count(*) filter (where clicked),
+           count(*) filter (where carted), count(*) filter (where ordered)
+    from once group by 1, 2, 3, 4
     on conflict (store_id, day, market_id, text) do update set
       (searches, without_results, partial, suggestions, clicked, carted, ordered) =
         (excluded.searches, excluded.without_results, excluded.partial, excluded.suggestions,
@@ -166,17 +180,19 @@ export const createReports = (pool: Pool): Reports => ({
     const lock = await tryLock(pool, "report", "all");
     if (!lock) return;
     try {
-      // A visit can go past midnight, so the day before the last one can also have new actions.
+      // After an error, the release closes the connection, and this also ends the transaction.
+      await lock.client.query(`begin; set local statement_timeout = '${MAX_COUNT_TIME}'`);
+      // A visit can go past midnight, so the day before the last one can also have new actions. The
+      // server deletes the oldest events during a day, and a new count of this day would be too small.
       const { rows } = await lock.client.query<{ day: string }>(
-        `select to_char(
-           coalesce(max(day), (now() at time zone 'UTC')::date - ${EVENT_DAYS}) - 1, 'YYYY-MM-DD'
-         ) as day from search_total`,
+        `select to_char(greatest(max(day) - 1, ${TODAY} - ${EVENT_DAYS - 2}), 'YYYY-MM-DD') as day
+         from search_total`,
       );
       await lock.client.query(COUNT, [rows[0]?.day]);
       await lock.client.query(
-        `delete from search_total
-         where day < (now() at time zone 'UTC')::date - interval '${TOTAL_MONTHS} months'`,
+        `delete from search_total where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
       );
+      await lock.client.query("commit");
     } finally {
       await lock.release();
     }
