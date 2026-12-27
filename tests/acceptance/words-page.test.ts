@@ -330,7 +330,9 @@ it("removes one entry with a double click, and not the entry that takes its plac
   await page.mouse.click(x, y);
   // The server can answer between the two clicks.
   await waitForRows("Synonyms", "sofa = couch", "coat = jacket");
-  await page.mouse.click(x, y, { clickCount: 2 });
+  // "click" would send the first click of the pair again.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
   await sleep(500);
   expect((await shop.draft()).synonyms).toEqual([synonyms[0], synonyms[2]]);
 });
