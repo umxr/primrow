@@ -161,7 +161,7 @@ function Lists({
           <DraftBar {...{ canEdit, isPublished, canPublish, publish, error }} />
           {"collection" in shown.wanted.list && (
             <ThemeOrder
-              {...{ callServer, canEdit, askPermission }}
+              {...{ callServer, canEdit, askPermission, onLost }}
               collectionId={shown.wanted.list.collection}
             />
           )}

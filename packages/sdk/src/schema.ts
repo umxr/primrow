@@ -226,6 +226,15 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
+                /** @description This server has no connection to a shop platform */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
                 /** @description The service is not available now. Wait for the seconds in Retry-After */
                 503: {
                     headers: {
@@ -329,6 +338,15 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
+                /** @description This server has no connection to a shop platform */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
                 /** @description The service is not available now. Wait for the seconds in Retry-After */
                 503: {
                     headers: {
@@ -401,6 +419,15 @@ export interface paths {
                 };
                 /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description This server has no connection to a shop platform */
+                501: {
                     headers: {
                         [name: string]: unknown;
                     };
