@@ -144,11 +144,16 @@ it.each(["complete", "failed"])(
       if (end === "complete") {
         await vi.waitFor(async () => expect(await shop.state()).toBeUndefined(), SOON);
       }
+      // Without a plan, the job takes no new check. Thus the old one ends before the new one starts.
+      const setPlan = (plan: string | null) =>
+        pool.query("update shopify_import set plan = $2 where shop = $1", [shop.domain, plan]);
+      await setPlan(null);
       await kept.start(shop.storeId, "1");
-      await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
       slow.resolve(["1", "2"]);
-      await vi.waitFor(async () => expect(await shop.wait()).toBeLessThan(3000), SOON);
-      await setDue();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await shop.state()).toBe("waiting");
+      expect(await shop.wait(), "the new check does not wait").toBeLessThan(0);
+      await setPlan("{}");
       await vi.waitFor(() => expect(calls.order).toHaveLength(2), SOON);
     });
   },
@@ -170,6 +175,8 @@ it("writes our order again after a part of the old one", async () => {
 it("tries again when a change without an answer cannot arrive now", async () => {
   const shop = await addShop();
   await kept.start(shop.storeId, "1");
+  // The job must not start before the first step.
+  await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
   // After many failures, the pause is 10 minutes.
   const set = (sentAt: string) =>
     pool.query(
