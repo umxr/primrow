@@ -27,6 +27,18 @@ const here = () => location.pathname + location.search;
 const TRAIL = "primrow:redirects";
 const TRAIL_MS = 10_000;
 
+/** @returns {[string, number][]} */
+function readTrail() {
+  try {
+    /** @type {[string, number][]} */
+    const all = JSON.parse(sessionStorage.getItem(TRAIL) ?? "[]");
+    return all.filter(([, time]) => Date.now() - time < TRAIL_MS);
+  } catch {
+    // A different script can use the same name.
+    return [];
+  }
+}
+
 /**
  * Tells if a redirect from one search to a different one has no end.
  *
@@ -36,11 +48,9 @@ const TRAIL_MS = 10_000;
 function isEndless(target, search) {
   if (target.origin !== search.origin || target.pathname !== search.pathname) return false;
   const [to, from] = [target, search].map((one) => one.searchParams.get("q"));
+  const trail = readTrail();
+  trail.push([from ?? "", Date.now()]);
   try {
-    /** @type {[string, number][]} */
-    const all = JSON.parse(sessionStorage.getItem(TRAIL) ?? "[]");
-    const trail = all.filter(([, time]) => Date.now() - time < TRAIL_MS);
-    trail.push([from ?? "", Date.now()]);
     sessionStorage.setItem(TRAIL, JSON.stringify(trail));
     return trail.some(([one]) => one === to);
   } catch {

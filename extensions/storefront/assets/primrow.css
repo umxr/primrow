@@ -1,7 +1,8 @@
-/* The theme gives the fonts and the colors. */
+/* The theme gives the fonts and the colors. The sizes follow its text (em), because a theme can make
+   the unit rem smaller. */
 primrow-results {
-  --primrow-column: 10rem;
-  --primrow-gap: 1rem;
+  --primrow-column: 10em;
+  --primrow-gap: 1em;
   --primrow-image-ratio: 1;
   display: block;
 }
@@ -37,6 +38,15 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
 .primrow-filters {
   margin: var(--primrow-gap) 0;
 }
+/* Some themes remove the arrow. */
+.primrow-filters summary {
+  display: list-item;
+  list-style: inside disclosure-closed;
+  cursor: pointer;
+}
+.primrow-filters[open] summary {
+  list-style-type: disclosure-open;
+}
 .primrow-filters form {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--primrow-column), 100%), 1fr));
@@ -45,7 +55,7 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
 .primrow-filters fieldset {
   min-width: 0;
   /* A filter can have 100 values. */
-  max-height: 15rem;
+  max-height: 15em;
   margin: 0;
   padding: 0;
   overflow: auto;
@@ -53,7 +63,7 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
 }
 .primrow-filters label {
   display: block;
-  padding: 0.25rem 0;
+  padding: 0.25em 0;
   overflow-wrap: anywhere;
 }
 .primrow-filters input[type="number"] {
@@ -81,8 +91,15 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   object-fit: contain;
 }
 .primrow-card__title {
-  margin: 0.5rem 0 0;
+  margin: 0.5em 0 0;
   font-size: 1em;
+}
+.primrow-card__link {
+  color: inherit;
+  text-decoration: none;
+}
+.primrow-card__link:hover {
+  text-decoration: underline;
 }
 /* The full card is a link, but its name is only the title. */
 .primrow-card__link::after {
@@ -91,7 +108,7 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   content: "";
 }
 .primrow-card p {
-  margin: 0.25rem 0 0;
+  margin: 0.25em 0 0;
 }
 .primrow-pages {
   display: flex;
@@ -100,7 +117,7 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
 }
 @media (min-width: 48rem) {
   primrow-results {
-    --primrow-column: 15rem;
+    --primrow-column: 15em;
   }
 }
 @media (prefers-reduced-motion: reduce) {
