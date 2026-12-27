@@ -64,11 +64,15 @@ resource "aws_budgets_budget" "server" {
     values = ["Amazon Lightsail"]
   }
 
-  notification {
-    comparison_operator        = "GREATER_THAN"
-    notification_type          = "FORECASTED"
-    threshold                  = 100
-    threshold_type             = "PERCENTAGE"
-    subscriber_email_addresses = [var.alert_email]
+  # AWS needs some weeks of data before it makes a forecast.
+  dynamic "notification" {
+    for_each = ["ACTUAL", "FORECASTED"]
+    content {
+      comparison_operator        = "GREATER_THAN"
+      notification_type          = notification.value
+      threshold                  = 100
+      threshold_type             = "PERCENTAGE"
+      subscriber_email_addresses = [var.alert_email]
+    }
   }
 }
