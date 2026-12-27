@@ -40,14 +40,19 @@ export const EVENT_DAYS = 90;
 /** A deletion with more events would hold its locks for a long time. */
 const MAX_DELETED = 10_000;
 
-/** A telephone number has 7 digits or more, with some signs between them. */
-const LONG_NUMBER = /\d(?:[\s().+/-]*\d){6}/;
+/** A telephone number has 7 digits or more, of each script, with some signs between them. */
+const LONG_NUMBER = /\p{Nd}(?:[\s\p{P}\p{S}]*\p{Nd}){6}/u;
+/** A copied text can contain characters that nobody sees. */
+const INVISIBLE = /\p{Cf}/gu;
 /**
  * Tells if a text can contain personal data. A long number that a product has is a barcode. In a
  * partial answer, the products can have only the other words.
  */
-const canBePersonal = (text: string, isFound: boolean) =>
-  text.includes("@") || (!isFound && LONG_NUMBER.test(text));
+function canBePersonal(text: string, isFound: boolean) {
+  // A keyboard for Japanese can write a wide "＠".
+  const plain = text.normalize("NFKC").replace(INVISIBLE, "");
+  return plain.includes("@") || (!isFound && LONG_NUMBER.test(plain));
+}
 
 /** Gives the lines of the table. The database gives each one its time. */
 function linesOf(event: ShopperEvent): object[] {

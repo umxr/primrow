@@ -12,9 +12,13 @@ const MAX_COUNT = 1_000_000;
 /** PostgreSQL cannot keep a text with this character. */
 const text = (max: number) =>
   wellFormed(max).refine((value) => !value.includes("\0"), "The text has a broken character");
-const product = () => text(200).openapi({ description: "The ID that the search gave" });
+/** Without a space and "@", so that it is not a name or an address. */
+const product = () =>
+  text(200)
+    .regex(/^[^\s@]+$/, "This is not the ID of a product")
+    .openapi({ description: "The ID that the search gave" });
 const quantity = () => z.number().int().min(1).max(MAX_COUNT);
-const id = z.uuid().openapi({
+const id = z.uuidv4().openapi({
   description: "A new random ID. A second attempt with the same ID does not count two times",
 });
 
@@ -22,11 +26,13 @@ const Event = z.discriminatedUnion("type", [
   z.strictObject({
     id,
     type: z.literal("search"),
-    text: text(200).openapi({
-      description:
-        'Primrow does not keep a text with "@", or with a long number that finds nothing, because it can be personal',
-    }),
-    locale: text(35),
+    text: text(200)
+      .refine((value) => value.trim() !== "", "The text is empty")
+      .openapi({
+        description:
+          'Primrow does not keep a text with "@", or with a long number that finds nothing, because it can be personal',
+      }),
+    locale: text(35).regex(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, "This is not a language"),
     total: z.number().int().min(0).max(2_000_000_000).openapi({
       description: "`total` of the answer",
     }),
@@ -74,7 +80,7 @@ export const NewEvents = z
     consent: z.literal(true).openapi({
       description: "Send events only when the shopper permits the analytics",
     }),
-    session: z.uuid().openapi({
+    session: z.uuidv4().openapi({
       description: "A random ID that ends with the visit. It must not tell who the shopper is",
     }),
     ...placeFields,

@@ -88,6 +88,8 @@ import { refuseWebhookUrl } from "./webhooks.ts";
 const RATE = { perSecond: 100, burst: 200 };
 /** Some shoppers can share one address. One of them makes a few events for each page. */
 const EVENT_RATE = { perSecond: 5, burst: 300 };
+/** For all shoppers together, when the server does not know their addresses. */
+const STORE_EVENT_RATE = { perSecond: 100, burst: 2000 };
 const RETRY_AFTER_S = 5;
 const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
@@ -711,7 +713,10 @@ export function addApi(
   const drafts = new Map<StoreId, ActiveRules>();
   const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   const limitRequests = createRateLimiter(RATE);
+  /** The events must not use the requests that the searches need. */
+  const limitEventRequests = createRateLimiter(RATE);
   const limitEvents = createRateLimiter(EVENT_RATE);
+  const limitStoreEvents = createRateLimiter(STORE_EVENT_RATE);
 
   let logAgainAt = 0;
   /** A failure of the engine or the database stops each request, and one line tells it. */
@@ -757,7 +762,7 @@ export function addApi(
    * The only place that gives a request its store. It also limits the requests of the caller. A
    * person needs the role `least` or a higher one.
    */
-  const allow = (types: Caller["type"][], least: Role = "viewer") =>
+  const allow = (types: Caller["type"][], least: Role = "viewer", limit = limitRequests) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
       const inAddress = c.req.query("key");
       if (inAddress?.startsWith("sk_")) {
@@ -776,7 +781,7 @@ export function addApi(
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
 
       const shopper = shopperOf(c, caller);
-      const waitS = limitRequests(shopper === undefined ? caller.id : `${caller.id} ${shopper}`);
+      const waitS = limit(shopper === undefined ? caller.id : `${caller.id} ${shopper}`);
       if (waitS > 0) {
         c.header("Retry-After", String(Math.ceil(waitS)));
         return c.json({ error: "Too many requests" }, 429);
@@ -1133,7 +1138,7 @@ export function addApi(
       summary: "Tell what a shopper did, with the consent of the shopper",
       description: EVENTS_DESCRIPTION,
       security,
-      middleware: allowShoppers,
+      middleware: allow(["public", "secret"], "viewer", limitEventRequests),
       request: {
         body: {
           required: true,
@@ -1160,8 +1165,11 @@ export function addApi(
         if (market === undefined || !known.includes(market)) {
           return c.json({ error: "The store has no such market" }, 400);
         }
-        // Without the address of the shopper, the limit would be one for all shoppers together.
-        const waitS = shopper === undefined ? 0 : limitEvents(`${id} ${shopper}`, countLines(all));
+        const count = countLines(all);
+        const waitS =
+          shopper === undefined
+            ? limitStoreEvents(id, count)
+            : limitEvents(`${id} ${shopper}`, count);
         if (waitS > 0) {
           c.header("Retry-After", String(Math.ceil(waitS)));
           return c.json({ error: "Too many events" }, 429);

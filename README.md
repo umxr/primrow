@@ -32,7 +32,7 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 - `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
 - Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
 
-A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the requests of the last 2 seconds. A new request removes the older addresses. It does not write them to its log.
+A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](#tell-primrow-what-the-shoppers-do) of the last minute. The next request of the same type removes the older addresses. The server does not write them to its log.
 
 ## Connect a Shopify store
 
@@ -165,7 +165,7 @@ The page of the app has a section **API keys**. Each key has one of two types:
 
 | Type   | Starts with | Use                                                                                                         |
 | ------ | ----------- | ----------------------------------------------------------------------------------------------------------- |
-| Public | `pk_`       | For the pages of a storefront. All people can read it there, so it can only search                          |
+| Public | `pk_`       | For the pages of a storefront. All people can read it there, so it can only search and send events          |
 | Secret | `sk_`       | For your own server. It can search, and make and delete keys. Primrow shows it one time and never in a list |
 
 A page on any domain can search with a public key:
@@ -234,9 +234,9 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 - **`session`** is a random UUID that ends with the visit. Make a new one after 30 minutes without an action. Do not use an ID that tells who the shopper is.
 - **`id`** is a new random UUID for each event. Send the same `id` again after a failure, and the event counts only one time.
 - **Types:** `search` has `text`, `locale`, `total` and `partial` of the answer. `click` has `product`, its `position`, and in `search` the `id` of the search event. `cart` has `product` and `quantity`. `order` has `currency` and `products`, each with `product`, `quantity` and `amount` for all its pieces.
-- **Personal data:** Primrow does not keep the address, the browser or the number of the order. It does not keep a search text with "@", or a long number that finds nothing, because it can be an address or a telephone number.
+- **Personal data:** Primrow does not keep the address, the browser or the number of the order. It does not keep a search text with "@", or a text with 7 digits or more that finds nothing, because it can be an address or a telephone number. It also counts such a text when it was a barcode.
 - **Deletion:** the server deletes each event after 90 days, and all events together with the store.
-- **Limits:** a request has 20 events at most, and an order 100 products. One shopper can send 5 events each second, and 300 at once. After status 429, a page can ignore the events.
+- **Limits:** a request has 20 events at most, and an order 100 products. Each product of an order counts as one event. One shopper can send 5 events each second, and 300 at once. This needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, and with a secret key, all shoppers of the key together can send 100 events each second, and 2000 at once. After status 429, a page can ignore the events. The events do not use the limit of the searches.
 
 ### Filters
 

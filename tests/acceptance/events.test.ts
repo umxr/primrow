@@ -1,8 +1,8 @@
 // UMA-315: a storefront tells Primrow what a shopper did, but only with the consent of the shopper.
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connectDatabase } from "../../apps/server/src/database.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -267,8 +267,8 @@ it("lets a page of a different site send the usual content type", async () => {
 });
 
 it("answers a merchant while the events wait for the database", async () => {
-  const client = new Client({ connectionString: database.url });
-  await client.connect();
+  const pool = connectDatabase(database.url);
+  const client = await pool.connect();
   await client.query("begin; lock table event");
   // More requests than a merchant has connections.
   const waiting = Array.from({ length: 30 }, () => send({ ...visit(), events: [searched()] }));
@@ -279,7 +279,8 @@ it("answers a merchant while the events wait for the database", async () => {
     expect((await fetch(`${server.url}/v1/keys`, { headers, signal })).status).toBe(200);
   } finally {
     await client.query("rollback");
-    await client.end();
+    client.release();
+    await pool.end();
   }
   await Promise.all(waiting);
 });
