@@ -314,9 +314,7 @@ export function Filters(props: FiltersProps) {
     }
     change((all) => [...all.filter((filter) => filter.name !== name), { name }]);
   }
-  function move(name: string, step: -1 | 1, button: HTMLButtonElement) {
-    // The browser takes the focus away from an element that gets a different place.
-    focusNext(() => button);
+  function move(name: string, step: -1 | 1) {
     change((all) => {
       const from = all.findIndex((filter) => filter.name === name);
       const [one, other] = [all[from], all[from + step]];
@@ -388,7 +386,7 @@ export function Filters(props: FiltersProps) {
                       type="button"
                       aria-label={`Move ${label} earlier`}
                       aria-disabled={place === 0}
-                      onClick={({ currentTarget }) => place > 0 && move(name, -1, currentTarget)}
+                      onClick={() => place > 0 && move(name, -1)}
                     >
                       ↑
                     </button>
@@ -396,9 +394,7 @@ export function Filters(props: FiltersProps) {
                       type="button"
                       aria-label={`Move ${label} later`}
                       aria-disabled={place === filters.length - 1}
-                      onClick={({ currentTarget }) =>
-                        place < filters.length - 1 && move(name, 1, currentTarget)
-                      }
+                      onClick={() => place < filters.length - 1 && move(name, 1)}
                     >
                       ↓
                     </button>
