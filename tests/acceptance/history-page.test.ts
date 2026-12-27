@@ -400,6 +400,8 @@ it("tells that a version is gone, at the first and at the second click", async (
   await vi.waitFor(async () => expect(await isOnHeading()).toBe(true));
 
   await button("Bring version 8 back").click();
+  // The page reads the list before it asks.
+  await button("Confirm: bring version 8 back").waitFor();
   versions = [of(11), of(10), of(9)];
   await button("Confirm: bring version 8 back").click();
   await page.getByRole("alert").waitFor();
