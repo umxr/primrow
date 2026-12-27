@@ -22,10 +22,12 @@ const TIMES = [7, 30, 90];
 const DAY_MS = 86_400_000;
 
 const numberOf = (value: number) => value.toLocaleString("en-GB");
-const rateOf = (value: number | null) =>
-  value === null
-    ? "–"
-    : value.toLocaleString("en-GB", { style: "percent", maximumFractionDigits: 1 });
+const searchesOf = (value: number) => `${numberOf(value)} ${value === 1 ? "search" : "searches"}`;
+function rateOf(value: number | null) {
+  if (value === null) return "–";
+  if (value > 0 && value < 0.0005) return "< 0.1%";
+  return value.toLocaleString("en-GB", { style: "percent", maximumFractionDigits: 1 });
+}
 const moneyOf = ({ currency, amount }: Numbers["revenue"][number]) =>
   Number(amount).toLocaleString("en-GB", { style: "currency", currency });
 /** The days of the report are in UTC. */
@@ -44,7 +46,9 @@ const Revenue = ({ revenue }: Pick<Numbers, "revenue">) =>
   revenue.map((one) => <div key={one.currency}>{moneyOf(one)}</div>);
 
 function Chart({ days }: { days: Day[] }) {
-  const [shown, setShown] = useState<Day>();
+  /** Only the name, because a new report has other numbers for the same day, or not this day. */
+  const [selected, setSelected] = useState<string>();
+  const shown = days.find(({ day }) => day === selected);
   const top = topOf(Math.max(...days.map(({ searches }) => searches)));
   const [first, last] = [days[0], days.at(-1)];
   return (
@@ -53,7 +57,7 @@ function Chart({ days }: { days: Day[] }) {
         Searches of each day{" "}
         <span className="detail">
           {shown &&
-            `${dayOf(shown.day)}: ${numberOf(shown.searches)} searches, ${numberOf(shown.withoutResults)} without results`}
+            `${dayOf(shown.day)}: ${searchesOf(shown.searches)}, ${numberOf(shown.withoutResults)} without results`}
         </span>
       </figcaption>
       <div className="plot">
@@ -63,10 +67,13 @@ function Chart({ days }: { days: Day[] }) {
         <div
           role="img"
           aria-label="Searches of each day. The table below has the same numbers."
-          onPointerLeave={() => setShown(undefined)}
+          onPointerLeave={({ pointerType }) => {
+            // A finger always leaves, and the person reads the numbers after that.
+            if (pointerType === "mouse") setSelected(undefined);
+          }}
         >
           {days.map((day) => (
-            <div key={day.day} data-day={day.day} onPointerEnter={() => setShown(day)}>
+            <div key={day.day} data-day={day.day} onPointerEnter={() => setSelected(day.day)}>
               <i style={{ height: `${(day.searches / top) * 100}%` }} />
             </div>
           ))}
@@ -130,6 +137,10 @@ function Table<Row extends Numbers>({ name, first, rows, nameOf }: TableProps<Ro
 function Results({ report, only }: { report: Report; only: boolean }) {
   const { total, days, texts } = report;
   if (total.searches + total.suggestions === 0) return <p>There are no searches in these days.</p>;
+  const none =
+    total.withoutResults > 0
+      ? `Primrow did not keep the texts of ${searchesOf(total.withoutResults)} without results, because they can contain personal data.`
+      : "No text of these days was without results.";
   const tiles: [name: string, value: ReactNode][] = [
     ["Searches", numberOf(total.searches)],
     ["Without results", numberOf(total.withoutResults)],
@@ -167,7 +178,7 @@ function Results({ report, only }: { report: Report; only: boolean }) {
           nameOf={({ text }) => text}
         />
       ) : (
-        <p>{only ? "No text of these days was without results." : "Primrow kept no text."}</p>
+        <p>{only ? none : "Primrow kept no text, because each one can contain personal data."}</p>
       )}
     </>
   );
@@ -193,9 +204,11 @@ export function Reports(props: OrderTrackingProps) {
     ...(market && { market }),
     ...(only && { only: "withoutResults" }),
   });
-  const { data, error } = useAnswer<Report>(callServer, `/v1/reports/searches?${query}`);
+  const wanted = `/v1/reports/searches?${query}`;
+  const { data, error, path } = useAnswer<Report>(callServer, wanted);
+  const isReading = path !== wanted;
   const markets = store?.markets ?? [];
-  const problem = error ?? storeError;
+  const problem = (isReading ? undefined : error) ?? storeError;
   return (
     <section aria-labelledby="reports">
       <h2 id="reports">Searches</h2>
@@ -233,16 +246,17 @@ export function Reports(props: OrderTrackingProps) {
             <option value="none">Without results</option>
           </select>
         </label>
+        <span role="status">{isReading && "Reading the numbers…"}</span>
       </div>
       {problem && <p role="alert">{problem}</p>}
-      {!data && !problem && <p>Reading the numbers…</p>}
-      {data && <Results report={data} only={only} />}
+      {data && <Results report={data} only={path?.includes("only=") ?? false} />}
       <OrderTracking {...props} />
       <p className="detail">
         The numbers have only the shoppers who permit the analytics. Primrow counts new searches
         every 10 minutes, and a day is a day in UTC. The rates are the parts of the searches that
         lead to a click, to the cart and to an order. The revenue is for the products that a shopper
-        opened from a search or a suggestion.
+        opened from a search or a suggestion. A text with 0 searches is a suggestion that a shopper
+        opened.
       </p>
     </section>
   );

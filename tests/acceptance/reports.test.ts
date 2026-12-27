@@ -27,8 +27,9 @@ let other: Shop;
 
 beforeAll(async () => {
   [database, shopify] = await Promise.all([startPostgres(), startFalseShopify()]);
-  // A merchant can use a PostgreSQL with a different time zone. The days stay in UTC.
-  await database.run("alter role current_user set timezone = 'Asia/Tokyo'");
+  // A merchant can use a PostgreSQL with a different time zone. The days stay in UTC. In Cairo, one
+  // day of each year starts at 01:00, because the summer time starts at midnight.
+  await database.run("alter role current_user set timezone = 'Africa/Cairo'");
   server = await createPrimrowServer(database.url, shopify.url, undefined, {
     TRUSTED_PROXIES: "1",
   });
@@ -92,6 +93,9 @@ async function visit(
     );
   }
 }
+/** One line of the shop. The other shop has lines too, and PostgreSQL gives them in no fixed order. */
+const ONE_LINE = `select store_id, market_id from search_total
+  where store_id = (select store_id from shopify_shop where domain = 'reports.myshopify.com') limit 1`;
 const dayBefore = (days: number) =>
   new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 
@@ -391,7 +395,7 @@ it("does not count a day again when a part of its events is away", async () => {
   // The last search was 90 days ago. One of its 100 events is not deleted yet.
   const last = "now() - interval '90 days' + interval '10 minutes'";
   await database.run(
-    `with one as (select store_id, market_id from search_total limit 1), gone as (
+    `with one as (${ONE_LINE}), gone as (
        delete from search_total
      ), kept as (
        insert into event (store_id, id, line, session, market_id, type, text, total, at)
@@ -407,4 +411,16 @@ it("does not count a day again when a part of its events is away", async () => {
   await server.start();
   const totals = () => database.run("select string_agg(text || searches, ' ') from search_total");
   await expect.poll(totals, { timeout: 10_000 }).toBe("rest100");
+});
+
+it("shows each day also when the clock of the database changes", async () => {
+  await database.run(
+    `insert into search_total (store_id, day, market_id, text, searches)
+     select store_id, ${TODAY} - n, market_id, 'clock', 1
+     from (${ONE_LINE}) as one, generate_series(1, 700) as n`,
+  );
+  const { total, days } = await read({ from: dayBefore(700), to: dayBefore(1) });
+  expect(days).toHaveLength(700);
+  expect(days.filter(({ searches }) => searches === 0)).toEqual([]);
+  expect(total.searches).toBe(days.reduce((all, day) => all + day.searches, 0));
 });

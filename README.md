@@ -141,7 +141,7 @@ Each person who opens the app in the Shopify admin gets a role:
 
 | Role   | Permitted actions                                                       |
 | ------ | ----------------------------------------------------------------------- |
-| Viewer | Read the filters, the rules, the API keys and the list of people        |
+| Viewer | Read the reports, the filters, the rules, the API keys and the people   |
 | Editor | Also change the filters and the rules, and publish the rules            |
 | Owner  | Also make and delete API keys, and change the role of each other person |
 
@@ -263,13 +263,13 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 
 ### See what the shoppers search
 
-In the app, **Reports** shows the numbers of all searches, of each day and of each text. A program can read the same numbers with a secret key:
+In the app, **Reports** shows the numbers of all searches, of each day and of the 100 most frequent texts. A program can read them with a secret key:
 
 ```sh
 curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."
 ```
 
-- **One search** is one text in one visit. When the shopper searches the same text again, it does not count again on the same day in UTC. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
+- **One search** is one text in one visit. When the shopper searches the same text again, it does not count again on the same day in UTC and in the same market. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
 - **An order** goes to the last click on the same product before it, in the same visit. `revenue` has only these products, and not the full order. It counts for the day of the search, also when the order comes after midnight.
 - **A suggestion** that a shopper opens is in `suggestions` and in `revenue`, but not in `searches`, because a suggestion without a click is not known.
 - **`only=withoutResults`** gives only the texts that found no product. `partial` counts the searches whose products have only some of the words.

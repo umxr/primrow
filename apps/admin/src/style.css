@@ -392,10 +392,15 @@ code {
 }
 
 .tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   margin: 1.25rem 0;
+}
+.tiles > div {
+  flex: 1 0 7rem;
+  /* A large amount gets the space that it needs. */
+  min-width: min-content;
 }
 .tiles dt {
   color: #616161;
