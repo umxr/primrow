@@ -857,11 +857,14 @@ it("suggests products while the shopper writes", async () => {
   await waitForOptions([]);
   expect(await status.textContent()).toBe("");
   expect(await page.title()).toBe("Shop");
-  await field().press("Escape");
-  expect(await page.title()).toBe("Shop keydown keyup");
   expect(await field().getAttribute("aria-expanded")).toBe("false");
   expect(await field().inputValue()).toBe("lin");
   await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("Escape");
+  await field().press("Escape");
+  expect(await page.title()).toBe("Shop keydown keyup");
+  await field().fill("lin");
   await waitForOptions([...LINEN, SHOW_ALL]);
   await field().press("ArrowDown");
   await field().press("Enter");
@@ -890,6 +893,16 @@ it("goes to all results, or to a product, with the mouse", async () => {
   withSearch();
   await go("/fr/collections/socks");
   await field().fill("linen");
+  // The full place of a suggestion is a link, also for a new tab.
+  const place = await options().nth(1).boundingBox();
+  if (!place) throw new Error("The suggestion must have a place");
+  const position = { x: place.width - 5, y: 5 };
+  const tab = context.waitForEvent("page", WAIT);
+  await options()
+    .nth(1)
+    .click({ position, modifiers: ["ControlOrMeta"] });
+  await (await tab).waitForURL(`${shop.url}/fr/products/linen-shirt-blue`);
+  expect(page.url()).toBe(`${shop.url}/fr/collections/socks`);
   await options().nth(1).click();
   await page.waitForURL(`${shop.url}/fr/products/linen-shirt-blue`);
 });
@@ -931,6 +944,21 @@ it("keeps the search field usable without suggestions", async () => {
   expect(await options().count()).toBe(2);
   expect(await page.title()).toBe("Shop");
 
+  // A new text, or a new list, has no active suggestion. The key then starts the search.
+  await field().press("ArrowDown");
+  await field().press("s");
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=scarfs&type=product`);
+  await go("/collections/socks");
+  await field().fill("scarf");
+  await waitForOptions([`${ATTACK} 98,00 €`, SHOW_ALL]);
+  await field().fill("linen");
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  await go("/collections/socks");
+
   // Primrow does not answer.
   await context.route(/autocomplete/, (route) => route.abort());
   await field().fill("sock");
@@ -943,6 +971,7 @@ it("keeps the search field usable without suggestions", async () => {
   await field().fill("linen");
   await pause(500);
   expect(requests).toEqual([]);
+  expect(await page.locator("primrow-suggestions").count()).toBe(0);
 });
 
 it("shows the suggestions in front of a small menu, also on a phone", async () => {
