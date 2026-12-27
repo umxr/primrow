@@ -40,7 +40,7 @@ const publicUrl = z.url({ protocol: /^https?$/ }).transform((text, context) => {
 const EMAIL_FROM = /^([^<>\r\n]*<[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/;
 
 /** All of these settings are necessary for the sign-in without a platform. */
-const SIGN_IN = ["PUBLIC_URL", "SMTP_URL", "EMAIL_FROM"] as const;
+const SIGN_IN = ["SMTP_URL", "EMAIL_FROM", "PUBLIC_URL"] as const;
 
 const GOOGLE = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const;
 
@@ -71,7 +71,8 @@ const schema = z
     const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = settings;
     const names = GOOGLE_CLIENT_ID || GOOGLE_CLIENT_SECRET ? [...SIGN_IN, ...GOOGLE] : SIGN_IN;
     const present = names.filter((name) => settings[name] !== undefined);
-    if (present.length === 0) return;
+    // The address of the server is also for the themes.
+    if (present.every((name) => name === "PUBLIC_URL")) return;
     for (const name of names.filter((name) => !present.includes(name))) {
       const message = `Necessary, because ${present[0]} has a value`;
       context.addIssue({ code: "custom", path: [name], message });
