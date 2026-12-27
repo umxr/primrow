@@ -403,6 +403,21 @@ describe("a preview of rules that nobody saved", () => {
     expect(await preview({ rules: [] }, { q: "belt" })).toMatchObject({ total: 1 });
   });
 
+  it("accepts a body of 200,000 bytes, and refuses one more byte", async () => {
+    const statusFor = async (bytes: number) => {
+      // Spaces after the rules change only the size.
+      const body = JSON.stringify(pin(1)).padEnd(bytes);
+      const headers = {
+        authorization: `Bearer ${shop.secretKey}`,
+        "content-type": "application/json",
+      };
+      const url = `${server.url}/v1/${pathFor({ q: "shirt" })}`;
+      return (await fetch(url, { method: "POST", headers, body })).status;
+    };
+    expect(await statusFor(200_000)).toBe(200);
+    expect(await statusFor(200_001)).toBe(413);
+  });
+
   it("refuses wrong rules, a public key and a page of a different site", async () => {
     const wrong = [
       undefined,
