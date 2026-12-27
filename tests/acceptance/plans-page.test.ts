@@ -1,5 +1,6 @@
 // UMA-309: a person plans the rule of a sale on the page for the lists, in a real browser.
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
@@ -76,12 +77,13 @@ const waitForOrder = (...expected: string[]) =>
   );
 const when = () => page.getByRole("combobox", { name: "Time of the rule" });
 const choices = () => when().locator("option").allTextContents();
+const isFocused = (one: Locator) => one.evaluate((element) => element === document.activeElement);
 const field = (name: "Start" | "End") => page.getByLabel(name, { exact: true });
 
-async function newShop() {
+async function newShop(markets = [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }]) {
   const shop = await installShop(server, shopify, `plans-${++shops}.myshopify.com`, {
     locales: [{ locale: "en", published: true }],
-    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    markets,
     definitions: [],
     products: [LINEN, HAT, BELT].map((title, index) => ({ id: index + 1, title })),
     collections: [{ id: 1, title: "Summer", productIds: [1, 2, 3] }],
@@ -89,7 +91,7 @@ async function newShop() {
   await vi.waitFor(async () => expect((await shop.get(PATH)).total).toBe(3), IN_TIME);
   const draft = async () =>
     (await (await shop.send("GET", "rules/draft")).json()) as {
-      published: boolean;
+      version: number;
       rules: object[];
     };
   const save = async (...rules: object[]) =>
@@ -119,6 +121,7 @@ it("plans a sale with the keyboard, and shows the list as it will be", async () 
   await field("End").fill("2030-05-03T18:00");
   await page.keyboard.press("Enter");
   await page.getByText("You see the list of 1 May 2030, 09:00").waitFor();
+  expect(await isFocused(when())).toBe(true);
   // Nobody can save a rule without an action.
   await page.getByText("This plan has no rule yet").waitFor();
   expect((await shop.draft()).rules).toEqual([usual]);
@@ -164,6 +167,8 @@ it("changes the usual rule during a sale, and keeps the sale before it", async (
   await open(shop);
   await waitForOrder(HAT, BELT, LINEN);
   await page.getByText("also operates now").waitFor();
+  // The person can select the plan, so it is not one of the rules that the page cannot change.
+  expect(await page.getByText("You cannot change them").count()).toBe(0);
   // The card shows the usual rule, which the person changes here.
   expect(await ruleOf(HAT).inputValue()).toBe("");
   await ruleOf(LINEN).selectOption("Pin");
@@ -201,10 +206,14 @@ it("changes the times of a plan, and removes a plan", async () => {
   await waitForOrder(HAT, BELT, LINEN);
 
   await button("Remove the plan").click();
+  await button("Keep the plan").click();
+  expect(await isFocused(button("Remove the plan"))).toBe(true);
+  await button("Remove the plan").click();
+  await button("Confirm: remove the plan").click();
   await shop.waitForRules(usual);
   await waitForOrder(BELT, LINEN, HAT);
   expect(await choices()).toEqual(["Always"]);
-  expect(await when().evaluate((one) => one === document.activeElement)).toBe(true);
+  expect(await isFocused(when())).toBe(true);
 });
 
 it("shows a plan that ended, and one that a program made for more lists", async () => {
@@ -275,4 +284,185 @@ it("operates on a phone", async () => {
   await page.getByText("Change the times").click();
   await field("End").waitFor();
   expect(await width()).toBeLessThanOrEqual(320);
+});
+
+it("keeps a sale before the usual rule, also behind a rule for more lists", async () => {
+  const shop = await newShop();
+  const holiday = {
+    name: "Holiday",
+    collections: [SUMMER],
+    queries: ["hat"],
+    endsAt: fromNow(HOUR),
+    boost: [{ products: [product(1)] }],
+  };
+  await shop.save(holiday, sale, usual);
+  await open(shop);
+  await waitForOrder(BELT, LINEN, HAT);
+  await ruleOf(HAT).selectOption("Pin");
+  await shop.waitForRules(holiday, sale, { ...usual, pin: [product(3), product(2)] });
+  await when().selectOption(SALE_NAME);
+  await waitForOrder(HAT, BELT, LINEN);
+  // The usual rule operates in the sale too, and the person can select it.
+  expect(await page.getByText("You cannot change them").count()).toBe(0);
+});
+
+it("changes and removes a new plan before the page has its new list", async () => {
+  const shop = await newShop();
+  await shop.save(usual);
+  await open(shop);
+  await waitForOrder(BELT, LINEN, HAT);
+  let isSlow = false;
+  await page.route("**/v1/preview/**", async (route) => {
+    if (isSlow) await sleep(1000);
+    await route.continue();
+  });
+  const plan = async () => {
+    isSlow = false;
+    await page.getByText("Plan a sale").click();
+    await field("Start").fill("2030-05-01T09:00");
+    await field("End").fill("2030-05-03T18:00");
+    await button("Add the plan").click();
+    await page.getByText("This plan has no rule yet").waitFor();
+    isSlow = true;
+    await ruleOf(HAT).selectOption("Pin");
+  };
+  await plan();
+  await page.getByText("Change the times").click();
+  await field("End").fill("2030-05-04T18:00");
+  await button("Save the times").click();
+  expect(await isFocused(when())).toBe(true);
+  await shop.waitForRules({ ...sale, endsAt: "2030-05-04T09:00:00.000Z" }, usual);
+  await waitForOrder(HAT, BELT, LINEN);
+  await when().selectOption("Always");
+  await waitForOrder(BELT, LINEN, HAT);
+
+  await shop.save(usual);
+  await page.reload();
+  await button(/^Summer/).click();
+  await waitForOrder(BELT, LINEN, HAT);
+  await plan();
+  await button("Remove the plan").click();
+  await button("Confirm: remove the plan").click();
+  await waitForOrder(BELT, LINEN, HAT);
+  expect((await shop.draft()).rules).toEqual([usual]);
+  expect(await choices()).toEqual(["Always"]);
+});
+
+it("removes a plan without a rule at once, and saves nothing", async () => {
+  const shop = await newShop();
+  await shop.save(usual);
+  const { version } = await shop.draft();
+  await open(shop);
+  await page.getByText("Plan a sale").click();
+  await field("Start").fill("2030-05-01T09:00");
+  await field("End").fill("2030-05-03T18:00");
+  await button("Add the plan").click();
+  await page.getByText("This plan has no rule yet").waitFor();
+  await button("Remove the plan").click();
+  await vi.waitFor(async () => expect(await choices()).toEqual(["Always"]), WAIT);
+  await waitForOrder(BELT, LINEN, HAT);
+  expect((await shop.draft()).version).toBe(version);
+});
+
+it("changes only the time that the person changed, and gives no plan the times of a different one", async () => {
+  const shop = await newShop();
+  const first = { ...sale, endsAt: "2030-05-03T08:59:59Z" };
+  const second = { ...sale, startsAt: "2030-06-01T00:00:00Z", endsAt: "2030-06-02T00:00:00Z" };
+  const open3 = { collections: [SUMMER], startsAt: "2030-07-01T00:00:00Z", pin: [product(2)] };
+  await shop.save(first, second, open3, usual);
+  await open(shop);
+  const names = await choices();
+  // Two plans can be different only in the seconds.
+  expect(names[1]).toBe("1 May 2030, 09:00 to 3 May 2030, 17:59:59");
+  await when().selectOption({ index: 1 });
+  await page.getByText("You see the list of 1 May 2030").waitFor();
+  await page.getByText("Change the times").click();
+  await field("Start").fill("2030-05-02T09:00");
+  await button("Save the times").click();
+  const moved = { ...first, startsAt: "2030-05-02T00:00:00.000Z" };
+  await shop.waitForRules(moved, second, open3, usual);
+
+  await when().selectOption({ index: 2 });
+  await page.getByText("You see the list of 1 Jun 2030").waitFor();
+  await page.getByText("Change the times").click();
+  expect(await field("Start").inputValue()).toBe("2030-06-01T09:00");
+  await field("Start").fill("2030-05-02T09:00");
+  await field("End").fill("2030-05-03T17:59");
+  await button("Save the times").click();
+  await shop.waitForRules(
+    moved,
+    { ...second, startsAt: "2030-05-02T00:00:00.000Z", endsAt: "2030-05-03T08:59:00.000Z" },
+    open3,
+    usual,
+  );
+
+  // A plan without an end can stay without one.
+  await when().selectOption({ index: 3 });
+  await page.getByText("You see the list of 1 Jul 2030").waitFor();
+  await page.getByText("Change the times").click();
+  await field("Start").fill("2030-05-01T09:00");
+  await button("Save the times").click();
+  await vi.waitFor(
+    async () =>
+      expect((await shop.draft()).rules[2]).toEqual({ ...open3, startsAt: SALE.startsAt }),
+    WAIT,
+  );
+});
+
+it("refuses the times of a different plan", async () => {
+  const shop = await newShop();
+  const second = { ...sale, startsAt: "2030-06-01T00:00:00Z", endsAt: "2030-06-02T00:00:00Z" };
+  await shop.save(sale, second);
+  await open(shop);
+  await when().selectOption({ index: 2 });
+  await page.getByText("You see the list of 1 Jun 2030").waitFor();
+  await page.getByText("Change the times").click();
+  await field("Start").fill("2030-05-01T09:00");
+  await field("End").fill("2030-05-03T18:00");
+  await button("Save the times").click();
+  await told("alert", "a different plan");
+  expect((await shop.draft()).rules).toEqual([sale, second]);
+});
+
+it("shows the list of a search text at the time of its plan", async () => {
+  const shop = await newShop();
+  const text = { queries: ["hat"], ...SALE, pin: [product(3)] };
+  await shop.save(text);
+  await open(shop);
+  await page.getByLabel("Search text").fill("hat");
+  await button("Show").click();
+  await waitForOrder(HAT);
+  await when().selectOption(SALE_NAME);
+  await waitForOrder(BELT, HAT);
+});
+
+it("shows a plan that operates now as the list of now", async () => {
+  const shop = await newShop();
+  const now = { collections: [SUMMER], startsAt: fromNow(-HOUR), pin: [product(2)] };
+  await shop.save(now, usual);
+  await open(shop);
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await when().selectOption({ index: 1 });
+  await vi.waitFor(async () => expect(await ruleOf(HAT).inputValue()).toBe("pin"), WAIT);
+  expect(asked.filter((url) => new URL(url).searchParams.has("at"))).toEqual([]);
+  expect(await page.getByText("also operates now").count()).toBe(0);
+  expect(await page.getByText("You see the list of").count()).toBe(0);
+});
+
+it("keeps the market that the person selected directly before the time", async () => {
+  const shop = await newShop([
+    { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
+    { id: 2, countries: ["US"], currency: "USD", rate: 2 },
+  ]);
+  await shop.save(sale, usual);
+  await open(shop);
+  await page.route("**/v1/preview/**", async (route) => {
+    await sleep(500);
+    await route.continue();
+  });
+  await page.getByLabel("Market").selectOption({ index: 1 });
+  await when().selectOption(SALE_NAME);
+  await waitForOrder(HAT, BELT, LINEN);
+  expect(await cards().first().textContent()).toContain("$");
 });

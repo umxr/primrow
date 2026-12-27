@@ -390,6 +390,8 @@ it("tells that a version is gone, at the first and at the second click", async (
   const heading = page.getByRole("heading", { name: "History", exact: true });
   const isOnHeading = () => heading.evaluate((element) => element === document.activeElement);
   // The server keeps 100 versions. Each new one removes the oldest one.
+  await button("Bring version 8 back").click();
+  await button("Keep the rules").waitFor();
   versions = [of(10), of(9), of(8)];
   await button("Bring version 7 back").click();
   await page.getByRole("alert").getByText("Version 7 is gone").waitFor();
