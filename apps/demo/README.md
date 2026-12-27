@@ -4,7 +4,7 @@ A store with 110 invented products, where a visitor searches, changes a rule and
 
 - `seed.ts` makes the store in the database of a Primrow server.
 - `app` has the pages. They search with the public key of the store.
-- `server.ts` gives the pages, limits the requests of each visitor, and has the secret key. A rule of a visitor stays in the browser of that visitor.
+- `server.ts` gives the pages, limits the requests of each visitor, and has the secret key. No server saves the rule of a visitor.
 
 ## Put it on a public address
 
