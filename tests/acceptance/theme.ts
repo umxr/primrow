@@ -19,7 +19,7 @@ export interface Theme {
   connection?: { url: string; key: string } | undefined;
   /** The products in the order of Shopify. */
   products: ThemeProduct[];
-  /** The numbers of the collections, for each handle. */
+  /** The numbers of the collections, for each handle. The page of all products has 0. */
   collections: Record<string, number>;
   country: string;
   language: string;
@@ -153,7 +153,7 @@ export async function startTheme(theme: Theme) {
         const type = TYPES[name.split(".").at(-1) ?? ""] ?? "text/plain";
         return void response.writeHead(200, { "content-type": type }).end(file);
       }
-      const isList = folder === "search" || (folder === "collections" && theme.collections[name]);
+      const isList = folder === "search" || (folder === "collections" && name in theme.collections);
       const body = isList ? await render(address) : `<h1>Page ${address.pathname}</h1>`;
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(body);
     } catch (error) {

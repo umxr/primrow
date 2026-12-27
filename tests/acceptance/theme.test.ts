@@ -107,7 +107,7 @@ beforeAll(async () => {
     title,
     price: 100,
   }));
-  const collections = { summer: SUMMER, socks: SOCKS };
+  const collections = { summer: SUMMER, socks: SOCKS, all: 0 };
   theme = { connection, products, collections, country: "FR", language: "fr", layout };
   shop = await startTheme(theme);
   const first = async () => {
@@ -193,6 +193,9 @@ it("shows a collection in the order of the merchant, and sorts it", async () => 
   await sort.selectOption({ index: 0 });
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   expect(page.url()).toBe(`${shop.url}/collections/summer`);
+
+  await go("/collections/all");
+  await page.getByRole("status").getByText("Produits : 53").waitFor();
 });
 
 it("shows each page of a long list, and goes back", async () => {
