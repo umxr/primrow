@@ -22,6 +22,7 @@ const TIMES = [7, 30, 90];
 const DAY_MS = 86_400_000;
 
 const numberOf = (value: number) => value.toLocaleString("en-GB");
+const searchesOf = (value: number) => `${numberOf(value)} ${value === 1 ? "search" : "searches"}`;
 function rateOf(value: number | null) {
   if (value === null) return "–";
   if (value > 0 && value < 0.0005) return "< 0.1%";
@@ -45,7 +46,9 @@ const Revenue = ({ revenue }: Pick<Numbers, "revenue">) =>
   revenue.map((one) => <div key={one.currency}>{moneyOf(one)}</div>);
 
 function Chart({ days }: { days: Day[] }) {
-  const [shown, setShown] = useState<Day>();
+  /** Only the name, because a new report has other numbers for the same day, or not this day. */
+  const [selected, setSelected] = useState<string>();
+  const shown = days.find(({ day }) => day === selected);
   const top = topOf(Math.max(...days.map(({ searches }) => searches)));
   const [first, last] = [days[0], days.at(-1)];
   return (
@@ -54,7 +57,7 @@ function Chart({ days }: { days: Day[] }) {
         Searches of each day{" "}
         <span className="detail">
           {shown &&
-            `${dayOf(shown.day)}: ${numberOf(shown.searches)} searches, ${numberOf(shown.withoutResults)} without results`}
+            `${dayOf(shown.day)}: ${searchesOf(shown.searches)}, ${numberOf(shown.withoutResults)} without results`}
         </span>
       </figcaption>
       <div className="plot">
@@ -66,11 +69,11 @@ function Chart({ days }: { days: Day[] }) {
           aria-label="Searches of each day. The table below has the same numbers."
           onPointerLeave={({ pointerType }) => {
             // A finger always leaves, and the person reads the numbers after that.
-            if (pointerType === "mouse") setShown(undefined);
+            if (pointerType === "mouse") setSelected(undefined);
           }}
         >
           {days.map((day) => (
-            <div key={day.day} data-day={day.day} onPointerEnter={() => setShown(day)}>
+            <div key={day.day} data-day={day.day} onPointerEnter={() => setSelected(day.day)}>
               <i style={{ height: `${(day.searches / top) * 100}%` }} />
             </div>
           ))}
@@ -136,7 +139,7 @@ function Results({ report, only }: { report: Report; only: boolean }) {
   if (total.searches + total.suggestions === 0) return <p>There are no searches in these days.</p>;
   const none =
     total.withoutResults > 0
-      ? `Primrow did not keep the texts of ${numberOf(total.withoutResults)} searches without results, because they can contain personal data.`
+      ? `Primrow did not keep the texts of ${searchesOf(total.withoutResults)} without results, because they can contain personal data.`
       : "No text of these days was without results.";
   const tiles: [name: string, value: ReactNode][] = [
     ["Searches", numberOf(total.searches)],
