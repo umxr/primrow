@@ -274,14 +274,37 @@ it("tells a suggestion that the shopper opens, but not each text of the field", 
   expect(last).toMatchObject({ type: "search", text: "linen", total: 3 });
 });
 
+it("tells one click for each product that the shopper opens in a new tab", async () => {
+  await addShopify(true);
+  await search("linen");
+  await waitForLines(1);
+  // The menu of the right button can also copy the link.
+  await product("Linen shirt").click({ button: "right" });
+  await page.keyboard.press("Escape");
+  await product("Linen shirt").click({ button: "middle" });
+  await page.getByLabel("Search").fill("wool");
+  const hat = page.getByRole("option").first().getByRole("link");
+  await hat.click({ button: "right" });
+  await hat.click({ button: "middle" });
+  await waitForLines(4);
+  await pause();
+  const clicks = (await lines()).filter(({ type }) => type === "click");
+  expect(clicks.map(({ product_id }) => product_id)).toEqual([
+    gid("Product", 1),
+    gid("Product", 4),
+  ]);
+});
+
 it("does not tell a search with a filter, a redirect or a collection", async () => {
   await addShopify(true);
   // The number of products would be wrong for this text.
   await search("linen", "&filter.vendor=Nobody");
+  await pause();
   await page.goto(`${shop.url}/search?q=delivery`);
   await page.waitForURL(/\/pages\/delivery/);
   await page.goto(`${shop.url}/collections/all`);
   await page.locator("[data-state=ready]").waitFor();
+  await pause();
   await product("Linen shirt").click();
   await page.waitForURL(/\/products\//);
   await pause();
