@@ -188,6 +188,7 @@ it("searches from each page, also without JavaScript", async () => {
   await page.getByRole("checkbox", { name: /^Blue/ }).check();
   await page.getByRole("button", { name: "Apply" }).click();
   await waitForTitles("Linen shirt & tie");
+  await page.getByText("1 product", { exact: true }).waitFor();
   expect(await searchBox().inputValue()).toBe("linen");
 });
 
@@ -220,6 +221,19 @@ it("filters in the browser, and keeps the filters in the address", async () => {
   await waitForTitles("Linen shirt & tie");
   expect(await page.getByRole("checkbox", { name: /^Red/ }).isChecked()).toBe(true);
   await page.goBack();
+  await waitForTitles("Linen shirt", "Linen shirt & tie");
+});
+
+it("keeps a second click while the results of the first one are on their way", async () => {
+  await go("/search?q=linen");
+  await page.route(`${server.url}/v1/search?*`, async (route) => {
+    await sleep(500);
+    // The browser stops the request of the first click.
+    await route.continue().catch(() => {});
+  });
+  await page.getByRole("checkbox", { name: /^Red/ }).click();
+  await page.getByRole("checkbox", { name: /^Blue/ }).click();
+  await page.waitForURL(/Color=\w+&filter\.option\.Color=/);
   await waitForTitles("Linen shirt", "Linen shirt & tie");
 });
 
