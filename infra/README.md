@@ -43,7 +43,7 @@ aws configure set credential_process "aws configure export-credentials --profile
    export PRIMROW_DNS_ZONE=example.com
    ```
 
-   `PRIMROW_DNS_ZONE` is only for a domain with a Route 53 zone in this account. Terraform then makes the DNS records.
+   `PRIMROW_DNS_ZONE` is only for a domain with a Route 53 zone in this account. Terraform then makes the DNS records. If the two records exist already, delete them first.
 
 3. Make the place for the state. Do this only one time.
 
@@ -72,11 +72,11 @@ Open the server in the Lightsail console, and select **Connect using SSH**. No o
 
 ## Release a new version
 
-Run `git pull` in your clone, then `terragrunt plan` and `terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
+Run `git pull` in your clone and give all settings of step 2 again. Without `PRIMROW_DNS_ZONE`, Terraform removes the DNS records that it made. Then run `terragrunt plan` and `terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
 
 ## Remove it
 
-`terragrunt destroy` removes the server, its address, the alert, and the DNS records that Terraform made. Delete the other DNS records and the bucket `primrow-terraform-` with your account number.
+`terragrunt destroy` removes the server, its address, the alert, and the DNS records that Terraform made. If you made the two DNS records by hand, delete them. Also delete the bucket `primrow-terraform-` with your account number.
 
 ## Test a change
 
