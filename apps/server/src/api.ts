@@ -1380,6 +1380,10 @@ export function addApi(
                   description:
                     "The version of the draft that you saw. It is necessary when the draft has changes that nobody published, because this request removes them",
                 }),
+                replaces: versionNumber.optional().openapi({
+                  description:
+                    "The version that shoppers had when you decided. When a different person published after that, the status is 409",
+                }),
               })
               .openapi("RulesToRestore"),
           ),
@@ -1391,7 +1395,7 @@ export function addApi(
         404: failure("The store has no published version with this number"),
         ...bodyRefusals,
         409: failure(
-          "The draft has changes that nobody published, or it now has a different version than `basedOn`",
+          "The draft has changes that nobody published, it now has a different version than `basedOn`, or shoppers have a different version than `replaces`",
         ),
         ...merchantRefusals,
       },
@@ -1400,7 +1404,7 @@ export function addApi(
       const { caller } = c.var;
       const { version } = c.req.valid("param");
       try {
-        const options = { by: authorOf(caller), basedOn: c.req.valid("json").basedOn };
+        const options = { by: authorOf(caller), ...c.req.valid("json") };
         const restored = await ruleSets.restore(caller.storeId, version, options);
         return restored
           ? c.json(toPublishedAnswer(restored), 200)

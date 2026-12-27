@@ -343,7 +343,7 @@ Shoppers do not see a draft. Do these steps to give it to them:
 
 - When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
 - `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. Each version has the IDs of those who changed and published it.
-- `POST /v1/rules/versions/{version}/restore` with the body `{}` gives an old version to the shoppers again. When the draft has changes that nobody published, also send its version as `basedOn`, because the request removes them.
+- `POST /v1/rules/versions/{version}/restore` with the body `{}` gives an old version to the shoppers again. When the draft has changes that nobody published, also send its version as `basedOn`, because the request removes them. Send the version that shoppers have now as `replaces`, and the server refuses the request with status 409 if a different person published after that.
 - A save replaces the full set, so it removes the parts that you do not send.
 
 #### Build your own screen for the rules
