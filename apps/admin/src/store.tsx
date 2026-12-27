@@ -88,7 +88,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
       {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
-      {view === "history" && <History {...{ callServer, canEdit, people }} />}
+      {view === "history" && (
+        <History {...{ callServer, canEdit, people }} onLost={onLostIn("history")} />
+      )}
       {view === "people" && (
         <>
           {people ? (

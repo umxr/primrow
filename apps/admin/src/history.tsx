@@ -4,6 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
+import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
 interface Author {
   type: "person" | "key";
@@ -91,16 +92,19 @@ interface HistoryProps {
   callServer: CallServer;
   canEdit: boolean;
   people: Person[] | undefined;
+  /** Tells about work that failed after the person opened a different view. */
+  onLost: (message: string) => void;
 }
 
 /** Here a person sees who changed the rules, and brings an old version back. */
-export function History({ callServer, canEdit, people }: HistoryProps) {
+export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
   const [versions, setVersions] = useState<Version[]>();
   const [keys, setKeys] = useState<{ id: string; name: string }[]>();
   const [error, setError] = useState<string>();
   /** The version that comes back with the next click, and the draft that goes away then. */
   const [selected, setSelected] = useState<{ version: number; draft: Draft }>();
   const isBusy = useRef(false);
+  const tellLost = useLost(onLost);
   const heading = useRef<HTMLHeadingElement>(null);
   const id = useId();
 
@@ -113,7 +117,9 @@ export function History({ callServer, canEdit, people }: HistoryProps) {
     setKeys(named.keys);
   }, [callServer]);
   useEffect(() => {
-    load().catch((error: Error) => setError(error.message));
+    allSaved()
+      .then(load)
+      .catch((error: Error) => setError(error.message));
   }, [load]);
 
   function nameOf({ type, id }: Author) {
@@ -135,18 +141,20 @@ export function History({ callServer, canEdit, people }: HistoryProps) {
         return setSelected({ version, draft });
       }
       const basedOn = selected.draft.version;
-      await callServer("POST", `${VERSIONS}/${version}/restore`, { basedOn });
+      const isDone = askBeforeClose();
+      await callServer("POST", `${VERSIONS}/${version}/restore`, { basedOn }).finally(isDone);
       setSelected(undefined);
-      await load();
+      // The version is back, also when the page cannot read the new list.
+      await load().catch((error: Error) => setError(error.message));
       // The button with the focus goes away.
       heading.current?.focus();
     } catch (error) {
       setSelected(undefined);
-      setError(
-        isStale(error)
-          ? "A different person changed the rules at the same time, so nothing came back. Try again."
-          : (error as Error).message,
-      );
+      const text = isStale(error)
+        ? "A different person changed the rules at the same time, so nothing came back. Try again."
+        : (error as Error).message;
+      setError(text);
+      tellLost(text);
       await load().catch(() => {});
     } finally {
       isBusy.current = false;
