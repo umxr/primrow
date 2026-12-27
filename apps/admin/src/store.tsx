@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { useFilters } from "./filters.ts";
+import { Filters } from "./filters-page.tsx";
 import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person } from "./people.tsx";
@@ -8,6 +10,7 @@ import { Words } from "./words.tsx";
 const VIEWS = {
   merchandising: "Merchandising",
   words: "Synonyms and redirects",
+  filters: "Filters",
   people: "People and keys",
 };
 type ViewName = keyof typeof VIEWS;
@@ -39,6 +42,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
 
+  // Not in the view, because the person can open a different view before they save.
+  const filters = useFilters(callServer);
+
   const readPeople = useCallback(async () => {
     setPeople((await callServer<{ people: Person[] }>("GET", "/v1/people")).people);
   }, [callServer]);
@@ -49,8 +55,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
   const canEdit = isOwner || role === "editor";
-  const onLostIn = (view: ViewName) => (message: string) =>
-    setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
+  const textOfLost = (view: ViewName, message: string) =>
+    `Your last work in “${VIEWS[view]}” is not complete. ${message}`;
+  const onLostIn = (view: ViewName) => (message: string) => setLost(textOfLost(view, message));
   return (
     <>
       <nav aria-label="Primrow">
@@ -71,10 +78,14 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
       </nav>
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
+      {view !== "filters" && filters.hasChanges && filters.saveError && (
+        <p role="alert">{textOfLost("filters", filters.saveError)}</p>
+      )}
       {view === "merchandising" && (
         <Merchandising {...{ callServer, canEdit }} onLost={onLostIn("merchandising")} />
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
+      {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
       {view === "people" && (
         <>
           {people ? (

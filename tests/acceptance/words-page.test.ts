@@ -336,6 +336,48 @@ it("publishes only the changes before the button", async () => {
   expect(await page.getByRole("alert").count()).toBe(0);
 });
 
+it("publishes two times without a wait, and asks before the page closes only until all is complete", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["shoe", "boot"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "shoe = boot");
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.type());
+    await dialog.dismiss();
+  });
+  const releaseFirst = await hold("**/v1/rules/publish", "POST");
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await button("Publish").click();
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await button("Publish").click();
+  releaseFirst();
+  // The first publication is complete, and the save waits.
+  await vi.waitFor(async () => expect((await shop.draft()).published).toBe(true), WAIT);
+  await sleep(300);
+  await page.evaluate(() => location.reload());
+  await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
+  release();
+  await vi.waitFor(async () => {
+    const { published, synonyms } = await shop.draft();
+    expect({ published, count: synonyms?.length }).toEqual({ published: true, count: 2 });
+  }, WAIT);
+  await told("status", "Published");
+  expect(await page.getByRole("alert").count()).toBe(0);
+  const releaseRead = await hold("**/v1/rules/draft", "GET");
+  await button("Remove: sofa = couch").click();
+  await waitForRows("Synonyms", "shoe = boot");
+  const answer = page.waitForResponse("**/v1/rules/publish");
+  await button("Publish").click();
+  await answer;
+  await sleep(100);
+  // The page only reads now, so the browser does not ask.
+  await page.reload();
+  releaseRead();
+  expect(questions).toHaveLength(1);
+});
+
 // In each case, the page reads the change of the other person while the second "Publish" waits.
 it.each([
   ["the server refused the first publication", "**/v1/rules/publish", "POST", false],

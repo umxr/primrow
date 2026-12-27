@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { findPort } from "./primrow-server.ts";
 
 // One server has two app registrations, such as the public app and the custom app of one merchant.
 const publicApp = { id: "public-app-id", secret: "public-app-secret" };
@@ -71,10 +72,7 @@ beforeAll(async () => {
   database = await startPostgres();
   shopify = createShopify();
   const shopifyPort = await listen(shopify);
-  const probe = createServer();
-  const port = await listen(probe);
-  await new Promise((resolve) => probe.close(resolve));
-
+  const port = await findPort();
   serverUrl = `http://127.0.0.1:${port}`;
   const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
   server = spawn(
