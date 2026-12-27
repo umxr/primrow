@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Draft } from "./rules.ts";
-import { type CallServer, isStale } from "./server.ts";
+import { type CallServer, isStale, withoutPlace } from "./server.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
-
-/** The server also names the place in the request, such as "redirects.1.url: ". */
-const withoutPlace = (text: string) => text.replace(/^(rules|synonyms|redirects)[^\s:]*: /, "");
 
 /**
  * Reads the draft, and saves each change of it. The requests go one after the other, because each
