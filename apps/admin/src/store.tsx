@@ -55,8 +55,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
   const canEdit = isOwner || role === "editor";
-  const onLostIn = (view: ViewName) => (message: string) =>
-    setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
+  const textOfLost = (view: ViewName, message: string) =>
+    `Your last work in “${VIEWS[view]}” is not complete. ${message}`;
+  const onLostIn = (view: ViewName) => (message: string) => setLost(textOfLost(view, message));
   return (
     <>
       <nav aria-label="Primrow">
@@ -77,6 +78,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
       </nav>
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
+      {view !== "filters" && filters.hasChanges && filters.error && (
+        <p role="alert">{textOfLost("filters", filters.error)}</p>
+      )}
       {view === "merchandising" && (
         <Merchandising {...{ callServer, canEdit }} onLost={onLostIn("merchandising")} />
       )}

@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  type MouseEvent,
   type ReactNode,
   useEffect,
   useId,
@@ -8,6 +9,7 @@ import {
   useState,
 } from "react";
 import { useAnswer } from "./answer.ts";
+import { ignoreHeldKey, isDecision } from "./decision.ts";
 import {
   canGroup,
   changeGroups,
@@ -37,6 +39,14 @@ function useNextFocus() {
     next.current = find;
   };
 }
+
+/** For a button that goes away: the next one is then below the mouse. */
+const removeWith = (remove: () => void) => ({
+  onKeyDown: ignoreHeldKey,
+  onClick: (event: MouseEvent) => {
+    if (isDecision(event)) remove();
+  },
+});
 
 interface AddFormProps {
   onAdd: (read: (field: string) => string) => void;
@@ -77,7 +87,7 @@ function Chips({ all, group, onRemove }: ChipsProps) {
             <button
               type="button"
               aria-label={`Remove ${text} from ${group}`}
-              onClick={() => onRemove(key)}
+              {...removeWith(() => onRemove(key))}
             >
               ×
             </button>
@@ -151,7 +161,7 @@ function GroupFields({ group, canEdit, proposed, onChange, onRemove }: GroupFiel
         <button
           type="button"
           aria-label={value.trim() ? `Remove the group ${title}` : "Remove the new group"}
-          onClick={onRemove}
+          {...removeWith(onRemove)}
         >
           Remove group
         </button>
@@ -401,10 +411,10 @@ export function Filters(props: FiltersProps) {
                     <button
                       type="button"
                       aria-label={`Remove ${label}`}
-                      onClick={() => {
+                      {...removeWith(() => {
                         focusNext(() => heading.current);
                         change((all) => all.filter((one) => one.name !== name));
-                      }}
+                      })}
                     >
                       Remove
                     </button>
