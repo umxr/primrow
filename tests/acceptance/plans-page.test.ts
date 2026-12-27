@@ -343,9 +343,10 @@ it("changes and removes a new plan before the page has its new list", async () =
   await plan();
   await button("Remove the plan").click();
   await button("Confirm: remove the plan").click();
+  // The new list comes after the last change.
+  await vi.waitFor(async () => expect(await choices()).toEqual(["Always"]), WAIT);
   await waitForOrder(BELT, LINEN, HAT);
   expect((await shop.draft()).rules).toEqual([usual]);
-  expect(await choices()).toEqual(["Always"]);
 });
 
 it("removes a plan without a rule at once, and saves nothing", async () => {
