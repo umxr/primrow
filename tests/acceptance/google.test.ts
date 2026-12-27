@@ -288,7 +288,7 @@ describe("an answer that does not belong to this browser", () => {
       for (const text of deleted) {
         // A browser ignores a change of this cookie without these parts.
         expect(text).toMatch(/^__Host-primrow_google_[\w-]{8}=;/);
-        for (const part of ["Path=/", "Secure"]) expect(text).toContain(part);
+        expect(text).toMatch(/; Path=\/;.*; Secure/);
       }
       const names = deleted.map((text) => text.split("=")[0]);
       const cookie = cookiesOf(response);
