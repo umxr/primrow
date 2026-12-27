@@ -459,7 +459,7 @@ const OneStoreFilter = z
       }),
     groups: z
       .array(Group)
-      .max(MAX_GROUPS)
+      .max(MAX_GROUPS, `A filter can have ${MAX_GROUPS} groups at most`)
       .refine((groups) => isUnique(groups.map(({ value }) => value)), "Two groups have one name")
       .refine(
         (groups) => groups.flatMap(({ values }) => values).length <= MAX_GROUPED_VALUES,

@@ -8,6 +8,8 @@ export interface Group {
   /** The names in other languages. */
   labels?: Record<string, string>;
   values: string[];
+  /** Only the page knows it. The name can change, and the place too. */
+  key: string;
 }
 export interface StoreFilter {
   name: string;
@@ -17,6 +19,36 @@ interface SavedFilters {
   version: number;
   filters: StoreFilter[];
 }
+
+let keys = 0;
+export const newGroup = (): Group => ({ value: "", values: [], key: `${++keys}` });
+
+/** What the server knows of the filters. */
+const withoutKeys = (filters: StoreFilter[]) =>
+  filters.map(({ name, groups }) => ({
+    name,
+    ...(groups && {
+      groups: groups.map(({ value, labels, values }) => ({ value, labels, values })),
+    }),
+  }));
+const isSame = (one: StoreFilter[], other: StoreFilter[]) =>
+  JSON.stringify(withoutKeys(one)) === JSON.stringify(withoutKeys(other));
+
+/** The filters of the server have no keys. The known ones keep theirs, and thus also their fields. */
+const withKeys = ({ version, filters }: SavedFilters, known: StoreFilter[] = []) => ({
+  version,
+  filters: isSame(filters, known)
+    ? known
+    : filters.map(({ name, groups }) => ({
+        name,
+        ...(groups && { groups: groups.map((group) => ({ ...newGroup(), ...group })) }),
+      })),
+});
+const withoutSpaces = (filters: StoreFilter[]): StoreFilter[] =>
+  filters.map(({ groups, ...filter }) => ({
+    ...filter,
+    ...(groups && { groups: groups.map((one) => ({ ...one, value: one.value.trim() })) }),
+  }));
 
 const LABELS: Record<string, string> = {
   vendor: "Vendor",
@@ -71,8 +103,9 @@ export function useFilters(callServer: CallServer) {
   const newest = useRef<{ saved?: SavedFilters | undefined; changed?: SavedFilters | undefined }>(
     {},
   );
-  const [error, setError] = useState<string>();
-  const isSaving = useRef(false);
+  const [saveError, setSaveError] = useState<string>();
+  const [readError, setReadError] = useState<string>();
+  const [isSaving, setIsSaving] = useState(false);
 
   const show = useCallback((next: typeof newest.current) => {
     newest.current = { ...newest.current, ...next };
@@ -83,11 +116,11 @@ export function useFilters(callServer: CallServer) {
     try {
       const next = await callServer<SavedFilters>("GET", "/v1/filters");
       // The answer of a save can come before that of an earlier request.
-      if (next.version >= (newest.current.saved?.version ?? 0)) show({ saved: next });
-      return true;
+      const { saved } = newest.current;
+      if (next.version >= (saved?.version ?? 0)) show({ saved: withKeys(next, saved?.filters) });
+      setReadError(undefined);
     } catch (error) {
-      setError((error as Error).message);
-      return false;
+      setReadError((error as Error).message);
     }
   }, [callServer, show]);
 
@@ -95,39 +128,48 @@ export function useFilters(callServer: CallServer) {
   useEffect(() => (hasChanges ? askBeforeClose(false) : undefined), [hasChanges]);
 
   function change(edit: (filters: StoreFilter[]) => StoreFilter[]) {
-    setError(undefined);
-    const from = newest.current.changed ?? newest.current.saved;
-    if (from) show({ changed: { ...from, filters: edit(from.filters) } });
+    setSaveError(undefined);
+    const { saved, changed } = newest.current;
+    const from = changed ?? saved;
+    if (!saved || !from) return;
+    const next = { ...from, filters: edit(from.filters) };
+    // A move and its opposite are no change. But during a save, the server gets the first one.
+    const isBack =
+      !isSaving && next.version === saved.version && isSame(next.filters, saved.filters);
+    show(isBack ? { saved: next, changed: undefined } : { changed: next });
   }
 
   async function save() {
     const { changed } = newest.current;
-    if (!changed || isSaving.current) return;
+    if (!changed) return;
     const problem = findProblem(changed.filters);
-    setError(problem);
+    setSaveError(problem);
     if (problem) return;
-    isSaving.current = true;
+    setIsSaving(true);
     try {
-      const { filters, version: basedOn } = changed;
-      const next = await callServer<SavedFilters>("PUT", "/v1/filters", { filters, basedOn });
+      const sent = withoutSpaces(changed.filters);
+      const data = { filters: withoutKeys(sent), basedOn: changed.version };
+      const next = await callServer<SavedFilters>("PUT", "/v1/filters", data);
       // The person can make the next change during the save.
       const now = newest.current.changed;
       const later = now && now !== changed ? { ...now, version: next.version } : undefined;
-      show({ saved: next, changed: later });
+      show({ saved: withKeys(next, sent), changed: later });
     } catch (error) {
-      setError(
+      setSaveError(
         isStale(error)
           ? "The filters changed after you opened them, for example by a different person. Your changes are still on the page “Filters”, but they are not saved. “Discard” shows the newest filters."
           : withoutPlace((error as Error).message),
       );
     } finally {
-      isSaving.current = false;
+      setIsSaving(false);
     }
   }
 
-  async function discard() {
-    setError(undefined);
-    if (await load()) show({ changed: undefined });
+  function discard() {
+    setSaveError(undefined);
+    // Before the read, because the person can make the next change while it runs.
+    show({ changed: undefined });
+    void load();
   }
 
   return {
@@ -135,8 +177,10 @@ export function useFilters(callServer: CallServer) {
     hasChanges,
     /** The merchant saved the filters one time or more. */
     isSaved: (saved?.version ?? 0) > 0,
-    error,
-    setError,
+    isSaving,
+    saveError,
+    setSaveError,
+    readError,
     load,
     change,
     save,
