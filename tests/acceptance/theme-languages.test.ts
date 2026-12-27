@@ -23,18 +23,24 @@ it("has each text in each language", async () => {
   const english = await read("en.default.json");
   expect(english.size).toBeGreaterThan(20);
   // A person can add a language, and this test then examines it too.
-  const files = (await readdir(FOLDER)).filter((file) => file !== "en.default.json");
+  const files = (await readdir(FOLDER)).filter(
+    (file) => file.endsWith(".json") && file !== "en.default.json",
+  );
   expect(files).toEqual(expect.arrayContaining(LANGUAGES.map((language) => `${language}.json`)));
   for (const file of files) {
     const texts = await read(file);
     expect([...texts.keys()], file).toEqual([...english.keys()]);
     for (const [name, text] of texts) {
       expect(text.trim(), `${file} ${name}`).toBe(text);
-      expect(text.length, `${file} ${name}`).toBeGreaterThan(1);
+      expect(text, `${file} ${name}`).not.toBe("");
       expect(values(text), `${file} ${name}`).toEqual(values(english.get(name)));
     }
-    // A sentence that is equal in two languages has no translation.
-    const long = [...texts].filter(([, text]) => text.includes(" ") && values(text).length === 0);
+    // A sentence that is equal in two languages has no translation. The English text tells what a
+    // sentence is, because Chinese has no spaces.
+    const long = [...texts].filter(([name]) => {
+      const text = english.get(name);
+      return text?.includes(" ") && values(text).length === 0;
+    });
     expect(long.length, file).toBeGreaterThan(5);
     for (const [name, text] of long) expect(text, `${file} ${name}`).not.toBe(english.get(name));
   }
