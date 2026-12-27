@@ -208,11 +208,13 @@ it("ends the order also when the merchant refuses the permission", async () => {
   await shop.permit(true);
   await show("off");
   expect(shop.shown()).toEqual(products(1, 2, 3));
+  expect(await part().getByRole("alert").count()).toBe(0);
 }, 60_000);
 
 it("continues to read the state after an answer that failed", async () => {
   const shop = await newShop();
   await shop.permit(true);
+  await page.clock.install();
   await shop.open();
   await show("off");
   const failures = [
@@ -228,6 +230,13 @@ it("continues to read the state after an answer that failed", async () => {
   await told("alert", "Not available now");
   await told("status", "Your theme shows the order of the published rules");
   expect(await part().getByRole("alert").count()).toBe(0);
+
+  // A different person turns it off.
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(1, 2, 3)), IN_TIME);
+  await page.clock.fastForward(30_000);
+  await button(TURN_ON).waitFor();
 }, 60_000);
 
 it("shows nothing when the server has no connection to Shopify", async () => {
