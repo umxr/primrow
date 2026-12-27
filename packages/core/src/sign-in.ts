@@ -22,6 +22,11 @@ export interface SignIn {
   dropLink(token: string): Promise<void>;
   /** Gives the token of a new session, and undefined when the link is used, old or wrong. */
   useLink(token: string): Promise<string | undefined>;
+  /**
+   * For a person who proved the address in a different way. Gives the token of a new session, and
+   * undefined when no owner permits the sign-in of the address.
+   */
+  start(email: string): Promise<string | undefined>;
   /** Gives undefined when the session does not exist, is too old or has no store now. */
   read(session: string): Promise<Session | undefined>;
   /** The person that this session is in the organization of the store. */
@@ -77,6 +82,21 @@ export function createSignIn(pool: Pool): SignIn {
          insert into session (hash, email, expires_at)
          select $2, email, now() + interval '${SESSION_DAYS} days' from used`,
         [hashOf(token), hashOf(session)],
+      );
+      return rowCount === 1 ? session : undefined;
+    },
+
+    async start(email) {
+      const session = newToken();
+      // An owner who stops the access at the same time waits for the lock, and then the end of the
+      // access deletes this session also.
+      const { rowCount } = await pool.query(
+        `with permitted as (
+           select from person where lower(email collate "C") = $1 and signs_in limit 1 for share
+         )
+         insert into session (hash, email, expires_at)
+         select $2, $1, now() + interval '${SESSION_DAYS} days' from permitted`,
+        [toAddress(email), hashOf(session)],
       );
       return rowCount === 1 ? session : undefined;
     },

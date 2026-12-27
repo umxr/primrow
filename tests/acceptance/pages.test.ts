@@ -1,7 +1,8 @@
 // UMA-307: the pages for the sign-in and for the people, in a real browser.
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPages, startBrowser } from "./browser.ts";
+import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
 import { type MailServer, startMailServer } from "./mail-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -21,6 +22,7 @@ const WAIT = { timeout: 5000 };
 let database: TestDatabase;
 let shopify: FalseShopify;
 let mail: MailServer;
+let google: FalseGoogle;
 let pages: Awaited<ReturnType<typeof buildPages>>;
 let browser: Browser;
 let server: PrimrowServer;
@@ -29,30 +31,39 @@ let shops = 0;
 beforeAll(async () => {
   // On a computer without Chrome, this fails before the others make folders and containers.
   browser = await startBrowser();
-  [database, shopify, mail, pages] = await Promise.all([
+  [database, shopify, mail, google, pages] = await Promise.all([
     startPostgres(),
     startFalseShopify(),
     startMailServer(),
+    startFalseGoogle(),
     buildPages(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, undefined, (url) => ({
     PUBLIC_URL: url,
     SMTP_URL: mail.url,
+    TRUSTED_PROXIES: "1",
     EMAIL_FROM: "Primrow <primrow@example.com>",
     ADMIN_DIR: pages.folder,
+    GOOGLE_CLIENT_ID: google.clientId,
+    GOOGLE_CLIENT_SECRET: google.clientSecret,
+    FAKE_GOOGLE_URL: google.url,
   }));
   await server.start();
 }, 120_000);
 afterAll(async () => {
-  await Promise.all([browser?.close(), server?.crash(), shopify?.close(), mail?.close()]);
+  await Promise.all([browser?.close(), server?.crash()]);
+  await Promise.all([shopify?.close(), mail?.close(), google?.close()]);
   await Promise.all([database?.stop(), pages?.remove()]);
 });
 
 let context: BrowserContext;
 let page: Page;
 let errors: string[];
+let client = 0;
 beforeEach(async () => {
-  context = await browser.newContext();
+  // Each test comes from its own network, because the server limits the sign-ins of one client.
+  const headers = { "x-forwarded-for": `10.2.0.${++client}` };
+  context = await browser.newContext({ extraHTTPHeaders: headers });
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];
@@ -116,6 +127,9 @@ const row = (name: string) => section("People").getByRole("row").filter({ hasTex
 /** Waits for a text that a screen reader also tells. */
 const told = (role: "alert" | "status", text: string | RegExp) =>
   page.getByRole(role).filter({ hasText: text }).waitFor();
+
+/** The page tells that it saved, and then it reads the list again. A button stays until the end. */
+const gone = (locator: Locator) => vi.waitUntil(async () => (await locator.count()) === 0, WAIT);
 
 async function askForLink(email: string) {
   const count = mail.mails.length;
@@ -196,6 +210,52 @@ describe("the sign-in page", () => {
     expect(await focused()).toBe("People");
   });
 
+  it("signs a person in with Google, and tells a problem", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    // Does what the person does on the page of Google. The browser must not open the real page.
+    let hd: string | undefined;
+    await page.route("**/auth/google", async (route) => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      const account = { email: address("olive"), email_verified: true, hd };
+      const location = google.select(response.headers().location ?? "", account);
+      return route.fulfill({ response, headers: { ...response.headers(), location } });
+    });
+    await page.goto(server.url);
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await told("alert", "Google cannot prove");
+    expect(page.url()).toBe(`${server.url}/`);
+    // The message is for one time.
+    await page.reload();
+    await button("Send the link").waitFor();
+    expect(await page.getByRole("alert").count()).toBe(0);
+
+    // The next try starts without the old message.
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await told("alert", "Google cannot prove");
+    await askForLink(address("olive"));
+    expect(await page.getByRole("alert").count()).toBe(0);
+    await page.goto(`${server.url}/#sign-in-problem=busy`);
+    await told("alert", "Wait");
+
+    hd = "example.com";
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await row("Olive Example").waitFor();
+    expect(page.url()).toBe(`${server.url}/`);
+  });
+
+  it("has no button for Google on a server without its settings", async () => {
+    await page.route("**/auth/methods", (route) =>
+      route.fulfill({ json: { email: true, google: false } }),
+    );
+    const answer = page.waitForResponse("**/auth/methods");
+    await page.goto(server.url);
+    await (await answer).finished();
+    await button("Send the link").waitFor();
+    await page.waitForTimeout(200);
+    expect(await page.getByRole("link").count()).toBe(0);
+  });
+
   it("does not use the link before the person selects the button", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
@@ -248,6 +308,65 @@ describe("the sign-in page", () => {
     await button("Sign in").click();
     await told("alert", /used or too old/);
     await button("Send the link").waitFor();
+  });
+
+  it("offers a new link also when the server gives no answer after a refusal", async () => {
+    await page.goto(server.url);
+    await button("Send the link").waitFor();
+    await page.route("**/auth/session", (route) =>
+      route.request().method() === "GET" ? route.abort() : route.continue(),
+    );
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await told("alert", "The server does not answer");
+    await button("Send the link").waitFor();
+  });
+
+  it("shows the session of a good link when the refusal of an older link comes late", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await page.goto(server.url);
+    const good = await askForLink(address("olive"));
+    const late = Promise.withResolvers<void>();
+    let isFirst = true;
+    await page.route("**/auth/session", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const wait = isFirst ? late.promise : new Promise((resolve) => setTimeout(resolve, 500));
+      isFirst = false;
+      await wait;
+      await route.continue();
+    });
+    const signedIn = page.waitForResponse(
+      (response) => response.request().method() === "POST" && response.status() === 200,
+    );
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await page.goto(good);
+    await button("Sign in").click();
+    late.resolve();
+    await signedIn;
+    await button("Sign out").waitFor();
+    await page.waitForTimeout(200);
+    expect(await button("Sign out").count()).toBe(1);
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
+  it("tells that a link is used also when the old session ended", async () => {
+    const { address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await signIn(address("olive"));
+    await row("Olive Example").waitFor();
+    await context.clearCookies();
+    await page.route("**/auth/session", async (route) => {
+      if (route.request().method() === "POST") {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      await route.continue();
+    });
+    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
+    await button("Sign in").click();
+    await button("Send the link").waitFor();
+    await told("alert", /used or too old/);
   });
 
   it("forgets an old error when the person signs out", async () => {
@@ -402,7 +521,7 @@ describe("the people", () => {
     await button("Save Eda Example").click();
     await told("status", "Eda Example");
     expect(await find("Eda")).toMatchObject({ role: "viewer", signIn: true });
-    expect(await button("Save Eda Example").count()).toBe(0);
+    await gone(button("Save Eda Example"));
   });
 
   it("keep a change that a different owner made after this page came", async () => {
@@ -435,7 +554,7 @@ describe("the people", () => {
     await page.getByLabel("Role of Vic Example").selectOption("editor");
     await button("Save Vic Example").click();
     await vi.waitUntil(async () => !(await box.isChecked()), WAIT);
-    expect(await button(/^Save/).count()).toBe(0);
+    await gone(button(/^Save/));
     await page.getByLabel("Role of Eda Example").selectOption("viewer");
     await button("Save Eda Example").click();
     await told("status", "Eda Example");
@@ -472,6 +591,8 @@ describe("the people", () => {
     await told("alert", "Your role does not permit this");
     await vi.waitUntil(async () => (await page.getByRole("combobox").count()) === 0, WAIT);
     expect(await button("Create key").count()).toBe(0);
+    // The page must not show a value that it did not save.
+    expect(await row("Vic Example").getByRole("cell").first().textContent()).toBe("viewer");
   });
 
   it("tell a saved change also when the page cannot read the list again", async () => {
@@ -561,6 +682,24 @@ describe("the people", () => {
     await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
     expect(await find("guest")).toBeUndefined();
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
+  });
+
+  it("let a held Tab key go past the buttons", async () => {
+    const { domain, address, invite, ask } = await newShop();
+    await invite(address("guest"), "viewer");
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    await button(/^Delete/).waitFor();
+    for (const name of [`Remove ${address("guest")}`, /^Delete/]) {
+      await button(name).focus();
+      await page.keyboard.press("Shift+Tab");
+      const isFocused = () => button(name).evaluate((one) => one === document.activeElement);
+      await page.keyboard.down("Tab");
+      expect(await isFocused()).toBe(true);
+      await page.keyboard.down("Tab");
+      await page.keyboard.up("Tab");
+      expect(await isFocused()).toBe(false);
+    }
   });
 
   it.each([

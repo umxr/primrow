@@ -9,12 +9,15 @@ import type { PersonLogin } from "./api.ts";
 import { limitBody } from "./body-limit.ts";
 import { clientOf } from "./client-address.ts";
 import { isNotSent, type SendEmail } from "./email.ts";
+import { CALLBACK_PATH, codeOf, type Google, isStoppedByPerson } from "./google.ts";
 import { content, failure } from "./http.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 
 export interface SignInDependencies {
   signIn: SignIn;
   sendEmail: SendEmail;
+  /** Absent on a server without the sign-in with Google. */
+  google?: Google | undefined;
   /** The origin that people write in their browser. */
   publicUrl: string;
   /** Tells the names of the stores that a platform knows. */
@@ -27,9 +30,15 @@ export interface SignInDependencies {
 /** The name in the API description. */
 const SESSION = "session";
 const COOKIE = "primrow_session";
+/**
+ * Shows that the answer of Google belongs to this browser. Each sign-in has its own cookie, because a
+ * person can start one in more than one tab.
+ */
+const googleCookieOf = (state: string) => `primrow_google_${state.slice(0, 8)}`;
+const GOOGLE_MINUTES = 10;
 export const STORE_HEADER = "Primrow-Store";
 const MAX_BYTES = 10_000;
-/** For the links and the sessions of one client. A person needs only some of them. */
+/** For the links, the sessions and the visits to Google of one client. A person needs only some of them. */
 const RATE = { perSecond: 0.2, burst: 30 };
 
 const SessionAnswer = z
@@ -56,8 +65,8 @@ function requireOrigin(c: Context, publicUrl: string) {
 
 /** Without HTTPS, a browser refuses the prefix. Only a server on the same computer has no HTTPS. */
 const isSecure = (publicUrl: string) => publicUrl.startsWith("https:");
-const readCookie = (c: Context, publicUrl: string) =>
-  isSecure(publicUrl) ? getCookie(c, COOKIE, "host") : getCookie(c, COOKIE);
+const readCookie = (c: Context, publicUrl: string, name = COOKIE) =>
+  isSecure(publicUrl) ? getCookie(c, name, "host") : getCookie(c, name);
 
 export const sessionLogin = ({
   signIn,
@@ -74,6 +83,10 @@ export const sessionLogin = ({
   },
 });
 
+/** The page tells the problem. */
+const problemPage = (problem: "failed" | "stopped" | "no-proof" | "no-access" | "busy") =>
+  `/#sign-in-problem=${problem}`;
+
 const emailText = (link: string) => `Use this link to sign in to Primrow:
 
 ${link}
@@ -86,6 +99,7 @@ export function addSignInRoutes(
   {
     signIn,
     sendEmail,
+    google,
     publicUrl,
     nameStores,
     trustedProxies = 0,
@@ -99,6 +113,9 @@ export function addSignInRoutes(
     sameSite: "Lax",
     ...(isSecure(publicUrl) && { secure: true, prefix: "host" as const }),
   };
+
+  const startSession = (c: Context, session: string) =>
+    setCookie(c, COOKIE, session, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
 
   async function describe(session: string) {
     const found = await signIn.read(session);
@@ -137,11 +154,13 @@ export function addSignInRoutes(
   app.use("/auth/*", async (c, next) => {
     requireOrigin(c, publicUrl);
     c.header("Cache-Control", "no-store");
-    if (c.req.method === "POST") {
+    if (c.req.method === "POST" || c.req.path.startsWith("/auth/google")) {
       const socket = getConnInfo(c).remote.address;
       const forwardedFor = c.req.header("x-forwarded-for");
       const waitS = limitClient(clientOf({ socket, forwardedFor }, trustedProxies));
       if (waitS > 0) {
+        // The browser opens the addresses of Google as a page.
+        if (c.req.method === "GET") return c.redirect(problemPage("busy"));
         c.header("Retry-After", String(Math.ceil(waitS)));
         return c.json({ error: "Too many requests" }, 429);
       }
@@ -212,10 +231,67 @@ export function addSignInRoutes(
       if (!answer) {
         return c.json({ error: "This link is used or too old. Ask for a new one" }, 401);
       }
-      setCookie(c, COOKIE, session, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
+      startSession(c, session);
       return c.json(answer, 200);
     },
   );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/auth/methods",
+      summary: "Read how a person can sign in",
+      responses: {
+        200: {
+          description: "For Google, open /auth/google in the browser",
+          content: content(
+            z.object({ email: z.boolean(), google: z.boolean() }).openapi("SignInMethods"),
+          ),
+        },
+      },
+    }),
+    (c) => c.json({ email: true, google: google !== undefined }, 200),
+  );
+
+  if (google) addGoogleRoutes(google);
+
+  /** The browser opens these addresses, so each answer sends it to a page. */
+  function addGoogleRoutes(google: Google) {
+    const fail = (c: Context, error: unknown) => {
+      log(`The sign-in with Google failed: ${codeOf(error)}`);
+      return c.redirect(problemPage("failed"));
+    };
+
+    app.get("/auth/google", async (c) => {
+      try {
+        const { url, flow } = await google.start();
+        const value = [flow.state, flow.nonce, flow.verifier].join(".");
+        const maxAge = GOOGLE_MINUTES * 60;
+        setCookie(c, googleCookieOf(flow.state), value, { ...cookie, maxAge });
+        return c.redirect(url);
+      } catch (error) {
+        return fail(c, error);
+      }
+    });
+
+    app.get(CALLBACK_PATH, async (c) => {
+      const name = googleCookieOf(c.req.query("state") ?? "");
+      const [state, nonce, verifier] = readCookie(c, publicUrl, name)?.split(".") ?? [];
+      if (!state || !nonce || !verifier) return c.redirect(problemPage("failed"));
+      deleteCookie(c, name, cookie);
+      try {
+        const query = new URL(c.req.url).search;
+        const email = await google.readAddress(query, { state, nonce, verifier });
+        if (!email) return c.redirect(problemPage("no-proof"));
+        const session = await signIn.start(email);
+        if (!session) return c.redirect(problemPage("no-access"));
+        startSession(c, session);
+        return c.redirect("/");
+      } catch (error) {
+        return isStoppedByPerson(error) ? c.redirect(problemPage("stopped")) : fail(c, error);
+      }
+    });
+  }
 
   app.openapi(
     createRoute({

@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusOn } from "./focus.ts";
+import { GoogleSignIn, takeProblem } from "./google.tsx";
 import {
   askForLink,
   callFromSession,
@@ -22,7 +23,7 @@ function takeToken() {
   return token;
 }
 
-function AskForLink() {
+function AskForLink({ onAsk }: { onAsk: () => void }) {
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
 
@@ -30,6 +31,7 @@ function AskForLink() {
     event.preventDefault();
     setMessage(undefined);
     setError(undefined);
+    onAsk();
     const email = String(new FormData(event.currentTarget).get("email"));
     try {
       const { minutes } = await askForLink(email);
@@ -63,6 +65,7 @@ function AskForLink() {
         </button>
       </form>
       <p role="status">{message}</p>
+      <GoogleSignIn />
     </section>
   );
 }
@@ -121,7 +124,7 @@ export function OutsideShopify() {
   /** Only the newest question about the session counts, because an old answer can come late. */
   const newest = useRef(0);
 
-  /** Gives false when the server refused, or gave no answer. */
+  /** Gives false when the server refused the newest question, or gave no answer to it. */
   const show = useCallback(async (question: Promise<Session | "none" | "off">) => {
     const number = ++newest.current;
     try {
@@ -129,7 +132,8 @@ export function OutsideShopify() {
       if (number === newest.current) setSession(answer);
       return true;
     } catch (error) {
-      if (number === newest.current) setError((error as Error).message);
+      if (number !== newest.current) return true;
+      setError((error as Error).message);
       return false;
     }
   }, []);
@@ -143,6 +147,8 @@ export function OutsideShopify() {
     const read = () => {
       const token = takeToken();
       if (token) setToken(token);
+      const problem = takeProblem();
+      if (problem) setError(problem);
     };
     read();
     // The person can open the link in a tab that already shows this page.
@@ -153,8 +159,12 @@ export function OutsideShopify() {
   async function useLink(token: string) {
     setError(undefined);
     setToken(undefined);
+    // The earlier session can be at its end, and its page would then hide the answer for the link.
+    setSession(undefined);
     // After a refusal, an earlier session can still be there. The page also ignored its late answer.
-    if (!(await show(startSession(token)))) update();
+    if ((await show(startSession(token))) || (await show(readSession()))) return;
+    // Without an answer, the person can still ask for a link.
+    setSession((now) => now ?? "none");
   }
 
   const alert = error && <p role="alert">{error}</p>;
@@ -174,7 +184,11 @@ export function OutsideShopify() {
   return (
     <>
       {alert}
-      {session === "none" ? <AskForLink /> : <SignedIn session={session} onEnd={signOut} />}
+      {session === "none" ? (
+        <AskForLink onAsk={() => setError(undefined)} />
+      ) : (
+        <SignedIn session={session} onEnd={signOut} />
+      )}
     </>
   );
 }

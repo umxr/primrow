@@ -13,6 +13,8 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-}
       SMTP_URL: ${SMTP_URL:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     ports:
       - "127.0.0.1:${PRIMROW_PORT:-3000}:3000"
     depends_on:

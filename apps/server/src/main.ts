@@ -17,6 +17,7 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { connectDatabase } from "./database.ts";
 import { createEmailSender } from "./email.ts";
+import { createGoogle } from "./google.ts";
 import { createTurns, limitsFor } from "./turns.ts";
 
 const config = loadConfig(process.env);
@@ -54,6 +55,7 @@ const shopify =
 const log = (message: string) => console.log(message);
 
 const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
+const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database);
 
 /** A search that waits longer is too late for the shopper. */
@@ -91,7 +93,13 @@ const app = createApp({
   },
   signIn:
     publicUrl && smtpUrl && emailFrom
-      ? { signIn, sendEmail: createEmailSender(smtpUrl, emailFrom), publicUrl }
+      ? {
+          signIn,
+          sendEmail: createEmailSender(smtpUrl, emailFrom),
+          google:
+            googleId && googleSecret ? createGoogle(googleId, googleSecret, publicUrl) : undefined,
+          publicUrl,
+        }
       : undefined,
   log,
   // As for a migration, the message of a database error can contain data, but its code cannot.

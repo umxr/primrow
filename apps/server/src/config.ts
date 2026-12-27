@@ -42,6 +42,8 @@ const EMAIL_FROM = /^([^<>\r\n]*<[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/;
 /** All of these settings are necessary for the sign-in without a platform. */
 const SIGN_IN = ["PUBLIC_URL", "SMTP_URL", "EMAIL_FROM"] as const;
 
+const GOOGLE = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const;
+
 const schema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -59,11 +61,16 @@ const schema = z
     SMTP_URL: optional(z.url({ protocol: /^smtps?$/, hostname: /./ })),
     /** For example "Primrow <primrow@example.com>". */
     EMAIL_FROM: optional(z.string().regex(EMAIL_FROM, "Use an address")),
+    /** For the sign-in with Google, which also needs the settings for the sign-in by email. */
+    GOOGLE_CLIENT_ID: optional(z.string()),
+    GOOGLE_CLIENT_SECRET: optional(z.string()),
   })
   .superRefine((settings, context) => {
-    const present = SIGN_IN.filter((name) => settings[name] !== undefined);
+    const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = settings;
+    const names = GOOGLE_CLIENT_ID || GOOGLE_CLIENT_SECRET ? [...SIGN_IN, ...GOOGLE] : SIGN_IN;
+    const present = names.filter((name) => settings[name] !== undefined);
     if (present.length === 0) return;
-    for (const name of SIGN_IN.filter((name) => !present.includes(name))) {
+    for (const name of names.filter((name) => !present.includes(name))) {
       const message = `Necessary, because ${present[0]} has a value`;
       context.addIssue({ code: "custom", path: [name], message });
     }
