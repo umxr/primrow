@@ -162,7 +162,7 @@ async function attack(shop: Shop, addressOf: (request: number) => string, key?: 
 /**
  * Gives the status of a search that starts while the attack has all places that it can get. The
  * engine holds the attack, so its first answers come when the server refuses them after 1 second.
- * A search with an answer before them did not wait for the attack.
+ * A search with an answer before them did not wait for a place or for the end of the attack.
  */
 async function searchDuring(startAttack: () => Promise<unknown>, search: () => Promise<Answer>) {
   const { promise, resolve } = Promise.withResolvers<void>();
