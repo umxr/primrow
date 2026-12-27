@@ -320,6 +320,110 @@ describe("the preview", () => {
   });
 });
 
+// UMA-351: a person can try a rule, and no other person sees it.
+describe("a preview of rules that nobody saved", () => {
+  type Preview = {
+    products: { id: string; rule?: string }[];
+    total: number;
+    draft: object;
+    redirect?: string;
+  };
+  const product = (id: number) => gid("Product", id);
+  const place = { market: gid("Market", 1), locale: "en" };
+  const pathFor = (parameters: Record<string, string>) =>
+    `preview/search?${new URLSearchParams({ ...place, ...parameters })}`;
+  const send = (body: unknown, parameters: Record<string, string> = {}, key?: string) =>
+    shop.send("POST", pathFor({ q: "shirt", ...parameters }), body, key);
+  async function preview(body: object, parameters?: Record<string, string>): Promise<Preview> {
+    const answer = await send(body, parameters);
+    expect(answer.status, await answer.clone().text()).toBe(200);
+    return (await answer.json()) as Preview;
+  }
+  const marksOf = ({ products }: Preview) =>
+    products.map(({ id, rule }) => [Number(id.split("/").pop()), rule]);
+  const pin = (id: number) => ({ rules: [{ queries: ["shirt"], pin: [product(id)] }] });
+  const readDraft = async () => (await shop.send("GET", "rules/draft")).json();
+
+  beforeAll(async () => {
+    const rules = [{ queries: ["shirt"], hide: [{ products: [product(1)] }] }];
+    expect((await shop.send("PUT", "rules/draft", { rules })).status).toBe(200);
+  });
+
+  it("uses only the rules of the request, and saves nothing", async () => {
+    const before = await readDraft();
+    const rules = [
+      { queries: ["belt"], pin: [product(5)] },
+      { queries: ["Shirts"], pin: [product(4)], bury: [{ products: [product(3)] }] },
+    ];
+    const answer = await preview({ rules });
+    expect(marksOf(answer)).toEqual([
+      [4, "pin"],
+      [1, undefined],
+      [2, undefined],
+      [3, "bury"],
+    ]);
+    expect(answer.draft).toEqual({ version: 0, rules: [1], otherTimes: [] });
+
+    expect(await readDraft()).toEqual(before);
+    const saved = (await read<Preview>("preview/search", { q: "shirt", ...place })) as Preview;
+    expect(marksOf(saved).map(([id]) => id)).toEqual([3, 2, 4]);
+    const shoppers = (await (await shop.search("search", { q: "shirt" })).json()) as Preview;
+    expect(marksOf(shoppers).map(([id]) => id)).toEqual(SHIRTS);
+  });
+
+  it("gives each person the own rules at the same time", async () => {
+    const ids = Array.from({ length: 24 }, (_, index) => (index % 4) + 1);
+    const answers = await Promise.all(ids.map((id) => preview(pin(id))));
+    expect(answers.map((answer) => marksOf(answer)[0])).toEqual(ids.map((id) => [id, "pin"]));
+  });
+
+  it("has the filters, the order, the pages and the time of the other preview", async () => {
+    const { rules } = pin(4);
+    const first = async (parameters: Record<string, string>) =>
+      marksOf(await preview({ rules }, parameters));
+    expect(await first({ "filter.tag": "old" })).toEqual([
+      [4, "pin"],
+      [1, undefined],
+    ]);
+    expect(await first({ sort: "price_asc", limit: "1" })).toEqual([[1, undefined]]);
+    expect(await first({ limit: "1", page: "2" })).toEqual([[3, undefined]]);
+    const later = [{ ...rules[0], startsAt: "2090-01-01T00:00:00Z" }];
+    expect(await preview({ rules: later })).toMatchObject({
+      draft: { rules: [], otherTimes: [0] },
+    });
+    const at = "2090-01-02T00:00:00Z";
+    expect(await preview({ rules: later }, { at })).toMatchObject({ draft: { rules: [0] } });
+  });
+
+  it("also uses the synonyms and the redirects of the request", async () => {
+    const synonyms = [{ words: ["belt", "shirt"] }];
+    const redirects = [{ queries: ["belt"], url: "/pages/belts" }];
+    const answer = await preview({ rules: [], synonyms, redirects }, { q: "belt" });
+    expect(answer).toMatchObject({ total: 5, redirect: "/pages/belts" });
+    expect(await preview({ rules: [] }, { q: "belt" })).toMatchObject({ total: 1 });
+  });
+
+  it("refuses wrong rules, a public key and a page of a different site", async () => {
+    const wrong = [
+      undefined,
+      {},
+      { rules: [{ queries: ["shirt"] }] },
+      { rules: [{ queries: ["shirt"], pin: [product(1)], text: "Hello" }] },
+      { ...pin(1), basedOn: 1 },
+    ];
+    for (const body of wrong) {
+      expect((await send(body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await send(pin(1), { page: "0" })).status).toBe(400);
+    expect((await send(pin(1), {}, shop.publicKey)).status).toBe(403);
+    expect((await send(pin(1), {}, "sk_wrong")).status).toBe(401);
+    const answer = await server.asMerchant(shop.domain, `/v1/${pathFor({ q: "shirt" })}`, {
+      method: "OPTIONS",
+    });
+    expect(answer.headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
 describe("the access", () => {
   const PATHS = [
     "store",
