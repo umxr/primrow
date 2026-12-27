@@ -76,7 +76,7 @@ Run `git pull` in your clone and give all settings of step 2 again. Without `PRI
 
 ## Remove it
 
-`terragrunt destroy` removes the server, its address, the alert, and the DNS records that Terraform made. If you made the two DNS records by hand, delete them. Also delete the bucket `primrow-terraform-` with your account number.
+`terragrunt destroy` removes the server, its address, the alert, and the DNS records that Terraform made. If you made the two DNS records by hand, delete them. Also empty and delete the bucket `primrow-terraform-` with your account number. It keeps old versions, and AWS deletes only an empty bucket.
 
 ## Test a change
 

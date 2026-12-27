@@ -9,16 +9,24 @@ mkswap /swapfile
 swapon /swapfile
 echo '/swapfile none swap sw 0 0' >>/etc/fstab
 
+# Ubuntu can use apt at the same time for its own updates, and apt-get does not wait for all its locks.
+retry() {
+  for _ in $(seq 60); do
+    "$@" && return
+    sleep 5
+  done
+  return 1
+}
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y ca-certificates curl git openssl
+retry apt-get update
+retry apt-get install -y ca-certificates curl git openssl
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
   >/etc/apt/sources.list.d/docker.list
 mkdir -p /etc/docker
 echo '{ "log-driver": "local" }' >/etc/docker/daemon.json
-apt-get update
-apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+retry apt-get update
+retry apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
 git clone --quiet https://github.com/umxr/primrow.git /opt/primrow
 cd /opt/primrow
