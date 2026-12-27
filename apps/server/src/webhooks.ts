@@ -1,0 +1,128 @@
+import { lookup as findAddresses } from "node:dns";
+import { request as requestHttp } from "node:http";
+import { request as requestHttps } from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isAccepted, type Outcome, type WebhookMessage, type Webhooks } from "@primrow/core";
+import { arePublic, isPublicAddress } from "./public-address.ts";
+
+const MAX_URL_LENGTH = 2000;
+/** The database gives a message to a different server some seconds after this. */
+const MAX_WAIT_S = 10;
+const MAX_AT_ONCE = 20;
+const LOOK_FOR_MESSAGES_MS = 1000;
+
+const NOT_PUBLIC = "The address is not public";
+
+/** Gives the reason when the server cannot send a message to this address. */
+export function refuseWebhookUrl(text: string, toPrivate: boolean): string | undefined {
+  if (text.length > MAX_URL_LENGTH) return `The address has more than ${MAX_URL_LENGTH} characters`;
+  const url = URL.parse(text);
+  if (!url || !(url.protocol === "https:" || (toPrivate && url.protocol === "http:"))) {
+    return "Write an address that starts with https://";
+  }
+  if (url.username || url.password) return "The address must not contain a name or a password";
+  // The class URL gives all ways to write an address in numbers the same form.
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  return !toPrivate && isIP(host) && !isPublicAddress(host) ? NOT_PUBLIC : undefined;
+}
+
+class PrivateAddressError extends Error {}
+
+/**
+ * The connection goes to the address that this function examined. With a separate examination, the
+ * name server could give a private address to the connection after it.
+ */
+const lookUpPublic: LookupFunction = (hostname, options, callback) =>
+  findAddresses(hostname, { ...options, all: true }, (error, addresses) => {
+    if (error) return callback(error, "");
+    const [first] = addresses;
+    if (!first || !arePublic(addresses.map(({ address }) => address))) {
+      return callback(new PrivateAddressError(NOT_PUBLIC), "");
+    }
+    if (options.all) callback(null, addresses);
+    else callback(null, first.address, first.family);
+  });
+
+function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal): Promise<Outcome> {
+  const error = refuseWebhookUrl(message.url, toPrivate);
+  if (error) return Promise.resolve({ error });
+  let headers: Record<string, string>;
+  try {
+    headers = message.sign(new Date());
+  } catch {
+    return Promise.resolve({ error: "The server has a new ENCRYPTION_KEY. Make a new webhook" });
+  }
+  const timeout = AbortSignal.timeout(MAX_WAIT_S * 1000);
+  const request = message.url.startsWith("https:") ? requestHttps : requestHttp;
+  return new Promise((resolve) => {
+    request(message.url, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(message.body),
+        "user-agent": "Primrow",
+      },
+      // Each message examines the address again.
+      agent: false,
+      signal: AbortSignal.any([signal, timeout]),
+      ...(!toPrivate && { lookup: lookUpPublic }),
+    })
+      .on("response", (response) => {
+        resolve({ status: response.statusCode ?? 0 });
+        // Nobody reads the answer, and it can be very large.
+        response.destroy();
+      })
+      .on("error", (error: Error & { code?: string }) => {
+        if (timeout.aborted) resolve({ error: `No answer after ${MAX_WAIT_S} seconds` });
+        else if (error instanceof PrivateAddressError) resolve({ error: NOT_PUBLIC });
+        else resolve({ error: `No connection (${error.code ?? error.name})` });
+      })
+      // Such as after an answer 101, which gives no error.
+      .on("close", () => resolve({ error: "No answer" }))
+      .end(message.body);
+  });
+}
+
+interface WebhookJobs {
+  webhooks: Webhooks;
+  /** Also sends to the private network of the server, and without https. */
+  toPrivate: boolean;
+  signal: AbortSignal;
+  log: (message: string) => void;
+}
+
+/** Sends the messages until the signal. More than one server can do this at the same time. */
+export async function runWebhooks({ webhooks, toPrivate, signal, log }: WebhookJobs) {
+  const active = new Set<Promise<void>>();
+  let isLogged = false;
+  /** One line tells it, until the database gives an answer again. */
+  function logFailure({ code, name }: Error & { code?: string }) {
+    if (!isLogged && !signal.aborted) log(`The webhooks have no database: ${code ?? name}`);
+    isLogged = true;
+  }
+
+  async function deliver(message: WebhookMessage) {
+    const outcome = await send(message, toPrivate, signal);
+    // The message stays, and the next server sends it.
+    if (signal.aborted && !isAccepted(outcome)) return;
+    await webhooks.finish(message, outcome).catch(logFailure);
+  }
+
+  while (!signal.aborted) {
+    try {
+      const messages =
+        active.size < MAX_AT_ONCE ? await webhooks.take(MAX_AT_ONCE - active.size) : [];
+      for (const message of messages) {
+        const done = deliver(message).finally(() => active.delete(done));
+        active.add(done);
+      }
+      isLogged = false;
+    } catch (error) {
+      logFailure(error as Error);
+    }
+    await sleep(LOOK_FOR_MESSAGES_MS, undefined, { signal }).catch(() => {});
+  }
+  await Promise.all(active);
+}

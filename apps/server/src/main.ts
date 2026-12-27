@@ -8,6 +8,8 @@ import {
   createRuleSets,
   createSignIn,
   createStoreFilters,
+  createVault,
+  createWebhooks,
   migrate,
 } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
@@ -19,6 +21,7 @@ import { connectDatabase } from "./database.ts";
 import { createEmailSender } from "./email.ts";
 import { createGoogle } from "./google.ts";
 import { createTurns, limitsFor } from "./turns.ts";
+import { runWebhooks } from "./webhooks.ts";
 
 const config = loadConfig(process.env);
 
@@ -51,6 +54,9 @@ const shopify =
   apps && encryptionKey
     ? createShopify({ pool: shopifyDatabase, webhookPool: database, apps, encryptionKey })
     : undefined;
+
+const webhooks = encryptionKey && createWebhooks(database, createVault(encryptionKey));
+const toPrivate = config.WEBHOOKS_TO_PRIVATE_ADDRESSES === "true";
 
 const log = (message: string) => console.log(message);
 
@@ -89,6 +95,8 @@ const app = createApp({
       readNewer: createRuleSets(keyDatabase).readNewer,
     },
     turns,
+    webhooks,
+    webhooksToPrivate: toPrivate,
     trustedProxies: config.TRUSTED_PROXIES,
   },
   signIn:
@@ -119,6 +127,8 @@ const indexer = runIndexer({
   signal: stopping.signal,
   log,
 });
+
+const webhookJobs = webhooks && runWebhooks({ webhooks, toPrivate, signal: stopping.signal, log });
 
 /** The engine can start after the server, and can get more processors later. */
 async function followEngine(signal: AbortSignal) {
@@ -151,7 +161,12 @@ async function stop() {
   // An import can wait for a long statement, and the indexer for the search engine. The next server
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
-  await Promise.all([new Promise((resolve) => server.close(resolve)), shopifyJobs, indexer]);
+  await Promise.all([
+    new Promise((resolve) => server.close(resolve)),
+    shopifyJobs,
+    indexer,
+    webhookJobs,
+  ]);
   const pools = [database, keyDatabase, shopifyDatabase, indexerDatabase];
   await Promise.all([...pools.map((pool) => pool.end()), search.close()]);
 }

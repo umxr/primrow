@@ -83,3 +83,14 @@ export {
   type ValueGroup,
 } from "./store-filters.ts";
 export { inTransaction, inTransactionOf } from "./transaction.ts";
+export { createVault, type Vault } from "./vault.ts";
+export {
+  createWebhooks,
+  isAccepted,
+  MAX_WEBHOOKS,
+  type Outcome,
+  type Webhook,
+  WebhookLimitError,
+  type WebhookMessage,
+  type Webhooks,
+} from "./webhooks.ts";

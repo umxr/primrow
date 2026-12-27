@@ -1,6 +1,7 @@
 import {
   createCatalog,
   createPeople,
+  createVault,
   inTransaction,
   type Migrations,
   type StoreId,
@@ -29,7 +30,6 @@ import {
   verifyWebhook,
   type Webhook,
 } from "./signature.ts";
-import { createVault } from "./vault.ts";
 
 /** Apply these after the migrations of the core. */
 export const migrations: Migrations = {
