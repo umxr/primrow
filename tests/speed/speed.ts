@@ -128,6 +128,13 @@ const LARGE_RULES = JSON.stringify({
     pin: ["1"],
   })),
 });
+/** As many short values as the server accepts. */
+const MANY_VALUES = JSON.stringify({
+  rules: Array.from({ length: 480 }, (_, rule) => ({
+    queries: [`rule ${rule}`],
+    boost: [{ filter: "tag", values: Array.from({ length: 500 }, (_, value) => `${value % 10}`) }],
+  })),
+});
 const LARGE_SYNONYMS = JSON.stringify({
   rules: [],
   synonyms: Array.from({ length: 990 }, (_, group) => ({
@@ -278,7 +285,8 @@ try {
     }
     const preview = `preview/search?${new URLSearchParams({ market: MARKET, locale: "en", q: "a" })}`;
     await Promise.all([
-      ...Array.from({ length: 4 }, () => send("PUT", "rules/draft", LARGE_RULES)),
+      ...Array.from({ length: 2 }, () => send("PUT", "rules/draft", LARGE_RULES)),
+      ...Array.from({ length: 2 }, () => send("PUT", "rules/draft", MANY_VALUES)),
       ...Array.from({ length: 4 }, () => send("POST", preview, LARGE_SYNONYMS)),
     ]);
     for (const [name, times] of answers) {
