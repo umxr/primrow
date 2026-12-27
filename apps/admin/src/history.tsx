@@ -19,6 +19,7 @@ interface Version {
 
 /** The server keeps so many versions. */
 const MAX_VERSIONS = 100;
+/** The server gives so many collections in one answer. */
 const MAX_TITLES = 100;
 const VERSIONS = "/v1/rules/versions";
 const EMPTY: RuleSet = { rules: [] };
@@ -29,11 +30,16 @@ const timeOf = (text: string) =>
 async function readChanges(callServer: CallServer, version: number, before: number | undefined) {
   const read = (version: number) => callServer<RuleSet>("GET", `${VERSIONS}/${version}`);
   const [after, old] = await Promise.all([read(version), before ? read(before) : EMPTY]);
-  const rules = [...old.rules, ...after.rules];
-  const ids = [...new Set(rules.flatMap(({ collections = [] }) => collections))];
+  // The first call finds the collections that the text needs.
+  const needed = new Set<string>();
+  describeChanges(old, after, (id) => {
+    needed.add(id);
+    return id;
+  });
+  const ids = [...needed];
   const titles = new Map<string, string>();
-  if (ids.length > 0) {
-    const wanted = ids.slice(0, MAX_TITLES).map((id) => ["id", id]);
+  for (let start = 0; start < ids.length; start += MAX_TITLES) {
+    const wanted = ids.slice(start, start + MAX_TITLES).map((id) => ["id", id]);
     const query = new URLSearchParams([...wanted, ["limit", `${MAX_TITLES}`]]);
     const { collections } = await callServer<{ collections: { id: string; title: string }[] }>(
       "GET",
@@ -112,7 +118,8 @@ export function History({ callServer, canEdit, people }: HistoryProps) {
 
   function nameOf({ type, id }: Author) {
     if (type === "person") {
-      return people?.find((person) => person.id === id)?.name ?? "a person without access now";
+      if (!people) return "a person";
+      return people.find((person) => person.id === id)?.name ?? "a person without access now";
     }
     const key = keys?.find((key) => key.id === id);
     return key ? `the key “${key.name}”` : "a deleted key";
