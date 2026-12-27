@@ -14,8 +14,11 @@ export function useDraft(callServer: CallServer) {
   const [error, setError] = useState<string>();
   // The work in the queue needs the newest draft, and not that of a render.
   const newest = useRef<Draft>(undefined);
+  /** The version that the last save of this page made. */
+  const saved = useRef(0);
   const queue = useRef(Promise.resolve(true));
   const failures = useRef(0);
+  const unsaved = useRef(0);
 
   const show = useCallback((next: Draft) => {
     newest.current = next;
@@ -28,6 +31,14 @@ export function useDraft(callServer: CallServer) {
   useEffect(() => {
     load().catch((error: Error) => setError(error.message));
   }, [load]);
+
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (unsaved.current > 0) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
 
   /** Tells if the work is done. */
   function enqueue(work: (draft: Draft) => Promise<void>, textOfStale: string) {
@@ -48,20 +59,27 @@ export function useDraft(callServer: CallServer) {
 
   function change(edit: (draft: Draft) => Partial<Draft>) {
     setError(undefined);
-    return enqueue(async (before) => {
+    unsaved.current++;
+    const isSaved = enqueue(async (before) => {
       const { version, published: _, ...rest } = before;
       const data = { ...rest, ...edit(before), basedOn: version };
-      show(await callServer<Draft>("PUT", "/v1/rules/draft", data));
+      const next = await callServer<Draft>("PUT", "/v1/rules/draft", data);
+      saved.current = next.version;
+      show(next);
     }, "A different person changed the draft at the same time, so your last change is not saved. The page now shows the draft of this person.");
+    isSaved.then(() => unsaved.current--);
+    return isSaved;
   }
 
   function publish() {
     const before = failures.current;
+    // A different person can save before the request, and this person did not see that version.
+    const seen = unsaved.current > 0 ? undefined : newest.current?.version;
     setError(undefined);
-    enqueue(async ({ version }) => {
+    enqueue(async () => {
       // The person wanted to publish a change that the server did not save.
       if (failures.current !== before) return;
-      await callServer("POST", "/v1/rules/publish", { version });
+      await callServer("POST", "/v1/rules/publish", { version: seen ?? saved.current });
       await load();
     }, "A different person changed the draft, so nothing is published. Look at the page, then publish again.");
   }
