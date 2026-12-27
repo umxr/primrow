@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { useAnswer } from "./answer.ts";
 import { labelOf, type StoreFacts } from "./list.ts";
-import type { CallServer } from "./server.ts";
+import { OrderTracking, type OrderTrackingProps } from "./order-tracking.tsx";
 
 interface Numbers {
   searches: number;
@@ -185,7 +185,8 @@ function Results({ report, only }: { report: Report; only: boolean }) {
 }
 
 /** Here a person sees what the shoppers search, and what each search brings. */
-export function Reports({ callServer }: { callServer: CallServer }) {
+export function Reports(props: OrderTrackingProps) {
+  const { callServer } = props;
   const [store, setStore] = useState<StoreFacts>();
   const [storeError, setStoreError] = useState<string>();
   const [time, setTime] = useState(30);
@@ -254,9 +255,9 @@ export function Reports({ callServer }: { callServer: CallServer }) {
         every 10 minutes, and a day is a day in UTC. The rates are the parts of the searches that
         lead to a click, to the cart and to an order. The revenue is for the products that a shopper
         opened from a search or a suggestion. A text with 0 searches is a suggestion that a shopper
-        opened. The Primrow block in a Shopify theme does not tell the cart and the orders yet, so
-        their numbers stay at zero there.
+        opened.
       </p>
+      <OrderTracking {...props} />
     </section>
   );
 }

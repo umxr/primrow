@@ -101,7 +101,9 @@ export function Store({ callServer, hasSignIn, askPermission }: StoreProps) {
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
       {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
-      {view === "reports" && <Reports callServer={callServer} />}
+      {view === "reports" && (
+        <Reports {...{ callServer, canEdit, askPermission }} onLost={onLostIn("reports")} />
+      )}
       {view === "history" && (
         <History {...{ callServer, canEdit, people }} onLost={onLostIn("history")} />
       )}

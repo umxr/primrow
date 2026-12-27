@@ -142,6 +142,8 @@ export interface ApiDependencies {
   turns: Turns;
   /** Absent when the server has no connection to a shop platform. */
   collectionOrders?: CollectionOrders | undefined;
+  /** Absent as above, and when the server does not know its public address. */
+  orderTracking?: OrderTracking | undefined;
   /** Absent when the server has no key to encrypt the secrets. */
   webhooks?: Webhooks | undefined;
   /** Permits an address in the private network of the server. */
@@ -178,6 +180,23 @@ interface CollectionOrders {
   read(storeId: StoreId): Promise<z.infer<typeof KeptOrders>>;
   start(storeId: StoreId, collectionId: string): Promise<"started" | "not_permitted" | "too_many">;
   stop(storeId: StoreId, collectionId: string): Promise<boolean>;
+}
+
+const Tracking = z
+  .object({
+    state: z.enum(["on", "waiting", "off"]).openapi({
+      description:
+        'The shop tells the cart and the orders ("on"), it tells them after some minutes ("waiting"), or the merchant did not permit it ("off")',
+    }),
+  })
+  .openapi("OrderTracking");
+type TrackingState = z.infer<typeof Tracking>["state"];
+
+/** Without an answer of the platform, these throw an error of the connector. */
+interface OrderTracking {
+  read(storeId: StoreId): Promise<TrackingState>;
+  start(storeId: StoreId): Promise<TrackingState>;
+  stop(storeId: StoreId): Promise<void>;
 }
 
 /** A person can do what the role permits, but cannot search. */
@@ -694,6 +713,7 @@ export function addApi(
     engine,
     turns,
     collectionOrders,
+    orderTracking,
     webhooks,
     webhooksToPrivate = false,
     trustedProxies,
@@ -1826,6 +1846,70 @@ export function addApi(
       } catch (error) {
         return databaseFailed(c, error);
       }
+    },
+  );
+
+  const NO_TRACKING =
+    "This server has no connection to a shop platform, or it does not know its public address";
+  const trackingRefusals = {
+    ...platformRefusals,
+    501: failure(NO_TRACKING),
+    502: failure("The shop platform does not answer"),
+  };
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/order-tracking",
+      summary: "Tell if the shop sends the cart and the orders of the shoppers",
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The present state", content: content(Tracking) },
+        ...trackingRefusals,
+      },
+    }),
+    async (c) => {
+      if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
+      return c.json({ state: await orderTracking.read(c.var.caller.storeId) }, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "put",
+      path: "/v1/order-tracking",
+      summary: "Count the cart and the orders of the shoppers who permit the analytics",
+      description:
+        "The merchant must first give the app the permission in the admin of the shop. The report about the searches then has the cart, the orders and the revenue.",
+      ...forMerchants("editor"),
+      responses: {
+        200: { description: "The new state", content: content(Tracking) },
+        409: failure("The app has no permission to read the events of the shoppers"),
+        ...trackingRefusals,
+      },
+    }),
+    async (c) => {
+      if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
+      const state = await orderTracking.start(c.var.caller.storeId);
+      if (state !== "off") return c.json({ state }, 200);
+      const error = "The app has no permission to read the cart and the orders. Give it in the app";
+      return c.json({ error }, 409);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/v1/order-tracking",
+      summary: "Stop to count the cart and the orders",
+      description: "The app also gives its permission back. The present numbers stay.",
+      ...forMerchants("editor"),
+      responses: { 204: { description: "The shop sends nothing more" }, ...trackingRefusals },
+    }),
+    async (c) => {
+      if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
+      await orderTracking.stop(c.var.caller.storeId);
+      return c.body(null, 204);
     },
   );
 

@@ -1,6 +1,7 @@
 export { NoAccessError, ShopifyError } from "./api.ts";
 export type { ImportStatus } from "./import.ts";
 export type { KeptOrders, OrderOf } from "./kept-orders.ts";
+export { PIXEL_STATES, type PixelState } from "./pixel.ts";
 export { IMPORT_FAILURES } from "./plan.ts";
 export {
   createShopify,

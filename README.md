@@ -69,7 +69,7 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 6. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again. If the store is not in your Shopify organization, also add the public IP address of your server to the IP allowlist of the app.
 7. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store and the import of the catalog.
 
-Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, the order of the collections needs the optional scope `write_products`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
+Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, the order of the collections needs the optional scope `write_products`, the count of the orders needs the optional scopes `write_pixels` and `read_customer_events`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
 
 ### Write the order of your rules to Shopify
 
@@ -108,11 +108,25 @@ A developer can change the look with the variables in `primrow.css`. For a diffe
 The blocks tell your server which texts a shopper searches, how many products each search finds, and which products the shopper opens from a search or a suggestion, with their positions. They also send the country, the language and a random ID of the visit. The blocks send nothing to a different company.
 
 - **Consent:** the blocks ask Shopify if the shopper permits the analytics. Shopify knows the answer from your cookie banner and the rules of the region, which you set in **Settings** > **Customer privacy**. Without the consent, the blocks send no event and keep no visit in the browser. When the shopper agrees later, the blocks tell only the searches and the clicks of the page that is open then.
-- **The visit in the browser:** with the consent, the blocks keep the entry `primrow:session` in the local storage. It has a random ID and the last 50 texts of the visit. The visit ends after 30 minutes without a search or a click, or when the shopper takes the consent back. The blocks then remove the entry on the next page that has a block.
+- **The visit in the browser:** with the consent, the blocks keep the entry `primrow:session` in the local storage. It has a random ID and the last 50 texts of the visit. The visit ends after 30 minutes without a search, a click or a new product in the cart, or when the shopper takes the consent back. The blocks then remove the entry on the next page that has a block.
 - **The redirects in the browser:** when [a redirect](#redirects) goes from one search to a different search, the blocks keep the entry `primrow:redirects` in the session storage, also without the consent. It has the text and the time of the search, and stops redirects that go in a circle. The blocks do not send it. The browser removes it when the shopper closes the tab. Name the two entries in your cookie policy.
 - **Lost events:** a shopper can leave the page before the consent script of Shopify is ready. The events of this page are then lost.
 - **One count:** a text counts one time in a visit, also on its next pages and with a different order. A search that starts with a filter does not count, because its number of products is wrong for the text. A search that goes to a different page does not count. When it goes to a different search, the text of that search counts.
 - **Not counted:** collection pages, the theme editor, and each search that shows the products of Shopify.
+
+### Count the cart and the orders of your theme
+
+The blocks have no part in the checkout. To count the cart and the orders, Primrow uses a [web pixel](https://shopify.dev/docs/apps/build/marketing-analytics/pixels), which is a small script that Shopify runs on each page of the shop. The folder `extensions/pixel` has it, and the deployment of the app also deploys it.
+
+- **Start:** in the app, open **Reports** and click **Count the cart and the orders**. Shopify asks you for a permission. Its dialog names all data that such an app can read, for example the IP address. A program can use `PUT /v1/order-tracking` after you gave the permission. `GET` shows the state.
+- **What the pixel sends:** the products with their number and the price that the shopper pays for all pieces, the currency, the country, and the random ID of the visit. It does not send the name, the address, the email address or the number of the order.
+- **The price:** it comes from the subtotal of the checkout, which Shopify defines as the price before duties, shipping and taxes. A discount for the full order is divided between the products in proportion to their prices.
+- **Consent:** Shopify runs the pixel only when the shopper permits the analytics.
+- **The visit:** the pixel reads the entry `primrow:session` that the blocks keep, and sends nothing without it. A product in the cart makes the visit 30 minutes longer. An order that comes later is not counted. An order is also not counted when the checkout has a different domain from the shop, because the browser does not show the entry there.
+- **What is not counted:** a product that the shopper adds after the payment, because Shopify tells the order only one time. From an order with more than 200 different products, some can be missing, because of the limit for each shopper.
+- **End:** click **Stop the count**, or send `DELETE /v1/order-tracking`. The server removes the pixel and gives the permission back. The present numbers stay.
+
+The server corrects the pixel in approximately 5 minutes when you change `PUBLIC_URL` or delete the key of the theme.
 
 ### Test on a development store
 
@@ -228,7 +242,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 
 ### Tell Primrow what the shoppers do
 
-Primrow can count the searches, the clicks, the products in the cart and the orders, for [a report](#see-what-the-shoppers-search). The blocks for a Shopify theme [tell the searches and the clicks](#what-the-theme-tells-primrow). Your own storefront sends its events itself:
+Primrow can count the searches, the clicks, the products in the cart and the orders, for [a report](#see-what-the-shoppers-search). The blocks for a Shopify theme [tell the searches and the clicks](#what-the-theme-tells-primrow), and a pixel [tells the cart and the orders](#count-the-cart-and-the-orders-of-your-theme). Your own storefront sends its events itself:
 
 ```sh
 curl "http://localhost:3000/v1/events?key=pk_..." -d '{

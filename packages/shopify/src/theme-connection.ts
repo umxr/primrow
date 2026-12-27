@@ -30,7 +30,7 @@ interface Installed {
 interface Written {
   metafieldsSet: { userErrors: { code: string | null }[] };
 }
-interface Options {
+export interface ConnectionOptions {
   keys: Pick<Keys, "list" | "create">;
   storeId: StoreId;
   url: string;
@@ -46,7 +46,7 @@ function parse(value = ""): { url?: unknown; key?: unknown } {
 }
 
 /** Compares the connection that the theme reads with the address and the keys of the store. */
-async function readConnection(graphql: Graphql, { keys, storeId, url }: Options) {
+export async function readConnection(graphql: Graphql, { keys, storeId, url }: ConnectionOptions) {
   const { currentAppInstallation: app } = await graphql<Installed>(READ);
   const known = parse(app.metafield?.value);
   const all = await keys.list(storeId);
@@ -57,7 +57,10 @@ async function readConnection(graphql: Graphql, { keys, storeId, url }: Options)
 }
 
 /** Changes nothing. */
-export async function readThemeState(graphql: Graphql, options: Options): Promise<ThemeState> {
+export async function readThemeState(
+  graphql: Graphql,
+  options: ConnectionOptions,
+): Promise<ThemeState> {
   const { present, isCorrect, hasSpace } = await readConnection(graphql, options);
   if (isCorrect) return "connected";
   return present || hasSpace ? "waiting" : "too_many_keys";
@@ -67,7 +70,7 @@ export async function readThemeState(graphql: Graphql, options: Options): Promis
  * Gives the block of the theme the address of the server and a public key. Makes a new key when the
  * merchant deleted the last one. Two calls for one shop must not run at the same time.
  */
-export async function connectTheme(graphql: Graphql, options: Options) {
+export async function connectTheme(graphql: Graphql, options: ConnectionOptions) {
   const { appId, present, isCorrect } = await readConnection(graphql, options);
   if (isCorrect) return;
 

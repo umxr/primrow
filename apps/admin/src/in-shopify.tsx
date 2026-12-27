@@ -9,10 +9,10 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
   const [result, setResult] = useState<{ shop: string } | { error: string }>();
   const [hasSignIn, setHasSignIn] = useState(false);
   const callServer = useMemo(() => callFromShopify(shopify), [shopify]);
-  const askPermission = useCallback(async () => {
-    const { result } = await shopify.scopes.request(["write_products"]);
-    return result === "granted-all";
-  }, [shopify]);
+  const askPermission = useCallback(
+    async (scopes: string[]) => (await shopify.scopes.request(scopes)).result === "granted-all",
+    [shopify],
+  );
 
   useEffect(() => {
     // Without an answer, the page only does not show the sign-in.

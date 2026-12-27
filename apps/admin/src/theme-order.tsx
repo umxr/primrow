@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type CallServer, ServerError } from "./server.ts";
 import { useLost } from "./unsaved.ts";
 
-/** Asks the merchant for the permission to change collections. Gives false after a refusal. */
-export type AskPermission = () => Promise<boolean>;
+/** Asks the merchant for permissions of Shopify. Gives false after a refusal. */
+export type AskPermission = (scopes: string[]) => Promise<boolean>;
 
 interface CollectionOrder {
   id: string;
@@ -151,7 +151,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
   /** Gives false when the merchant refused. */
   async function getPermission() {
     if (isPermitted || !askPermission) return true;
-    return askPermission().catch(() => {
+    return askPermission(["write_products"]).catch(() => {
       // The error of App Bridge is only a technical text.
       throw new Error("Shopify did not ask for the permission. Load this page again.");
     });

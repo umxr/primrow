@@ -64,6 +64,15 @@ export interface FalseShop {
   lostAnswers: number;
   /** While it is false, the app has no permission to change products and collections. */
   canWrite: boolean;
+  /**
+   * The permission for a pixel and for the events of the shoppers. Shopify gives the two together, but
+   * a text is the only one that the app has.
+   */
+  canReadEvents: boolean | string;
+  /** The settings are JSON, as the pixel in the storefront gets them. */
+  pixel?: { id: string; settings: string } | undefined;
+  pixelWrites: number;
+  refusesPixel: boolean;
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -91,6 +100,8 @@ export interface FalseShopify {
 const LINES_BETWEEN_PAUSES = 1000;
 /** The real Shopify needed less than 4 seconds for two moves. */
 const REORDER_MS = 50;
+const EVENT_SCOPES = ["write_pixels", "read_customer_events"];
+const OPTIONAL_SCOPES = ["write_products", ...EVENT_SCOPES];
 
 export async function startFalseShopify(): Promise<FalseShopify> {
   const folder = await mkdtemp(join(tmpdir(), "primrow-shopify-"));
@@ -221,9 +232,53 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     };
   }
 
-  const scopesOf = ({ canWrite }: FalseShop) => [
+  /** An app has not more than one pixel in a shop. */
+  function toPixelChanges(shop: FalseShop): Entity {
+    const refuse = (code: string) => ({ userErrors: [{ code, message: "The test wants this" }] });
+    function find(id?: unknown) {
+      if (!shop.canReadEvents) throw new Refusal("Access denied", "ACCESS_DENIED");
+      if (!shop.pixel || (id && id !== shop.pixel.id)) {
+        throw new Refusal("No web pixel was found for this app", "RESOURCE_NOT_FOUND");
+      }
+      return shop.pixel;
+    }
+    function write(id: string, { webPixel }: Record<string, unknown>) {
+      shop.pixelWrites++;
+      const settings = JSON.parse((webPixel as { settings: string }).settings);
+      const isWrong = !settings.url || !settings.key || Object.keys(settings).length !== 2;
+      if (shop.refusesPixel || isWrong) return refuse("INVALID_SETTINGS");
+      shop.pixel = { id, settings: JSON.stringify(settings) };
+      return { userErrors: [] };
+    }
+    return {
+      webPixel: () => find(),
+      webPixelCreate: (input: Record<string, unknown>) => {
+        if (shop.canReadEvents !== true) throw new Refusal("Access denied", "ACCESS_DENIED");
+        return shop.pixel ? refuse("TAKEN") : write(gid("WebPixel", shop.pixelWrites + 1), input);
+      },
+      webPixelUpdate: (input: Record<string, unknown>) => write(find(input.id).id, input),
+      webPixelDelete: ({ id }: Record<string, unknown>) => {
+        find(id);
+        if (shop.refusesPixel) return refuse("UNABLE_TO_DELETE");
+        shop.pixel = undefined;
+        return { userErrors: [] };
+      },
+      appRevokeAccessScopes: ({ scopes }: Record<string, unknown>) => {
+        const isOptional = (scope: string) => OPTIONAL_SCOPES.includes(scope);
+        if (!(scopes as string[]).every(isOptional)) return refuse("CANNOT_REVOKE_REQUIRED_SCOPES");
+        if ((scopes as string[]).includes("write_products")) shop.canWrite = false;
+        if (EVENT_SCOPES.some((scope) => (scopes as string[]).includes(scope))) {
+          shop.canReadEvents = false;
+        }
+        return { userErrors: [] };
+      },
+    };
+  }
+
+  const scopesOf = ({ canWrite, canReadEvents }: FalseShop) => [
     ...["read_products", "read_locales", "read_markets", "read_translations", "read_publications"],
     ...(canWrite ? ["write_products"] : []),
+    ...EVENT_SCOPES.filter((scope) => canReadEvents === true || canReadEvents === scope),
   ];
 
   function toOperations(shop: FalseShop): Entity {
@@ -376,6 +431,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         ...store,
         ...operations,
         ...toCollectionChanges(shop),
+        ...toPixelChanges(shop),
         node: (args: { id: string }) => (node(args) as (args: object) => unknown)(args),
       };
       const data = await execute(query, variables, root);
@@ -388,7 +444,8 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       reply(200, { data });
     } catch (error) {
       const code = error instanceof Refusal ? error.code : "GRAPHQL_PARSE_FAILED";
-      if (!["ACCESS_DENIED", "THROTTLED"].includes(code)) mistakes.push(`${error}`);
+      const isExpected = ["ACCESS_DENIED", "THROTTLED", "RESOURCE_NOT_FOUND"].includes(code);
+      if (!isExpected) mistakes.push(`${error}`);
       reply(200, { errors: [{ message: String(error), extensions: { code } }] });
     }
   }
@@ -435,6 +492,9 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         reorderMs: REORDER_MS,
         lostAnswers: 0,
         canWrite: true,
+        canReadEvents: false,
+        pixelWrites: 0,
+        refusesPixel: false,
       };
       shops.set(domain, shop);
       return shop;
