@@ -389,6 +389,39 @@ it("keeps a change of a product that the build read before and writes later", as
   await soon(countHats, 1196);
 }, 40_000);
 
+it("reads the next changes while the engine writes, and keeps a change after this read", async () => {
+  const ids = Array.from({ length: 1200 }, (_, i) => String(1000 + i));
+  const store = await newStore(ids.map((id) => product(id, "Hat")));
+  startIndexer();
+  await soon(async () => (await engine.search(store.id, HATS)).total, ids.length);
+  await soon(() => store.readChangedProducts(), []);
+  await stopIndexers();
+
+  await store.saveProducts(ids.map((id) => product(id, "Cap")));
+  const changes = await store.readChangedProducts();
+  const isFirst = new Set(changes.map(({ id }) => id));
+  const [changed = "", removed = ""] = ids.filter((id) => !isFirst.has(id));
+  const titles: unknown[] = [];
+  startIndexer({
+    async write(index, writes) {
+      // The products of the second batch change after their read, but before their write.
+      if (writes.some(({ id }) => id === changes[0]?.id)) {
+        await sleep(1000);
+        await store.saveProducts([product(changed, "Glove")]);
+        await store.removeProducts([removed]);
+      }
+      const write = writes.find(({ id }) => id === changed);
+      if (write) titles.push(write.document?.card.title.default);
+      return engine.write(index, writes);
+    },
+  });
+  await soon(() => find(store.id, "glove"), [changed]);
+  await soon(() => store.readChangedProducts(), []);
+  expect(titles).toEqual(["Cap", "Glove"]);
+  const caps = await engine.search(store.id, { ...HATS, text: "cap" });
+  expect(caps.total).toBe(ids.length - 2);
+}, 40_000);
+
 it("sends several writes at the same time only while no shopper can search", async () => {
   // In the usual database, the stores of the other tests have an index.
   await pool.query("create database empty");
