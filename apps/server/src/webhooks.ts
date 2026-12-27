@@ -1,4 +1,4 @@
-import { lookup as findAddresses } from "node:dns";
+import { Resolver } from "node:dns/promises";
 import { request as requestHttp } from "node:http";
 import { request as requestHttps } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -13,8 +13,8 @@ const MAX_WAIT_S = 10;
 const MAX_AT_ONCE = 100;
 /** Each new connection needs processor time that the searches also need. */
 const MAX_NEW_AT_ONCE = 20;
-/** A usual server sends one or two of them before its answer. */
-const MAX_TEMPORARY_ANSWERS = 10;
+/** The start of a usual answer comes in one or two parts. */
+const MAX_PARTS = 100;
 const LOOK_FOR_MESSAGES_MS = 1000;
 
 const NOT_PUBLIC = "The address is not public";
@@ -38,16 +38,26 @@ class PrivateAddressError extends Error {}
  * The connection goes to the address that this function examined. With a separate examination, the
  * name server could give a private address to the connection after it.
  */
-const lookUpPublic: LookupFunction = (hostname, options, callback) =>
-  findAddresses(hostname, { ...options, all: true }, (error, addresses) => {
-    // The merchant sees the reason, and must not learn which names the private network has.
-    const [first] = error ? [] : addresses;
-    if (!first || !arePublic(addresses.map(({ address }) => address))) {
-      return callback(new PrivateAddressError(NOT_PUBLIC), "");
-    }
-    if (options.all) callback(null, addresses);
-    else callback(null, first.address, first.family);
-  });
+const lookUpPublic: LookupFunction = async (hostname, options, callback) => {
+  // The usual function of Node keeps one of a few threads until a slow name server answers. The
+  // connections to the database and to the search engine need the same threads.
+  const resolver = new Resolver({ timeout: 2000, tries: 2 });
+  const [four, six] = await Promise.allSettled([
+    resolver.resolve4(hostname),
+    resolver.resolve6(hostname),
+  ]);
+  const addresses = [
+    ...(four.status === "fulfilled" ? four.value : []).map((address) => ({ address, family: 4 })),
+    ...(six.status === "fulfilled" ? six.value : []).map((address) => ({ address, family: 6 })),
+  ];
+  const [first] = addresses;
+  // The merchant sees the reason, and must not learn which names the private network has. Thus a
+  // name without an address gives the same one.
+  if (!first || !arePublic(addresses.map(({ address }) => address))) {
+    callback(new PrivateAddressError(NOT_PUBLIC), "");
+  } else if (options.all) callback(null, addresses);
+  else callback(null, first.address, first.family);
+};
 
 function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal): Promise<Outcome> {
   const error = refuseWebhookUrl(message.url, toPrivate);
@@ -61,7 +71,7 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
   const timeout = AbortSignal.timeout(MAX_WAIT_S * 1000);
   const request = message.url.startsWith("https:") ? requestHttps : requestHttp;
   return new Promise((resolve) => {
-    let temporaryAnswers = 0;
+    let parts = 0;
     const sent = request(message.url, {
       method: "POST",
       headers: {
@@ -76,12 +86,14 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
       ...(!toPrivate && { lookup: lookUpPublic }),
     });
     sent
-      // Node reads an answer such as 100 and waits for the next one, without a limit.
-      .on("information", () => {
-        if (++temporaryAnswers <= MAX_TEMPORARY_ANSWERS) return;
-        resolve({ error: "No last status in the answer" });
-        sent.destroy();
-      })
+      .on("socket", (socket) =>
+        // Node ignores an answer such as 100, and an empty line, and waits for more without a limit.
+        socket.on("data", () => {
+          if (++parts <= MAX_PARTS) return;
+          resolve({ error: "No last status in the answer" });
+          sent.destroy();
+        }),
+      )
       .on("response", (response) => {
         resolve({ status: response.statusCode ?? 0 });
         // Nobody reads the answer, and it can be very large.
