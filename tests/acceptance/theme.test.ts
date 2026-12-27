@@ -324,6 +324,10 @@ it("filters the products, and keeps the filters in the address", async () => {
   const steps = await page.evaluate(() => history.length);
   await prices.getByLabel("Minimum").press("Enter");
   await page.getByRole("status").getByText("Aucun produit").waitFor();
+  // Without a field for a number, the key "Enter" sends the form.
+  await page.locator("primrow-results form").evaluate((one) => {
+    if (one instanceof HTMLFormElement) one.requestSubmit();
+  });
   expect(await page.evaluate(() => history.length)).toBe(steps + 1);
   await prices.getByLabel("Maximum").fill("98.5");
   await prices.getByLabel("Maximum").press("Tab");
