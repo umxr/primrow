@@ -17,7 +17,14 @@ The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traf
 
 ## Release it
 
-You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later, [Terragrunt](https://docs.terragrunt.com/getting-started/install/) 1.0 or later, the AWS CLI with a profile for your account, and a domain. `aws login --profile your-profile` makes a profile without a permanent key.
+You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later, [Terragrunt](https://docs.terragrunt.com/getting-started/install/) 1.0 or later, the AWS CLI with a profile for your account, and a domain.
+
+If you use `aws login` and not a permanent key, make a second profile. The state storage of Terraform 1.14 cannot read a sign-in of `aws login`, so the AWS CLI gives it the keys:
+
+```sh
+aws login --profile your-login
+aws configure set credential_process "aws configure export-credentials --profile your-login --format process" --profile your-profile
+```
 
 1. Get the version that you want to release. The server runs the commit of your clone, so the commit must be on GitHub.
 
