@@ -259,21 +259,26 @@ it("tells the truth while the rule is on its way, and in an order by price", asy
   await waitForTitles([first ?? ""]);
 });
 
-it("shows that a slow search is on its way", async () => {
-  await go("/search?q=coffee");
-  const isFree = Promise.withResolvers<void>();
-  await page.route("**/v1/search?*", async (route) => {
-    await isFree.promise;
-    await route.continue();
-  });
-  const isBusy = () => page.locator("main > [aria-busy]").getAttribute("aria-busy");
-  expect(await isBusy()).toBe("false");
-  await page.getByRole("combobox", { name: "Search" }).fill("couch");
-  await page.getByRole("combobox", { name: "Search" }).press("Enter");
-  await vi.waitFor(async () => expect(await isBusy()).toBe("true"), WAIT);
-  isFree.resolve();
-  await vi.waitFor(async () => expect(await titlesOf(page)).toContain("Corner Sofa Bed"), WAIT);
-  expect(await isBusy()).toBe("false");
+it("shows that a slow search is on its way, also from an error page", async () => {
+  const main = page.getByRole("main");
+  const look = () =>
+    main.evaluate((one) => [one.getAttribute("aria-busy"), getComputedStyle(one).opacity]);
+  for (const path of ["/search?q=coffee", "/unknown"]) {
+    await go(path);
+    expect(await look(), path).toEqual(["false", "1"]);
+    const isFree = Promise.withResolvers<void>();
+    await page.route("**/v1/search?*", async (route) => {
+      await isFree.promise;
+      await route.continue();
+    });
+    await page.getByRole("combobox", { name: "Search" }).fill("couch");
+    await page.getByRole("combobox", { name: "Search" }).press("Enter");
+    await vi.waitFor(async () => expect(await look(), path).toEqual(["true", "0.5"]), WAIT);
+    isFree.resolve();
+    await vi.waitFor(async () => expect(await titlesOf(page)).toContain("Corner Sofa Bed"), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(["false", "1"]), WAIT);
+    await page.unroute("**/v1/search?*");
+  }
 });
 
 it("keeps the keyboard in its place when a product or a button goes away", async () => {
@@ -323,7 +328,9 @@ it("accepts only products of the demo in a rule, and no text of a visitor", asyn
   expect((await send(correct, "/rule?q=coffee&page=0")).status).toBe(400);
   expect((await send(correct, "/rule")).status).toBe(400);
   const logBefore = log;
-  expect((await fetch(`${url}/rule?q=coffee`)).status).toBe(405);
+  const refused = await fetch(`${url}/rule?q=coffee`);
+  expect(refused.status).toBe(405);
+  expect(refused.headers.get("allow")).toBe("POST");
   expect(log).toBe(logBefore);
 });
 
@@ -400,6 +407,10 @@ it("does not start with wrong settings", async () => {
   const env = { ...correct, VITE_PRIMROW_URL: "localhost:3000" };
   const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
   await expect(start).rejects.toThrow("https://");
+  // The build writes this value into the files for the browser.
+  const secret = { ...correct, HOME: process.env.HOME, VITE_PRIMROW_KEY: "sk_1" };
+  const build = run("pnpm", ["build"], { cwd: DEMO, env: secret });
+  await expect(build).rejects.toThrow("VITE_PRIMROW_KEY");
 });
 
 it("is usable on a phone and without a mouse", async () => {
