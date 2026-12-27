@@ -379,6 +379,43 @@ it.concurrent("knows its own change when the answer of Shopify is lost", async (
   expect([1, 4].map(merchant.sortOrderOf)).toEqual(["MANUAL", "PRICE_DESC"]);
 }, 60_000);
 
+it.concurrent("knows a part of its change when the answer of Shopify is lost", async () => {
+  const numbers = Array.from({ length: 600 }, (_, index) => index + 1);
+  const merchant = await installShop(
+    numbers.map((id) => product(id)),
+    [{ id: 1, title: "All", productIds: numbers }],
+  );
+  const { reorders } = merchant.shop;
+  /** The first part arrives, but the server does not know it and stops. */
+  async function loseAnswer(work: () => Promise<boolean>) {
+    const before = merchant.shown(1);
+    merchant.shop.lostAnswers = 1;
+    await expect(work()).rejects.toThrow();
+    await waitUntil(() => merchant.shown(1).join() !== before.join());
+  }
+  await loseAnswer(() => merchant.order(1, toIds(numbers.toReversed())));
+  await loseAnswer(() => merchant.restore(1));
+  expect(reorders).toEqual([250, 250]);
+  expect(await merchant.restore(1)).toBe(true);
+  expect(merchant.shown(1)).toEqual(toIds(numbers));
+}, 60_000);
+
+it.concurrent("follows a price while the first change is not sure", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [{ id: 1, title: "All", sortOrder: "PRICE_DESC", productIds: [1, 2, 3] }],
+  );
+  merchant.shop.lostAnswers = 1;
+  await expect(merchant.order(1, toIds([2, 1, 3]))).rejects.toThrow();
+  expect(merchant.sortOrderOf(1)).toBe("MANUAL");
+  merchant.shop.store = {
+    ...merchant.shop.store,
+    products: [product(1, 25), product(2, 20), product(3, 30)],
+  };
+  await merchant.follow(1);
+  expect(await merchant.inCatalog(1)).toEqual(toIds([3, 1, 2]));
+}, 60_000);
+
 it.concurrent("does not replace a newer choice of the merchant with an old read", async () => {
   const merchant = await installShop(
     [product(1, 10), product(2, 20), product(3, 30)],
