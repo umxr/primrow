@@ -206,6 +206,25 @@ it("gives a new key when a key is lost or belongs to a different store", async (
   });
 });
 
+it("restores the store also when it cannot have more keys", async () => {
+  const { DEMO_STORE_ID: id = "", ...known } = await seed();
+  await database.run(
+    `insert into api_key (id, store_id, type, name, hash)
+     select gen_random_uuid(), '${id}', 'secret', 'Old', sha256(n::text::bytea)
+     from generate_series(1, 48) n`,
+  );
+  await database.run(`delete from product where store_id = '${id}'`);
+  // An ID in capital letters is the same ID, so the known keys operate.
+  const upper = await seed({ DEMO_STORE_ID: id.toUpperCase(), ...known });
+  expect(upper).toEqual({ DEMO_STORE_ID: id });
+
+  await database.run(`delete from product where store_id = '${id}'`);
+  await expect(seed({ DEMO_STORE_ID: id })).rejects.toThrow("50 keys at most");
+  expect(await database.run(`select count(*) from product where store_id = '${id}'`)).toBe(
+    String(PRODUCTS),
+  );
+});
+
 it("lets only one run change the store at a time", async () => {
   const id = settings.DEMO_STORE_ID ?? "";
   const runs = await Promise.allSettled(
