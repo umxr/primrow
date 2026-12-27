@@ -50,6 +50,7 @@ export interface FalseShop {
   /** The number of the requests that read or changed them. */
   metafieldReads: number;
   metafieldWrites: number;
+  refusesMetafields: boolean;
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -149,7 +150,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       metafieldsSet: ({ metafields }: Record<string, unknown>) => {
         shop.metafieldWrites++;
         for (const { ownerId, namespace, key, type, value } of metafields as Entity[]) {
-          if (ownerId !== INSTALLATION || type !== "json") {
+          if (shop.refusesMetafields || ownerId !== INSTALLATION || type !== "json") {
             return { userErrors: [{ code: "INVALID", message: "Wrong metafield" }] };
           }
           // Shopify writes the JSON again.
@@ -320,6 +321,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         appMetafields: {},
         metafieldReads: 0,
         metafieldWrites: 0,
+        refusesMetafields: false,
       };
       shops.set(domain, shop);
       return shop;

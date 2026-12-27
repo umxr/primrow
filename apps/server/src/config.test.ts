@@ -57,6 +57,10 @@ describe("loadConfig", () => {
       expect(() => load({ PUBLIC_URL: "" })).toThrow("PUBLIC_URL");
       const alone = load({ SMTP_URL: "", EMAIL_FROM: "" });
       expect([alone.PUBLIC_URL, alone.SMTP_URL]).toEqual(["https://search.example.com", undefined]);
+      // The reason is the setting that needs the others.
+      const google = { SMTP_URL: "", GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com" };
+      expect(() => load(google)).toThrow("SMTP_URL: Necessary, because EMAIL_FROM has a value");
+      expect(() => load({ ...google, EMAIL_FROM: "" })).toThrow("because GOOGLE_CLIENT_ID has");
     });
 
     it.each([

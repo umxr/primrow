@@ -29,11 +29,11 @@ async function startServer(PUBLIC_URL: string) {
 /** What the theme can read. */
 const connection = () => JSON.parse(shop.source.appMetafields["primrow.connection"] ?? "{}");
 /** Asks again and again, because the end of an import moves the next comparison to a later time. */
-const compareUntil = (isTrue: () => void) =>
+const compareUntil = (isTrue: () => void | Promise<void>) =>
   vi.waitFor(
     async () => {
       await shopifyDriver.requestComparison(database.url, DOMAIN, "recent");
-      isTrue();
+      await isTrue();
     },
     { ...WAIT, interval: 500 },
   );
@@ -90,7 +90,21 @@ it("connects the theme after the first import, and keeps the connection correct"
 
   // A server with a new address uses the same key.
   await first.stop();
-  await startServer(SECOND_URL);
+  // A refusal of Shopify does not stop the comparison of the products.
+  shop.source.refusesMetafields = true;
+  const server = await startServer(SECOND_URL);
+  const [shirt] = shop.source.store.products;
+  const product = { ...shirt, id: 1, title: "Cotton shirt", updatedAt: new Date() };
+  shop.source.store = { ...shop.source.store, products: [product] };
+  const titles = async () => {
+    const answer = await fetch(`${server.url}/v1/search?country=GB&locale=en&key=${second?.key}`);
+    const { products = [] } = (await answer.json()) as { products?: { title: string }[] };
+    return products.map(({ title }) => title);
+  };
+  await compareUntil(async () => expect(await titles()).toEqual(["Cotton shirt"]));
+  expect(connection().url).toBe(FIRST_URL);
+  expect(server.log).toContain("has no new connection");
+  shop.source.refusesMetafields = false;
   await compareUntil(() => expect(connection()).toEqual({ url: SECOND_URL, key: second?.key }));
   expect(shopify.mistakes).toEqual([]);
 });
