@@ -1,6 +1,6 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
 import { Connection } from "./primrow-api.js";
-import { applyFilter, forgetText, keepText, renderFilters } from "./primrow-filters.js";
+import { applyFilter, forgetText, isNumber, keepText, renderFilters } from "./primrow-filters.js";
 import { fillProduct, translate } from "./primrow-product.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
@@ -66,7 +66,12 @@ export class PrimrowResults extends HTMLElement {
       this.piece("pages")?.addEventListener("click", this.#turn);
       const filters = this.piece("filters");
       filters?.addEventListener("input", keepText);
-      filters?.addEventListener("change", this.#filter);
+      filters?.addEventListener("change", ({ target }) => this.#filter(target, false));
+      filters?.addEventListener("focusout", this.#leave);
+      filters?.addEventListener("mousedown", this.#hold);
+      filters?.addEventListener("keydown", ({ key, target }) => {
+        if (key === "Enter" && isNumber(target)) this.#filter(target, true);
+      });
       // The key "Enter" gives this event too. Each change is already in the address.
       filters?.addEventListener("submit", (event) => event.preventDefault());
       filters?.addEventListener("click", this.#clear);
@@ -229,11 +234,32 @@ export class PrimrowResults extends HTMLElement {
     this.#go(address.href);
   };
 
-  /** @param {Event} event */
-  #filter = (event) => {
+  /** @param {EventTarget | null} target @param {boolean} isReady */
+  async #filter(target, isReady) {
+    // A browser also sends the events when a theme removes the block, and only then removes it.
+    await null;
+    if (!this.isConnected || !(target instanceof HTMLInputElement)) return;
     const address = new URL(here(), location.href);
+    if (applyFilter(target, address, isReady)) this.#go(address.href);
+  }
+
+  /** The shopper leaves the two fields of a range. @param {FocusEvent} event */
+  #leave = ({ target, relatedTarget }) => {
+    if (!isNumber(target)) return;
+    const isInside =
+      relatedTarget instanceof Node && target.closest("fieldset")?.contains(relatedTarget);
+    if (!isInside) this.#filter(target, true);
+  };
+
+  /** A click on the name of a field must not remove the focus for a moment. @param {MouseEvent} event */
+  #hold = (event) => {
     const { target } = event;
-    if (target instanceof HTMLInputElement && applyFilter(target, address)) this.#go(address.href);
+    if (
+      target instanceof Element &&
+      target.closest("label") &&
+      !(target instanceof HTMLInputElement)
+    )
+      event.preventDefault();
   };
 
   /** @param {MouseEvent} event */
