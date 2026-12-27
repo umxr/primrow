@@ -1,0 +1,223 @@
+// UMA-316: the app shows what the shoppers search, with the same numbers as the API.
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { installShop, type Shop } from "./shop.ts";
+import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import { gid } from "./shopify-store.ts";
+
+const WAIT = { timeout: 5000 };
+const VIEWER = "2";
+const [BRITAIN, FRANCE] = [gid("Market", 1), gid("Market", 2)];
+
+let database: TestDatabase;
+let shopify: FalseShopify;
+let pages: Awaited<ReturnType<typeof buildPages>>;
+let browser: Browser;
+let server: PrimrowServer;
+let shops = 0;
+
+beforeAll(async () => {
+  [browser, database, shopify, pages] = await Promise.all([
+    startBrowser(),
+    startPostgres(),
+    startFalseShopify(),
+    buildPages(),
+  ]);
+  server = await createPrimrowServer(database.url, shopify.url, undefined, {
+    TRUSTED_PROXIES: "1",
+    ADMIN_DIR: pages.folder,
+  });
+  await server.start();
+}, 300_000);
+afterAll(async () => {
+  await Promise.all([browser?.close(), server?.crash()]);
+  await Promise.all([shopify?.close(), database?.stop(), pages?.remove()]);
+});
+
+let context: BrowserContext;
+let page: Page;
+let errors: string[];
+beforeEach(async () => {
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  page = await context.newPage();
+  page.setDefaultTimeout(WAIT.timeout);
+  errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+});
+afterEach(async () => {
+  await context.close();
+  expect(errors).toEqual([]);
+});
+
+/** Writes the totals of a day, so that the test knows each number of the page. */
+interface Total {
+  daysAgo: number;
+  text: string;
+  market?: string;
+  /** Searches, without results, partial, suggestions, clicked, carted, ordered. */
+  numbers: [number, number, number, number, number, number, number];
+  revenue?: string;
+}
+async function newShop(totals: Total[], isWithMarkets = true) {
+  const shop = await installShop(server, shopify, `numbers-${++shops}.myshopify.com`, {
+    locales: [{ locale: "en", published: true }],
+    markets: isWithMarkets
+      ? [
+          { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
+          { id: 2, countries: ["FR"], currency: "EUR", rate: 1.2 },
+        ]
+      : [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: [{ id: 1, title: "Shirt" }],
+    collections: [],
+  });
+  const store = `(select store_id from shopify_shop where domain = '${shop.domain}')`;
+  for (const { daysAgo, text, market = BRITAIN, numbers, revenue } of totals) {
+    const day = `(now() at time zone 'UTC')::date - ${daysAgo}`;
+    const place = `${store}, ${day}, '${market}', '${text}'`;
+    await database.run(`insert into search_total values (${place}, ${numbers.join(", ")})`);
+    if (!revenue) continue;
+    const currency = market === FRANCE ? "EUR" : "GBP";
+    await database.run(`insert into search_revenue values (${place}, '${currency}', ${revenue})`);
+  }
+  await vi.waitFor(
+    async () => {
+      const answer = await shop.send("GET", "store");
+      expect(((await answer.json()) as { markets: object[] }).markets).toHaveLength(
+        isWithMarkets ? 2 : 1,
+      );
+    },
+    { timeout: 15_000, interval: 200 },
+  );
+  return shop;
+}
+async function open({ domain }: Shop, user?: string) {
+  await openInShopify(page, server, domain, user);
+  await page.getByRole("button", { name: "Reports", exact: true }).click();
+  await page.getByRole("heading", { name: "Searches", exact: true }).waitFor();
+}
+const facts = async () => {
+  const names = await page.locator("dl.tiles dt").allTextContents();
+  const values = await page.locator("dl.tiles dd").allInnerTexts();
+  return Object.fromEntries(names.map((name, at) => [name, values[at]?.replace(/\s+/g, " ")]));
+};
+const waitForFacts = (expected: Record<string, string>) =>
+  vi.waitFor(async () => expect(await facts()).toMatchObject(expected), WAIT);
+const rows = async (name: string) => {
+  const table = page.getByRole("table", { name });
+  const all = await table.locator("tbody tr").all();
+  return Promise.all(all.map((row) => row.locator("th, td").allInnerTexts()));
+};
+
+const TOTALS: Total[] = [
+  { daysAgo: 1, text: "linen", numbers: [1200, 0, 0, 0, 600, 300, 60], revenue: "2400.50" },
+  { daysAgo: 2, text: "snowbord", numbers: [30, 30, 0, 0, 0, 0, 0] },
+  { daysAgo: 2, text: "red snowbord", numbers: [10, 0, 10, 0, 1, 0, 0] },
+  { daysAgo: 2, text: "", numbers: [5, 5, 0, 0, 0, 0, 0] },
+  { daysAgo: 2, text: "lin", numbers: [0, 0, 0, 40, 0, 0, 0], revenue: "10" },
+  { daysAgo: 3, text: "lin", market: FRANCE, numbers: [15, 0, 0, 0, 3, 0, 0], revenue: "99.9" },
+  { daysAgo: 60, text: "old", numbers: [100, 100, 0, 0, 0, 0, 0] },
+];
+
+it("shows the numbers of the last 30 days, each day and each text", async () => {
+  await open(await newShop(TOTALS));
+  await waitForFacts({
+    Searches: "1,260",
+    "Without results": "35",
+    "Click rate": "47.9%",
+    "Cart rate": "23.8%",
+    "Order rate": "4.8%",
+    Revenue: "£2,410.50 €99.90",
+  });
+  expect(await rows("Most frequent texts")).toEqual([
+    ["linen", "1,200", "0", "50%", "25%", "5%", "£2,400.50"],
+    ["snowbord", "30", "30", "0%", "0%", "0%", ""],
+    ["lin", "15", "0", "20%", "0%", "0%", "£10.00\n€99.90"],
+    ["red snowbord", "10", "0", "10%", "0%", "0%", ""],
+  ]);
+  await page.getByText("Each day as a table").click();
+  const days = await rows("Searches of each day");
+  expect(days).toHaveLength(30);
+  // The newest day is first.
+  expect(days.slice(0, 4).map((day) => day.slice(1, 3))).toEqual([
+    ["0", "0"],
+    ["1,200", "0"],
+    ["45", "35"],
+    ["15", "0"],
+  ]);
+
+  // A person can point at a day in the chart.
+  const chart = page.getByRole("img", { name: /^Searches of each day/ });
+  const columns = chart.locator("[data-day]");
+  expect(await columns.count()).toBe(30);
+  await columns.nth(28).hover();
+  await page.getByText(/^\d+ \w+ \d{4}: 1,200 searches, 0 without results$/).waitFor();
+  const height = async (at: number) =>
+    (await columns.nth(at).locator("i").boundingBox())?.height ?? 0;
+  expect(await height(28)).toBeGreaterThan(80);
+  expect(await height(27)).toBeGreaterThan(1);
+  expect(await height(27)).toBeLessThan(await height(28));
+  expect(await height(29)).toBe(0);
+});
+
+it("selects the time, the market and the texts without results", async () => {
+  await open(await newShop(TOTALS));
+  await waitForFacts({ Searches: "1,260" });
+  await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
+  await waitForFacts({ Searches: "1,360", "Without results": "135" });
+  expect(await page.locator("[data-day]").count()).toBe(90);
+  await page.getByLabel("Texts").selectOption({ label: "Without results" });
+  await vi.waitFor(async () => {
+    const all = await rows("Most frequent texts without results");
+    expect(all.map(([text]) => text)).toEqual(["old", "snowbord"]);
+  }, WAIT);
+  await page.getByLabel("Market").selectOption({ label: "EUR: FR" });
+  await waitForFacts({ Searches: "15", Revenue: "€99.90" });
+  await page.getByText("No text of these days was without results.").waitFor();
+  await page.getByLabel("Texts").selectOption({ label: "All" });
+  await vi.waitFor(async () => expect(await rows("Most frequent texts")).toHaveLength(1), WAIT);
+  await page.getByLabel("Time").selectOption({ label: "Last 7 days" });
+  await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(7), WAIT);
+});
+
+it("tells the reason when there are no numbers, and shows an error", async () => {
+  const shop = await newShop([], false);
+  // A person who can only read sees the reports too.
+  shop.source.staff[VIEWER] = {
+    ...{ first_name: "Vic", last_name: "Example", email: "vic@example.com" },
+    ...{ email_verified: true, account_owner: false },
+  };
+  await open(shop, VIEWER);
+  await page.getByText("There are no searches in these days.").waitFor();
+  await page.getByText("only the shoppers who permit the analytics").waitFor();
+  expect(await page.getByRole("img").count()).toBe(0);
+  // One market needs no selection.
+  expect(await page.getByLabel("Market").count()).toBe(0);
+
+  await page.route("**/v1/reports/**", (route) =>
+    route.fulfill({ status: 503, json: { error: "The service is not available" } }),
+  );
+  await page.getByLabel("Time").selectOption({ label: "Last 7 days" });
+  await page.getByRole("alert").getByText("The service is not available").waitFor();
+});
+
+it("is usable on a phone, and shows a long text", async () => {
+  await context.close();
+  context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  page = await context.newPage();
+  page.setDefaultTimeout(WAIT.timeout);
+  const text = `<b>${"long".repeat(45)}</b>`;
+  await open(await newShop([{ daysAgo: 1, text, numbers: [1, 0, 0, 0, 0, 0, 0] }]));
+  await waitForFacts({ Searches: "1" });
+  await page.getByText(text).waitFor();
+  await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
+  await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(90), WAIT);
+  const { scroll, client } = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+  }));
+  expect(scroll).toBeLessThanOrEqual(client);
+});
