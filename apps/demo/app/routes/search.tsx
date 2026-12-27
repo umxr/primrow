@@ -8,9 +8,9 @@ import {
   type SearchParameters,
   type SearchResults,
 } from "@primrow/sdk";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { data, useLocation, useRevalidator } from "react-router";
-import { type OwnRule, readRule, saveRule, useRule } from "../rules.ts";
+import { choose, isActive, type OwnRule, readRule, saveRule, useRule } from "../rules.ts";
 import { ACTIONS, type Action, type RuleRequest } from "../visitor-rule.ts";
 import type { Route } from "./+types/search.ts";
 
@@ -28,7 +28,9 @@ type Results = Omit<SearchResults, "products"> & { products: RuledProduct[] };
 interface Data {
   q: string;
   results: Results;
-  /** The rule of the visitor gave no answer, so the list is the one without it. */
+  /** The rule that the visitor had when the list was made. */
+  rule?: OwnRule;
+  /** This rule gave no answer, so the list is the one without it. */
   isRuleDown?: true;
 }
 
@@ -71,54 +73,59 @@ export const loader = ({ request }: Route.LoaderArgs) => search(request, serverP
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<Data> {
   const q = textOf(request);
   const rule = readRule(q);
-  const hasAction = rule.giftsFirst || rule.choices.length > 0;
-  if (!q || !rule.isOn || !hasAction) return search(request, primrow);
+  if (!q || !isActive(rule)) return search(request, primrow);
   try {
-    return { q, results: await searchWithRule(request, rule) };
+    return { q, rule, results: await searchWithRule(request, rule) };
   } catch {
     request.signal.throwIfAborted();
-    return { ...(await search(request, primrow)), isRuleDown: true };
+    return { ...(await search(request, primrow)), rule, isRuleDown: true };
   }
 }
 
-export default function Search({ loaderData: { q, results, isRuleDown } }: Route.ComponentProps) {
+export default function Search({ loaderData }: Route.ComponentProps) {
+  const { q, results, rule: usedRule, isRuleDown } = loaderData;
   const rule = useRule(q);
+  const isWaiting = (isActive(rule) ? rule : undefined) !== usedRule;
   const { revalidate } = useRevalidator();
-  function change(next: Partial<OwnRule>) {
-    saveRule(q, { ...rule, ...next });
+  const { search } = useLocation();
+  const panelTitle = useRef<HTMLHeadingElement>(null);
+  const didChange = useRef(false);
+  function change(next: OwnRule) {
+    didChange.current = true;
+    saveRule(q, next);
     revalidate();
   }
-  /** The same action again removes it. */
-  function choose({ id, title }: Pick<Product, "id" | "title">, action: Action) {
-    const old = rule.choices.find((one) => one.id === id);
-    const others = rule.choices.filter((one) => one.id !== id);
-    const choices = old?.action === action ? others : [...others, { id, title, action }];
-    change({ isOn: true, choices });
-  }
+  useEffect(() => {
+    if (!didChange.current) return;
+    // The button of the visitor went away with its product or its change.
+    if (document.activeElement === document.body) {
+      panelTitle.current?.focus({ preventScroll: true });
+    }
+    didChange.current = isWaiting;
+  });
   const { products, total, partial, filters = [] } = results;
+  const notice = () => {
+    if (!rule.isOn || isWaiting) return;
+    if (isRuleDown) return "The rule does not operate now. This is the list without it.";
+    if (/[?&]sort=price/.test(search))
+      return "In an order by price, a rule can only hide products.";
+    const hasEffect = products.some((one) => one.rule) || rule.choices.length > 0;
+    return hasEffect ? undefined : "This rule changes nothing in this list.";
+  };
   return (
     <>
       <title>{q ? `Search: ${q}` : "All products"}</title>
       <meta name="robots" content="noindex" />
       <h1>{q ? `Results for “${q}”` : "All products"}</h1>
       {partial && <p>No product has all these words. These have some of them:</p>}
-      {q && (
-        <RulePanel
-          rule={rule}
-          change={change}
-          undo={(choice) => choose(choice, choice.action)}
-          isDown={isRuleDown}
-          // A price order ignores the places of a rule, but not its hidden products.
-          hasEffect={products.some((one) => one.rule) || rule.choices.length > 0}
-        />
-      )}
+      {q && <RulePanel rule={rule} change={change} titleRef={panelTitle} notice={notice()} />}
       <Refine key={q}>
         <Filters filters={filters} orders={ORDERS} q={q} />
       </Refine>
       <p role="status">
         {total === 0 ? "No products found" : total === 1 ? "1 product" : `${total} products`}
       </p>
-      <ul aria-label="Products" className="products">
+      <ul aria-label="Products" aria-busy={isWaiting} className="products">
         {products.map((product) => (
           <Tile key={product.id} product={product}>
             {product.rule && <p className="mark">{DONE[product.rule]}</p>}
@@ -132,7 +139,7 @@ export default function Search({ loaderData: { q, results, isRuleDown } }: Route
                     aria-pressed={rule.choices.some(
                       (one) => one.id === product.id && one.action === action,
                     )}
-                    onClick={() => choose(product, action)}
+                    onClick={() => change(choose(rule, product, action))}
                   >
                     {NAMES[action]}
                   </button>
@@ -161,39 +168,40 @@ function Refine({ children }: { children: ReactNode }) {
 
 interface PanelProps {
   rule: OwnRule;
-  change: (next: Partial<OwnRule>) => void;
-  undo: (choice: OwnRule["choices"][number]) => void;
-  isDown?: true | undefined;
-  hasEffect: boolean;
+  change: (next: OwnRule) => void;
+  titleRef: Ref<HTMLHeadingElement>;
+  notice: string | undefined;
 }
-function RulePanel({ rule, change, undo, isDown, hasEffect }: PanelProps) {
+function RulePanel({ rule, change, titleRef, notice }: PanelProps) {
   const { isOn, giftsFirst, choices } = rule;
   return (
     <section className="rule" aria-labelledby="rule-title">
       <div className="rule-title">
-        <h2 id="rule-title">You are the merchant</h2>
+        <h2 id="rule-title" ref={titleRef} tabIndex={-1}>
+          You are the merchant
+        </h2>
         <label className="switch">
           <input
             type="checkbox"
             role="switch"
             checked={isOn}
             aria-checked={isOn}
-            onChange={() => change({ isOn: !isOn })}
+            onChange={() => change({ ...rule, isOn: !isOn })}
           />{" "}
           Use the rule
         </label>
       </div>
       <p>
-        The rule operates for this search text. Change it here, or with the buttons below each
-        product.
+        The rule operates for this search text. With the buttons below each product, you can pin it
+        to the top, boost it, bury it at the end, or hide it.
       </p>
       <label>
         <input
           type="checkbox"
           checked={giftsFirst}
-          onChange={() => change({ isOn: true, giftsFirst: !giftsFirst })}
+          onChange={() => change({ ...rule, isOn: true, giftsFirst: !giftsFirst })}
         />{" "}
-        Gifts first
+        Gifts first (boosts each product with the tag “gift”)
       </label>
       {choices.length > 0 && (
         <ul aria-label="Your changes">
@@ -203,7 +211,7 @@ function RulePanel({ rule, change, undo, isDown, hasEffect }: PanelProps) {
               <button
                 type="button"
                 aria-label={`Undo: ${choice.title}`}
-                onClick={() => undo(choice)}
+                onClick={() => change(choose(rule, choice, choice.action))}
               >
                 Undo
               </button>
@@ -211,13 +219,7 @@ function RulePanel({ rule, change, undo, isDown, hasEffect }: PanelProps) {
           ))}
         </ul>
       )}
-      <p role="status">
-        {isDown
-          ? "The rule does not operate now. This is the list without it."
-          : isOn &&
-            !hasEffect &&
-            "This rule changes nothing in this list. Pin a product to try it."}
-      </p>
+      <p role="status">{notice}</p>
     </section>
   );
 }
