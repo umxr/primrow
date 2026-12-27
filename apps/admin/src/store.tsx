@@ -78,8 +78,8 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
       </nav>
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
-      {view !== "filters" && filters.hasChanges && filters.error && (
-        <p role="alert">{textOfLost("filters", filters.error)}</p>
+      {view !== "filters" && filters.hasChanges && filters.saveError && (
+        <p role="alert">{textOfLost("filters", filters.saveError)}</p>
       )}
       {view === "merchandising" && (
         <Merchandising {...{ callServer, canEdit }} onLost={onLostIn("merchandising")} />
