@@ -25,6 +25,14 @@ export function askBeforeClose(isRequest = true) {
   };
 }
 
+/** The person has work that no request sends now. */
+export const hasUnsavedWork = () => unsaved.size > requests.size;
+
+/** Asks before an action that removes the work of the person. */
+export const mayLeave = () =>
+  !hasUnsavedWork() ||
+  confirm("Your last changes are not saved. Do you want to go on without them?");
+
 /** A new view waits for this, because it must not show the state before the own save of the person. */
 export const allSaved = () =>
   new Promise<void>((resolve) => {

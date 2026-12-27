@@ -1,3 +1,5 @@
+import { hasUnsavedWork } from "./unsaved.ts";
+
 /** App Bridge. The server adds it only when the page opens in the Shopify admin. */
 export interface AppBridge {
   idToken(): Promise<string>;
@@ -57,12 +59,19 @@ export const callFromShopify =
     return read(response);
   };
 
+const SESSION_ENDED =
+  "Your session ended. Open Primrow in a different tab and sign in. Then go on here, because your changes are still on this page.";
+
 /** The browser adds the cookie of the session. */
 export const callFromSession =
   (storeId: string, onNoAccess: () => void): CallServer =>
   async (method, path, data) => {
     const response = await ask(path, request(method, data, { "primrow-store": storeId }));
-    if (response.status === 401) onNoAccess();
+    if (response.status === 401) {
+      // The page for the sign-in would remove the work.
+      if (hasUnsavedWork()) throw new ServerError(SESSION_ENDED, 401);
+      onNoAccess();
+    }
     return read(response);
   };
 

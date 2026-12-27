@@ -9,19 +9,21 @@ import {
   useState,
 } from "react";
 import { useAnswer } from "./answer.ts";
-import { ignoreHeldKey, isDecision } from "./decision.ts";
+import { isDecision } from "./decision.ts";
 import {
   canGroup,
   changeGroups,
   type Group,
   kindOf,
   labelOf,
+  newGroup,
   type StoreFilter,
   type useFilters,
 } from "./filters.ts";
 import type { Preview, StoreFacts } from "./list.ts";
 import type { CallServer } from "./server.ts";
 import { StickyBar } from "./sticky-bar.tsx";
+import { askBeforeClose } from "./unsaved.ts";
 
 /** The limit of the server. */
 const MAX_FILTERS = 25;
@@ -42,7 +44,6 @@ function useNextFocus() {
 
 /** For a button that goes away: the next one is then below the mouse. */
 const removeWith = (remove: () => void) => ({
-  onKeyDown: ignoreHeldKey,
   onClick: (event: MouseEvent) => {
     if (isDecision(event)) remove();
   },
@@ -57,7 +58,7 @@ function AddForm({ onAdd, children }: AddFormProps) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    onAdd((field) => String(data.get(field)).trim());
+    onAdd((field) => String(data.get(field)));
     form.reset();
     // Not when "Save" adds the texts.
     if (form.contains(document.activeElement)) form.querySelector("input")?.focus();
@@ -96,6 +97,14 @@ function Chips({ all, group, onRemove }: ChipsProps) {
       ))}
     </ul>
   );
+}
+
+function isLanguage(text: string) {
+  try {
+    return Intl.getCanonicalLocales(text.trim()).length === 1;
+  } catch {
+    return false;
+  }
 }
 
 interface GroupFieldsProps {
@@ -168,12 +177,12 @@ function GroupFields({ group, canEdit, proposed, onChange, onRemove }: GroupFiel
       </div>
       <Chips {...chips} />
       <AddForm
-        onAdd={(read) =>
-          onChange((group) => ({
-            ...group,
-            values: [...new Set([...group.values, read("value")])],
-          }))
-        }
+        onAdd={(read) => {
+          const text = read("value");
+          // A value of a product can have spaces around it.
+          const value = proposed.includes(text) ? text : text.trim();
+          onChange((group) => ({ ...group, values: [...new Set([...group.values, value])] }));
+        }}
       >
         <label>
           Value{" "}
@@ -195,8 +204,8 @@ function GroupFields({ group, canEdit, proposed, onChange, onRemove }: GroupFiel
       <Chips {...languages} />
       <AddForm
         onAdd={(read) => {
-          const [locale = ""] = Intl.getCanonicalLocales(read("locale"));
-          changeLabels((labels) => ({ ...labels, [locale]: read("text") }));
+          const [locale = ""] = Intl.getCanonicalLocales(read("locale").trim());
+          changeLabels((labels) => ({ ...labels, [locale]: read("text").trim() }));
         }}
       >
         <label>
@@ -207,8 +216,16 @@ function GroupFields({ group, canEdit, proposed, onChange, onRemove }: GroupFiel
             autoComplete="off"
             placeholder="fr"
             size={6}
-            pattern="[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*"
+            pattern="\s*[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*\s*"
             title="The code of the language, such as fr or pt-BR"
+            // The pattern accepts codes that no browser and no server knows, such as "en-12".
+            onInput={({ currentTarget: field }) =>
+              field.setCustomValidity(
+                field.value.trim() === "" || isLanguage(field.value)
+                  ? ""
+                  : "Write the code of the language, such as fr or pt-BR",
+              )
+            }
           />
         </label>
         <label>
@@ -262,8 +279,7 @@ function Groups({ callServer, filter: { name, groups = [] }, canEdit, onChange }
       {groups.length === 0 && !canEdit && <p>This filter has no groups.</p>}
       {groups.map((group, place) => (
         <GroupFields
-          // A group has no other key, because its name can change.
-          key={place}
+          key={group.key}
           {...{ group, canEdit, proposed }}
           onChange={(edit) =>
             onChange((groups) => groups.map((one, index) => (index === place ? edit(one) : one)))
@@ -282,7 +298,7 @@ function Groups({ callServer, filter: { name, groups = [] }, canEdit, onChange }
             focusNext(() =>
               [...(all.current?.querySelectorAll<HTMLElement>("[name=name]") ?? [])].at(-1),
             );
-            onChange((groups) => [...groups, { value: "", values: [] }]);
+            onChange((groups) => [...groups, newGroup()]);
           }}
         >
           Add a group
@@ -299,8 +315,9 @@ interface FiltersProps extends ReturnType<typeof useFilters> {
 
 /** Here a person selects the filters that shoppers get, their order and their groups. */
 export function Filters(props: FiltersProps) {
-  const { callServer, canEdit, filters, hasChanges, isSaved, error, setError } = props;
-  const { load, change, save, discard } = props;
+  const { callServer, canEdit, filters, hasChanges, isSaved, isSaving } = props;
+  const { saveError, readError, setSaveError, load, change, save, discard } = props;
+  const error = saveError ?? readError;
   const all = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusNext = useNextFocus();
@@ -319,7 +336,7 @@ export function Filters(props: FiltersProps) {
     const name = String(new FormData(event.currentTarget).get("filter") ?? "");
     if (!name || !filters) return;
     if (filters.length >= MAX_FILTERS) {
-      setError(`A store can have ${MAX_FILTERS} filters at most.`);
+      setSaveError(`A store can have ${MAX_FILTERS} filters at most.`);
       return;
     }
     change((all) => [...all.filter((filter) => filter.name !== name), { name }]);
@@ -333,10 +350,20 @@ export function Filters(props: FiltersProps) {
   }
 
   /** A text that the person wrote, but did not add, is also a change. */
+  const formsWithText = () =>
+    [...(all.current?.querySelectorAll("form") ?? [])].filter((form) =>
+      [...form.querySelectorAll("input")].some(({ value }) => value !== ""),
+    );
+  const [hasText, setHasText] = useState(false);
+  const lookForText = () => setHasText(formsWithText().length > 0);
+  // Each action can empty a form or remove it.
+  useEffect(lookForText);
+  useEffect(() => (hasText ? askBeforeClose(false) : undefined), [hasText]);
+  const canSave = (hasChanges || hasText) && !isSaving;
+
   function saveAll() {
-    for (const form of all.current?.querySelectorAll("form") ?? []) {
-      const texts = [...form.querySelectorAll("input")].map(({ value }) => value);
-      if (texts.every((text) => text === "")) continue;
+    if (!canSave) return;
+    for (const form of formsWithText()) {
       // The browser shows its message only in an open part of the page.
       const part = form.closest("details");
       if (part) part.open = true;
@@ -344,6 +371,12 @@ export function Filters(props: FiltersProps) {
       form.requestSubmit();
     }
     void save();
+  }
+  function discardAll() {
+    if (!canSave) return;
+    for (const form of formsWithText()) form.reset();
+    lookForText();
+    discard();
   }
 
   return (
@@ -356,22 +389,20 @@ export function Filters(props: FiltersProps) {
       </p>
       <StickyBar>
         {error && <p role="alert">{error}</p>}
-        <p role="status" className={hasChanges ? "note" : ""}>
-          {hasChanges
-            ? "Your changes are not saved. Shoppers get them after you select “Save”."
-            : isSaved && "Saved. Shoppers get a change after 10 seconds at most."}
+        <p role="status" className={hasChanges || hasText ? "note" : ""}>
+          {isSaving
+            ? "Saving your changes…"
+            : hasChanges || hasText
+              ? "Your changes are not saved. Shoppers get them after you select “Save”."
+              : isSaved && "Saved. Shoppers get a change after 10 seconds at most."}
         </p>
         {canEdit && (
           // With "disabled", a button would lose the focus after the person used it.
           <div className="buttons">
-            <button
-              type="button"
-              aria-disabled={!hasChanges}
-              onClick={() => hasChanges && discard()}
-            >
+            <button type="button" aria-disabled={!canSave} onClick={discardAll}>
               Discard
             </button>
-            <button type="button" className="main" aria-disabled={!hasChanges} onClick={saveAll}>
+            <button type="button" className="main" aria-disabled={!canSave} onClick={saveAll}>
               Save
             </button>
           </div>
@@ -379,7 +410,7 @@ export function Filters(props: FiltersProps) {
       </StickyBar>
       {!filters && !error && <p>Reading the filters…</p>}
       {filters?.length === 0 && <p>Your store has no filters.</p>}
-      <ul aria-labelledby="filters" className="filters" ref={all}>
+      <ul aria-labelledby="filters" className="filters" ref={all} onInput={lookForText}>
         {filters?.map((filter, place) => {
           const { name } = filter;
           const label = labelOf(name);
@@ -396,7 +427,8 @@ export function Filters(props: FiltersProps) {
                       type="button"
                       aria-label={`Move ${label} earlier`}
                       aria-disabled={place === 0}
-                      onClick={() => place > 0 && move(name, -1)}
+                      // The second click of a pair would move the filter that is then below the mouse.
+                      onClick={(event) => place > 0 && isDecision(event) && move(name, -1)}
                     >
                       ↑
                     </button>
@@ -404,7 +436,9 @@ export function Filters(props: FiltersProps) {
                       type="button"
                       aria-label={`Move ${label} later`}
                       aria-disabled={place === filters.length - 1}
-                      onClick={() => place < filters.length - 1 && move(name, 1)}
+                      onClick={(event) =>
+                        place < filters.length - 1 && isDecision(event) && move(name, 1)
+                      }
                     >
                       ↓
                     </button>
