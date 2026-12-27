@@ -436,6 +436,12 @@ it("moves a range of prices up and down", async () => {
   await page.getByLabel(/^En stock/).check();
   await waitForTitles(["Linen shirt"]);
   expect(page.url()).toContain("?filter.price.min=99&filter.price.max=2000&filter.available=true");
+  // The same number again is not a new step.
+  const steps = await page.evaluate(() => history.length);
+  await min.fill("99");
+  await min.press("Enter");
+  await pause(200);
+  expect(await page.evaluate(() => history.length)).toBe(steps);
   // The shopper leaves the fields with exchanged numbers.
   await min.fill("3000");
   await page.getByRole("heading", { name: "Products" }).click();
@@ -527,16 +533,14 @@ it("sends only values that Primrow accepts", async () => {
   expect(page.url()).not.toContain("available");
   expect(await page.getByLabel(/^En stock/).isChecked()).toBe(false);
   expect(loads).toHaveLength(2);
-  // 10 filters at most.
-  const others = Array.from({ length: 9 }, (_, at) => `filter.option.Size+${at}=M`);
+  // 10 filters at most. The two numbers of a price are one filter.
+  const others = Array.from({ length: 10 }, (_, at) => `filter.option.Size+${at}=M`);
   await go(`/collections/summer?${others.join("&")}`);
-  await page.getByText("Filtres (9)").waitFor();
-  expect(await min.isEnabled()).toBe(true);
-  await min.fill("1");
-  await min.press("Enter");
   await page.getByText("Filtres (10)").waitFor();
-  expect(await max.isEnabled()).toBe(true);
-  expect(await page.getByLabel(/^En stock/).isDisabled()).toBe(true);
+  expect([await min.isDisabled(), await max.isDisabled()]).toEqual([true, true]);
+  await go(`/collections/summer?${others.slice(1).join("&")}&filter.price.min=1`);
+  await page.getByText("Filtres (10)").waitFor();
+  expect([await min.isDisabled(), await max.isDisabled()]).toEqual([false, false]);
 });
 
 it("lets the shopper remove a filter that the store does not show", async () => {
