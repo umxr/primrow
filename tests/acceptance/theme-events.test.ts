@@ -357,6 +357,7 @@ it("tells only the clicks that open a product, also with a card of the theme", a
   );
   try {
     await search("wool");
+    await waitForShopify();
     await page.getByRole("link", { name: "Later" }).click();
     await product("Wool hat").click();
     await page.waitForURL(/\/products\//);
