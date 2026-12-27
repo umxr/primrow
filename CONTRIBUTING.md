@@ -35,4 +35,4 @@ Some rules of the code are not usual:
 
 ## Licence
 
-The server and the admin portal have the [AGPL-3.0](LICENSE). The SDK, the example storefront and the Shopify extensions have the MIT licence, and each of these folders has its own `LICENSE` file.
+The server and the admin portal have the [AGPL-3.0](LICENSE). The SDK, the example storefront and the theme extension have the MIT licence, and each of these folders has its own `LICENSE` file.

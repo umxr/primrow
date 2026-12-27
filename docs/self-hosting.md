@@ -6,7 +6,7 @@ This guide goes from an empty server to a storefront that searches with Primrow.
 
 ## 1. What you need
 
-- **A Linux server with 2 GB of memory or more** for a small catalog. The search engine uses 1 GB or more of it, also with few products.
+- **A Linux server with 4 GB of memory** for a small catalog. The system uses 1.3 GB of it with 110 products, most of it for the search engine. The build of the image needs more for a short time.
 - **[Docker](https://docs.docker.com/engine/install/)** with Docker Compose, and `git`.
 - **A domain**, such as `search.example.com`, whose DNS record goes to the server. Shopify and the browsers of your shoppers need an HTTPS address.
 
@@ -15,8 +15,8 @@ This guide goes from an empty server to a storefront that searches with Primrow.
 ```sh
 git clone https://github.com/umxr/primrow.git
 cd primrow
-printf 'POSTGRES_PASSWORD=%s\nENCRYPTION_KEY=%s\nPUBLIC_URL=%s\nTRUSTED_PROXIES=1\n' \
-  "$(openssl rand -hex 24)" "$(openssl rand -base64 32)" https://search.example.com > .env
+printf 'POSTGRES_PASSWORD=%s\nPUBLIC_URL=%s\nTRUSTED_PROXIES=1\n' \
+  "$(openssl rand -hex 24)" https://search.example.com > .env
 chmod 600 .env
 ```
 
@@ -25,7 +25,6 @@ Write your own domain into `PUBLIC_URL`.
 | Setting             | Function                                                                                                 |
 | ------------------- | -------------------------------------------------------------------------------------------------------- |
 | `POSTGRES_PASSWORD` | The password of the database. PostgreSQL reads it only at the first start, so a later change has no effect there |
-| `ENCRYPTION_KEY`    | Encrypts the tokens of the shops and the secrets of the webhooks. **Keep a copy in a different place**   |
 | `PUBLIC_URL`        | The address that shoppers, merchants and Shopify use                                                     |
 | `TRUSTED_PROXIES`   | The number of proxies in front of Primrow. The proxy of step 4 is one                                    |
 
@@ -38,7 +37,7 @@ docker compose up --build --detach --wait
 curl http://127.0.0.1:3000/readyz
 ```
 
-The first start needs some minutes. The answer is `{"database":"up","search":"up"}`.
+The first start needs some minutes. The answer is `{"ready":true,"dependencies":{"database":"up","search":"up"}}`.
 
 Primrow listens only on `127.0.0.1`. PostgreSQL and OpenSearch have no port outside of Docker, and OpenSearch asks for no password. Do not give them a public port.
 
@@ -63,7 +62,14 @@ Is there a CDN in front of your proxy? Then set `TRUSTED_PROXIES=2`, and let onl
 
 ## 5. Connect your store
 
-- **With Shopify:** make your own app, as in [Use your own app](../README.md#use-your-own-app). Write `SHOPIFY_APPS=clientId:secret` into `.env`, and run `docker compose up --detach --wait`. After the installation of the app, the page in the Shopify admin shows the import of the catalog. Then [show the products in your theme](../README.md#show-the-products-in-your-theme), or use [the API](../README.md#search-with-the-api) in your own storefront.
+- **With Shopify:** make your own app, as in [Use your own app](../README.md#use-your-own-app). Then add the client ID and the secret of the app to the settings, together with a new key:
+
+  ```sh
+  printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' clientId:secret "$(openssl rand -base64 32)" >> .env
+  docker compose up --detach --wait
+  ```
+
+  The key encrypts the tokens of the shops and the secrets of the webhooks. **Keep a copy of it in a different place,** and do not change it. After the installation of the app, the page in the Shopify admin shows the import of the catalog. Then [show the products in your theme](../README.md#show-the-products-in-your-theme), or use [the API](../README.md#search-with-the-api) in your own storefront.
 - **Without Shopify:** there is no import for a different platform yet. To try Primrow, fill it with the [demo store](../apps/demo/README.md).
 
 ## 6. Save your data
@@ -87,7 +93,7 @@ docker compose exec opensearch curl -X DELETE 'http://127.0.0.1:9200/primrow-*'
 docker compose up --detach --wait
 ```
 
-The second line deletes the present database. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, with the old `ENCRYPTION_KEY`.
+The second line deletes the present database. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
 Try this one time before you need it.
 

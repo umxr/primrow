@@ -4,7 +4,7 @@
 
 Open source search and merchandising for e-commerce. Shopify comes first, and other platforms come later.
 
-**Status:** early development. The catalog is in the search index and follows each change on Shopify, and a storefront can search it with the REST API. Merchandising comes later.
+**Status:** early development. The catalog follows each change on Shopify. Your own storefront or a Shopify theme can search it, a merchant can change the results with rules, and a report shows what the shoppers search. There are no releases yet, and `main` can change each day.
 
 ## Start the full system
 
@@ -15,6 +15,8 @@ docker compose up --build
 ```
 
 Open http://localhost:3000. The page shows the status of the database and the search engine.
+
+To run Primrow on a server with your own domain, with a backup and updates, see [the guide](docs/self-hosting.md).
 
 Before you store real data, set `POSTGRES_PASSWORD` in a `.env` file. See `.env.example`.
 
@@ -497,6 +499,8 @@ To fill a database with that store, set `DATABASE_URL` and run `pnpm --filter @p
 
 Do you use Claude Code? The repository contains its rules, a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `CLAUDE.md` and `.claude/`.
 
+To help with Primrow, see [how to contribute](CONTRIBUTING.md). To report a security fault, see [the security policy](SECURITY.md).
+
 ## Structure
 
 | Folder              | Contents                                         |
@@ -508,7 +512,9 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 | `packages/search`   | Search engine interface, adapter and indexer     |
 | `packages/shopify`  | Shopify connector: installation, import, changes |
 | `packages/sdk`      | TypeScript SDK for a storefront                  |
+| `extensions`        | Blocks for a Shopify theme                       |
 | `examples/hydrogen` | Example storefront that uses the SDK             |
+| `docs`              | Guide to run Primrow on your own server          |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 
@@ -516,4 +522,4 @@ After a change of the API, run `pnpm --filter @primrow/sdk types`. It writes the
 
 ## Licence
 
-[AGPL-3.0](LICENSE). The SDK in `packages/sdk` and the example in `examples/hydrogen` have the [MIT licence](packages/sdk/LICENSE). The storefront components and the theme extension will also use it.
+[AGPL-3.0](LICENSE). The SDK in `packages/sdk` and the example in `examples/hydrogen` have the [MIT licence](packages/sdk/LICENSE). The theme extension in `extensions/storefront` also has it.
