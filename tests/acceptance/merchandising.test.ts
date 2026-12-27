@@ -62,9 +62,15 @@ beforeAll(async () => {
     products: PRODUCTS.slice(0, 1).map((product) => ({ ...product, id: 9 })),
     collections: [{ id: 9, title: "Summer of the other", productIds: [9] }],
   });
-  const search = async () =>
-    (await (await shop.search("search", { q: "shirt" })).json()) as { total?: number };
-  await vi.waitFor(async () => expect((await search()).total).toBe(4), {
+  // The places in the collections come into the index after the products.
+  const totals = () =>
+    Promise.all(
+      ["search", `collections/${encodeURIComponent(ALL)}/products`].map(async (path) => {
+        const response = await shop.search(path);
+        return ((await response.json()) as { total?: number }).total;
+      }),
+    );
+  await vi.waitFor(async () => expect(await totals()).toEqual([5, 5]), {
     timeout: 60_000,
     interval: 200,
   });
