@@ -699,6 +699,38 @@ describe("the draft", () => {
     await told("alert", /“Merchandising”.*different person/);
   });
 
+  it("tells that nothing is published when the person opens a different view during the answer", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await openSummer(shop);
+    await shop.save([{ collections: [SUMMER], pin: [product(3)] }]);
+    const release = await hold("**/v1/preview/**");
+    const reads = page.waitForRequest("**/v1/preview/**");
+    await button("Publish").click();
+    await reads;
+    await button("People and keys").click();
+    await cards().first().waitFor({ state: "detached" });
+    release();
+    await told("alert", /“Merchandising”.*nothing is published/);
+  });
+
+  it("waits for the own save of a different view, and does not call it a different person", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    const release = await hold("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await button("People and keys").click();
+    await button("Merchandising").click();
+    await button(/^Summer/).click();
+    // Time for an answer with the old draft.
+    await setTimeout(500);
+    release();
+    await waitForOrder(HAT, LINEN, COTTON, BELT, COAT);
+    await ruleOf(BELT).selectOption("Pin");
+    await waitForOrder(HAT, BELT, LINEN, COTTON, COAT);
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
   it("shows the old state when the server does not answer", async () => {
     const shop = await newShop();
     await openSummer(shop);
