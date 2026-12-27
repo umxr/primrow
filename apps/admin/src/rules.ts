@@ -88,8 +88,12 @@ export function splitRules(
   const firstShared = shared[0] ? others.indexOf(shared[0]) : others.length;
   const first = Math.min(ownPlace ?? others.length, firstShared);
   // But the rule for all times stays behind each sale that is before it, also a sale of a different
-  // time. Without this, a change of today could take the first places from the next sale.
-  const sales = isPlan(plan) ? [] : plansOf(rules, all).map((sale) => others.indexOf(sale));
+  // time or for more lists. Without this, a change of today could take the first places from the next
+  // sale.
+  const sales = all.flatMap((place) => {
+    const rule = rules[place];
+    return rule && isPlan(rule) && !isPlan(plan) ? [others.indexOf(rule)] : [];
+  });
   const behind = sales.filter((place) => place < (ownPlace ?? others.length));
   return {
     own: (ownPlace !== undefined && rules[ownPlace]) || empty,

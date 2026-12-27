@@ -68,7 +68,7 @@ async function writeContents(pool: pg.Pool, storeId: StoreId) {
 async function seed(pool: pg.Pool) {
   await migrate(pool);
   // Docker Compose gives an empty text for a setting that does not exist.
-  const known = process.env.DEMO_STORE_ID as StoreId | undefined;
+  const known = process.env.DEMO_STORE_ID?.toLowerCase() as StoreId | undefined;
   if (known) await requireDemoStore(pool, known);
   const storeId = known || (await createStore(pool));
 
@@ -77,8 +77,8 @@ async function seed(pool: pg.Pool) {
   try {
     // After a failure, the next run can continue with this store.
     console.log(`DEMO_STORE_ID=${storeId}`);
-    await writeMissingKeys(pool, storeId);
     await writeContents(pool, storeId);
+    await writeMissingKeys(pool, storeId);
   } finally {
     await lock.release();
   }

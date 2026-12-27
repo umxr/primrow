@@ -1,5 +1,5 @@
 import type { FilterValues, Product } from "@primrow/sdk";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Form, Link, useLocation, useSubmit } from "react-router";
 import { formatPrice } from "./market.ts";
 import { PAGE_SIZE, type ShopResults } from "./primrow.ts";
@@ -62,7 +62,11 @@ function hasCorrectNumbers(form: HTMLFormElement) {
  * The address contains the selected filters, so that the shopper can share it and go back. The fields
  * keep each click immediately, also while the results of the last one are on their way.
  */
-function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: FilterValues[] }) {
+export function Filters({
+  filters,
+  orders,
+  q,
+}: Omit<Props, "results"> & { filters: FilterValues[] }) {
   const submit = useSubmit();
   const form = useRef<HTMLFormElement>(null);
   const location = useLocation();
@@ -166,7 +170,12 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
   );
 }
 
-function Tile({ product: { handle, title, image, price, available } }: { product: Product }) {
+interface TileProps {
+  product: Product;
+  /** More content below the product. */
+  children?: ReactNode;
+}
+export function Tile({ product: { handle, title, image, price, available }, children }: TileProps) {
   return (
     <li>
       {image && <img src={image.url} alt={image.alt ?? ""} loading="lazy" />}
@@ -180,11 +189,12 @@ function Tile({ product: { handle, title, image, price, available } }: { product
         </p>
       )}
       {!available && <p>Sold out</p>}
+      {children}
     </li>
   );
 }
 
-function Pages({ results: { page, total } }: Pick<Props, "results">) {
+export function Pages({ results: { page, total } }: Pick<Props, "results">) {
   const { search } = useLocation();
   const toPage = (page: number) => {
     const address = new URLSearchParams(search);
