@@ -1,11 +1,11 @@
-import type { FilterValues, Product, SearchResults } from "@primrow/sdk";
+import type { FilterValues, Product } from "@primrow/sdk";
 import { useEffect, useRef } from "react";
 import { Form, Link, useLocation, useSubmit } from "react-router";
 import { formatPrice } from "./market.ts";
-import { PAGE_SIZE } from "./primrow.ts";
+import { PAGE_SIZE, type ShopResults } from "./primrow.ts";
 
-/** Primrow gives the first products of a list, and no page after them. */
-const MAX_PRODUCTS = 10_000;
+/** Primrow gives the first 10,000 products of a list, and no page after them. */
+const MAX_PAGES = Math.floor(10_000 / PAGE_SIZE);
 /** Primrow gives the name of an option. The storefront gives the other names. */
 const LABELS: Record<string, string> = {
   "filter.vendor": "Brand",
@@ -16,7 +16,7 @@ const LABELS: Record<string, string> = {
 };
 
 interface Props {
-  results: SearchResults;
+  results: ShopResults;
   /** The text for the shopper of each order. The name "" is the usual one. */
   orders: Record<string, string>;
   /** The text of a search. */
@@ -24,10 +24,14 @@ interface Props {
 }
 
 export function ProductList({ results, orders, q }: Props) {
-  const { products, total, filters = [] } = results;
+  const { products, total, filters = [], isFromShopify } = results;
   return (
     <>
-      <Filters filters={filters} orders={orders} q={q} />
+      {isFromShopify ? (
+        <p>The filters and the order do not operate now. These are the first products:</p>
+      ) : (
+        <Filters filters={filters} orders={orders} q={q} />
+      )}
       <p role="status">
         {total === 0 ? "No products found" : total === 1 ? "1 product" : `${total} products`}
       </p>
@@ -50,19 +54,23 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
   const form = useRef<HTMLFormElement>(null);
   const { pathname, search } = useLocation();
   const address = new URLSearchParams(search);
+  /** The address that agrees with the fields. */
+  const shown = useRef(address.toString());
 
   /** The address gets only the fields with a value. A new filter starts again at the first page. */
   function apply() {
     const fields = [...new FormData(form.current ?? undefined)].filter(([, value]) => value);
-    submit(new URLSearchParams(fields as [string, string][]), {
-      action: pathname,
-      preventScrollReset: true,
-    });
+    const address = new URLSearchParams(fields as [string, string][]);
+    shown.current = address.toString();
+    submit(address, { action: pathname, preventScrollReset: true });
   }
 
-  // The address can also change without the form, for example when the shopper goes back.
+  // The address can also change without the form, for example when the shopper goes back. After a
+  // change by the form, the fields can already have a newer text, which must stay.
   useEffect(() => {
     const address = new URLSearchParams(search);
+    if (address.toString() === shown.current) return;
+    shown.current = address.toString();
     for (const field of form.current?.querySelectorAll<HTMLInputElement>("[name]") ?? []) {
       if (field.type === "checkbox") {
         field.checked = address.getAll(field.name).includes(field.value);
@@ -76,6 +84,7 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
     <Form
       ref={form}
       className="filters"
+      autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault();
         apply();
@@ -94,7 +103,7 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
       </label>
       {filters.map(({ filter: name, label, values, min, max }) => {
         const title = label ?? LABELS[name] ?? name.replace(/^.*\./, "");
-        const number = (text: string, end: "min" | "max", limit: number) => (
+        const number = (text: string, end: "min" | "max", limit = 0) => (
           <label>
             {text} {title.toLowerCase()}{" "}
             <input
@@ -103,7 +112,7 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
               min="0"
               step="any"
               defaultValue={address.get(`${name}.${end}`) ?? ""}
-              placeholder={String(limit)}
+              placeholder={limit ? String(limit) : undefined}
             />
           </label>
         );
@@ -122,8 +131,8 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
                 {name === "filter.available" ? "In stock" : label} ({count})
               </label>
             ))}
-            {min !== undefined && number("Lowest", "min", min)}
-            {max !== undefined && number("Highest", "max", max)}
+            {!values && number("Lowest", "min", min)}
+            {!values && number("Highest", "max", max)}
           </fieldset>
         );
       })}
@@ -157,7 +166,7 @@ function Pages({ results: { page, total } }: Pick<Props, "results">) {
     address.set("page", String(page));
     return `?${address}`;
   };
-  const pages = Math.min(total, MAX_PRODUCTS) / PAGE_SIZE;
+  const pages = Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGES);
   return (
     <nav aria-label="Pages">
       {page > 1 && <Link to={toPage(page - 1)}>Previous page</Link>}{" "}

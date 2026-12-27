@@ -1,16 +1,18 @@
 import type { Product } from "@primrow/sdk";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { Form, Link, useLocation, useNavigate } from "react-router";
+import { Form, Link, useNavigate, useSearchParams } from "react-router";
 import { primrow } from "./primrow.ts";
 
 const toPage = ({ handle }: Product) => `/products/${handle}`;
 
 /** Shows the best products while the shopper writes. Without JavaScript, it is a usual form. */
 export function SearchBox() {
-  const location = useLocation();
   const navigate = useNavigate();
-  const q = new URLSearchParams(location.search).get("q") ?? "";
+  const [address] = useSearchParams();
+  const q = address.get("q") ?? "";
   const field = useRef<HTMLInputElement>(null);
+  /** The text of the address that the field showed or sent. */
+  const shown = useRef(q);
   const request = useRef<AbortController>(undefined);
   const [products, setProducts] = useState<Product[]>([]);
   /** The product that the arrow keys selected. */
@@ -26,11 +28,18 @@ export function SearchBox() {
     show([]);
   }
 
-  // Each new page closes the list, and shows the text of its address.
+  // The address can also change without the field, for example when the shopper goes back. After a
+  // search from the field, it can already have a newer text, which must stay.
   useEffect(() => {
+    if (q === shown.current) return;
+    shown.current = q;
     if (field.current) field.current.value = q;
+  }, [q]);
+
+  function send() {
+    shown.current = field.current?.value ?? "";
     close();
-  }, [location]);
+  }
 
   async function suggest(text: string) {
     request.current?.abort();
@@ -46,15 +55,17 @@ export function SearchBox() {
   function select(event: KeyboardEvent) {
     const product = products[active];
     if (event.key === "Escape") close();
-    else if (event.key === "Enter" && product) navigate(toPage(product));
-    else if (event.key === "ArrowDown") setActive(Math.min(active + 1, products.length - 1));
+    else if (event.key === "Enter" && product) {
+      close();
+      navigate(toPage(product));
+    } else if (event.key === "ArrowDown") setActive(Math.min(active + 1, products.length - 1));
     else if (event.key === "ArrowUp") setActive(Math.max(active - 1, -1));
     else return;
     event.preventDefault();
   }
 
   return (
-    <Form action="/search" role="search" className="search" onSubmit={close}>
+    <Form action="/search" role="search" className="search" onSubmit={send}>
       <input
         ref={field}
         type="search"
@@ -89,6 +100,7 @@ export function SearchBox() {
             role="option"
             aria-selected={index === active}
             tabIndex={-1}
+            onClick={close}
           >
             {product.title}
           </Link>

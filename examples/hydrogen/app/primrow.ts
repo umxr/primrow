@@ -1,9 +1,12 @@
-import { createPrimrow, type Filters, type Primrow, PrimrowError } from "@primrow/sdk";
+import { createPrimrow, type Filters, type Primrow, type SearchResults } from "@primrow/sdk";
 import { COUNTRY, LOCALE } from "./market.ts";
 
 export const PAGE_SIZE = 24;
 /** After this time, the shopper gets the products of Shopify. */
-const TIMEOUT_MS = 2000;
+const TIMEOUT_MS = 1000;
+
+/** The products of Shopify have no filters, so the page must not show any. */
+export type ShopResults = SearchResults & { isFromShopify?: true };
 
 export const connect = (key: string): Primrow =>
   createPrimrow({ url: import.meta.env.VITE_PRIMROW_URL, key, country: COUNTRY, locale: LOCALE });
@@ -32,7 +35,10 @@ export function toParameters<Sort extends string>(address: string) {
   };
 }
 
-/** The shop must continue to sell when Primrow does not answer. `other` then gives the products. */
+/**
+ * The shop must continue to sell when Primrow does not answer. `other` then gives the products. This
+ * is also the answer for an address with a filter, an order or a page that does not exist.
+ */
 export async function askPrimrow<T>(
   { signal }: Request,
   ask: (options: { signal: AbortSignal }) => Promise<T>,
@@ -43,10 +49,6 @@ export async function askPrimrow<T>(
   } catch (error) {
     // The shopper left the page.
     signal.throwIfAborted();
-    // The address has a filter, an order or a page that does not exist.
-    if (error instanceof PrimrowError && error.status === 400) {
-      throw new Response(null, { status: 404 });
-    }
     console.error(`Primrow: ${error instanceof Error ? error.message : error}`);
     return other();
   }

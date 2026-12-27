@@ -21,9 +21,9 @@ You need a Primrow server with a connected Shopify store. The [README of Primrow
 | `PUBLIC_STORE_DOMAIN`         | The `.myshopify.com` domain of your store                                                             |
 | `PUBLIC_STOREFRONT_API_TOKEN` | The public token of the Storefront API. A store with a password needs it                              |
 
-`pnpm build` and `pnpm start` run the shop as in production. The build contains the values with `VITE_`, and the server reads the others when it starts.
+`pnpm build` and `pnpm start` run the shop as in production. The build contains the values with `VITE_`, and the server reads the others when it starts. `pnpm start` writes the address of each page in its log, with the text of the search. A shopper can write personal data there, so use a server without this log for a real shop.
 
-The SDK is not on npm yet. To use this folder outside of the repository, run `pnpm --filter @primrow/sdk pack` in the repository. In the `package.json` of your copy, replace `workspace:*` with `file:` and the path of the new `.tgz` file.
+The SDK is not on npm yet. To use this folder outside of the repository, run `pnpm --filter @primrow/sdk pack` in the repository. This makes a `.tgz` file in the root folder of the repository. In the `package.json` of your copy, replace `workspace:*` with `file:` and the path of this file.
 
 ## Add Primrow to your shop
 
@@ -54,7 +54,7 @@ The answer can have `redirect`. The merchant then wants to show a page for this 
 
 ### 6. Continue without Primrow
 
-A shop must sell also when its search is down. `askPrimrow` in [`app/primrow.ts`](app/primrow.ts) waits for 2 seconds at most. After that, or after an error, the shopper gets the products from Shopify, without filters and in the order of Shopify. The queries for this are in [`app/shopify.server.ts`](app/shopify.server.ts).
+A shop must sell also when its search is down. `askPrimrow` in [`app/primrow.ts`](app/primrow.ts) waits for 1 second at most. After a click, the browser waits first and then your server, so this can be 2 seconds. After that, or after an error, the shopper gets the first products from Shopify, without filters and in the order of Shopify, and the page tells it. The queries for this are in [`app/shopify.server.ts`](app/shopify.server.ts).
 
 ## Licence
 

@@ -3,6 +3,7 @@ export const COUNTRY = "GB";
 export const LOCALE = "en";
 
 export const formatPrice = (amount: string, currency: string) =>
-  new Intl.NumberFormat(`${LOCALE}-${COUNTRY}`, { style: "currency", currency }).format(
-    Number(amount),
-  );
+  new Intl.NumberFormat(new Intl.Locale(LOCALE, { region: COUNTRY }), {
+    style: "currency",
+    currency,
+  }).format(Number(amount));

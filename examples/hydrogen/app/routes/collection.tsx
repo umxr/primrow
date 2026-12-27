@@ -1,6 +1,6 @@
 import type { CollectionParameters } from "@primrow/sdk";
 import { serverPrimrow } from "../primrow.server.ts";
-import { askPrimrow, primrow, toParameters } from "../primrow.ts";
+import { askPrimrow, primrow, type ShopResults, toParameters } from "../primrow.ts";
 import { ProductList } from "../product-list.tsx";
 import { readCollection, readProductsOfCollection } from "../shopify.server.ts";
 import type { Route } from "./+types/collection.ts";
@@ -17,7 +17,7 @@ const parametersOf = ({ url }: Request) =>
 /** Shopify knows the text of the collection, and Primrow knows its products and their order. */
 export async function loader({ request, params: { handle } }: Route.LoaderArgs) {
   const collection = await readCollection(request, handle);
-  const results = await askPrimrow(
+  const results = await askPrimrow<ShopResults>(
     request,
     (options) => serverPrimrow.collection(collection.id, parametersOf(request), options),
     () => readProductsOfCollection(request, handle),

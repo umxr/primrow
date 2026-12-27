@@ -1,7 +1,7 @@
-import type { Primrow, SearchParameters, SearchResults } from "@primrow/sdk";
+import type { Primrow, SearchParameters } from "@primrow/sdk";
 import { redirect } from "react-router";
 import { serverPrimrow } from "../primrow.server.ts";
-import { askPrimrow, primrow, toParameters } from "../primrow.ts";
+import { askPrimrow, primrow, type ShopResults, toParameters } from "../primrow.ts";
 import { ProductList } from "../product-list.tsx";
 import { searchShopify } from "../shopify.server.ts";
 import type { Route } from "./+types/search.ts";
@@ -24,7 +24,7 @@ async function search(request: Request, from: Primrow, other: (q: string) => Pro
   if (data.results.redirect) throw redirect(data.results.redirect);
   return data;
 }
-type Data = { q: string; results: SearchResults };
+type Data = { q: string; results: ShopResults };
 
 /** The first page comes from the server, so that it operates without JavaScript. */
 export const loader = ({ request }: Route.LoaderArgs) =>

@@ -1,4 +1,4 @@
-import type { Product, SearchResults } from "@primrow/sdk";
+import type { Product } from "@primrow/sdk";
 import {
   createShopifyRequestContext,
   createStorefrontClient,
@@ -6,9 +6,13 @@ import {
   gql,
   type StorefrontApi,
 } from "@shopify/hydrogen";
-import { COUNTRY } from "./market.ts";
+import { COUNTRY, LOCALE } from "./market.ts";
+import type { ShopResults } from "./primrow.ts";
 
-const i18n = defineShopifyI18n({ defaultLocale: { country: COUNTRY, language: "EN" } });
+/** Shopify writes "pt-BR" as "PT_BR". */
+const language = LOCALE.replace("-", "_").toUpperCase() as LanguageCode;
+type LanguageCode = Parameters<typeof defineShopifyI18n>[0]["defaultLocale"]["language"];
+const i18n = defineShopifyI18n({ defaultLocale: { country: COUNTRY, language } });
 
 const connect = (request: Request) =>
   createStorefrontClient({
@@ -91,11 +95,20 @@ const SEARCH = gql(
 `,
   [TILE],
 );
+const ALL = gql(
+  `
+  query All($country: CountryCode, $language: LanguageCode)
+  @inContext(country: $country, language: $language) {
+    products(first: 24) { nodes { ...Tile } }
+  }
+`,
+  [TILE],
+);
 type Tile = NonNullable<
   StorefrontApi.ResultOf<typeof PRODUCTS_OF_COLLECTION>["collection"]
 >["products"]["nodes"][number];
 
-function toResults(tiles: Tile[]): SearchResults {
+function toResults(tiles: Tile[]): ShopResults {
   const products = tiles.map(
     ({ id, handle, title, availableForSale, featuredImage, priceRange }): Product => {
       const { minVariantPrice: min, maxVariantPrice: max } = priceRange;
@@ -111,7 +124,7 @@ function toResults(tiles: Tile[]): SearchResults {
       };
     },
   );
-  return { products, total: products.length, page: 1 };
+  return { products, total: products.length, page: 1, isFromShopify: true };
 }
 
 export const readProductsOfCollection = async (request: Request, handle: string) =>
@@ -122,9 +135,10 @@ export const readProductsOfCollection = async (request: Request, handle: string)
     ).products.nodes,
   );
 
-export const searchShopify = async (request: Request, q: string) =>
-  toResults(
-    dataOf(await connect(request).graphql(SEARCH, { variables: { q } })).search.nodes.filter(
-      (node) => node.__typename === "Product",
-    ),
-  );
+export async function searchShopify(request: Request, q: string) {
+  const shopify = connect(request);
+  // Shopify finds nothing without a text.
+  if (!q.trim()) return toResults(dataOf(await shopify.graphql(ALL)).products.nodes);
+  const { search } = dataOf(await shopify.graphql(SEARCH, { variables: { q } }));
+  return toResults(search.nodes.filter((node) => node.__typename === "Product"));
+}
