@@ -253,6 +253,27 @@ it("does not start an import again and again when each one fails", async () => {
   });
 }, 40_000);
 
+it("finds new settings directly after an import, also when they changed during the import", async () => {
+  const products = [{ id: 1, title: "Lamp", variants: [{ value: "Red", price: 10 }] }];
+  const { domain, shop } = addShop(newStore({ products }));
+  shop.isHeld = true;
+  await openApp(domain);
+  await operationsAfter(shop, 0);
+  // The import already read the markets and the prices.
+  shop.store = {
+    ...shop.store,
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 3 }],
+  };
+  shop.isHeld = false;
+  const catalog = await catalogOf(domain);
+  const readPrice = async () => {
+    const [first] = await catalog.readProductsAfter("");
+    return Number(first?.product?.variants[0]?.prices[gid("Market", 1)]?.amount);
+  };
+  await vi.waitUntil(async () => (await readPrice()) === 10, { timeout: 10_000, interval: 20 });
+  await vi.waitUntil(async () => (await readPrice()) === 30, { timeout: 20_000 });
+}, 40_000);
+
 it("tries again after one hour when an import with new settings fails", async () => {
   const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
   await openApp(domain);
