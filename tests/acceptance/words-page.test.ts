@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { buildPages, openInShopify, prepareBusy, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -315,6 +315,28 @@ it("saves and publishes nothing over the change of a different person", async ()
   await told("alert", "different person");
   await waitForRows("Synonyms", "shoe = boot");
   expect((await shop.draft()).published).toBe(false);
+});
+
+it("shows the draft of a different person and the alert before the next click", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  const makeBusy = await prepareBusy(page);
+  await open(shop);
+  await field("Synonyms", "Texts that mean the same").waitFor();
+  await shop.save({ synonyms: [{ words: ["hat", "cap"] }] });
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await makeBusy();
+  const answered = page.waitForResponse(
+    (answer) => answer.url().endsWith("/rules/draft") && answer.request().method() === "GET",
+  );
+  await page.keyboard.press("Enter");
+  await (await answered).finished();
+  await sleep(200);
+  // Without a wait, because “Publish” sends this draft from now on.
+  expect(await rowsOf("Synonyms")).toEqual(["hat = cap"]);
+  expect(await page.getByRole("alert").allTextContents()).toEqual([
+    expect.stringContaining("different person"),
+  ]);
 });
 
 it("publishes only the changes before the button", async () => {
