@@ -297,10 +297,10 @@ export function Filters(props: FiltersProps) {
   useEffect(() => {
     void load();
   }, [load]);
-  const { data: available, error: errorOfNames } = useAnswer<{ filters: { name: string }[] }>(
-    callServer,
-    "/v1/filters/available",
-  );
+  const { data: available, error: errorOfNames } = useAnswer<{
+    filters: { name: string }[];
+    partial?: true;
+  }>(callServer, "/v1/filters/available");
   const names = available?.filters.map(({ name }) => name);
   const unused = names?.filter((name) => !filters?.some((filter) => filter.name === name)) ?? [];
 
@@ -377,7 +377,7 @@ export function Filters(props: FiltersProps) {
             <li key={name}>
               <div className="bar">
                 <h3>{label}</h3>
-                {names && !names.includes(name) && (
+                {names && !available?.partial && !names.includes(name) && (
                   <span className="detail">No product has this now.</span>
                 )}
                 {canEdit && (
@@ -421,6 +421,11 @@ export function Filters(props: FiltersProps) {
           );
         })}
       </ul>
+      {canEdit && available?.partial && (
+        <p className="note">
+          Your products have more options than this page can show. Use the API to add the others.
+        </p>
+      )}
       {errorOfNames && <p role="alert">{errorOfNames}</p>}
       {canEdit && filters && unused.length > 0 && (
         <form onSubmit={add}>
