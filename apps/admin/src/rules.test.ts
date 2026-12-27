@@ -88,6 +88,10 @@ describe("the rules of a list", () => {
       expect(pinned([shared, both, own], at([0, 2], [1]))).toEqual([shared, both, more(own)]);
       expect(pinned([shared, both, own], at([0, 1, 2]))).toEqual([shared, both, more(own)]);
       expect(pinned([own, both], at([0], [1]))).toEqual([more(own), both]);
+      for (const part of [{ startsAt: times.startsAt }, { endsAt: times.endsAt }]) {
+        const open = { ...shared, ...part };
+        expect(pinned([open, own], at([1], [0]))).toEqual([open, more(own)]);
+      }
     });
 
     it("put the sale that a person changes before the other rules of its time", () => {
