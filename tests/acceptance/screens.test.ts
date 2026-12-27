@@ -535,18 +535,21 @@ describe("the draft", () => {
     const shop = await newShop();
     await openSummer(shop);
     const release = await hold("**/v1/rules/draft");
+    // The first save waits, so the second change waits in the page.
     await ruleOf(HAT).selectOption("Pin");
-    await button("Publish").click();
     await ruleOf(BELT).selectOption("Pin");
+    await button("Publish").click();
+    await ruleOf(COAT).selectOption("Pin");
     release();
-    await waitForOrder(HAT, BELT, LINEN, COTTON, COAT);
+    await waitForOrder(HAT, BELT, COAT, LINEN, COTTON);
+    const before = [product(3), product(4)];
     await vi.waitFor(
-      async () => expect(await shop.published()).toMatchObject([{ pin: [product(3)] }]),
+      async () => expect(await shop.published()).toMatchObject([{ pin: before }]),
       WAIT,
     );
     expect(await shop.draft()).toMatchObject({
       published: false,
-      rules: [{ pin: [product(3), product(4)] }],
+      rules: [{ pin: [...before, product(5)] }],
     });
     expect(await page.getByRole("alert").count()).toBe(0);
   });
