@@ -130,6 +130,8 @@ export function Filters({
         </select>
       </label>
       {filters.map(({ filter: name, label, values, min, max }) => {
+        // No product of this list has a value.
+        if (values?.length === 0) return null;
         const title = label ?? LABELS[name] ?? name.replace(/^.*\./, "");
         const number = (text: string, end: "min" | "max", limit = 0) => (
           <label>

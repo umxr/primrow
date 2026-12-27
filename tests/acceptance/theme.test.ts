@@ -575,6 +575,51 @@ it("sends only values that Primrow accepts", async () => {
   expect([await min.isDisabled(), await max.isDisabled()]).toEqual([false, false]);
 });
 
+it("shows no title for a filter without values", async () => {
+  // The socks have no color, and the shirts have one.
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+  await page.getByRole("group", { name: "Marque" }).waitFor();
+  expect(await page.locator("legend:visible").allTextContents()).not.toContain("Couleur");
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  expect(await page.locator("legend:visible").allTextContents()).toContain("Couleur");
+  // Without a product, the shopper can still change the price.
+  await go("/collections/summer?filter.price.min=5000");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect(await page.locator("legend:visible").allTextContents()).toEqual(["Prix"]);
+});
+
+it("keeps the place of a filter that goes away and comes back", async () => {
+  const shown = async () =>
+    (await page.locator("legend:visible").allTextContents()).map((text) => text.trim());
+  const all = ["Couleur", "Disponibilité", "Prix", "Marque", "Étiquette"];
+  await go("/collections/all");
+  await vi.waitFor(async () => expect(await shown()).toEqual(all), WAIT);
+  // Only a sock has this tag, and it has no color.
+  const tag = page.getByLabel(/^Tag 11 /);
+  await tag.check();
+  await vi.waitFor(async () => expect(await shown()).toEqual(all.slice(1)), WAIT);
+  await tag.uncheck();
+  await vi.waitFor(async () => expect(await shown()).toEqual(all), WAIT);
+
+  // The last value of a filter goes away while it has the focus.
+  await go("/collections/all?filter.price.min=50");
+  const color = page.getByLabel(/^Rouge /);
+  await color.focus();
+  await page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>("input[name='filter.price.min']");
+    if (!input) throw new Error("The price must have a field");
+    input.value = "5000";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await vi.waitFor(async () => expect(await shown()).toEqual(["Prix"]), WAIT);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("FORM");
+  await page.getByText("Tout effacer").click();
+  await vi.waitFor(async () => expect(await shown()).toEqual(all), WAIT);
+});
+
 it("lets the shopper remove a filter that the store does not show", async () => {
   await context.route(`${server.url}/**`, async (route) => {
     const response = await route.fetch();

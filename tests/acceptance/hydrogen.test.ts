@@ -373,6 +373,16 @@ it("filters by a negative number that is not a price", async () => {
   await waitForTitles("Linen shirt");
 });
 
+it("shows no title for a filter without values", async () => {
+  await page.goto(`${url}/search?q=linen`);
+  await page.getByRole("group", { name: "Color" }).waitFor();
+  await page.goto(`${url}/search?q=linen&filter.price.min=5000`);
+  await page.getByRole("status").getByText("No products found").waitFor();
+  // The shopper can still change the price.
+  await page.getByRole("group", { name: "Price" }).waitFor();
+  expect(await page.getByRole("group", { name: "Color" }).count()).toBe(0);
+});
+
 it("has more than one page of products", async () => {
   await go("/collections/collection-2");
   const first = await titles();
