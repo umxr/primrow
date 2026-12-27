@@ -1227,6 +1227,47 @@ describe("with the real engine", () => {
     expect(found.slice(2).toSorted()).toEqual(["Sneaker 100 pack", "Trainer 105"]);
   });
 
+  it("keeps the order of a number with its unit", async () => {
+    const { find } = await newStore([
+      named("Cast iron competition kettlebell with a handle 16kg"),
+      named("Kettlebell 16 kg"),
+      named("Kettlebell 160 kg"),
+    ]);
+    // The start of "16kg" is not better than "16" and "kg" in a short title.
+    for (const text of ["16 kg", "kettlebell 16 kg"]) {
+      const [first, second] = await find(text);
+      expect(first, text).toBe("Kettlebell 16 kg");
+      expect(second, text).toContain("16kg");
+    }
+    // The last word has the synonym, and is also a part of "16kg".
+    const synonyms = await createSynonyms([{ from: ["kg"], to: ["kilo"] }]);
+    expect((await find("16 kg", "en", { synonyms }))[0]).toBe("Kettlebell 16 kg");
+  });
+
+  it("gives each full word the same value when the search accepts typing errors", async () => {
+    const described = (title: string, en: string) => named(title, { description: { en } });
+    const { find } = await newStore([
+      described("Tablet", "With a strap"),
+      described("Tablet case", "With a belt"),
+      named("Table strip"),
+    ]);
+    const synonyms = await createSynonyms([{ from: ["strap"], to: ["belt"] }]);
+    // Each product has one full word. The last word of the text is not worth more than the first one.
+    const found = await find("table strap", "en", { synonyms });
+    expect(found[0]).toBe("Table strip");
+    expect(found.slice(1).toSorted()).toEqual(["Tablet", "Tablet case"]);
+  });
+
+  it("gives the full words first when no product has all words", async () => {
+    const { search } = await newStore([
+      named("Snowboard"),
+      named("Shovel", { description: { en: "A strong shovel for the garden, the yard and snow" } }),
+    ]);
+    const { products, partial } = await search({ text: "zebra snow" });
+    expect(partial).toBe(true);
+    expect(products.map(({ id }) => id)).toEqual(["Shovel", "Snowboard"]);
+  });
+
   it("gives the last word no additional value when no product has all words", async () => {
     const { search } = await newStore([
       named("Backpack"),
