@@ -204,28 +204,72 @@ it("looks again when Shopify told about a change during a write", async () => {
   const shop = await addShop();
   await kept.start(shop.storeId, "1");
   await pool.query("update shopify_collection_order set sort_order = 'PRICE_ASC'");
-  const setDue = (time: string) =>
-    pool.query("update shopify_collection_order set due_at = now() + $1::interval", [time]);
-  await setDue("1 hour");
   let isRead = false;
   const order = async () => {
     if (isRead) return true;
     isRead = true;
     const saved = (await readMerchantOrders(pool, shop.domain, ["1"])).get("1");
     if (saved) await updateMerchantOrder(pool, shop.domain, "1", saved, saved);
-    // The read also starts a check immediately. This test is about the end of the active one.
-    await setDue("1 hour");
+    // A second job can take the row now, and it then sets a later time.
+    await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
     return true;
   };
-  await withJob({ order }, async (calls) => {
-    // The second check writes again, and the third one finds the same order.
-    for (const writes of [1, 2, 2]) {
-      await setDue("0 seconds");
-      // First the claim of 60 seconds, and then the pause of 15 seconds after the check.
-      await vi.waitFor(async () => expect(await shop.wait()).toBeGreaterThan(5), SOON);
-      await vi.waitFor(async () => expect(await shop.wait()).toBeLessThan(20), SOON);
-      expect(calls.order).toHaveLength(writes);
-    }
+  let checks = 0;
+  const orderOf = async () => {
+    checks++;
+    return ["1", "2"];
+  };
+  await withJob({ order, orderOf }, async (calls) => {
+    /** The claim is 60 seconds, and the pause after the end of a check is 15 seconds. */
+    const end = (count: number) =>
+      vi.waitFor(async () => {
+        expect(checks).toBe(count);
+        const wait = await shop.wait();
+        expect(wait).toBeGreaterThan(5);
+        expect(wait).toBeLessThan(20);
+        expect(await shop.state()).toBe("written");
+      }, SOON);
+    // The second check comes immediately and writes again. The third one finds the same order.
+    await end(2);
+    expect(calls.order).toHaveLength(2);
+    await pool.query("update shopify_collection_order set due_at = now()");
+    await end(3);
+    expect(calls.order).toHaveLength(2);
+
+    // With our order on Shopify, a change during a write keeps the state.
+    isRead = false;
+    await pool.query("update shopify_collection_order set written = null, due_at = now()");
+    const states: unknown[] = [];
+    await vi.waitFor(async () => {
+      states.push(await shop.state());
+      expect(calls.order).toHaveLength(4);
+    }, SOON);
+    expect(new Set(states)).toEqual(new Set(["written"]));
+  });
+});
+
+it("waits longer after a slow check", async () => {
+  const shop = await addShop();
+  await kept.start(shop.storeId, "1");
+  const orderOf = () => new Promise<string[]>((resolve) => setTimeout(() => resolve(["1"]), 1500));
+  await withJob({ orderOf }, async () => {
+    await vi.waitFor(async () => expect(await shop.wait()).toBeGreaterThan(65), SOON);
+  });
+});
+
+it("looks again immediately when a new request comes while the order is locked", async () => {
+  const shop = await addShop();
+  await kept.start(shop.storeId, "1");
+  const locked = Promise.withResolvers<boolean>();
+  let calls = 0;
+  const order = async () => (++calls === 1 ? locked.promise : true);
+  await withJob({ order }, async () => {
+    await vi.waitFor(() => expect(calls).toBe(1), SOON);
+    await kept.stop(shop.storeId, "1");
+    await kept.start(shop.storeId, "1");
+    await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
+    locked.resolve(false);
+    await vi.waitFor(() => expect(calls).toBe(2), SOON);
   });
 });
 
