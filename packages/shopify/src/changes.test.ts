@@ -318,6 +318,8 @@ it("tries again after an error, but not without an end", async () => {
     isDue = !(await shop.areAllDone());
   }
   expect(shop.reads).toHaveLength(12);
+  // The server writes the log after the change in the database.
+  await waitUntil(() => log.length > 0);
   expect(log).toHaveLength(1);
   expect(log[0]).toContain(gid("Product", 1));
 
