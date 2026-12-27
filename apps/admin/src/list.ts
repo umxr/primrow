@@ -252,8 +252,9 @@ export function useList(
         const text = isStale(error)
           ? "A different person changed the rules, so nothing is published. Look at the list, then publish again."
           : (error as Error).message;
+        if (isStale(error)) await load().catch(() => {});
+        // The person can open a different view during the read.
         tellLost(text);
-        if (isStale(error)) await load();
         throw new Error(text);
       } finally {
         isDone();
