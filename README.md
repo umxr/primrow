@@ -410,7 +410,7 @@ GitHub runs all of CI on each pull request. Before each push, a hook runs only l
 
 To fill a database with that store, set `DATABASE_URL` and run `pnpm --filter @primrow/demo seed`. The command writes the ID of the store and two keys. Keep them, because the secret key does not show again. To bring the store back to its first state, run the command again with these three values in the environment.
 
-`apps/demo` also has pages where a visitor changes a rule and sees the result. The rule stays in the browser of that visitor. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `pnpm --filter @primrow/demo build` and `pnpm --filter @primrow/demo start`.
+`apps/demo` also has pages where a visitor changes a rule and sees the result. The rule stays in the browser of that visitor. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `pnpm --filter @primrow/demo build` and `pnpm --filter @primrow/demo start`. To put them on a public address, see [the guide](apps/demo/README.md).
 
 Do you use Claude Code? The repository contains its rules, a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `CLAUDE.md` and `.claude/`.
 
