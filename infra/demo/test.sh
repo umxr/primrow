@@ -42,7 +42,8 @@ docker compose restart --timeout 5 demo
 port="$(docker compose port caddy 443)" port="${port##*:}"
 get() { curl -sk --max-time 10 --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" "${@:3}"; }
 status() { get "$@" -o /dev/null -w '%{http_code}'; }
-finds_coffee() { get demo.internal '/search?q=coffee' | grep -q oak-coffee-table && echo yes || echo no; }
+# Not `get | grep -q`: grep stops at the first match, and the pipe then fails when curl still writes.
+finds_coffee() { [[ "$(get demo.internal '/search?q=coffee')" == *oak-coffee-table* ]] && echo yes || echo no; }
 wait_for_coffee() { for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return; sleep 1; done; }
 
 wait_for_coffee
