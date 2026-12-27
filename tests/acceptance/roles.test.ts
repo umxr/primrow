@@ -45,7 +45,9 @@ let shops = 0;
 
 beforeAll(async () => {
   [database, shopify] = await Promise.all([startPostgres(), startFalseShopify()]);
-  server = await createPrimrowServer(database.url, shopify.url);
+  // Without an address, the server has no count of the orders.
+  const settings = { PUBLIC_URL: "https://search.example.com" };
+  server = await createPrimrowServer(database.url, shopify.url, undefined, settings);
   await server.start();
 }, 120_000);
 afterAll(async () => {
