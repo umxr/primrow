@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import {
   type Events,
@@ -712,6 +713,24 @@ describe("the events of a shopper", () => {
     expect(response.status).toBe(503);
     expect(response.headers.get("retry-after")).toBe("5");
     expect(server.log.mock.calls).toEqual([["The database gave no answer: 57P01"]]);
+  });
+
+  it("has its own limits, also when it does not know the address of the shopper", async () => {
+    const server = start({ readMarkets });
+    const send = async (count: number) => {
+      const events = Array.from({ length: count }, () => ({ ...sent.events[0], id: randomUUID() }));
+      return (await tell(server, JSON.stringify({ ...sent, events }))).status;
+    };
+    const statuses = await Promise.all(Array.from({ length: 150 }, () => send(20)));
+    // 2000 events at once, and some more for the time of the test.
+    const accepted = statuses.filter((status) => status === 204).length;
+    expect(accepted).toBeGreaterThanOrEqual(100);
+    expect(accepted).toBeLessThan(120);
+    // The requests have a limit too.
+    const more = await Promise.all(Array.from({ length: 300 }, () => tell(server, "")));
+    expect(more.some(({ status }) => status === 429)).toBe(true);
+    const searches = await Promise.all(Array.from({ length: 150 }, () => server.read()));
+    expect(new Set(searches.map(({ status }) => status))).toEqual(new Set([200]));
   });
 
   it("refuses the key of a store that does not exist now", async () => {

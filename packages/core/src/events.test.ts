@@ -41,6 +41,17 @@ it.each([
   ["07946 095 812", 0, null],
   ["+49 (30) 901-820", 0, null],
   ["12/05/1980", 0, null],
+  ["123456", 0, "123456"],
+  ["1234567", 0, null],
+  ["205/55 r16 91v", 0, "205/55 r16 91v"],
+  // The digits and the signs of other keyboards.
+  ["٠٧٩٤٦٠٩٥٨١٢", 0, null],
+  ["०७९४६०९५८१२", 0, null],
+  ["０７９４６０９５８１２", 0, null],
+  ["07946–095–812", 0, null],
+  ["07946_095·812", 0, null],
+  ["0\u200b7\u202a9\u202c4\u200b6\u200b0\u200b9", 0, null],
+  ["ann＠example.com", 9, null],
   ["5012345678900", 1, "5012345678900"],
 ])("keeps the text %j with %i products as %j", async (text, total, kept) => {
   const visit = newVisit();
