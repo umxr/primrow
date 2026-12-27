@@ -84,6 +84,7 @@ button.main:hover {
 }
 nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   margin: 1rem 0;
 }
@@ -211,7 +212,10 @@ p.note[role="status"]:not(:empty) {
   border-bottom: 1px solid #ebebeb;
   overflow-wrap: anywhere;
 }
-/* The button to publish stays in view in a long list, and does not cover an element with the focus. */
+.rows button {
+  flex: none;
+}
+/* The button to publish stays in view in a long list. */
 .draft {
   position: sticky;
   top: 0;
@@ -219,11 +223,14 @@ p.note[role="status"]:not(:empty) {
   padding: 0.5rem 0;
   background: #fff;
 }
+main > .draft {
+  background: #f1f1f1;
+}
 .draft p {
   margin: 0;
 }
 .card :is(select, button) {
-  scroll-margin: 5rem 0 1rem;
+  scroll-margin-bottom: 1rem;
 }
 .cards {
   display: grid;

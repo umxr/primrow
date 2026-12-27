@@ -472,6 +472,33 @@ describe("the draft", () => {
     });
   });
 
+  it("saves no waiting action over the change of a different person", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    let saves = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/v1/rules/draft", async (route) => {
+      // The different person saves between the first and the second save of this page.
+      if (route.request().method() === "PUT" && ++saves === 2) await released;
+      await route.continue();
+    });
+    for (const title of [HAT, BELT, COAT]) await ruleOf(title).selectOption("Pin");
+    await button("Publish").click();
+    await vi.waitFor(() => expect(saves).toBe(2), WAIT);
+    const theirs = [{ collections: [SUMMER], hide: [{ products: [product(1)] }] }];
+    await shop.save(theirs);
+    release();
+    await told("alert", "different person");
+    await waitForOrder(COTTON, HAT, BELT, COAT);
+    // Time for the requests that must not occur.
+    await setTimeout(300);
+    expect(saves).toBe(2);
+    expect(await shop.draft()).toMatchObject({ published: false, rules: theirs });
+  });
+
   it("publishes nothing when the save before it failed", async () => {
     const shop = await newShop();
     await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
@@ -600,6 +627,110 @@ describe("the draft", () => {
     expect(questions).toHaveLength(1);
   });
 
+  it.each([
+    ["a publication waits", "**/v1/preview/**", "Publish"],
+    ["a different view is open", "**/v1/rules/draft", "People and keys"],
+  ])("asks the person before the page closes while %s", async (_, address, name) => {
+    const shop = await newShop();
+    await openSummer(shop);
+    const questions: string[] = [];
+    page.on("dialog", async (dialog) => {
+      questions.push(dialog.type());
+      await dialog.dismiss();
+    });
+    const release = await hold(address);
+    await ruleOf(HAT).selectOption("Pin");
+    if (name === "Publish") {
+      await vi.waitFor(async () => expect((await shop.draft()).rules).toHaveLength(1), WAIT);
+    }
+    await button(name).click();
+    await page.evaluate(() => location.reload());
+    await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
+    release();
+    await vi.waitFor(async () => {
+      const { published, rules } = await shop.draft();
+      expect({ published, rules }).toMatchObject({
+        published: name === "Publish",
+        rules: [{ pin: [product(3)] }],
+      });
+    }, WAIT);
+  });
+
+  it("publishes nothing when a save failed, also while the page reads the list again", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await openSummer(shop);
+    await waitForOrder(BELT, LINEN, COTTON, HAT, COAT);
+    await page.route("**/v1/rules/draft", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({ status: 500, json: { error: "A fault" } })
+        : route.continue(),
+    );
+    const release = await hold("**/v1/preview/**");
+    const failed = page.waitForResponse("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await failed;
+    await button("Publish").click();
+    release();
+    await told("alert", "A fault");
+    // Time for the request that must not occur.
+    await setTimeout(300);
+    expect((await shop.draft()).published).toBe(false);
+    // Nothing waits now, so the browser does not ask.
+    const questions: string[] = [];
+    page.on("dialog", async (dialog) => {
+      questions.push(dialog.type());
+      await dialog.accept();
+    });
+    await page.reload();
+    await button(/^Summer/).waitFor();
+    expect(questions).toEqual([]);
+  });
+
+  it("tells that a change failed when the person already sees a different view", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    const release = await hold("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await button("People and keys").click();
+    await cards().first().waitFor({ state: "detached" });
+    release();
+    await told("alert", /“Merchandising”.*different person/);
+  });
+
+  it("tells that nothing is published when the person opens a different view during the answer", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await openSummer(shop);
+    await shop.save([{ collections: [SUMMER], pin: [product(3)] }]);
+    const release = await hold("**/v1/preview/**");
+    const reads = page.waitForRequest("**/v1/preview/**");
+    await button("Publish").click();
+    await reads;
+    await button("People and keys").click();
+    await cards().first().waitFor({ state: "detached" });
+    release();
+    await told("alert", /“Merchandising”.*nothing is published/);
+  });
+
+  it("waits for the own save of a different view, and does not call it a different person", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    const release = await hold("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await button("People and keys").click();
+    await button("Merchandising").click();
+    await button(/^Summer/).click();
+    // Time for an answer with the old draft.
+    await setTimeout(500);
+    release();
+    await waitForOrder(HAT, LINEN, COTTON, BELT, COAT);
+    await ruleOf(BELT).selectOption("Pin");
+    await waitForOrder(HAT, BELT, LINEN, COTTON, COAT);
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
   it("shows the old state when the server does not answer", async () => {
     const shop = await newShop();
     await openSummer(shop);
@@ -717,4 +848,34 @@ it("operates on a phone", async () => {
     .getByRole("combobox")
     .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height));
   expect(Math.min(...heights), "a finger needs some space").toBeGreaterThanOrEqual(24);
+});
+
+it("does not hide the control with the focus below the bar on a phone", async () => {
+  const shop = await newShop();
+  await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await openSummer(shop);
+  await shop.save([{ collections: [SUMMER], pin: [product(5)] }]);
+  // The alert makes the bar higher.
+  await button("Publish").click();
+  await told("alert", "different person");
+  await waitForOrder(COAT, LINEN, COTTON, HAT, BELT);
+  await ruleOf(BELT).focus();
+  const hidden: string[] = [];
+  for (let steps = 0; steps < 30; steps++) {
+    await page.keyboard.press("Shift+Tab");
+    const { name, isHidden } = await page.evaluate(() => {
+      const one = document.activeElement as HTMLElement;
+      const { left, top, width } = one.getBoundingClientRect();
+      const above = document.elementFromPoint(left + width / 2, top + 2);
+      const name = one.getAttribute("aria-label") ?? one.textContent ?? "";
+      return { name, isHidden: above?.closest(".bar") != null && one.closest(".bar") === null };
+    });
+    if (isHidden) hidden.push(name);
+    if (name === `Rule for ${COAT}`) break;
+  }
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe(
+    `Rule for ${COAT}`,
+  );
+  expect(hidden).toEqual([]);
 });
