@@ -164,6 +164,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       },
       collectionUpdate: ({ input }: Record<string, unknown>) => {
         const { id, sortOrder } = input as { id: string; sortOrder: string };
+        if (!sortOrder) throw new Refusal("Expected sortOrder to not be null", "INVALID_VARIABLE");
         const collection = find(id);
         if (!collection) return refuse("Collection does not exist");
         // As the real Shopify, the change to the manual order keeps the order that shoppers see.

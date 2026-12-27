@@ -126,6 +126,12 @@ async function installShop(products: TestProduct[], collections: TestCollection[
       (await catalog.readCollectionForShopper(gid("Collection", id), context))?.productIds ?? [],
     order: (id: number, productIds: string[]) =>
       server.orderCollection(installation, gid("Collection", id), productIds),
+    /** The merchant turned our order on, and the server did not write it yet. */
+    want: (id: number) =>
+      pool.query("insert into shopify_collection_order (shop, collection_id) values ($1, $2)", [
+        domain,
+        gid("Collection", id),
+      ]),
     async restore(id: number) {
       await pool.query(
         "update shopify_collection_order set is_wanted = false where shop = $1 and collection_id = $2",
@@ -275,6 +281,36 @@ it("uses a sort order that the merchant selects later", async () => {
     await merchant.restore(id);
     expect(merchant.sortOrderOf(id)).toBe("PRICE_ASC");
   }
+}, 60_000);
+
+it("saves the order of the merchant at the first write, and not before", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [
+      { id: 1, title: "By price", sortOrder: "PRICE_DESC", productIds: [1, 2, 3] },
+      { id: 2, title: "By hand", productIds: [2, 3, 1] },
+    ],
+  );
+  const before = [toIds([3, 2, 1]), toIds([2, 3, 1])];
+  for (const id of [1, 2]) {
+    await merchant.want(id);
+    await merchant.follow(id);
+    // The merchant turns it off before the first write.
+    expect(await merchant.restore(id)).toBe(true);
+  }
+  expect(await merchant.countSaved()).toBe(0);
+  expect([1, 2].map(merchant.shown)).toEqual(before);
+  expect([1, 2].map(merchant.sortOrderOf)).toEqual(["PRICE_DESC", "MANUAL"]);
+
+  for (const id of [1, 2]) {
+    await merchant.want(id);
+    await merchant.order(id, toIds([1, 3, 2]));
+    expect(merchant.shown(id)).toEqual(toIds([1, 3, 2]));
+    await merchant.restore(id);
+  }
+  expect([1, 2].map(merchant.shown)).toEqual(before);
+  expect([1, 2].map(merchant.sortOrderOf)).toEqual(["PRICE_DESC", "MANUAL"]);
+  expect(shopify.mistakes).toEqual([]);
 }, 60_000);
 
 it("writes a large collection in parts, and only the difference", async () => {

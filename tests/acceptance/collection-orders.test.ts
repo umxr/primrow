@@ -195,6 +195,11 @@ it.concurrent("writes its order again when the merchant changes the order on Sho
   await shop.turn(true, 1);
   const ours = products(6, 1, 2, 3, 4, 5);
   await vi.waitFor(() => expect(shop.shown(1)).toEqual(ours), IN_TIME);
+  // The server also looks again after a change during its write. This change comes after the write.
+  await vi.waitFor(
+    async () => expect((await shop.orders()).collections[0]?.state).toBe("written"),
+    IN_TIME,
+  );
 
   // By hand, and then with a different sort order. That one is the new order of the merchant.
   await shop.change(1, { productIds: [5, 4, 3, 2, 1, 6] });
@@ -232,6 +237,15 @@ it.concurrent("needs the permission of the merchant, and tells when it is gone",
       ]),
     IN_TIME,
   );
+  // After many failures the next try is late, but the permission starts one immediately.
+  await database.run(
+    "update shopify_collection_order set due_at = now() + interval '1 hour' where failure = 'not_permitted'",
+  );
   await shop.permit(true);
   await vi.waitFor(() => expect(shop.shown(1)[0]).toBe(products(5)[0]), IN_TIME);
+  await vi.waitFor(
+    async () =>
+      expect((await shop.orders()).collections).toEqual([{ id: collection(1), state: "written" }]),
+    IN_TIME,
+  );
 });
