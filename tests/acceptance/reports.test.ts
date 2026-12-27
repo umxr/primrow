@@ -452,8 +452,15 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
     [1, britain, "linen", 3],
     [90, britain, "carol smith", 1],
     [91, britain, "in two stores", 3],
+    // The new day of a rare text stays until its events are away.
+    [91, britain, "new again", 1],
+    [2, britain, "new again", 1],
   ]);
-  await add("reports-other.myshopify.com", [[91, britain, "in two stores", 3]]);
+  // Each store has its own rare texts.
+  await add("reports-other.myshopify.com", [
+    [91, britain, "in two stores", 3],
+    [91, britain, "linen", 1],
+  ]);
   // A suggestion is also a use of the text.
   await add("reports.myshopify.com", [[91, britain, "wool", 3]]);
   await database.run("update search_total set suggestions = 2 where text = 'wool'");
@@ -469,7 +476,8 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   };
   await restart();
   const texts = async (store = shop) => (await read({ from }, store)).texts.map(({ text }) => text);
-  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(["linen", "wool", "carol smith"]);
+  const left = ["linen", "wool", "carol smith", "new again"];
+  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
   expect(await texts(other)).toEqual([]);
   const { texts: _, ...after } = await read({ from });
   expect(after).toMatchObject({ total: before.total, days: before.days });
@@ -480,6 +488,6 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   // A second run changes nothing.
   await add("reports.myshopify.com", [[92, britain, "dan smith", 1]]);
   await restart();
-  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(["linen", "wool", "carol smith"]);
+  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
   expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
 });
