@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type CallServer, isStale, withoutPlace } from "./server.ts";
 import { askBeforeClose } from "./unsaved.ts";
 
@@ -125,13 +126,18 @@ export function useFilters(callServer: CallServer) {
     setChanged(newest.current.changed);
     setIsUnsure(newest.current.isUnsure);
   }, []);
+  /** Without a wait, because a click on the old filters would change the new ones. */
+  const showNow = useCallback(
+    (next: Partial<typeof newest.current>) => flushSync(() => show(next)),
+    [show],
+  );
   const load = useCallback(async () => {
     const before = failures.current;
     try {
       const next = await callServer<SavedFilters>("GET", "/v1/filters");
       // The answer of a save can come before that of an earlier request.
       const { saved } = newest.current;
-      if (next.version >= (saved?.version ?? 0)) show({ saved: withKeys(next, saved?.filters) });
+      if (next.version >= (saved?.version ?? 0)) showNow({ saved: withKeys(next, saved?.filters) });
       // An answer to a question from before the failure proves nothing.
       if (before !== failures.current) return;
       show({ isUnsure: false });
@@ -139,7 +145,7 @@ export function useFilters(callServer: CallServer) {
     } catch (error) {
       setReadError((error as Error).message);
     }
-  }, [callServer, show]);
+  }, [callServer, show, showNow]);
 
   const hasChanges = changed !== undefined;
   useEffect(() => (hasChanges ? askBeforeClose(false) : undefined), [hasChanges]);
@@ -173,7 +179,7 @@ export function useFilters(callServer: CallServer) {
       // The person can make the next change during the save.
       const now = newest.current.changed;
       const later = now && now !== changed ? { ...now, version: next.version } : undefined;
-      show({ saved: withKeys(next, sent), changed: later, isUnsure: false });
+      showNow({ saved: withKeys(next, sent), changed: later, isUnsure: false });
       setReadError(undefined);
     } catch (error) {
       failures.current++;

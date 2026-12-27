@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   type Draft,
   hiddenBy,
@@ -171,13 +172,9 @@ export function useList(
 
   // The work in the queue needs the values of its own time, and not those of a render.
   const queue = useRef(Promise.resolve());
-  const newest = useRef<{
-    wanted?: Wanted | undefined;
-    /** React shows it some time later. A change in that time must not begin with the old rules. */
-    view?: View;
-    own?: Rule | undefined;
-    unsaved: boolean;
-  }>({ unsaved: false });
+  const newest = useRef<{ wanted?: Wanted | undefined; own?: Rule | undefined; unsaved: boolean }>({
+    unsaved: false,
+  });
   const version = useRef(0);
   /** The version that the last save of this page made. */
   const saved = useRef(0);
@@ -205,9 +202,11 @@ export function useList(
     if (newest.current.wanted !== wanted || newest.current.unsaved) return;
     version.current = next.draft.version;
     newest.current.own = undefined;
-    newest.current.view = next;
-    setView(next);
-    setChanged(undefined);
+    // Without a wait, because a click on the old list would go into the new version of the draft.
+    flushSync(() => {
+      setView(next);
+      setChanged(undefined);
+    });
   }, [callServer, locale, earlier]);
 
   useEffect(() => {
@@ -218,7 +217,6 @@ export function useList(
   }, [wanted, enqueue, load]);
 
   function change(edit: (rule: Rule) => Rule) {
-    const { view } = newest.current;
     if (!view) return;
     const before = newest.current.own ?? view.rules.own;
     const own = edit(before);
