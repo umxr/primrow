@@ -1,0 +1,114 @@
+# Run Primrow on your own server
+
+This guide goes from an empty server to a storefront that searches with Primrow. It uses Docker Compose on one Linux server.
+
+**Primrow is in early development.** It has no releases yet, and `main` can change each day. Try it with a development store before you use it in a real one.
+
+## 1. What you need
+
+- **A Linux server with 2 GB of memory or more** for a small catalog. The search engine uses 1 GB or more of it, also with few products.
+- **[Docker](https://docs.docker.com/engine/install/)** with Docker Compose, and `git`.
+- **A domain**, such as `search.example.com`, whose DNS record goes to the server. Shopify and the browsers of your shoppers need an HTTPS address.
+
+## 2. Get the code and write the settings
+
+```sh
+git clone https://github.com/umxr/primrow.git
+cd primrow
+printf 'POSTGRES_PASSWORD=%s\nENCRYPTION_KEY=%s\nPUBLIC_URL=%s\nTRUSTED_PROXIES=1\n' \
+  "$(openssl rand -hex 24)" "$(openssl rand -base64 32)" https://search.example.com > .env
+chmod 600 .env
+```
+
+Write your own domain into `PUBLIC_URL`.
+
+| Setting             | Function                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `POSTGRES_PASSWORD` | The password of the database. PostgreSQL reads it only at the first start, so a later change has no effect there |
+| `ENCRYPTION_KEY`    | Encrypts the tokens of the shops and the secrets of the webhooks. **Keep a copy in a different place**   |
+| `PUBLIC_URL`        | The address that shoppers, merchants and Shopify use                                                     |
+| `TRUSTED_PROXIES`   | The number of proxies in front of Primrow. The proxy of step 4 is one                                    |
+
+`.env.example` has the other settings.
+
+## 3. Start it
+
+```sh
+docker compose up --build --detach --wait
+curl http://127.0.0.1:3000/readyz
+```
+
+The first start needs some minutes. The answer is `{"database":"up","search":"up"}`.
+
+Primrow listens only on `127.0.0.1`. PostgreSQL and OpenSearch have no port outside of Docker, and OpenSearch asks for no password. Do not give them a public port.
+
+## 4. Give it an HTTPS address
+
+A proxy receives the requests of the internet and sends them to Primrow. [Caddy](https://caddyserver.com/docs/install) gets the certificate itself. Install it on the server and write this into `/etc/caddy/Caddyfile`:
+
+```
+search.example.com {
+	reverse_proxy 127.0.0.1:3000
+}
+```
+
+Then load it with `sudo systemctl reload caddy`, and open `https://search.example.com/readyz` in a browser.
+
+With a different proxy, do these two things:
+
+- Add the address of the client at the end of the header `X-Forwarded-For`. Primrow uses it to limit each shopper. See [Tell the server about your proxy](../README.md#tell-the-server-about-your-proxy).
+- Send all paths to Primrow, and do not keep the answers in a cache.
+
+Is there a CDN in front of your proxy? Then set `TRUSTED_PROXIES=2`, and let only the CDN connect to your proxy.
+
+## 5. Connect your store
+
+- **With Shopify:** make your own app, as in [Use your own app](../README.md#use-your-own-app). Write `SHOPIFY_APPS=clientId:secret` into `.env`, and run `docker compose up --detach --wait`. After the installation of the app, the page in the Shopify admin shows the import of the catalog. Then [show the products in your theme](../README.md#show-the-products-in-your-theme), or use [the API](../README.md#search-with-the-api) in your own storefront.
+- **Without Shopify:** there is no import for a different platform yet. To try Primrow, fill it with the [demo store](../apps/demo/README.md).
+
+## 6. Save your data
+
+All data that cannot come back is in PostgreSQL: the rules, the keys, the people, the reports and the access to the shops. Save it each day, and keep the copy on a different computer:
+
+```sh
+docker compose exec -T postgres pg_dump -U primrow --format=custom primrow > primrow.dump
+```
+
+The copy is useful only together with the `ENCRYPTION_KEY`. It contains the email addresses of the people who sign in, so protect it. OpenSearch needs no copy, because the server makes the indexes again.
+
+To go back to a copy:
+
+```sh
+docker compose stop server
+docker compose exec -T postgres dropdb -U primrow --force primrow
+docker compose exec -T postgres createdb -U primrow primrow
+docker compose exec -T postgres pg_restore -U primrow --dbname=primrow --exit-on-error < primrow.dump
+docker compose exec opensearch curl -X DELETE 'http://127.0.0.1:9200/primrow-*'
+docker compose up --detach --wait
+```
+
+The second line deletes the present database. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, with the old `ENCRYPTION_KEY`.
+
+Try this one time before you need it.
+
+## Update
+
+Save your data first, because a new version can change the tables, and there is no way back to an older version without the copy.
+
+```sh
+git pull
+docker compose up --build --detach --wait
+```
+
+The search does not answer for some seconds while the server starts. A theme shows the products of Shopify in that time. Did the update change `shopify.app.toml` or `extensions`? Then also do [the steps for an older app](../README.md#use-your-own-app).
+
+## Watch it
+
+- `/readyz` gives the status 200 when the database and the search engine operate, and 503 when one of them does not. Let a monitor read it.
+- `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
+- `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
+- Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before you use it for a long time.
+
+## What this guide does not give you
+
+One server is one point of failure. When it stops, a theme shows the products of Shopify, and your own storefront needs its own plan. We did not test Primrow with more than one search engine or with Kubernetes.
