@@ -1,5 +1,5 @@
 // UMA-311: a person gives a collection page of the Shopify theme the order of the rules.
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
@@ -115,9 +115,12 @@ it("asks for the permission, and gives the theme the order until the person turn
     shop.source.canWrite = true;
     return true;
   });
-  await show("off");
+  await part().getByText("Order in your Shopify theme: off").waitFor();
+  await part().locator("summary").focus();
+  await page.keyboard.press("Enter");
   await part().getByText("hidden products").waitFor();
-  await button(TURN_ON).click();
+  await button(TURN_ON).focus();
+  await page.keyboard.press("Enter");
   await told("status", "Your theme shows the order of the published rules");
   expect(shop.shown()).toEqual(products(3, 1, 2));
   expect(asked).toEqual([["write_products"]]);
@@ -188,6 +191,106 @@ it("tells when the permission is gone, and takes it again", async () => {
   await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
   expect(shop.shown()).toEqual(products(1, 2, 3));
 }, 120_000);
+
+it("ends the order also when the merchant refuses the permission", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await shop.permit(false);
+  await shop.open(() => false);
+  await show("on");
+  await button(TURN_OFF).click();
+  await told("alert", "gives the old order back when it has the permission");
+  await part().getByText("Order in your Shopify theme: problem").waitFor(IN_TIME);
+  expect(shop.shown()).toEqual(products(3, 1, 2));
+  await shop.permit(true);
+  await show("off");
+  expect(shop.shown()).toEqual(products(1, 2, 3));
+  expect(await part().getByRole("alert").count()).toBe(0);
+}, 60_000);
+
+it("continues to read the state after an answer that failed", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.clock.install();
+  await shop.open();
+  await show("off");
+  const failures = [
+    (route: Route) => route.abort(),
+    (route: Route) => route.fulfill({ status: 503, json: { error: "Not available now." } }),
+  ];
+  await page.route("**/v1/collection-orders", (route) => {
+    const fail = failures.shift();
+    return fail ? fail(route) : route.continue();
+  });
+  await button(TURN_ON).click();
+  await told("alert", "The server does not answer");
+  await told("alert", "Not available now");
+  await told("status", "Your theme shows the order of the published rules");
+  expect(await part().getByRole("alert").count()).toBe(0);
+
+  // A different person turns it off.
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(1, 2, 3)), IN_TIME);
+  await page.clock.fastForward(30_000);
+  await button(TURN_ON).waitFor();
+}, 60_000);
+
+it("shows nothing when the server has no connection to Shopify", async () => {
+  const shop = await newShop();
+  await shop.open();
+  const isRead = page.waitForResponse("**/v1/collection-orders");
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ status: 501, json: { error: "No connection" } }),
+  );
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await isRead;
+  await page.getByRole("heading", { name: /Winter/ }).waitFor();
+  await vi.waitFor(async () => expect(await part().count()).toBe(0), WAIT);
+}, 60_000);
+
+it("leaves the focus where the person works, and tells about a failure after they left", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  const answers: (() => void)[] = [];
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    await new Promise<void>((resolve) => answers.push(resolve));
+    await (answers.length === 1
+      ? route.continue()
+      : route.fulfill({ status: 500, json: { error: "The server has a fault." } }));
+  });
+  await show("off");
+  await button(TURN_ON).click();
+  await vi.waitFor(() => expect(answers).toHaveLength(1), WAIT);
+  const field = page.getByLabel("Search text");
+  await field.pressSequentially("red ");
+  answers[0]?.();
+  await told("status", "Your theme shows the order of the published rules");
+  await page.keyboard.type("lamp");
+  expect(await field.inputValue()).toBe("red lamp");
+
+  await button(TURN_OFF).click();
+  await vi.waitFor(() => expect(answers).toHaveLength(2), WAIT);
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await show("off");
+  answers[1]?.();
+  await page.getByRole("alert").filter({ hasText: "The server has a fault" }).waitFor();
+}, 60_000);
+
+it("tells the person what to do when Shopify cannot open its dialog", async () => {
+  const shop = await newShop();
+  await shop.open(() => {
+    throw new Error("E42 of the bridge");
+  });
+  await show("off");
+  await button(TURN_ON).click();
+  await told("alert", "Shopify did not ask for the permission");
+  expect(await part().getByText("E42").count()).toBe(0);
+}, 60_000);
 
 it("shows a viewer the state, but no button", async () => {
   const shop = await newShop();

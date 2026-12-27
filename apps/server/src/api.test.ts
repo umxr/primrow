@@ -107,6 +107,21 @@ it("tells which parameter is wrong, and does not repeat its value", async () => 
   expect((await read({ page: "416" })).status, "the last page of 24 products").toBe(200);
 });
 
+it("tells that a server without a shop platform cannot keep an order", async () => {
+  // A 503 tells that a later request can work. The page of the merchant reads the difference.
+  const { app } = start();
+  for (const [method, path] of [
+    ["GET", "/v1/collection-orders"],
+    ["PUT", "/v1/collection-orders/1"],
+    ["DELETE", "/v1/collection-orders/1"],
+  ] as const) {
+    const headers = { authorization: `Bearer ${secretKey}` };
+    const response = await app.request(path, { method, headers });
+    expect(response.status, method).toBe(501);
+    expect(await response.json()).toEqual(failure);
+  }
+});
+
 it("refuses a wrong name of the parameter for the counts", async () => {
   const { read } = start();
   for (const name of ["Count", "count[]", "counts"]) {

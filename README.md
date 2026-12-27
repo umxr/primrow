@@ -75,7 +75,7 @@ Did you make your app with an older version of Primrow? Do step 3 again, because
 
 The usual collection pages of a theme do not know the rules of Primrow. For each collection that you select, the server can write the order of the published rules to Shopify. In the app, select the collection, then open **Order in your Shopify theme**. A program can use the API:
 
-- **Permission:** this needs the scope `write_products`. It is optional, and the app asks for it only when the merchant turns this on.
+- **Permission:** this needs the scope `write_products`. It is optional, and the app asks for it only when the merchant uses this function without it.
 - **Start:** send `PUT /v1/collection-orders/{id}`. The server first saves the present sort order of the collection. Then it sets the collection to the manual order and moves the products. `GET /v1/collection-orders` shows the state.
 - **Changes:** the server compares the order again after 15 seconds or more. It writes each difference: new rules, the start and the end of a rule, stock, tags and new products. If you move the products by hand in the Shopify admin, the server puts them back.
 - **End:** send `DELETE /v1/collection-orders/{id}`. The collection then gets its old order again. Do this before you uninstall the app. After that, the server has no access to Shopify, and the last order stays.

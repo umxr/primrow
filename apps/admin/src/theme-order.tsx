@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type CallServer, ServerError } from "./server.ts";
+import { useLost } from "./unsaved.ts";
 
 /** Asks the merchant for the permission to change collections. Gives false after a refusal. */
 export type AskPermission = () => Promise<boolean>;
@@ -17,11 +18,15 @@ interface CollectionOrders {
 /** The server needs some seconds to write an order. */
 const READ_AGAIN_MS = 2000;
 const READ_AGAIN_AFTER_FAILURE_MS = 10_000;
+/** A permission can go away, and a different person can turn the order off. */
+const READ_AGAIN_WHEN_WRITTEN_MS = 30_000;
 
-/** Reads the state again while the server works on the order of this collection. */
+/** Reads the state again and again while this collection has our order, or gets it. */
 function useOrder(callServer: CallServer, collectionId: string) {
   const [orders, setOrders] = useState<CollectionOrders | "none">();
   const [error, setError] = useState<string>();
+  /** Each answer starts the next wait, also one that failed. */
+  const [answers, setAnswers] = useState(0);
   /** Only the newest question counts, because an old answer can come late. */
   const newest = useRef(0);
 
@@ -32,11 +37,13 @@ function useOrder(callServer: CallServer, collectionId: string) {
       if (number !== newest.current) return;
       setOrders(answer);
       setError(undefined);
+      setAnswers(number);
     } catch (error) {
       if (number !== newest.current) return;
       // This server has no connection to Shopify.
-      if (error instanceof ServerError && error.status === 503) setOrders("none");
-      else setError((error as Error).message);
+      if (error instanceof ServerError && error.status === 501) return setOrders("none");
+      setError((error as Error).message);
+      setAnswers(number);
     }
   }, [callServer]);
 
@@ -48,14 +55,19 @@ function useOrder(callServer: CallServer, collectionId: string) {
   }, [read]);
   const order =
     orders !== "none" ? orders?.collections.find(({ id }) => id === collectionId) : undefined;
-  const isMoving = order !== undefined && order.state !== "written";
-  const pause = order?.failure ? READ_AGAIN_AFTER_FAILURE_MS : READ_AGAIN_MS;
+  const isMoving = order !== undefined && order.state !== "written" && !order.failure;
+  const isSettled = order?.state === "written" && !error;
+  const pause = isMoving
+    ? READ_AGAIN_MS
+    : isSettled
+      ? READ_AGAIN_WHEN_WRITTEN_MS
+      : READ_AGAIN_AFTER_FAILURE_MS;
+  const isDone = orders === "none" || (!order && !error);
   useEffect(() => {
-    // Each answer is a new object, and starts the next wait.
-    if (!isMoving || !orders) return;
+    if (isDone || answers === 0) return;
     const timer = setTimeout(read, pause);
     return () => clearTimeout(timer);
-  }, [isMoving, orders, read, pause]);
+  }, [isDone, answers, read, pause]);
 
   return { orders, order, error, read };
 }
@@ -67,23 +79,28 @@ const FAILURES = {
   unavailable: "Shopify does not answer. Primrow tries again.",
 };
 
+const END_NEEDS_PERMISSION = "It gives the old order back when it has the permission.";
+
 interface ThemeOrderProps {
   callServer: CallServer;
   canEdit: boolean;
   /** Absent outside of the Shopify admin, because only Shopify can ask the merchant. */
   askPermission: AskPermission | undefined;
   collectionId: string;
+  /** Tells about work that failed after the person selected a different list. */
+  onLost: (message: string) => void;
 }
 
 /** Gives the collection page of the Shopify theme the order of the published rules, or stops it. */
 export function ThemeOrder(props: ThemeOrderProps) {
-  const { callServer, canEdit, askPermission, collectionId } = props;
+  const { callServer, canEdit, askPermission, collectionId, onLost } = props;
   const { orders, order, error: readError, read } = useOrder(callServer, collectionId);
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   /** The person opens and closes it. Before that, only a problem opens it. */
   const [isOpen, setIsOpen] = useState<boolean>();
   const summary = useRef<HTMLElement>(null);
+  const tellLost = useLost(onLost);
 
   if (orders === "none") return null;
   const { state, failure } = order ?? {};
@@ -97,26 +114,52 @@ export function ThemeOrder(props: ThemeOrderProps) {
     try {
       await work();
     } catch (error) {
-      setError((error as Error).message);
+      const { message } = error as Error;
+      setError(message);
+      tellLost(`Order in your Shopify theme: ${message}`);
     }
     await read();
     setIsBusy(false);
-    // The button that the person used can go away.
-    summary.current?.focus({ preventScroll: true });
+    // The button that the person used can go away. A person can also work at a different place now.
+    const { activeElement, body } = document;
+    if (activeElement === body || summary.current?.parentElement?.contains(activeElement)) {
+      summary.current?.focus({ preventScroll: true });
+    }
   }
   const path = `/v1/collection-orders/${encodeURIComponent(collectionId)}`;
-  const change = (method: "PUT" | "DELETE") =>
+  /** Gives false when the merchant refused. */
+  async function getPermission() {
+    if (isPermitted || !askPermission) return true;
+    return askPermission().catch(() => {
+      // The error of App Bridge is only a technical text.
+      throw new Error("Shopify did not ask for the permission. Load this page again.");
+    });
+  }
+  const turnOn = () =>
     run(async () => {
-      if (!isPermitted && askPermission && !(await askPermission())) {
+      if (!(await getPermission())) {
         throw new Error("Without this permission, nothing changes in Shopify.");
       }
-      await callServer(method, path);
+      await callServer("PUT", path);
     });
-  const turnOn = () => change("PUT");
-  const turnOff = () => change("DELETE");
+  /** The server must know the wish of the merchant also without the permission. */
+  const turnOff = () =>
+    run(async () => {
+      await callServer("DELETE", path);
+      // After a refusal, the state tells that the server waits for the permission.
+      if (isPermitted || !(await getPermission())) return;
+      // The next try of the server can be late. The order can also be gone now.
+      await callServer("DELETE", path).catch((error) => {
+        if (!(error instanceof ServerError && error.status === 404)) throw error;
+      });
+    });
 
   const mayAsk = isPermitted || askPermission !== undefined;
-  const problem = error ?? readError ?? (failure && FAILURES[failure]);
+  const isEndWaiting = state === "ending" && failure === "not_permitted";
+  const problem =
+    error ??
+    readError ??
+    (failure && FAILURES[failure] + (isEndWaiting ? ` ${END_NEEDS_PERMISSION}` : ""));
   return (
     <details
       aria-labelledby="theme-order"
