@@ -57,11 +57,14 @@ function keepChildren(parent, keys, create) {
     if (!old.has(key)) parent.append(child);
     return child;
   });
-  if (hadFocus && !parent.contains(document.activeElement)) {
-    parent.tabIndex = -1;
-    parent.focus();
-  }
+  if (hadFocus && !parent.contains(document.activeElement)) moveFocus(parent);
   return children;
+}
+
+/** The next key of the shopper must operate near the element that goes away. @param {HTMLElement} to */
+function moveFocus(to) {
+  to.tabIndex = -1;
+  to.focus();
 }
 
 /** @param {object} properties */
@@ -86,19 +89,17 @@ export function renderFilters(element, all, { searchParams }) {
   if (!form) return;
   const texts = element.dataset;
   const { selected, names } = readFilters(searchParams);
-  // No product of this list has a value. A price has no values, but the shopper can change it.
-  const filters = all.filter(({ values }) => values?.length !== 0);
 
   const groups = keepChildren(
     form,
-    filters.map(({ filter }) => filter),
+    all.map(({ filter }) => filter),
     () => {
       const group = document.createElement("fieldset");
       group.append(document.createElement("legend"));
       return group;
     },
   );
-  for (const [at, { filter: name, label, values, min, max }] of filters.entries()) {
+  for (const [at, { filter: name, label, values, min, max }] of all.entries()) {
     const group = groups[at];
     if (!group) continue;
     const short = name.slice(PREFIX.length);
@@ -139,6 +140,11 @@ export function renderFilters(element, all, { searchParams }) {
         text.textContent = (index === 0 ? texts.min : texts.max) ?? "";
       }
     }
+    // No product of this list has a value. The filter keeps its place for the next list. A price has
+    // no values, but the shopper can change it.
+    const isEmpty = values?.length === 0;
+    if (isEmpty && group.contains(document.activeElement)) moveFocus(form);
+    group.hidden = isEmpty;
   }
 
   const count = element.querySelector("[data-part=selected]");
@@ -149,7 +155,7 @@ export function renderFilters(element, all, { searchParams }) {
     clear.href = location.pathname + withoutFilters(searchParams);
   }
   // A link can have a filter that the store does not show.
-  element.hidden = filters.length === 0 && selected.length === 0;
+  element.hidden = groups.every(({ hidden }) => hidden) && selected.length === 0;
 }
 
 /** @param {URLSearchParams} old */
