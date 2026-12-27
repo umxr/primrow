@@ -12,6 +12,7 @@ import {
   type MerchantOrder,
   readInMerchantOrder,
   readMerchantOrders,
+  type SavedOrder,
   updateMerchantOrder,
 } from "./collection-order.ts";
 import { describeError, isAboutData } from "./errors.ts";
@@ -235,7 +236,7 @@ async function readOrdered(
   { step, plan }: FileState,
   all: Group[],
 ) {
-  const orders = new Map<string, { saved: MerchantOrder; order: MerchantOrder }>();
+  const orders = new Map<string, { saved: SavedOrder; order: MerchantOrder }>();
   if (step === "products") return { groups: all, orders };
   const ids = all.map(({ id }) => id);
   const groups = [...all];
