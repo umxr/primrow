@@ -224,6 +224,29 @@ describe("the permitted actions", () => {
   });
 });
 
+it("refuses a very large body on each endpoint that a person can use", async () => {
+  const { send } = await shopWithRoles();
+  const answer = await fetch(`${server.url}/openapi.json`);
+  const { paths } = (await answer.json()) as {
+    paths: Record<string, Record<string, { security?: object[]; requestBody?: object }>>;
+  };
+  const withBody = Object.entries(paths).flatMap(([path, methods]) =>
+    Object.entries(methods)
+      .filter(
+        ([, one]) => one.requestBody && one.security?.some((name) => "shopifyIdToken" in name),
+      )
+      .map(([method]) => [method.toUpperCase(), path.replace(/\{\w+\}/, "1")] as const),
+  );
+  expect(withBody.length).toBeGreaterThan(5);
+  const statuses = await Promise.all(
+    withBody.map(async ([method, path]) => {
+      const { status } = await send(OWNER, method, path, { text: "x".repeat(2_000_000) });
+      return [method, path, status];
+    }),
+  );
+  expect(statuses).toEqual(withBody.map((one) => [...one, 413]));
+});
+
 describe("a change of a role", () => {
   it("operates immediately, in both directions", async () => {
     const { send, setRole } = await shopWithRoles();
