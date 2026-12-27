@@ -338,7 +338,7 @@ it("filters the products, and keeps the filters in the address", async () => {
   await vi.waitFor(() => expect(page.url()).not.toContain("price.max"), WAIT);
   expect(loads).toHaveLength(2);
 
-  // A new filter starts at the first page, and keeps the order. The store does not show tags.
+  // A new filter starts at the first page, and keeps the order.
   await go("/collections/all?page=2&sort=price_asc&filter.type=");
   await page.getByLabel("Example (53)").check();
   await vi.waitFor(() => expect(page.url()).toContain("filter.vendor=Example"), WAIT);
@@ -392,6 +392,57 @@ it("does not use a number before the shopper completes it", async () => {
   await pause(300);
   expect(page.url()).toBe(`${shop.url}/collections/summer`);
   expect(await min.inputValue()).toBe("");
+});
+
+it("moves a range of prices up and down", async () => {
+  await go("/collections/summer?filter.price.min=90&filter.price.max=98");
+  await waitForTitles([ATTACK]);
+  const prices = page.getByRole("group", { name: "Prix" });
+  const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
+  // The name of a field is above it, and not above the other field.
+  for (const [name, field] of [
+    ["Minimum", min],
+    ["Maximum", max],
+  ] as const) {
+    const [text, place] = [await prices.getByText(name).boundingBox(), await field.boundingBox()];
+    expect((text?.y ?? 0) + (text?.height ?? 0)).toBeLessThanOrEqual((place?.y ?? 0) + 1);
+  }
+  requests = [];
+  await min.fill("99");
+  await page.keyboard.press("Tab");
+  await pause(300);
+  // The lowest price is above the highest price now, but the shopper is not ready.
+  expect(requests).toEqual([]);
+  await page.keyboard.type("2000");
+  await page.keyboard.press("Enter");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  expect(page.url()).toContain("?filter.price.min=99&filter.price.max=2000");
+  expect(requests).toHaveLength(1);
+
+  await max.fill("98");
+  await page.keyboard.press("Shift+Tab");
+  await pause(300);
+  await page.keyboard.type("90");
+  // To leave the two fields is sufficient.
+  await page.keyboard.press("Shift+Tab");
+  await waitForTitles([ATTACK]);
+  expect(page.url()).toContain("?filter.price.min=90&filter.price.max=98");
+
+  // A click on the name of the other field.
+  await min.fill("99");
+  await prices.getByText("Maximum").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("2000");
+  await page.getByLabel(/^En stock/).check();
+  await waitForTitles(["Linen shirt"]);
+  expect(page.url()).toContain("?filter.price.min=99&filter.price.max=2000&filter.available=true");
+  // The shopper leaves the fields with exchanged numbers.
+  await min.fill("3000");
+  await page.getByRole("heading", { name: "Products" }).click();
+  await vi.waitFor(() => expect(page.url()).toContain("price.min=2000"), WAIT);
+  expect(page.url()).toContain("price.max=3000");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect([await min.inputValue(), await max.inputValue()]).toEqual(["2000", "3000"]);
 });
 
 it("keeps the place in a long list of values, and the focus", async () => {
@@ -464,7 +515,28 @@ it("sends only values that Primrow accepts", async () => {
   await page.getByRole("status").getByText("Produits : 50").waitFor();
   expect(await page.getByLabel("En stock").isDisabled()).toBe(true);
   expect(await page.getByLabel("Tag 59 (1)").isEnabled()).toBe(true);
+  expect([await min.isDisabled(), await max.isDisabled()]).toEqual([true, true]);
   expect(loads).toHaveLength(2);
+  // Two clicks before the answer.
+  await page.goBack();
+  await page.getByRole("status").getByText("Produits : 49").waitFor();
+  await delay(/v1/, 300);
+  await page.getByLabel("Tag 59 (1)").check();
+  await page.getByLabel(/^En stock/).click();
+  await page.getByRole("status").getByText("Produits : 50").waitFor();
+  expect(page.url()).not.toContain("available");
+  expect(await page.getByLabel(/^En stock/).isChecked()).toBe(false);
+  expect(loads).toHaveLength(2);
+  // 10 filters at most.
+  const others = Array.from({ length: 9 }, (_, at) => `filter.option.Size+${at}=M`);
+  await go(`/collections/summer?${others.join("&")}`);
+  await page.getByText("Filtres (9)").waitFor();
+  expect(await min.isEnabled()).toBe(true);
+  await min.fill("1");
+  await min.press("Enter");
+  await page.getByText("Filtres (10)").waitFor();
+  expect(await max.isEnabled()).toBe(true);
+  expect(await page.getByLabel(/^En stock/).isDisabled()).toBe(true);
 });
 
 it("lets the shopper remove a filter that the store does not show", async () => {
@@ -554,6 +626,15 @@ it("shows the products of Shopify after a click that does not leave the page", a
 it("does not load the page again when a theme removes the block", async () => {
   await go("/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  // The browser sends an event for the text that is not complete.
+  await page.getByLabel("Minimum").pressSequentially("15");
+  requests = [];
+  await page.locator("primrow-results").evaluate((one) => one.remove());
+  await pause(300);
+  expect(requests).toEqual([]);
+  expect(page.url()).toBe(`${shop.url}/collections/summer`);
+  await page.reload();
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   await context.route(`${server.url}/**`, () => {});
   await page.getByRole("combobox").selectOption("price_asc");
   loads = [];
@@ -602,7 +683,10 @@ it("goes to a different search, also from that search", async () => {
   await waitForTitles(linen);
   expect(page.url()).toBe(`${shop.url}/search?q=linen`);
   // A different script can use the same name.
-  for (const value of ["null", "{}", "[null]", "5", "text"]) {
+  const minute = 60_000;
+  // An old redirect does not count, also when the clock of the shopper changed.
+  const old = [-minute, minute].map((time) => JSON.stringify([["linen", Date.now() + time]]));
+  for (const value of ["null", "{}", "[null]", "5", "text", ...old]) {
     await page.evaluate((one) => sessionStorage.setItem("primrow:redirects", one), value);
     loads = [];
     await page.evaluate(() => location.assign("/search?q=sale"));
