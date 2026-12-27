@@ -63,8 +63,11 @@ function chooseMarkets(rows: Row[]): StoreMarkets {
     if (!next) return undefined;
     const before = byId.get(old?.byCountry[code ?? ""] ?? old?.fallback ?? "");
     const full = [next, before, findComplete(code)].find((row) => row?.isComplete);
-    // Each of the others has a part of the products at most.
-    return (full ?? (next.isSaved ? next : (before ?? next))).id;
+    if (full) return full.id;
+    // Each of the others can have only a part of the products. The old market is longer in the index,
+    // but the import moves the products out of a removed one.
+    const isEmptied = next.isSaved && !before?.countries;
+    return (isEmptied ? next : (before ?? next)).id;
   };
   const codes = [
     ...rows.flatMap(({ countries }) => countries ?? []),
