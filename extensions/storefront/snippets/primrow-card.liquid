@@ -1,0 +1,35 @@
+{%- comment -%}
+  One product. The parameter `item` is a product of Shopify. Without it, this is the template for the
+  products of Primrow, and the script fills each `data-field` or removes it.
+{%- endcomment -%}
+<li class="primrow-card">
+  {%- if item == nil or item.featured_image -%}
+    <img
+      class="primrow-card__image"
+      data-field="image"
+      alt="{{ item.featured_image.alt | escape }}"
+      loading="lazy"
+      sizes="(min-width: 48rem) 25vw, 50vw"
+      {% if item %}
+        src="{{ item.featured_image | image_url: width: 600 }}"
+        width="{{ item.featured_image.width }}"
+        height="{{ item.featured_image.height }}"
+      {% endif %}
+    >
+  {%- endif -%}
+  <h3 class="primrow-card__title">
+    <a class="primrow-card__link" data-field="link" href="{{ item.url }}">
+      <span data-field="title">{{ item.title | escape }}</span>
+    </a>
+  </h3>
+  <p>
+    {% if item == nil or item.price_varies %}<span data-field="from">{{ 'card.from' | t }}</span>{% endif %}
+    <span data-field="price">{{ item.price | money }}</span>
+    {% if item == nil or item.compare_at_price > item.price %}
+      <s data-field="compareAt">{{ item.compare_at_price | money }}</s>
+    {% endif %}
+  </p>
+  {% if item == nil or item.available == false %}
+    <p data-field="soldOut">{{ 'card.sold_out' | t }}</p>
+  {% endif %}
+</li>

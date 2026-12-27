@@ -1,0 +1,109 @@
+{%- comment -%}
+  The products of a search or a collection. The page always contains the products of Shopify. The
+  shopper sees them when Primrow does not answer in time, and without JavaScript.
+{%- endcomment -%}
+{%- liquid
+  assign connection = app.metafields.primrow.connection.value
+  assign limit = block.settings.limit
+  assign is_search = false
+  if request.page_type == 'search'
+    assign is_search = true
+  endif
+-%}
+<primrow-results
+  data-url="{{ connection.url | escape }}"
+  data-key="{{ connection.key | escape }}"
+  data-country="{{ localization.country.iso_code }}"
+  data-locale="{{ localization.language.iso_code }}"
+  data-root="{{ routes.root_url }}"
+  data-limit="{{ limit }}"
+  data-timeout="2000"
+  {% unless is_search %}data-collection="gid://shopify/Collection/{{ collection.id }}"{% endunless %}
+  {{ block.shopify_attributes }}
+>
+  {%- if connection.url != blank -%}
+    <link rel="preconnect" href="{{ connection.url | escape }}" crossorigin>
+    <script type="module" src="{{ 'primrow-results.js' | asset_url }}"></script>
+    <script>
+      {
+        const own = document.currentScript.parentElement;
+        own.dataset.state = "loading";
+        // The script of Primrow can also be missing.
+        setTimeout(() => {
+          if (own.dataset.state === "loading") own.dataset.state = "shop";
+        }, 2500);
+      }
+    </script>
+  {%- elsif request.design_mode -%}
+    <p>Open the Primrow app one time to connect this block. The shoppers see the products of Shopify now.</p>
+  {%- endif -%}
+  <div data-part="primrow">
+    <div class="primrow-bar">
+      <p
+        role="status"
+        tabindex="-1"
+        data-part="status"
+        data-some="{{ 'results.some' | t: number: 0 | escape }}"
+        data-none="{{ 'results.none' | t | escape }}"
+      ></p>
+      <label>
+        {{ 'results.sort' | t }}
+        <select data-part="sort" autocomplete="off">
+          <option value="">
+            {%- if is_search %}{{ 'results.relevance' | t }}{% else %}{{ 'results.featured' | t }}{% endif -%}
+          </option>
+          <option value="price_asc">{{ 'results.price_asc' | t }}</option>
+          <option value="price_desc">{{ 'results.price_desc' | t }}</option>
+        </select>
+      </label>
+    </div>
+    <p data-part="partial" hidden>{{ 'results.partial' | t }}</p>
+    <ul class="primrow-grid" role="list" data-part="products" aria-label="{{ 'results.products' | t | escape }}"></ul>
+    <nav class="primrow-pages" data-part="pages" aria-label="{{ 'results.pages' | t | escape }}">
+      <a data-part="previous" href="?" rel="prev" hidden>{{ 'results.previous' | t }}</a>
+      <a data-part="next" href="?" rel="next" hidden>{{ 'results.next' | t }}</a>
+    </nav>
+    <template data-part="card">{% render 'primrow-card' %}</template>
+  </div>
+  <div data-part="shop">
+    {%- if is_search -%}
+      {%- paginate search.results by limit -%}
+        <ul class="primrow-grid" role="list" aria-label="{{ 'results.products' | t | escape }}">
+          {%- for item in search.results -%}
+            {%- if item.object_type == 'product' -%}{% render 'primrow-card', item: item %}{%- endif -%}
+          {%- endfor -%}
+        </ul>
+        {% render 'primrow-pages', paginate: paginate %}
+      {%- endpaginate -%}
+    {%- else -%}
+      {%- paginate collection.products by limit -%}
+        <ul class="primrow-grid" role="list" aria-label="{{ 'results.products' | t | escape }}">
+          {%- for item in collection.products -%}
+            {% render 'primrow-card', item: item %}
+          {%- endfor -%}
+        </ul>
+        {% render 'primrow-pages', paginate: paginate %}
+      {%- endpaginate -%}
+    {%- endif -%}
+  </div>
+</primrow-results>
+
+{% schema %}
+{
+  "name": "Primrow products",
+  "target": "section",
+  "stylesheet": "primrow.css",
+  "enabled_on": { "templates": ["search", "collection"] },
+  "settings": [
+    {
+      "type": "range",
+      "id": "limit",
+      "label": "Products on one page",
+      "min": 12,
+      "max": 48,
+      "step": 4,
+      "default": 24
+    }
+  ]
+}
+{% endschema %}

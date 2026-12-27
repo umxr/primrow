@@ -1,0 +1,17 @@
+{
+  "results": {
+    "products": "Produits",
+    "some": "Produits : {{ number }}",
+    "none": "Aucun produit trouvé",
+    "partial": "Aucun produit ne contient tous ces mots. Ces produits en contiennent certains.",
+    "sort": "Trier par",
+    "relevance": "Pertinence",
+    "featured": "En vedette",
+    "price_asc": "Prix : croissant",
+    "price_desc": "Prix : décroissant",
+    "pages": "Pages",
+    "previous": "Page précédente",
+    "next": "Page suivante"
+  },
+  "card": { "from": "À partir de", "sold_out": "Épuisé" }
+}
