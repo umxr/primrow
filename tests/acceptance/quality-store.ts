@@ -119,11 +119,11 @@ export const SEARCHES: Expectation[] = [
   },
   { q: "ski", best: ["Ski Gloves", "Ski Goggles"] },
   // The brand
-  { q: "fellside jacket", best: ["Waterproof Rain Jacket", "Down Puffer Jacket"] },
-  { q: "paceline shorts", best: ["Running Shorts"] },
-  { q: "rivet jeans", best: JEANS },
+  { q: "fellmarrow jacket", best: ["Waterproof Rain Jacket", "Down Puffer Jacket"] },
+  { q: "pacewren shorts", best: ["Running Shorts"] },
+  { q: "rivetsome jeans", best: JEANS },
   {
-    q: "barista lab",
+    q: "baristowe lab",
     best: [
       "Espresso Machine",
       "French Press Coffee Maker",

@@ -3,26 +3,56 @@
 import {
   createCatalog,
   createKeys,
+  createMarkets,
   createRuleSets,
   createStoreFilters,
+  inTransaction,
+  type KeyType,
   migrate,
   type StoreId,
+  tryLock,
 } from "@primrow/core";
 import pg from "pg";
 import { filters, MARKET, products, published } from "./catalogue.ts";
 
-const LOCALE = "en";
+const KEY_SETTINGS = { VITE_PRIMROW_KEY: "public", PRIMROW_SECRET_KEY: "secret" } as const;
 
-async function seed(pool: pg.Pool, id: string | undefined) {
-  await migrate(pool);
-  const catalog = createCatalog(pool);
-  // Docker Compose gives an empty text for a setting that does not exist.
-  const storeId = (id as StoreId) || (await catalog.createStore({ defaultLocale: LOCALE }));
-  const store = catalog.forStore(storeId);
-  if (!(await store.readDefaultLocale())) throw new Error(`The store ${storeId} does not exist`);
-  // After a failure, the next run can continue with this store.
-  console.log(`DEMO_STORE_ID=${storeId}`);
+/** The market of the demo is the mark of its stores, so a store must never exist without it. */
+const createStore = (pool: pg.Pool) =>
+  inTransaction(pool, async (client) => {
+    const catalog = createCatalog(pool);
+    const storeId = await catalog.createStore({ defaultLocale: "en" }, client);
+    await catalog.forStore(storeId, client).saveMarkets([MARKET], MARKET.countries[0]);
+    return storeId;
+  });
 
+/** A wrong ID must not replace the products of a merchant. */
+async function requireDemoStore(pool: pg.Pool, storeId: StoreId) {
+  if (!(await createCatalog(pool).forStore(storeId).readDefaultLocale())) {
+    throw new Error(`The store ${storeId} does not exist`);
+  }
+  const markets = await createMarkets(pool).list(storeId);
+  if (!markets.some(({ id }) => id === MARKET.id)) {
+    throw new Error(`The store ${storeId} is not a store of the demo`);
+  }
+}
+
+/** Only a new key can replace a lost one, because the database has only the hash of a secret key. */
+async function writeMissingKeys(pool: pg.Pool, storeId: StoreId) {
+  const keys = createKeys(pool);
+  const isUsable = async (key: string, type: KeyType) => {
+    const owner = await keys.findOwner(key);
+    return owner?.storeId === storeId && owner.type === type;
+  };
+  for (const [setting, type] of Object.entries(KEY_SETTINGS)) {
+    if (await isUsable(process.env[setting] ?? "", type)) continue;
+    const { key } = await keys.create(storeId, { type, name: "Demo" });
+    console.log(`${setting}=${key}`);
+  }
+}
+
+async function writeContents(pool: pg.Pool, storeId: StoreId) {
+  const store = createCatalog(pool).forStore(storeId);
   const { rows } = await pool.query("select now()");
   await store.saveMarkets([MARKET], MARKET.countries[0]);
   await store.saveProducts(products);
@@ -33,17 +63,37 @@ async function seed(pool: pg.Pool, id: string | undefined) {
   const ruleSets = createRuleSets(pool);
   const { version } = await ruleSets.saveDraft(storeId, published);
   await ruleSets.publish(storeId, version);
-
-  const keys = createKeys(pool);
-  if ((await keys.list(storeId)).length > 0) return;
-  const { key: publicKey } = await keys.create(storeId, { type: "public", name: "Demo" });
-  const { key: secretKey } = await keys.create(storeId, { type: "secret", name: "Demo" });
-  console.log(`VITE_PRIMROW_KEY=${publicKey}\nPRIMROW_SECRET_KEY=${secretKey}`);
 }
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+async function seed(pool: pg.Pool) {
+  await migrate(pool);
+  // Docker Compose gives an empty text for a setting that does not exist.
+  const known = process.env.DEMO_STORE_ID as StoreId | undefined;
+  if (known) await requireDemoStore(pool, known);
+  const storeId = known || (await createStore(pool));
+
+  const lock = await tryLock(pool, "import", storeId);
+  if (!lock) throw new Error(`A different run changes the store ${storeId} now`);
+  try {
+    // After a failure, the next run can continue with this store.
+    console.log(`DEMO_STORE_ID=${storeId}`);
+    await writeMissingKeys(pool, storeId);
+    await writeContents(pool, storeId);
+  } finally {
+    await lock.release();
+  }
+}
+
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) {
+  console.error("DATABASE_URL is missing. It is the address of the database.");
+  process.exit(1);
+}
+const pool = new pg.Pool({ connectionString });
+// Without a listener, a lost connection stops the process. The active query also rejects.
+pool.on("error", () => {});
 try {
-  await seed(pool, process.env.DEMO_STORE_ID);
+  await seed(pool);
 } catch (error) {
   const { message, code } = error as Error & { code?: string };
   // A refused connection has a code and no message.

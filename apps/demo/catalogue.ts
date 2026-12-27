@@ -1,14 +1,14 @@
 import type { Market, Product, RuleSet, StoreFilter } from "@primrow/core";
 import { PRODUCTS, type Row } from "./products.ts";
 
-/** One market for all countries, so that each visitor sees the products. */
-export const MARKET = { id: "world", currency: "GBP", countries: ["GB"] } satisfies Market;
+/** One market for all countries, so that each visitor sees the products. `seed.ts` needs its ID. */
+export const MARKET = { id: "primrow-demo", currency: "GBP", countries: ["GB"] } satisfies Market;
 
 /** The picture and the usual price of each product type. An emoji needs no licence for a picture. */
 const TYPES: Record<string, [picture: string, price: number]> = {
   Bags: ["👜", 65],
   Bedding: ["🛏️", 70],
-  Belts: ["🟤", 35],
+  Belts: ["🪢", 35],
   Blouses: ["👚", 85],
   Boots: ["🥾", 120],
   Bottles: ["🍶", 28],
@@ -68,6 +68,14 @@ const TYPES: Record<string, [picture: string, price: number]> = {
   Weights: ["🏋️", 90],
   Yoga: ["🧘", 30],
 };
+/** For products that would look the same in one list, or would have a strange price. */
+const SPECIAL: typeof TYPES = {
+  "Burr Coffee Grinder": ["⚙️", 95],
+  "Coffee Beans Dark Roast 1 kg": ["🫘", 16],
+  "Espresso Machine": ["☕", 240],
+  "French Press Coffee Maker": ["🫖", 32],
+  "Stoneware Mug Set of 4": ["🍵", 32],
+};
 const SOLD_OUT = new Set([
   "Linen Blend Shirt Dress",
   "Suede Loafers",
@@ -80,7 +88,7 @@ const SOLD_OUT = new Set([
 const text = (en: string) => ({ en });
 
 function toProduct([title, type, vendor, tags, description, options]: Row, index: number) {
-  const usual = TYPES[type];
+  const usual = SPECIAL[title] ?? TYPES[type];
   if (!usual) throw new Error(`The product type "${type}" has no picture and no price`);
   const [picture, price] = usual;
   const handle = title
