@@ -2462,6 +2462,13 @@ export interface components {
             /** @description The draft that gave this list */
             draft: {
                 /**
+                 * @description The rules of this list that operate only at a different time
+                 * @example [
+                 *       5
+                 *     ]
+                 */
+                otherTimes: number[];
+                /**
                  * @description The rules that operate in this list, as places in the `rules` of the draft. The first place is 0
                  * @example [
                  *       0,

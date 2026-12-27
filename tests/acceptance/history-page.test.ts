@@ -374,6 +374,41 @@ it("tells why it does not know the changes of the oldest version", async () => {
   expect(await entry(102).getByText("Changes", { exact: true }).count()).toBe(1);
 });
 
+it("tells that a version is gone, at the first and at the second click", async () => {
+  const shop = await newShop();
+  await shop.publish([{ queries: ["shirt"], pin: products(3) }]);
+  await shop.publish([{ queries: ["shirt"], pin: products(2) }]);
+  const of = (version: number) => ({
+    version,
+    publishedAt: "2027-01-01T09:00:00.000Z",
+    changedBy: [],
+  });
+  let versions = [of(9), of(8), of(7)];
+  await page.route("**/v1/rules/versions", (route) => route.fulfill({ json: { versions } }));
+  await open(shop);
+  await waitForVersions(9, 8, 7);
+  const heading = page.getByRole("heading", { name: "History", exact: true });
+  const isOnHeading = () => heading.evaluate((element) => element === document.activeElement);
+  // The server keeps 100 versions. Each new one removes the oldest one.
+  await button("Bring version 8 back").click();
+  await button("Keep the rules").waitFor();
+  versions = [of(10), of(9), of(8)];
+  await button("Bring version 7 back").click();
+  await page.getByRole("alert").getByText("Version 7 is gone").waitFor();
+  await waitForVersions(10, 9, 8);
+  expect(await button("Keep the rules").count()).toBe(0);
+  await vi.waitFor(async () => expect(await isOnHeading()).toBe(true));
+
+  await button("Bring version 8 back").click();
+  // The page reads the list before it asks.
+  await button("Confirm: bring version 8 back").waitFor();
+  versions = [of(11), of(10), of(9)];
+  await button("Confirm: bring version 8 back").click();
+  await page.getByRole("alert").waitFor();
+  await waitForVersions(11, 10, 9);
+  await vi.waitFor(async () => expect(await isOnHeading()).toBe(true));
+});
+
 it("knows the work of a different view, and tells there when nothing came back", async () => {
   const shop = await newShop();
   await shop.publish([{ queries: ["shirt"], pin: products(3) }]);

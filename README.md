@@ -376,7 +376,7 @@ The address must start with `https://` and be on the public internet. Thus a mer
 
 These endpoints give a screen what it needs. They accept a secret key, and each person who can open the page of the app. A public key gets status 403, and a page of a different site gets no access.
 
-- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. `draft` tells the version of the draft, and which of its rules operate in the list.
+- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. `draft` tells the version of the draft, and which of its rules operate in the list. `otherTimes` are the rules of the list that operate only at a different time.
 - `/v1/store` gives the default language and the markets. When there is a market for all other countries, it is the first one.
 - `/v1/collections` finds collections by a part of the title in `q`. It has `page` and `limit`, as a search.
 - `/v1/products?id=...&id=...` gives the titles of 100 products at most, also of drafts, because a rule contains only their IDs.

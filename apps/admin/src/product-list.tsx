@@ -2,6 +2,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useAnswer } from "./answer.ts";
 import { Conditions } from "./conditions.tsx";
 import { hasMore, type Preview, type useList, type View } from "./list.ts";
+import { Plans } from "./plans.tsx";
 import { type Place, ProductCard } from "./product-card.tsx";
 import {
   type Action,
@@ -15,6 +16,7 @@ import {
   setAction,
 } from "./rules.ts";
 import type { CallServer } from "./server.ts";
+import type { Times } from "./times.ts";
 
 interface NamedListProps {
   title: string;
@@ -107,13 +109,16 @@ interface ProductListProps extends Pick<ReturnType<typeof useList>, "change" | "
   /** The state of the draft, and the button to publish it. */
   children: ReactNode;
   onMore: () => void;
+  onPlan: (plan: Times | undefined) => void;
 }
 
 /** One collection or one search, and all that its rule does. */
 export function ProductList(props: ProductListProps) {
-  const { callServer, locale, canEdit, view, change, isBusy, children, onMore } = props;
+  const { callServer, locale, canEdit, view, change, isBusy, children, onMore, onPlan } = props;
   const { products, total, rules, others, wanted, values } = view;
   const { own, shared } = rules;
+  /** A plan or the rule for all times is not here, because the person can select it. */
+  const fixed = shared.filter((rule) => !view.plans.includes(rule) && rule !== view.usual);
   const [dragged, setDragged] = useState<string>();
   const [target, setTarget] = useState<Place>();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -159,6 +164,7 @@ export function ProductList(props: ProductListProps) {
         {nameOf(wanted.list)}
       </h2>
       {children}
+      <Plans {...{ view, canEdit, change }} onSelect={onPlan} />
       {view.redirect && (
         <p className="note">
           Shoppers go to {view.redirect} for this text, and do not see these products.
@@ -167,10 +173,10 @@ export function ProductList(props: ProductListProps) {
       {view.partial && (
         <p className="note">No product has all words, so these have only some of them.</p>
       )}
-      {shared.length > 0 && (
+      {fixed.length > 0 && (
         <p className="note">
           Other rules also operate here, and you cannot change them on this page:{" "}
-          {shared.map(({ name }) => name ?? "a rule without a name").join(", ")}.
+          {fixed.map(({ name }) => name ?? "a rule without a name").join(", ")}.
         </p>
       )}
       <p className="detail">

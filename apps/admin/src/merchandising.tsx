@@ -103,7 +103,7 @@ function Lists({
   /** After an error, the old list must not stay below the name of the list that the person selected. */
   const isOther =
     view?.wanted.market !== wanted?.market ||
-    JSON.stringify(view?.wanted.list) !== JSON.stringify(list);
+    JSON.stringify([view?.wanted.list, view?.wanted.plan]) !== JSON.stringify([list, wanted?.plan]);
   const shown = error && isOther ? undefined : view;
   return (
     <>
@@ -151,7 +151,9 @@ function Lists({
           // The fields of a list belong to this list only.
           key={JSON.stringify(shown.wanted.list)}
           {...{ callServer, locale, canEdit, view: shown, change, isBusy }}
-          onMore={() => setWanted({ ...shown.wanted, pages: shown.wanted.pages + 1 })}
+          // The person can select a market before its list comes.
+          onPlan={(plan) => setWanted({ ...shown.wanted, market, plan, pages: 1 })}
+          onMore={() => setWanted({ ...shown.wanted, market, pages: shown.wanted.pages + 1 })}
         >
           <DraftBar {...{ canEdit, isPublished, canPublish, publish, error }} />
         </ProductList>

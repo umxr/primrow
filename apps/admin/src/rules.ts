@@ -1,8 +1,10 @@
+import { isPlan, isSameTime, type Times } from "./times.ts";
+
 /** The products of a rule: these IDs, or each product with one of the values. */
 export type RuleProducts = { products: string[] } | { filter: string; values: string[] };
 export type Condition = Extract<RuleProducts, { filter: string }>;
 
-export interface Rule {
+export interface Rule extends Times {
   name?: string;
   queries?: string[];
   collections?: string[];
@@ -10,9 +12,6 @@ export interface Rule {
   boost?: RuleProducts[];
   bury?: RuleProducts[];
   hide?: RuleProducts[];
-  /** The rule operates only between these times. */
-  startsAt?: string;
-  endsAt?: string;
 }
 
 export type Synonym = { words: string[] } | { from: string[]; to: string[] };
@@ -40,7 +39,7 @@ export type Action = "pin" | GroupAction;
 
 /** The rules of the store, as one list needs them. */
 export interface ListRules {
-  /** The rule for this list and for no other one, at all times. The page changes only this rule. */
+  /** The rule for this list and for no other one, at the selected time. The page changes only this. */
   own: Rule;
   /** All other rules of the store. */
   others: Rule[];
@@ -50,28 +49,57 @@ export interface ListRules {
   shared: Rule[];
 }
 
-/** `places` are the rules that operate in the list. Only the server knows which texts are equal. */
-export function splitRules(rules: Rule[], places: number[], list: List): ListRules {
-  const isOwn = ({ queries = [], collections = [], startsAt, endsAt }: Rule) =>
-    queries.length + collections.length === 1 && !startsAt && !endsAt;
-  const ownPlace = places.find((place) => rules[place] && isOwn(rules[place]));
+/** The rule is for one list only, so a page for this list can change it. */
+const isForOne = ({ queries = [], collections = [] }: Rule) =>
+  queries.length + collections.length === 1;
+
+/** The rules for this list and for no other one, which have a start or an end. */
+export const plansOf = (rules: Rule[], places: number[]) =>
+  places
+    .toSorted((one, other) => one - other)
+    .flatMap((place) => rules[place] ?? [])
+    .filter((rule) => isForOne(rule) && isPlan(rule));
+
+/** The rules of a list as places in the draft. Only the server knows which texts are equal. */
+export interface Places {
+  /** The rules that operate at the time of the list. */
+  rules: number[];
+  otherTimes: number[];
+}
+
+/** The own rule is that of the plan, or without a plan the one for all times. */
+export function splitRules(
+  rules: Rule[],
+  { rules: places, otherTimes }: Places,
+  list: List,
+  plan: Times = {},
+): ListRules {
+  const isOwn = (rule: Rule) => isForOne(rule) && isSameTime(rule, plan);
+  // The clock of the person can be different from that of the server.
+  const all = [...places, ...otherTimes];
+  const ownPlace = all.find((place) => rules[place] && isOwn(rules[place]));
   const others = rules.filter((_, place) => place !== ownPlace);
   const shared = places.flatMap((place) =>
     place !== ownPlace && rules[place] ? [rules[place]] : [],
   );
-  const empty: Rule =
-    "text" in list ? { queries: [list.text] } : { collections: [list.collection] };
+  const lists = "text" in list ? { queries: [list.text] } : { collections: [list.collection] };
+  const empty: Rule = { ...lists, ...plan };
   // The first rule wins, and a person who pins a product wants to see it first.
   const firstShared = shared[0] ? others.indexOf(shared[0]) : others.length;
+  const first = Math.min(ownPlace ?? others.length, firstShared);
+  // But the rule for all times stays behind each sale that is before it, also a sale of a different
+  // time. Without this, a change of today could take the first places from the next sale.
+  const sales = isPlan(plan) ? [] : plansOf(rules, all).map((sale) => others.indexOf(sale));
+  const behind = sales.filter((place) => place < (ownPlace ?? others.length));
   return {
     own: (ownPlace !== undefined && rules[ownPlace]) || empty,
     others,
     shared,
-    place: Math.min(ownPlace ?? others.length, firstShared),
+    place: Math.max(first, ...behind.map((place) => place + 1)),
   };
 }
 
-const hasAction = ({ pin = [], boost = [], bury = [], hide = [] }: Rule) =>
+export const hasAction = ({ pin = [], boost = [], bury = [], hide = [] }: Rule) =>
   pin.length + boost.length + bury.length + hide.length > 0;
 
 /** The opposite of `splitRules`. The server refuses a rule without an action. */

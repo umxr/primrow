@@ -74,6 +74,12 @@ it("counts a product one time", () => {
   ]);
 });
 
+it("knows a rule whose times have a different time zone", () => {
+  const before = [{ ...shirt, startsAt: "2027-01-01T09:00:00Z", pin: ["1"] }];
+  const after = [{ ...shirt, startsAt: "2027-01-01T10:00:00+01:00", pin: ["1", "2"] }];
+  expect(changesOf(before, after)).toEqual([expect.stringMatching(/Pin has 1 more product\.$/)]);
+});
+
 it("tells a new name, and a name that goes away", () => {
   const rule = { ...shirt, pin: ["1"] };
   expect(changesOf([rule], [{ ...rule, name: "Sale" }])).toEqual([

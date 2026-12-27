@@ -16,6 +16,7 @@ const SUMMER = { collection: "c1", title: "Summer" };
 const own: Rule = { collections: ["c1"], pin: ["a"] };
 const shared: Rule = { name: "Both", collections: ["c1", "c2"], pin: ["b"] };
 const other: Rule = { queries: ["hat"], pin: ["c"] };
+const at = (rules: number[], otherTimes: number[] = []) => ({ rules, otherTimes });
 const tag = (...values: string[]) => ({ filter: "tag", values });
 
 describe("the rules of a list", () => {
@@ -26,11 +27,11 @@ describe("the rules of a list", () => {
     ["the own one before a shared one", [own, other, shared], [0, 2]],
     ["only a shared one", [other, shared], [1]],
   ])("stay as they are without a change: %s", (_, rules, places) => {
-    expect(joinRules(splitRules(rules, places, SUMMER))).toEqual(rules);
+    expect(joinRules(splitRules(rules, at(places), SUMMER))).toEqual(rules);
   });
 
   it("have the own rule before each shared one, because the first rule wins", () => {
-    const split = splitRules([other, shared, own], [1, 2], SUMMER);
+    const split = splitRules([other, shared, own], at([1, 2]), SUMMER);
     expect(split.own).toBe(own);
     expect(split.shared).toEqual([shared]);
     expect(joinRules(split)).toEqual([other, own, shared]);
@@ -39,7 +40,7 @@ describe("the rules of a list", () => {
   it("get a new rule before the shared one, or at the end", () => {
     const pinned = { collections: ["c1"], pin: ["z"] };
     const change = (rules: Rule[], places: number[]) => {
-      const split = splitRules(rules, places, SUMMER);
+      const split = splitRules(rules, at(places), SUMMER);
       return joinRules({ ...split, own: setAction(split.own, "z", "pin") });
     };
     expect(change([other, shared], [1])).toEqual([other, pinned, shared]);
@@ -48,7 +49,7 @@ describe("the rules of a list", () => {
 
   it("have only one own rule. A second one is as a shared one", () => {
     const second = { collections: ["c1"], pin: ["b"] };
-    const split = splitRules([own, second], [0, 1], SUMMER);
+    const split = splitRules([own, second], at([0, 1]), SUMMER);
     expect([split.own, split.shared]).toEqual([own, [second]]);
   });
 
@@ -58,16 +59,44 @@ describe("the rules of a list", () => {
       { endsAt: "2027-11-30T09:00:00Z" },
     ]) {
       const plan = { ...own, ...times };
-      const split = splitRules([plan, own], [0, 1], SUMMER);
+      const split = splitRules([plan, own], at([0, 1]), SUMMER);
       expect([split.own, split.shared]).toEqual([own, [plan]]);
-      expect(splitRules([plan], [0], SUMMER).own).toEqual({ collections: ["c1"] });
+      expect(splitRules([plan], at([0]), SUMMER).own).toEqual({ collections: ["c1"] });
     }
+  });
+
+  describe("with a sale", () => {
+    const times = { startsAt: "2027-11-26T09:00:00Z", endsAt: "2027-11-30T09:00:00Z" };
+    const sale = { ...own, ...times, pin: ["s"] };
+    const pinned = (rules: Rule[], places: ReturnType<typeof at>, plan = {}) => {
+      const split = splitRules(rules, places, SUMMER, plan);
+      return joinRules({ ...split, own: setAction(split.own, "z", "pin") });
+    };
+    const more = (rule: Rule) => ({ ...rule, pin: [...(rule.pin ?? []), "z"] });
+
+    it("keep the rule for all times behind the sale, also when the sale does not operate now", () => {
+      expect(pinned([shared, sale, own], at([0, 2], [1]))).toEqual([shared, sale, more(own)]);
+      expect(pinned([shared, sale, own], at([0, 1, 2]))).toEqual([shared, sale, more(own)]);
+      const created = { collections: ["c1"], pin: ["z"] };
+      expect(pinned([shared, sale], at([0], [1]))).toEqual([shared, sale, created]);
+      // A sale behind the rule for all times is the decision of a program.
+      expect(pinned([own, sale], at([0], [1]))).toEqual([more(own), sale]);
+    });
+
+    it("put the sale that a person changes before the other rules of its time", () => {
+      const other = { ...sale, startsAt: "2027-11-25T09:00:00Z" };
+      expect(pinned([other, sale, own], at([0, 1, 2]), times)).toEqual([more(sale), other, own]);
+    });
+
+    it("find the sale also when the clock of the server is different", () => {
+      expect(splitRules([sale, own], at([1], [0]), SUMMER, times).own).toBe(sale);
+    });
   });
 
   it("keep the text of the rule when the person wrote an equal one", () => {
     const rule = { queries: ["Shirt"], pin: ["a"] };
-    expect(splitRules([rule], [0], { text: "shirts" }).own).toBe(rule);
-    expect(splitRules([], [], { text: "shirts" }).own).toEqual({ queries: ["shirts"] });
+    expect(splitRules([rule], at([0]), { text: "shirts" }).own).toBe(rule);
+    expect(splitRules([], at([]), { text: "shirts" }).own).toEqual({ queries: ["shirts"] });
   });
 });
 

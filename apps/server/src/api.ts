@@ -338,6 +338,10 @@ const Preview = SearchResults.extend({
           "The rules that operate in this list, as places in the `rules` of the draft. The first place is 0",
         example: [0, 3],
       }),
+      otherTimes: z.array(z.number().int()).openapi({
+        description: "The rules of this list that operate only at a different time",
+        example: [5],
+      }),
     })
     .openapi({ description: "The draft that gave this list" }),
 }).openapi("Preview");
@@ -877,6 +881,7 @@ export function addApi(
   /** One list of products, for the shoppers and for the preview of the merchant. */
   interface List {
     rulesOf: (active: ActiveRules, at: number) => ActiveListRules | undefined;
+    placesOf: (active: ActiveRules) => number[];
     find: (
       query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">> &
         Pick<ListQuery, "rules">,
@@ -939,7 +944,10 @@ export function addApi(
         const rule = marks?.get(product.id);
         return { ...product, ...(rule && { rule }) };
       });
-      const draft = { version: visit.rules?.version ?? 0, rules: rules?.places ?? [] };
+      const places = rules?.places ?? [];
+      const all = visit.rules ? list.placesOf(visit.rules) : [];
+      const otherTimes = all.filter((place) => !places.includes(place));
+      const draft = { version: visit.rules?.version ?? 0, rules: places, otherTimes };
       return { ...result, products, page, draft };
     });
 
@@ -948,6 +956,7 @@ export function addApi(
     { q: text, ...query }: z.infer<typeof SearchOfList>,
   ): List => ({
     rulesOf: (active, at) => (text ? active.forText(text, query.locale, at) : undefined),
+    placesOf: (active) => (text ? active.placesForText(text, query.locale) : []),
     async find(parts, { rules: active, inTurn }) {
       const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
       const all = { ...query, text, ...parts, synonyms: active?.synonyms };
@@ -961,6 +970,7 @@ export function addApi(
     query: z.infer<typeof PageOfCollection>,
   ): List => ({
     rulesOf: (active, at) => active.forCollection(collection, at),
+    placesOf: (active) => active.placesForCollection(collection),
     find: (parts, { inTurn }) =>
       engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
   });

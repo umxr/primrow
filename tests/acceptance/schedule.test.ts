@@ -56,14 +56,15 @@ const firstOf = async (path: string, query?: Record<string, string>) =>
   (await shop.get(path, query)).products[0]?.id;
 interface Preview {
   products: { id: string; rule?: string }[];
-  draft: { version: number; rules: number[] };
+  draft: { version: number; rules: number[]; otherTimes: number[] };
 }
 async function preview(path: string, query: Record<string, string>) {
   const all = new URLSearchParams({ locale: "en", country: "GB", ...query });
   const response = await shop.send("GET", `preview/${path}?${all}`);
   const body = (await response.json()) as Preview & { error?: string };
   const [first] = body.products ?? [];
-  return { status: response.status, first, rules: body.draft?.rules, error: body.error };
+  const { rules, otherTimes } = body.draft ?? {};
+  return { status: response.status, first, rules, otherTimes, error: body.error };
 }
 
 it("gives a rule to the shoppers from its start until its end, without a request of the merchant", async () => {
@@ -132,6 +133,21 @@ it("shows in the preview what shoppers get at a different time", async () => {
   expect(await firstOf(LIST, { at })).toBe(product(1));
 });
 
+it("tells in the preview which rules of the list operate only at a different time", async () => {
+  await save(
+    { ...SHIRT, startsAt: fromNow(DAY), pin: [product(3)] },
+    { queries: ["hat"], startsAt: fromNow(DAY), pin: [product(3)] },
+    { ...SHIRT, pin: [product(2)] },
+    { ...SHIRT, endsAt: fromNow(-DAY), pin: [product(1)] },
+  );
+  for (const [path, query] of [["search", { q: "Shirts" }] as const, [LIST, {}] as const]) {
+    expect(await preview(path, query)).toMatchObject({ rules: [2], otherTimes: [0, 3] });
+    const tomorrow = await preview(path, { ...query, at: fromNow(2 * DAY) });
+    expect(tomorrow).toMatchObject({ rules: [0, 2], otherTimes: [3] });
+  }
+  expect(await preview("search", {})).toMatchObject({ rules: [], otherTimes: [] });
+});
+
 it("starts at the exact time and ends before it", async () => {
   const [start, end] = ["2030-05-01T10:00:00+02:00", "2030-05-02T08:00:00Z"];
   const saved = await save({ ...SHIRT, startsAt: start, endsAt: end, pin: [product(3)] });
@@ -159,6 +175,10 @@ it("refuses times that cannot operate, and tells the reason", async () => {
   for (const wrong of ["2030-05-01", "2030-05-01T10:00:00", "2030-02-30T10:00:00Z", 1, null]) {
     expect(await refused({ startsAt: wrong })).toContain("startsAt");
   }
+  const leap = await refused({ startsAt: "2016-12-31T23:59:60Z", endsAt: time });
+  expect(leap).toContain("with a time zone");
+  expect(leap).not.toContain("after its start");
+  await refused({ startsAt: `2030-05-01T10:00:00.${"0".repeat(500)}Z` });
   // A plan of the last year can stay in the draft.
   expect((await save({ ...SHIRT, endsAt: "2020-01-01T00:00:00Z", pin: [product(1)] })).status).toBe(
     200,
