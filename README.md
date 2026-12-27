@@ -110,7 +110,7 @@ A person can also sign in at the address of your server, with a link in an email
 - **An owner can invite an address** on the page of the app, or with `POST /v1/people` with `{ "email": "...", "role": "viewer" }`. Primrow does not send an invitation, so tell the person the address of your server. `DELETE /v1/people/{id}` removes an invited person.
 - `POST /auth/link` sends the link. It operates one time, for 15 minutes. `POST /auth/session` uses it and sets a cookie for 14 days.
 - With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.
-- One client can ask for 30 links at once, and then for one each 5 seconds. A sign-in with a link or with Google also uses this limit. Behind a proxy, this needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, all people share the limit.
+- One client can ask for 30 links at once, and then for one each 5 seconds. A sign-in with a link also uses this limit. A sign-in with Google has its own limit of the same size. Behind a proxy, this needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, all people share the limit.
 
 #### Sign in with Google
 
