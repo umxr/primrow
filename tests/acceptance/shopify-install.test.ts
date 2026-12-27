@@ -144,6 +144,10 @@ const openApp = (token: string) =>
     headers: { authorization: `Bearer ${token}` },
   });
 
+/** Asks for the state of the theme, as the admin page does. */
+const readTheme = (token: string) =>
+  fetch(`${serverUrl}/shopify/theme`, { headers: { authorization: `Bearer ${token}` } });
+
 async function sendWebhook(
   app: App,
   topic: string,
@@ -227,7 +231,10 @@ it("refuses an ID token that Shopify did not make for this app", async () => {
   };
   for (const [name, token] of Object.entries(refused)) {
     expect((await openApp(token)).status, name).toBe(401);
+    expect((await readTheme(token)).status, name).toBe(401);
   }
+  // Shopify made this token, but the app is not on the shop.
+  expect((await readTheme(idToken(publicApp, shop))).status).toBe(404);
   expect(exchanges, "a refused token went to Shopify").toEqual([]);
   expect(await isStored("attacker")).toBe(false);
 });
