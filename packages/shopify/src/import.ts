@@ -350,11 +350,12 @@ async function finish(run: Run, { products, collections }: State): Promise<undef
       [run.shop, run.startedAt],
     );
     const done: State = { step: "done", products, collections };
+    // The settings can change during a long import, so the comparison comes immediately.
     await update(
       run.client,
       run,
       `state = $3, next_attempt_at = null, compare_since = started_at,
-       next_comparison_at = clock_timestamp() + interval '5 minutes'`,
+       next_comparison_at = clock_timestamp()`,
       done,
     );
   });
