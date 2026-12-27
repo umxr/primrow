@@ -92,9 +92,22 @@ it("gives Shopify a pixel only with the permission, and takes both away again", 
   expect((await track(one, "PUT"))[0]).toBe(409);
   expect(one.source.pixelWrites).toBe(0);
 
+  // The pixel needs both parts of the permission.
+  one.source.canReadEvents = "write_pixels";
+  expect(await track(one, "GET")).toEqual([200, "off"]);
+  expect((await track(one, "PUT"))[0]).toBe(409);
+  expect(one.source.pixelWrites).toBe(0);
+  expect(await track(one, "DELETE")).toEqual([204, ""]);
+  expect(one.source.canReadEvents).toBe(false);
+
   one.source.canReadEvents = true;
   expect(await track(one, "GET")).toEqual([200, "waiting"]);
-  expect(await track(one, "PUT")).toEqual([200, "on"]);
+  // Two persons can click at the same time.
+  const both = await Promise.all([track(one, "PUT"), track(one, "PUT")]);
+  expect(both).toEqual([
+    [200, "on"],
+    [200, "on"],
+  ]);
   expect(await track(one, "GET")).toEqual([200, "on"]);
   // The pixel gets nothing that the theme does not show to each shopper.
   expect(settings(one)).toEqual(JSON.parse(connection(one) ?? ""));
@@ -137,6 +150,14 @@ it("keeps the pixel correct", async () => {
 
   one.source.pixel = undefined;
   await compareUntil(one, () => expect(settings(one)).toMatchObject({ url: server.url }));
+
+  // The pixel has the address from before a change of `PUBLIC_URL`.
+  one.source.pixel = {
+    id: "1",
+    settings: JSON.stringify({ ...settings(one), url: "https://old.example.com" }),
+  };
+  expect(await track(one, "GET")).toEqual([200, "waiting"]);
+  await compareUntil(one, () => expect(settings(one).url).toBe(server.url));
 }, 90_000);
 
 it("tells when Shopify refuses, and when the server cannot make a pixel", async () => {
@@ -159,6 +180,11 @@ it("tells when Shopify refuses, and when the server cannot make a pixel", async 
   }
 }, 60_000);
 
+interface Discount {
+  currency?: string;
+  /** For the full order. The price of a line contains only a discount for this line. */
+  discount?: number;
+}
 /** What the browser of one shopper keeps. */
 type Storage = Map<string, string>;
 const VISIT = "primrow:session";
@@ -218,19 +244,28 @@ function openPage(storage: Storage) {
   return {
     addToCart: (id: string | null, quantity = 1) =>
       send("product_added_to_cart", { cartLine: { merchandise: { product: { id } }, quantity } }),
-    order: (lines: [id: string | null, quantity: number, amount: number][], currency = "GBP") =>
-      send("checkout_completed", {
+    /** The subtotal is the sum of the lines, less a discount for the full order. */
+    order: (
+      lines: [id: string | null, quantity: number, amount: number][],
+      { currency = "GBP", discount = 0, ...more }: Record<string, unknown> & Discount = {},
+    ) => {
+      const sum = lines.reduce((all, [, , amount]) => all + amount, 0);
+      return send("checkout_completed", {
         checkout: {
           order: { id: "order-1042" },
           email: "shopper@example.com",
           currencyCode: currency,
+          subtotalPrice: { amount: sum - discount, currencyCode: currency },
           lineItems: lines.map(([id, quantity, amount]) => ({
-            variant: { product: { id } },
+            // The price of one piece, without a discount.
+            variant: { product: { id }, price: { amount: 50, currencyCode: currency } },
             quantity,
             finalLinePrice: { amount, currencyCode: currency },
           })),
+          ...more,
         },
-      }),
+      });
+    },
     send,
   };
 }
@@ -274,8 +309,58 @@ it("tells the cart and the order of a visit, but not who the shopper is", async 
 
 it("tells the order in the market and the currency of the shopper", async () => {
   const visit = newVisit(Date.now(), "FR");
-  await openPage(storageWith(visit)).order([["1", 1, 24]], "EUR");
+  await openPage(storageWith(visit)).order([["1", 1, 24]], { currency: "EUR" });
   expect(await lines()).toMatchObject([{ market_id: gid("Market", 2), currency: "EUR" }]);
+});
+
+it("tells what the shopper pays, also with a discount for the full order", async () => {
+  const told = async (order: (page: ReturnType<typeof openPage>) => Promise<number[]>) => {
+    await database.run("delete from event");
+    expect(await order(openPage(storageWith(newVisit())))).toEqual([204]);
+    return (await lines()).map(({ product_id, amount, currency }) => [
+      String(product_id).replace(/.*\//, ""),
+      amount,
+      currency,
+    ]);
+  };
+  const two: [string, number, number][] = [
+    ["1", 2, 80],
+    ["2", 1, 20],
+  ];
+  // Each line has its part of the discount.
+  expect(await told((page) => page.order(two, { discount: 50 }))).toEqual([
+    ["1", 40, "GBP"],
+    ["2", 10, "GBP"],
+  ]);
+  expect(await told((page) => page.order(two, { discount: 100 }))).toEqual([
+    ["1", 0, "GBP"],
+    ["2", 0, "GBP"],
+  ]);
+  // A gift that the merchant wrote by hand also has a part.
+  const gift: [null, number, number] = [null, 1, 100];
+  expect(await told((page) => page.order([...two, gift], { discount: 100 }))).toEqual([
+    ["1", 40, "GBP"],
+    ["2", 10, "GBP"],
+  ]);
+  expect(await told((page) => page.order([["1", 3, 10]], { discount: 1 / 3 }))).toEqual([
+    ["1", 9.6667, "GBP"],
+  ]);
+  // Lines without a price.
+  expect(await told((page) => page.order([["1", 1, 0]]))).toEqual([["1", 0, "GBP"]]);
+  // Shopify does not promise these values.
+  const amount = (value: number) => ({ amount: value, currencyCode: "GBP" });
+  expect(await told((page) => page.order(two, { subtotalPrice: null }))).toEqual([
+    ["1", 80, "GBP"],
+    ["2", 20, "GBP"],
+  ]);
+  expect(await told((page) => page.order(two, { currencyCode: null }))).toEqual([
+    ["1", 80, "GBP"],
+    ["2", 20, "GBP"],
+  ]);
+  const variant = { product: { id: "1" }, price: amount(50) };
+  const lineItems = [{ variant, quantity: 2 }];
+  const more = { lineItems, subtotalPrice: amount(75) };
+  expect(await told((page) => page.order([], more))).toEqual([["1", 75, "GBP"]]);
 });
 
 it("tells all products of a large order, and leaves out a product without an ID", async () => {

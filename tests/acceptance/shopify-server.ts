@@ -64,8 +64,11 @@ export interface FalseShop {
   lostAnswers: number;
   /** While it is false, the app has no permission to change products and collections. */
   canWrite: boolean;
-  /** While it is false, the app has no permission for a pixel and for the events of the shoppers. */
-  canReadEvents: boolean;
+  /**
+   * The permission for a pixel and for the events of the shoppers. Shopify gives the two together, but
+   * a text is the only one that the app has.
+   */
+  canReadEvents: boolean | string;
   /** The settings are JSON, as the pixel in the storefront gets them. */
   pixel?: { id: string; settings: string } | undefined;
   pixelWrites: number;
@@ -250,7 +253,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     return {
       webPixel: () => find(),
       webPixelCreate: (input: Record<string, unknown>) => {
-        if (!shop.canReadEvents) throw new Refusal("Access denied", "ACCESS_DENIED");
+        if (shop.canReadEvents !== true) throw new Refusal("Access denied", "ACCESS_DENIED");
         return shop.pixel ? refuse("TAKEN") : write(gid("WebPixel", shop.pixelWrites + 1), input);
       },
       webPixelUpdate: (input: Record<string, unknown>) => write(find(input.id).id, input),
@@ -275,7 +278,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
   const scopesOf = ({ canWrite, canReadEvents }: FalseShop) => [
     ...["read_products", "read_locales", "read_markets", "read_translations", "read_publications"],
     ...(canWrite ? ["write_products"] : []),
-    ...(canReadEvents ? EVENT_SCOPES : []),
+    ...EVENT_SCOPES.filter((scope) => canReadEvents === true || canReadEvents === scope),
   ];
 
   function toOperations(shop: FalseShop): Entity {
