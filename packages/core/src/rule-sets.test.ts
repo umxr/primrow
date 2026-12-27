@@ -73,6 +73,26 @@ it("keeps one draft and the last published versions", { timeout: 60_000 }, async
   expect(await sets.readVersion(store, versions.at(-1) as number)).toMatchObject(named("3"));
 });
 
+it("keeps no row of a draft that a restore removes, and no more versions than the limit", async () => {
+  const store = await newStore();
+  const by = { type: "person", id: "1" } as const;
+  for (let i = 0; i < MAX_VERSIONS; i++) {
+    await sets.publish(store, (await sets.saveDraft(store, named(`${i}`))).version);
+  }
+  const { version } = await sets.saveDraft(store, named("draft"), { by });
+  const restored = await sets.restore(store, 1, { by, basedOn: version });
+  expect(restored).toMatchObject({ version: version + 1, restoredFrom: 1, publishedBy: by });
+  const { rows } = await pool.query<{ version: number }>(
+    "select version from rule_version where store_id = $1 order by version desc",
+    [store],
+  );
+  expect(rows).toHaveLength(MAX_VERSIONS);
+  expect(rows[0]).toEqual({ version: version + 1 });
+  expect(rows).not.toContainEqual({ version });
+  expect(await sets.readVersion(store, 1), "the oldest one went away").toBeUndefined();
+  expect(await sets.readVersion(store, version + 1)).toMatchObject(named("0"));
+});
+
 it("accepts one of two changes that start from the same draft at the same time", async () => {
   const store = await newStore();
   const { version } = await sets.saveDraft(store, named("a"));
