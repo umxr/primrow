@@ -593,7 +593,6 @@ it("shows no title for a filter without values", async () => {
 it("has space for the focus frame of the theme around each field of a filter", async () => {
   await go("/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
-  await page.locator("summary").click();
   // A filter with many values scrolls, so it cuts all that is outside of it.
   const spaces = await page.locator("fieldset input").evaluateAll((inputs) =>
     inputs.map((input) => {
@@ -606,6 +605,28 @@ it("has space for the focus frame of the theme around each field of a filter", a
   expect(spaces.length).toBeGreaterThan(5);
   // The frame of Dawn needs 5 pixels.
   expect(Math.min(...spaces)).toBeGreaterThanOrEqual(5);
+});
+
+it("shows the full focus frame of each value while the list scrolls", async () => {
+  await go("/collections/all");
+  const tags = page.getByRole("group", { name: "Étiquette" });
+  await tags.getByRole("checkbox").first().focus();
+  const count = await tags.getByRole("checkbox").count();
+  expect(count).toBeGreaterThan(10);
+  /** The space above and below the field that has the focus. */
+  const readSpace = () =>
+    tags.evaluate((list) => {
+      const own = document.activeElement?.getBoundingClientRect() as DOMRect;
+      const all = list.getBoundingClientRect();
+      return Math.min(own.top - all.top, all.bottom - own.bottom);
+    });
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let step = 1; step < count; step++) {
+      await page.keyboard.press(key);
+      expect(await readSpace(), `${key} ${step}`).toBeGreaterThanOrEqual(5);
+    }
+  }
+  expect(await tags.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
 });
 
 it("keeps the place of a filter that goes away and comes back", async () => {
