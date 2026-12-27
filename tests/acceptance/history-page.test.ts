@@ -1,5 +1,6 @@
 // UMA-309: a person sees who changed the rules and what, and brings an old version back.
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Browser, BrowserContext, Page, Route } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
@@ -254,6 +255,41 @@ it("tells that changes go away, and does not remove those that the person did no
   await waitForVersions(4, 2, 1);
   expect(await page.getByRole("alert").count()).toBe(0);
   expect(await shop.draft()).toMatchObject({ version: 4, published: true });
+});
+
+it("knows the work of a different view, and tells there when nothing came back", async () => {
+  const shop = await newShop();
+  await shop.publish([{ queries: ["shirt"], pin: products(3) }]);
+  await shop.save([{ queries: ["shirt"], pin: products(2) }]);
+  await open(shop);
+  await waitForVersions(1);
+  const hold = async (address: string, end: (route: Route) => Promise<void>) => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(address, async (route) => {
+      await released;
+      await end(route);
+    });
+    return release;
+  };
+  const publish = await hold("**/v1/rules/publish", (route) => route.continue());
+  await button("Synonyms and redirects").click();
+  await button("Publish").click();
+  await button("History").click();
+  // Time for an answer without the new version.
+  await sleep(500);
+  publish();
+  await waitForVersions(2, 1);
+
+  const restore = await hold("**/restore", (route) => route.abort());
+  await button("Bring version 1 back").click();
+  await button("Confirm: bring version 1 back").click();
+  await button("People and keys").click();
+  await history().waitFor({ state: "detached" });
+  restore();
+  await told("alert", /“History”.*The server does not answer/);
 });
 
 it("lets a viewer read the history, and shows a failure of the server", async () => {
