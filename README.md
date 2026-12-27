@@ -246,6 +246,8 @@ curl -X PUT http://localhost:3000/v1/filters \
 - A price, a number and `available` cannot have groups.
 - A filter gives the 100 values with the most products, and a group is one of these values. Thus a group with few products can be absent.
 - A request replaces all filters. `GET /v1/filters` reads them. A change is visible in less than 10 seconds and needs no new index.
+- `GET /v1/filters/available` lists the names that you can use, with the options and the metafields of your products. A metafield stays in this list for some time after its last product is gone. When your products can have more options than the list, the answer has `partial`, and you can also use names that are not in the list.
+- The answers have `version`. Send it as `basedOn` when you save, and the server refuses the request with status 409 if a different person changed the filters after you read them. The server ignores `version` in a request.
 - A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups.
 
 ### Pin, boost, bury and hide products
