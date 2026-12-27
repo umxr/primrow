@@ -25,11 +25,12 @@ const DOMAIN = "hydrogen.myshopify.com";
 const WAIT = { timeout: 5000 };
 /** Shoppers get a change in less than 10 seconds. */
 const IN_TIME = { timeout: 15_000 };
-const product = (id: number, title: string, value: string, price: number) => ({
+const product = (id: number, title: string, value: string, price: number, warmth = 0) => ({
   id,
   title,
   option: { name: "Color" },
   variants: [{ value, price }],
+  metafields: { "custom.warmth": { value: String(warmth) } },
 });
 const SOCKS = Array.from({ length: 30 }, (_, i) => product(100 + i, `Sock ${i}`, "Grey", 5));
 const STORE: TestStore = {
@@ -41,10 +42,10 @@ const STORE: TestStore = {
     { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
     { id: 2, countries: ["FR"], currency: "EUR", rate: 2 },
   ],
-  definitions: [],
+  definitions: [{ key: "custom.warmth", type: "number_integer", isPublic: true }],
   products: [
-    product(1, "Linen shirt", "Red", 1234.5),
-    product(2, "Linen shirt & tie", "Blue", 30),
+    product(1, "Linen shirt", "Red", 1234.5, -5),
+    product(2, "Linen shirt & tie", "Blue", 30, -2),
     product(3, "Wool scarf", "Red", 20),
     ...SOCKS,
   ],
@@ -207,7 +208,7 @@ it("has an index and the filters of the store", { timeout: 60_000 }, async () =>
       ),
     );
   await expect.poll(totals, { timeout: 30_000 }).toEqual([33, 30]);
-  const filters = [{ name: "option.Color" }, { name: "price" }];
+  const filters = [{ name: "option.Color" }, { name: "price" }, { name: "number.custom.warmth" }];
   expect((await shop.send("PUT", "filters", { filters })).status).toBe(200);
   const rules = [{ name: "Summer", collections: [gid("Collection", 1)], pin: [gid("Product", 3)] }];
   const redirects = [{ queries: ["delivery"], url: "/collections/collection-2" }];
@@ -216,7 +217,9 @@ it("has an index and the filters of the store", { timeout: 60_000 }, async () =>
   expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
   const filterNames = async () =>
     (await shop.get("search", { count: "store" })).filters?.map(({ filter }) => filter);
-  await expect.poll(filterNames, IN_TIME).toEqual(["filter.option.Color", "filter.price"]);
+  await expect
+    .poll(filterNames, IN_TIME)
+    .toEqual(["filter.option.Color", "filter.price", "filter.number.custom.warmth"]);
   const first = async () => (await shop.get(collectionPath(1))).products[0]?.id;
   await expect.poll(first, IN_TIME).toBe(gid("Product", 3));
 });
@@ -358,6 +361,18 @@ it("does not send a price that Primrow refuses", async () => {
   expect(new URL(page.url()).searchParams.get("filter.price.max")).toBe("3000");
 });
 
+it("filters by a negative number that is not a price", async () => {
+  await go("/search?q=linen");
+  await page.getByRole("spinbutton", { name: "Highest warmth" }).fill("-3");
+  await page.getByRole("spinbutton", { name: "Highest warmth" }).press("Enter");
+  await waitForTitles("Linen shirt");
+  await page.getByRole("spinbutton", { name: "Lowest warmth" }).fill("-9");
+  await page.getByRole("spinbutton", { name: "Highest warmth" }).fill("");
+  await page.getByRole("checkbox", { name: /^Red/ }).click();
+  await page.waitForURL(/filter\.option\.Color=Red.*warmth\.min=-9/);
+  await waitForTitles("Linen shirt");
+});
+
 it("has more than one page of products", async () => {
   await go("/collections/collection-2");
   const first = await titles();
@@ -448,10 +463,14 @@ it("uses only the public SDK, and keeps the secret key on the server", async () 
 });
 
 it("shows products for a wrong address, and does not write its text into the log", async () => {
+  const before = log.length;
   // The message of Primrow contains the name of the filter.
   await go("/search?filter.anna%40example.com=1");
   expect(await titles()).toHaveLength(24);
-  const lines = log.split("\n").filter((line) => line.startsWith("Primrow:"));
+  const lines = log
+    .slice(before)
+    .split("\n")
+    .filter((line) => line.startsWith("Primrow:"));
   expect(lines).toEqual(["Primrow: status 400"]);
 });
 
