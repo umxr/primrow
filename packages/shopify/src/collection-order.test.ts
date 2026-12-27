@@ -366,6 +366,29 @@ it.concurrent("does not write an order that the merchant turned off", async () =
   expect([1, 2].map(merchant.sortOrderOf)).toEqual(["PRICE_DESC", "MANUAL"]);
 }, 60_000);
 
+it.concurrent("follows the merchant when Shopify already has the order, and during a restore", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [1, 2].map((id) => ({ id, title: "By hand", productIds: [2, 3, 1] })),
+  );
+  // Nothing goes to Shopify, so a later move is one of the merchant.
+  await merchant.order(1, toIds([2, 3, 1]));
+  merchant.change(1, { productIds: [3, 2, 1] });
+  await merchant.follow(1);
+  expect(await merchant.inCatalog(1)).toEqual(toIds([3, 2, 1]));
+  await merchant.restore(1);
+  expect(merchant.shown(1)).toEqual(toIds([3, 2, 1]));
+
+  await merchant.order(2, toIds([1, 2, 3]));
+  merchant.shop.onCollectionPage = () => {
+    merchant.shop.onCollectionPage = undefined;
+    merchant.change(2, { sortOrder: "PRICE_DESC" });
+  };
+  await merchant.restore(2);
+  expect(merchant.sortOrderOf(2)).toBe("PRICE_DESC");
+  expect(merchant.shop.reorders).toHaveLength(1);
+}, 60_000);
+
 it.concurrent("keeps the order of the merchant when a write moves the products during a read", async () => {
   const numbers = Array.from({ length: 600 }, (_, index) => index + 1);
   const theirs = numbers.toReversed();
