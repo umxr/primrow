@@ -34,6 +34,8 @@ export COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml:infra/demo/compose.test
 
 (unset DEMO_DOMAIN && infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
 expect "a start without a domain stops" yes "$refused"
+(DEMO_DOMAIN=https://demo.internal infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
+expect "a start with an address and not a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$([ -e .env ] && echo yes || echo no)"
 
 infra/demo/start.sh
@@ -86,7 +88,14 @@ expect "the log has no address and no words of a visitor" no \
   "$(grep -qE 'private-words|remote_ip|client_ip' <<<"$log" && echo yes || echo no)"
 
 before="$(cat .env)"
+(DEMO_DOMAIN=other.internal infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
+expect "a second start with a different domain stops" yes "$refused"
 infra/demo/start.sh
 expect "a second start keeps the store and its keys" "$before" "$(cat .env)"
 wait_for_coffee
 expect "the demo searches after a second start" yes "$(finds_coffee)"
+
+docker compose exec -T postgres psql -qU primrow -c "delete from api_key where type = 'secret'"
+infra/demo/start.sh
+expect "the demo gets a new key when the store does not know the old one" \
+  "$(sed -n 's/^PRIMROW_SECRET_KEY=//p' .env | tail -n 1)" "$(docker compose exec -T demo printenv PRIMROW_SECRET_KEY)"
