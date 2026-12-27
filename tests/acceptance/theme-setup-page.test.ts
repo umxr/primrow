@@ -122,6 +122,7 @@ it("opens the theme editor with each block", async () => {
     // The theme editor cannot open in the frame of the app.
     expect(await link.getAttribute("target"), name).toBe("_blank");
   }
+  await part().getByText("each click on the link adds one more block").waitFor();
 });
 
 it("tells what the merchant must do when the server cannot connect the theme", async () => {
