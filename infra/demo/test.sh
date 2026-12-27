@@ -90,7 +90,7 @@ expect "the log has no address and no words of a visitor" no \
 before="$(cat .env)"
 # Only this text, because a start that stops later also shows the text of Docker.
 expect "a second start with a different domain stops before it changes something" \
-  "This server has the domain demo.internal. To change it, change DEMO_DOMAIN and PUBLIC_URL in .env." \
+  "This server has the domain demo.internal. To change it, change DEMO_DOMAIN and PUBLIC_URL in .env, and the DNS records." \
   "$( (DEMO_DOMAIN=other.internal infra/demo/start.sh) 2>&1 || true)"
 DEMO_DOMAIN="" infra/demo/start.sh
 expect "a second start keeps the store and its keys" "$before" "$(cat .env)"
