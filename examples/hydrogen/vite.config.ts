@@ -1,0 +1,8 @@
+import { existsSync } from "node:fs";
+import { reactRouter } from "@react-router/dev/vite";
+import { defineConfig } from "vite";
+
+// Vite gives the browser only the names with VITE_. The server also needs the others.
+if (existsSync(".env")) process.loadEnvFile(".env");
+
+export default defineConfig({ plugins: [reactRouter()] });

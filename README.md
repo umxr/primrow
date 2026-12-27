@@ -127,7 +127,7 @@ People can also use a Google account. This is optional, and it needs the three s
 
 ## Search with the API
 
-Do you use JavaScript or TypeScript? [`@primrow/sdk`](packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository.
+Do you use JavaScript or TypeScript? [`@primrow/sdk`](packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository. The [example storefront with Hydrogen](examples/hydrogen/README.md) uses it for a search page, collection pages, filters and suggestions.
 
 The page of the app has a section **API keys**. Each key has one of two types:
 
@@ -411,14 +411,15 @@ Do you use Claude Code? The repository contains its rules, a `verify` skill, a S
 
 ## Structure
 
-| Folder             | Contents                                         |
-| ------------------ | ------------------------------------------------ |
-| `apps/server`      | REST API and background jobs                     |
-| `apps/admin`       | Admin portal                                     |
-| `packages/core`    | Product data model and database migrations       |
-| `packages/search`  | Search engine interface, adapter and indexer     |
-| `packages/shopify` | Shopify connector: installation, import, changes |
-| `packages/sdk`     | TypeScript SDK for a storefront                  |
+| Folder              | Contents                                         |
+| ------------------- | ------------------------------------------------ |
+| `apps/server`       | REST API and background jobs                     |
+| `apps/admin`        | Admin portal                                     |
+| `packages/core`     | Product data model and database migrations       |
+| `packages/search`   | Search engine interface, adapter and indexer     |
+| `packages/shopify`  | Shopify connector: installation, import, changes |
+| `packages/sdk`      | TypeScript SDK for a storefront                  |
+| `examples/hydrogen` | Example storefront that uses the SDK             |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 
@@ -426,4 +427,4 @@ After a change of the API, run `pnpm --filter @primrow/sdk types`. It writes the
 
 ## Licence
 
-[AGPL-3.0](LICENSE). The SDK in `packages/sdk` has the [MIT licence](packages/sdk/LICENSE). The storefront components and the theme extension will also use it.
+[AGPL-3.0](LICENSE). The SDK in `packages/sdk` and the example in `examples/hydrogen` have the [MIT licence](packages/sdk/LICENSE). The storefront components and the theme extension will also use it.
