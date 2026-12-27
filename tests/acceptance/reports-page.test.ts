@@ -275,18 +275,65 @@ it("tells the reason when there are no numbers, and shows an error", async () =>
   await page.getByRole("alert").getByText("The service is not available").waitFor();
 });
 
-it("is usable on a phone, and shows a long text", async () => {
+async function usePhone() {
   await context.close();
   context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true });
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
+}
+
+it("shows the day that a finger touched with the numbers of the present selection", async () => {
+  await usePhone();
+  await open(await newShop(TOTALS));
+  await waitForFacts({ Searches: "1,260" });
+  // The numbers of a day stay after the finger goes away.
+  await page.locator("[data-day]").nth(27).tap();
+  const touched = page.locator("figcaption .detail");
+  const isTold = (text: string) =>
+    vi.waitFor(async () => expect((await touched.innerText()).trim()).toBe(text), WAIT);
+  await isTold(`${utcDay(2)}: 45 searches, 35 without results`);
+  await page.getByLabel("Market").selectOption({ label: "EUR: FR" });
+  await waitForFacts({ Searches: "15" });
+  await isTold(`${utcDay(2)}: 0 searches, 0 without results`);
+
+  await page.locator("[data-day]").nth(10).tap();
+  await isTold(`${utcDay(19)}: 0 searches, 0 without results`);
+  await page.getByLabel("Time").selectOption({ label: "Last 7 days" });
+  await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(7), WAIT);
+  await isTold("");
+});
+
+it("forgets an old failure when the person selects something else", async () => {
+  await open(await newShop(TOTALS));
+  await waitForFacts({ Searches: "1,260" });
+  const answers: (() => void)[] = [];
+  await page.route("**/v1/reports/**", async (route) => {
+    if (route.request().url().includes("only=")) {
+      return route.fulfill({ status: 500, json: { error: "The server has a fault." } });
+    }
+    await new Promise<void>((resolve) => answers.push(resolve));
+    await route.continue();
+  });
+  const texts = page.getByRole("combobox", { name: "Texts" });
+  await texts.selectOption({ label: "Without results" });
+  await page.getByRole("alert").filter({ hasText: "The server has a fault" }).waitFor();
+  expect(await page.locator("dl.tiles").count()).toBe(0);
+  await texts.selectOption({ label: "All" });
+  await page.getByText("Reading the numbers…").waitFor();
+  expect(await page.getByRole("alert").count()).toBe(0);
+  await expect.poll(() => answers.length, WAIT).toBe(1);
+  answers[0]?.();
+  await waitForFacts({ Searches: "1,260" });
+});
+
+it("is usable on a phone, and shows a long text", async () => {
+  await usePhone();
   const text = `<b>${"long".repeat(45)}</b>`;
   await open(await newShop([{ daysAgo: 1, text, numbers: [1, 0, 0, 0, 0, 0, 0] }]));
   await waitForFacts({ Searches: "1" });
   await page.getByText(text).waitFor();
-  // The numbers of a day stay after the finger goes away.
   await page.locator("[data-day]").nth(28).tap();
-  await page.getByText(/: 1 searches, 0 without results$/).waitFor();
+  await page.getByText(/: 1 search, 0 without results$/).waitFor();
   await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
   await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(90), WAIT);
   const { scroll, client } = await page.evaluate(() => ({
