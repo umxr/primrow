@@ -321,8 +321,10 @@ it("filters the products, and keeps the filters in the address", async () => {
   // A price, also when the shopper exchanges the two numbers.
   const prices = page.getByRole("group", { name: "Prix" });
   await prices.getByLabel("Minimum").fill("1300");
+  const steps = await page.evaluate(() => history.length);
   await prices.getByLabel("Minimum").press("Enter");
   await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect(await page.evaluate(() => history.length)).toBe(steps + 1);
   await prices.getByLabel("Maximum").fill("98.5");
   await prices.getByLabel("Maximum").press("Tab");
   await waitForTitles(["Linen shirt", "Linen shirt blue"]);
@@ -445,6 +447,10 @@ it("tells that no product has all the words, and shows a page in place of produc
   await page.waitForURL(`${shop.url}/fr/pages/delivery`);
   await go("/fr/search?q=home");
   await page.waitForURL(`${shop.url}/fr?from=search`);
+  theme.root = "/en-gb";
+  await go("/en-gb/search?q=home");
+  await page.waitForURL(`${shop.url}/fr?from=search`);
+  theme.root = "/fr";
   await go("/fr/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   expect(await link("Linen shirt").getAttribute("href")).toMatch(/\d\/fr\/products\/linen-shirt$/);
@@ -458,6 +464,14 @@ it("goes to a different search, also from that search", async () => {
   await vi.waitFor(() => expect(loads).toHaveLength(3), WAIT);
   await waitForTitles(linen);
   expect(page.url()).toBe(`${shop.url}/search?q=linen`);
+  // A different script can use the same name.
+  for (const value of ["null", "{}", "[null]", "5", "text"]) {
+    await page.evaluate((one) => sessionStorage.setItem("primrow:redirects", one), value);
+    loads = [];
+    await page.evaluate(() => location.assign("/search?q=sale"));
+    await vi.waitFor(() => expect(loads).toHaveLength(2), WAIT);
+    await waitForTitles(linen);
+  }
 });
 
 it("does not go to a page again and again", async () => {
@@ -653,6 +667,14 @@ it("is small, usable on a phone, and has only files that Shopify accepts", async
     client: document.documentElement.clientWidth,
   }));
   expect(scroll).toBeLessThanOrEqual(client);
+  // The card has the design of the theme, and two products are side by side.
+  const card = page.getByRole("listitem").first();
+  expect((await card.boundingBox())?.width).toBeGreaterThan(140);
+  const color = (one: Element) => getComputedStyle(one).color;
+  expect(await card.getByRole("link").evaluate(color)).toBe("rgb(50, 50, 50)");
+  // The shopper sees that the filters open.
+  const marker = await page.locator("summary").evaluate((one) => getComputedStyle(one).listStyle);
+  expect(marker).toContain("disclosure-closed");
   // The filters must not hide the products.
   expect(await page.getByLabel("Rouge (1)").isVisible()).toBe(false);
   await page.getByText("Filtres", { exact: true }).tap();
