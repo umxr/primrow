@@ -46,7 +46,7 @@ The child does not see this chat, and its worktree has only commits. So write th
 - **Code:** the full SHA, the commands to get it, and the base to compare with.
 - **Purpose and questions:** what the change must do, and what you are least sure of.
 - **Rules:** tell Gemini to read `AGENTS.md` first. Write each rule that is important for the task again, because the deny rules in `.claude/settings.json` work only for Claude Code.
-- **Result:** the first line is PASS, PASS+NOTES or FAIL with the full SHA. Then each fault with a file, a line, a concrete case and its proof.
+- **Result:** the first line is PASS, PASS+NOTES or FAIL with the full SHA. Then each fault with a file, a line, a concrete case and its proof. Say if the agent must post it on the pull request or only return it.
 
 Do not write the content of Linear, names of merchants, secrets or personal data into the brief. The brief and all files that the agent reads go to Google.
 
@@ -54,7 +54,7 @@ Do not write the content of Linear, names of merchants, secrets or personal data
 
 - Start both reviews at the same time, with the same brief. Tell both not to read the comments on the pull request.
 - If a result of Claude is the reason for the second review, give Gemini the same brief with the new SHA. Do not tell it the result.
-- The review by Claude gives the verdict for the merge. Prove or refute each fault of Gemini before the merge, and write the result in the pull request.
+- The review by Claude gives the verdict for the merge. Prove or refute each fault of Gemini before the merge, and write the result in the pull request. A proved serious fault stops the merge, also when the review by Claude is PASS.
 - When the two reviewers disagree, the proof wins and not the model.
 
 ## When it does not operate

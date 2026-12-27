@@ -4,7 +4,7 @@ For an agent that is not Claude Code, such as Gemini in Antigravity. Claude Code
 
 Before you start, read these files in full: `CLAUDE.md`, `REVIEW.md` and `SECURITY.md`. They tell you the rules of the project. The sections "Autonomy" and "pstack" of `CLAUDE.md` are not for you.
 
-Do only your task. Unless the owner tells you to, write no code, do not commit, push or merge, and do not write to Linear or X. When this file and `CLAUDE.md` disagree, this file wins. If your task has a stricter rule, the rule of the task wins.
+Do only your task. Unless the owner tells you to, do not change the code of the project, do not commit, push or merge, and do not write to Linear or X. A temporary test for a proof is permitted. When this file and `CLAUDE.md` disagree, this file wins. If your task has a stricter rule, the rule of the task wins.
 
 ## Rules that no tool enforces for you
 
