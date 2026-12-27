@@ -36,6 +36,7 @@ const COOKIE = "primrow_session";
  */
 const GOOGLE_COOKIE = "primrow_google_";
 const googleCookieOf = (state: string) => GOOGLE_COOKIE + state.slice(0, 8);
+const GOOGLE_COOKIE_NAME = new RegExp(`^${GOOGLE_COOKIE}[\\w-]{8}$`);
 /**
  * A page of a different site can start sign-ins in the browser of a person. Without this limit, their
  * cookies become too large, and the server then refuses each request of this browser.
@@ -44,7 +45,7 @@ const MAX_GOOGLE_COOKIES = 5;
 const GOOGLE_MINUTES = 10;
 export const STORE_HEADER = "Primrow-Store";
 const MAX_BYTES = 10_000;
-/** For the links, the sessions and the visits to Google of one client. A person needs only some of them. */
+/** For the links and the sessions of one client, and again for its visits to Google. */
 const RATE = { perSecond: 0.2, burst: 30 };
 
 const SessionAnswer = z
@@ -113,6 +114,8 @@ export function addSignInRoutes(
   }: SignInDependencies,
 ) {
   const limitClient = createRateLimiter(RATE);
+  // A page of a different site can cause these visits, and must not use up the links of a person.
+  const limitVisits = createRateLimiter(RATE);
   const cookie: CookieOptions = {
     path: "/",
     httpOnly: true,
@@ -160,10 +163,12 @@ export function addSignInRoutes(
   app.use("/auth/*", async (c, next) => {
     requireOrigin(c, publicUrl);
     c.header("Cache-Control", "no-store");
-    if (c.req.method === "POST" || c.req.path.startsWith("/auth/google")) {
+    const isVisit = c.req.path.startsWith("/auth/google");
+    if (c.req.method === "POST" || isVisit) {
       const socket = getConnInfo(c).remote.address;
       const forwardedFor = c.req.header("x-forwarded-for");
-      const waitS = limitClient(clientOf({ socket, forwardedFor }, trustedProxies));
+      const limit = isVisit ? limitVisits : limitClient;
+      const waitS = limit(clientOf({ socket, forwardedFor }, trustedProxies));
       if (waitS > 0) {
         // The browser opens the addresses of Google as a page.
         if (c.req.method === "GET") return c.redirect(problemPage("busy"));
@@ -268,21 +273,23 @@ export function addSignInRoutes(
       return c.redirect(problemPage("failed"));
     };
 
-    /** Makes a place for one more cookie. A browser sends the oldest one first. */
+    /** Makes a place for one more cookie. The order of the cookies is different in each browser. */
     function deleteOldCookies(c: Context) {
       const prefix = isSecure(publicUrl) ? "__Host-" : "";
-      const names = Object.keys(getCookie(c)).filter((name) =>
-        name.startsWith(prefix + GOOGLE_COOKIE),
-      );
-      for (const name of names.slice(0, 1 - MAX_GOOGLE_COOKIES)) {
-        deleteCookie(c, name.slice(prefix.length), cookie);
-      }
+      const startOf = (value: string) => Number(value.split(".")[3]) || 0;
+      const oldest = Object.entries(getCookie(c))
+        .filter(([name]) => name.startsWith(prefix))
+        .map(([name, value]) => ({ name: name.slice(prefix.length), start: startOf(value) }))
+        .filter(({ name }) => GOOGLE_COOKIE_NAME.test(name))
+        .sort((one, other) => one.start - other.start)
+        .slice(0, 1 - MAX_GOOGLE_COOKIES);
+      for (const { name } of oldest) deleteCookie(c, name, cookie);
     }
 
     app.get("/auth/google", async (c) => {
       try {
         const { url, flow } = await google.start();
-        const value = [flow.state, flow.nonce, flow.verifier].join(".");
+        const value = [flow.state, flow.nonce, flow.verifier, Date.now()].join(".");
         const maxAge = GOOGLE_MINUTES * 60;
         deleteOldCookies(c);
         setCookie(c, googleCookieOf(flow.state), value, { ...cookie, maxAge });
