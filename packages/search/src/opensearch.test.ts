@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
@@ -104,6 +105,73 @@ describe("with a false engine", () => {
     };
     expect(await requestsFor("lamp")).toBe(1);
     expect(await requestsFor("sofa")).toBe(2);
+  });
+
+  /** Refuses the first searches with this status, as an engine does whose memory is full. */
+  async function startBusyEngine(
+    refusals: number,
+    { status = 429, requestTimeoutMs = 2000, answerMs = 0 } = {},
+  ) {
+    const requests: number[] = [];
+    const engine = await startEngine(async (_request, response) => {
+      requests.push(performance.now());
+      const isRefused = requests.length <= refusals;
+      if (answerMs > 0) await sleep(answerMs);
+      response.writeHead(isRefused ? status : 200, { "content-type": "application/json" });
+      const error = { type: "circuit_breaking_exception" };
+      const hits = { total: { value: 1 }, hits: [] };
+      response.end(JSON.stringify(isRefused ? { error, status } : { hits }));
+    }, requestTimeoutMs);
+    const search = (inTurn?: InTurn) =>
+      engine.search(randomUUID() as StoreId, { locale: "en", market: "uk", limit: 1 }, inTurn);
+    return { search, requests };
+  }
+
+  it("searches again after a short wait when the engine is too busy", async () => {
+    const { search, requests } = await startBusyEngine(2);
+    expect(await search()).toMatchObject({ total: 1 });
+    expect(requests).toHaveLength(3);
+    const [first = 0, , last = 0] = requests;
+    expect(last - first, "the engine needs some time").toBeGreaterThan(100);
+  });
+
+  it("stops after some searches when the engine stays too busy", async () => {
+    const { search, requests } = await startBusyEngine(Number.POSITIVE_INFINITY);
+    await expect(search()).rejects.toMatchObject({ code: "circuit_breaking_exception" });
+    expect(requests).toHaveLength(4);
+  });
+
+  it("does not search again when the shopper has no time left", async () => {
+    const { search, requests } = await startBusyEngine(Number.POSITIVE_INFINITY, {
+      requestTimeoutMs: 40,
+    });
+    await expect(search()).rejects.toMatchObject({ name: "SearchEngineError" });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("gives all its searches the time of one request together", async () => {
+    // The third answer is too late, so a fourth search has no time.
+    const slow = { requestTimeoutMs: 1000, answerMs: 300 };
+    const { search, requests } = await startBusyEngine(Number.POSITIVE_INFINITY, slow);
+    await expect(search()).rejects.toMatchObject({ name: "SearchEngineError" });
+    expect(requests.length).toBeLessThan(4);
+  });
+
+  it("keeps its turn while it waits for a busy engine", async () => {
+    const { search, requests } = await startBusyEngine(2);
+    let turns = 0;
+    await search((start) => {
+      turns++;
+      return start();
+    });
+    expect(requests).toHaveLength(3);
+    expect(turns).toBe(1);
+  });
+
+  it("does not search again after a different error", async () => {
+    const { search, requests } = await startBusyEngine(1, { status: 503 });
+    await expect(search()).rejects.toMatchObject({ name: "SearchEngineError" });
+    expect(requests).toHaveLength(1);
   });
 
   /** The engine refuses some searches. The others count 2 exact words or 3 similar ones. */
