@@ -412,6 +412,8 @@ it("reads the next changes while the engine writes, and keeps a change after thi
       }
       const write = writes.find(({ id }) => id === changed);
       if (write) titles.push(write.document?.card.title.default);
+      // The products of a write that fails must stay in the list.
+      if (write && titles.length === 1) throw new SearchEngineError("busy");
       return engine.write(index, writes);
     },
   });

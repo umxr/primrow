@@ -143,8 +143,12 @@ export interface StoreCatalog {
    * empty list after the last one.
    */
   readProductsAfter(id: string): Promise<ProductState[]>;
-  /** For the search index. Gives the oldest changes that `forgetChanges` did not remove. */
-  readChangedProducts(): Promise<ProductState[]>;
+  /**
+   * For the search index. Gives the oldest changes that `forgetChanges` did not remove, or only the
+   * ones after this revision. A save that is active can later add a change with a lower revision, so
+   * a caller must also read without a revision again.
+   */
+  readChangedProducts(after?: number): Promise<ProductState[]>;
   /** Keeps the change of a product that changed again. */
   forgetChanges(changes: readonly Pick<ProductState, "revision">[]): Promise<void>;
 
@@ -291,7 +295,7 @@ const READ_PRODUCTS_AFTER = readStates(`
   where store_id = $1 and id > $2 order by id`);
 const READ_CHANGED_PRODUCTS = readStates(`
   select product_id as id, revision, revision as position from product_change
-  where store_id = $1 order by revision`);
+  where store_id = $1 and revision > $2 order by revision`);
 
 const readCollection = (onlyPublished: string) => `
   select coalesce(collection.default_locale, store.default_locale) as default_locale,
@@ -553,8 +557,8 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
     return rows;
   }
 
-  async function readStates(sql: string, ...parameters: string[]) {
-    return (await database.query<ProductState>(sql, [storeId, ...parameters])).rows;
+  async function readStates(sql: string, after: string | number) {
+    return (await database.query<ProductState>(sql, [storeId, after])).rows;
   }
 
   async function readCollection(sql: string, parameters: string[]) {
@@ -737,7 +741,7 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
     },
 
     readProductsAfter: (id) => readStates(READ_PRODUCTS_AFTER, id),
-    readChangedProducts: () => readStates(READ_CHANGED_PRODUCTS),
+    readChangedProducts: (after = 0) => readStates(READ_CHANGED_PRODUCTS, after),
 
     async forgetChanges(changes) {
       await database.query(FORGET_CHANGES, [storeId, changes.map(({ revision }) => revision)]);
