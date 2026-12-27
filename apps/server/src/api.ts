@@ -66,9 +66,11 @@ import {
   type ActiveRules,
   activate,
   dateTime,
+  newRuleSetShape,
   RULES_DESCRIPTION,
   ruleSetShape,
 } from "./rules.ts";
+import { shareReads } from "./shared-reads.ts";
 import { createTurns, NoTurnError, type Turns } from "./turns.ts";
 import { refuseWebhookUrl } from "./webhooks.ts";
 
@@ -548,14 +550,14 @@ const AvailableFilters = z
   .openapi("AvailableFilters");
 const NewDraft = z
   .strictObject({
-    ...ruleSetShape,
+    ...newRuleSetShape,
     basedOn: versionNumber.optional().openapi({
       description:
         "The version that you changed. When the draft has a different version now, the server refuses the request, and the changes of the other person stay",
     }),
   })
   .openapi("NewRuleDraft");
-const UnsavedRules = z.strictObject(ruleSetShape).openapi("UnsavedRules");
+const UnsavedRules = z.strictObject(newRuleSetShape).openapi("UnsavedRules");
 const Draft = z
   .object({
     version: versionNumber.openapi({ description: "0 when the store has no rules yet" }),
@@ -635,7 +637,7 @@ const toWebhookAnswer = <T extends Webhook>({ createdAt, lastAttempt, ...webhook
 const refusals = {
   401: failure("The key is not valid, or a secret key is in the address"),
   429: failure(
-    "Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After",
+    "Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After",
   ),
   503: failure("The service is not available now. Wait for the seconds in Retry-After"),
 };
@@ -813,7 +815,8 @@ export function addApi(
     );
   }
 
-  async function readDraftRules(storeId: StoreId) {
+  /** Many previews at the same time prepare a new draft one time. */
+  const readDraftRules = shareReads(async (storeId: StoreId) => {
     try {
       const draft = await readRules(storeId, "draft", drafts.get(storeId));
       if (draft) keep(drafts, storeId, draft, MAX_DRAFTS);
@@ -822,7 +825,7 @@ export function addApi(
       const { code, message } = error as Error & { code?: string };
       throw new CheckError(code ?? message, { cause: error });
     }
-  }
+  });
 
   /** Gives undefined when the store has no market for the country. */
   async function marketOf(storeId: StoreId, { country, market }: Place) {

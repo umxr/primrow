@@ -52,7 +52,13 @@ const search = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
   apps && encryptionKey
-    ? createShopify({ pool: shopifyDatabase, webhookPool: database, apps, encryptionKey })
+    ? createShopify({
+        pool: shopifyDatabase,
+        webhookPool: database,
+        apps,
+        encryptionKey,
+        publicUrl: config.PUBLIC_URL,
+      })
     : undefined;
 
 const webhooks = encryptionKey && createWebhooks(database, createVault(encryptionKey));

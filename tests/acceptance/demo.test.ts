@@ -408,9 +408,11 @@ it("does not start with wrong settings", async () => {
   const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
   await expect(start).rejects.toThrow("https://");
   // The build writes this value into the files for the browser.
-  const secret = { ...correct, HOME: process.env.HOME, VITE_PRIMROW_KEY: "sk_1" };
-  const build = run("pnpm", ["build"], { cwd: DEMO, env: secret });
-  await expect(build).rejects.toThrow("VITE_PRIMROW_KEY");
+  for (const VITE_PRIMROW_KEY of ["sk_1", " sk_1"]) {
+    const wrong = { ...correct, HOME: process.env.HOME, VITE_PRIMROW_KEY };
+    const build = run("pnpm", ["build"], { cwd: DEMO, env: wrong });
+    await expect(build, VITE_PRIMROW_KEY).rejects.toThrow("VITE_PRIMROW_KEY");
+  }
 });
 
 it("is usable on a phone and without a mouse", async () => {

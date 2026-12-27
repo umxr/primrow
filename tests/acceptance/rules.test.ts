@@ -561,25 +561,61 @@ describe("a refusal", () => {
     for (const body of [{}, { version: "1" }, { version: -1 }, { version: 1.5 }]) {
       expect((await shop.send("POST", "rules/publish", body)).status).toBe(400);
     }
+    // The answer names some of the 150,000 faults, and is not larger than the request.
+    const wrong = { queries: Array(50).fill(1), collections: Array(50).fill(1) };
+    const manyFaults = { rules: Array(1000).fill({ ...wrong, pin: Array(50).fill(1) }) };
+    const refused = await shop.send("PUT", "rules/draft", manyFaults);
+    expect(refused.status).toBe(400);
+    const { error } = (await refused.json()) as { error: string };
+    expect(error).toContain("rules.0.queries.0");
+    expect(error.length).toBeLessThan(50_000);
+    // One entry can also have too many faults.
+    for (const part of ["rules", "synonyms", "redirects"]) {
+      const body = { rules: [], [part]: [{ queries: Array(100_000).fill(1) }] };
+      const response = await shop.send("PUT", "rules/draft", body);
+      expect(response.status).toBe(400);
+      expect((await response.text()).length).toBeLessThan(1000);
+    }
     const large = { rules: [{ ...good, name: "x".repeat(2_000_000) }] };
     expect((await shop.send("PUT", "rules/draft", large)).status).toBe(413);
     expect(await readDraft()).toEqual(before);
   });
 });
 
+/** The preparation of these rules needs about 0.1 seconds. */
+const LARGE: Rule[] = Array.from({ length: 1000 }, (_, rule) => ({
+  queries: Array.from({ length: 4 }, (_, text) =>
+    [...String(10_000 + rule * 4 + text), ..."abcdefghijklmnopqrstuvwxyz".repeat(4)]
+      .slice(0, 100)
+      .join(" "),
+  ),
+  pin: ["1"],
+}));
+
+it("prepares a new draft one time for many previews at the same time", async () => {
+  await saveDraft([...LARGE.slice(1), { queries: ["shirt"], pin: [product(4)] }]);
+  const started = performance.now();
+  const all = await Promise.all(
+    Array.from({ length: 40 }, () => withDraft("search", { q: "shirt" })),
+  );
+  // One preparation for each preview needs 4 seconds or more.
+  expect(performance.now() - started).toBeLessThan(2000);
+  for (const results of all) expect(idsOf(results)[0]).toBe(4);
+
+  // A preview after a change must never show the draft from before.
+  for (const id of [1, 2, 6, 3]) {
+    const old = withDraft("search", { q: "shirt" });
+    await saveDraft([{ queries: ["shirt"], pin: [product(id)] }]);
+    expect(idsOf(await withDraft("search", { q: "shirt" }))[0]).toBe(id);
+    await old;
+  }
+});
+
 // The last test, because it changes the drafts of both stores.
 it("does not let many large changes stop the small ones or a different store", {
   timeout: 60_000,
 }, async () => {
-  const rules = Array.from({ length: 1000 }, (_, rule) => ({
-    queries: Array.from({ length: 4 }, (_, text) =>
-      [...String(10_000 + rule * 4 + text), ..."abcdefghijklmnopqrstuvwxyz".repeat(4)]
-        .slice(0, 100)
-        .join(" "),
-    ),
-    pin: ["1"],
-  }));
-  const body = JSON.stringify({ rules });
+  const body = JSON.stringify({ rules: LARGE });
   /** Without the second try of `shop.send`. */
   const sendLarge = async ({ secretKey }: Shop) => {
     const response = await fetch(`${server.url}/v1/rules/draft`, {

@@ -1,15 +1,17 @@
 import { isDeepStrictEqual } from "node:util";
-import { inTransaction, type StoreId } from "@primrow/core";
+import { createKeys, inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import type { Graphql } from "./api.ts";
 import { type FoundItem, markFound, SECONDS_BETWEEN_COMPARISONS } from "./changes.ts";
+import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { type Plan, readAll, readPlan } from "./plan.ts";
 import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
+import { connectTheme } from "./theme-connection.ts";
 
 /** They wait for Shopify most of the time. Each one keeps a connection only while it gets a token. */
 const MAX_COMPARISONS = 10;
@@ -92,17 +94,27 @@ async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] |
 /**
  * Compares each shop with Shopify every 5 minutes, until the signal stops it. This finds the changes
  * of the settings and of the fixed prices, for which we get no webhook, and the items whose webhook
- * got lost. It cannot find a deleted item, but the import of each day can.
+ * got lost. It cannot find a deleted item, but the import of each day can. With `publicUrl`, it also
+ * keeps the connection of the theme correct.
  */
 export async function runComparisons(
   { signal, log }: RunOptions,
   pool: Pool,
   connectApi: ConnectApi,
+  publicUrl?: string,
 ): Promise<void> {
+  const keys = createKeys(pool);
   async function compare({ since, startedAt, ...comparison }: Comparison) {
     const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
     const present = await readPlan(graphql, () => {});
+    if (publicUrl) {
+      // The comparison must also operate without the theme.
+      await connectTheme(graphql, { keys, storeId, url: publicUrl }).catch((error) => {
+        if (signal.aborted) return;
+        log(`The theme of store ${storeId} has no new connection: ${describeError(error)}`);
+      });
+    }
     const hasSamePlan = isDeepStrictEqual(present, plan);
     const found = hasSamePlan ? await findChanged(graphql, since) : undefined;
     if (!found) {
