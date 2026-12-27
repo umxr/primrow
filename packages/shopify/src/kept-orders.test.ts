@@ -120,32 +120,39 @@ it("does the last request of the merchant after a slow check", async () => {
   });
 });
 
-it("does not trust an old check after the merchant turned the order off and on", async () => {
-  const shop = await addShop();
-  const slow = Promise.withResolvers<string[]>();
-  let checks = 0;
-  const orderOf = async () => (++checks === 2 ? slow.promise : ["1", "2"]);
-  const restore = async () => {
-    await pool.query("delete from shopify_collection_order where not is_wanted");
-    return true;
-  };
-  const setDue = () => pool.query("update shopify_collection_order set due_at = now()");
-  await kept.start(shop.storeId, "1");
-  await withJob({ orderOf, restore }, async (calls) => {
-    await vi.waitFor(async () => expect(await shop.state()).toBe("written"), SOON);
-    // The second check finds the same order, but it is slow.
-    await setDue();
-    await vi.waitFor(() => expect(checks).toBe(2), SOON);
-    await kept.stop(shop.storeId, "1");
-    await vi.waitFor(async () => expect(await shop.state()).toBeUndefined(), SOON);
+it.each(["complete", "failed"])(
+  "does not trust an old check after a %s restore and a new start",
+  async (end) => {
+    const shop = await addShop();
+    const slow = Promise.withResolvers<string[]>();
+    let checks = 0;
+    const orderOf = async () => (++checks === 2 ? slow.promise : ["1", "2"]);
+    const restore = async () => {
+      if (end === "failed") throw new ShopifyError("Shopify did not answer");
+      await pool.query("delete from shopify_collection_order where not is_wanted");
+      return true;
+    };
+    const setDue = () => pool.query("update shopify_collection_order set due_at = now()");
     await kept.start(shop.storeId, "1");
-    await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
-    slow.resolve(["1", "2"]);
-    await vi.waitFor(async () => expect(await shop.wait()).toBeLessThan(3000), SOON);
-    await setDue();
-    await vi.waitFor(() => expect(calls.order).toHaveLength(2), SOON);
-  });
-});
+    await withJob({ orderOf, restore }, async (calls) => {
+      await vi.waitFor(async () => expect(await shop.state()).toBe("written"), SOON);
+      // The second check finds the same order, but it is slow.
+      await setDue();
+      await vi.waitFor(() => expect(checks).toBe(2), SOON);
+      await kept.stop(shop.storeId, "1");
+      await vi.waitFor(() => expect(calls.restore).not.toHaveLength(0), SOON);
+      if (end === "complete") {
+        await vi.waitFor(async () => expect(await shop.state()).toBeUndefined(), SOON);
+      }
+      await kept.start(shop.storeId, "1");
+      await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
+      slow.resolve(["1", "2"]);
+      await vi.waitFor(async () => expect(await shop.wait()).toBeLessThan(3000), SOON);
+      await setDue();
+      await vi.waitFor(() => expect(calls.order).toHaveLength(2), SOON);
+    });
+  },
+);
 
 it("writes our order again after a part of the old one", async () => {
   const shop = await addShop();
