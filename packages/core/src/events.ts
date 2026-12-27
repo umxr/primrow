@@ -7,8 +7,8 @@ export type ShopperEvent = { id: string } & (
       type: "search";
       text: string;
       locale: Locale;
-      /** The products on all pages. */
-      total: number;
+      /** The products on all pages. Absent when the shopper opened a suggestion. */
+      total?: number | undefined;
       /** The products have only some of the words. */
       partial?: boolean | undefined;
     }
@@ -60,8 +60,9 @@ function linesOf(event: ShopperEvent): object[] {
   switch (type) {
     case "search": {
       const { text, locale, total, partial } = event;
+      const isFound = Boolean(total) && !partial;
       const plain = text.trim().replace(/\s+/g, " ").toLowerCase();
-      const isPersonal = canBePersonal(plain, total > 0 && !partial);
+      const isPersonal = canBePersonal(plain, isFound);
       return [{ id, line: 0, type, ...(!isPersonal && { text: plain }), locale, total, partial }];
     }
     case "click": {

@@ -33,8 +33,8 @@ const Event = z.discriminatedUnion("type", [
           'Primrow does not keep a text with "@", or with a long number that finds nothing, because it can be personal',
       }),
     locale: text(35).regex(/^[a-z]{2,8}(-[a-z0-9]{1,8})*$/i, "This is not a language"),
-    total: z.number().int().min(0).max(2_000_000_000).openapi({
-      description: "`total` of the answer",
+    total: z.number().int().min(0).max(2_000_000_000).optional().openapi({
+      description: "`total` of the answer. Absent when the shopper opened a suggestion",
     }),
     partial: z.boolean().optional().openapi({ description: "`partial` of the answer" }),
   }),

@@ -103,6 +103,17 @@ The blocks have their texts in English, Danish, Dutch, French, German, Italian, 
 
 A developer can change the look with the variables in `primrow.css`. For a different product card, add `<template id="primrow-card">` to the theme, with the `data-field` names of `snippets/primrow-card.liquid`.
 
+### What the theme tells Primrow
+
+The blocks tell your server which texts a shopper searches, how many products each search finds, and which products the shopper opens from a search or a suggestion, with their positions. They also send the country, the language and a random ID of the visit. The blocks send nothing to a different company.
+
+- **Consent:** the blocks ask Shopify if the shopper permits the analytics. Shopify knows the answer from your cookie banner and the rules of the region, which you set in **Settings** > **Customer privacy**. Without the consent, the blocks send no event and keep no visit in the browser. When the shopper agrees later, the blocks tell only the searches and the clicks of the page that is open then.
+- **The visit in the browser:** with the consent, the blocks keep the entry `primrow:session` in the local storage. It has a random ID and the last 50 texts of the visit. The visit ends after 30 minutes without a search or a click, or when the shopper takes the consent back. The blocks then remove the entry on the next page that has a block.
+- **The redirects in the browser:** when [a redirect](#redirects) goes from one search to a different search, the blocks keep the entry `primrow:redirects` in the session storage, also without the consent. It has the text and the time of the search, and stops redirects that go in a circle. The blocks do not send it. The browser removes it when the shopper closes the tab. Name the two entries in your cookie policy.
+- **Lost events:** a shopper can leave the page before the consent script of Shopify is ready. The events of this page are then lost.
+- **One count:** a text counts one time in a visit, also on its next pages and with a different order. A search that starts with a filter does not count, because its number of products is wrong for the text. A search that goes to a different page does not count. When it goes to a different search, the text of that search counts.
+- **Not counted:** collection pages, the theme editor, and each search that shows the products of Shopify.
+
 ### Test on a development store
 
 1. Do the steps in [Develop](#develop), but not `pnpm dev`.
@@ -217,7 +228,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 
 ### Tell Primrow what the shoppers do
 
-Primrow can count the searches, the clicks, the products in the cart and the orders. The reports are not ready yet. The theme does not send events yet, so only your own storefront can do it now:
+Primrow can count the searches, the clicks, the products in the cart and the orders. The reports are not ready yet. The blocks for a Shopify theme [tell the searches and the clicks](#what-the-theme-tells-primrow). Your own storefront sends its events itself:
 
 ```sh
 curl "http://localhost:3000/v1/events?key=pk_..." -d '{
@@ -233,10 +244,10 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 - **Consent:** send events only when the shopper permits the analytics. Without `"consent": true`, the server refuses the request and keeps nothing.
 - **`session`** is a random UUID that ends with the visit. Make a new one after 30 minutes without an action. Do not use an ID that tells who the shopper is.
 - **`id`** is a new random UUID for each event. Send the same `id` again after a failure, and the event counts only one time.
-- **Types:** `search` has `text`, `locale`, `total` and `partial` of the answer. `click` has `product`, its `position`, and in `search` the `id` of the search event. `cart` has `product` and `quantity`. `order` has `currency` and `products`, each with `product`, `quantity` and `amount` for all its pieces.
+- **Types:** `search` has `text`, `locale`, `total` and `partial` of the answer. For a suggestion that the shopper opened, send it without `total`. `click` has `product`, its `position`, and in `search` the `id` of the search event. `cart` has `product` and `quantity`. `order` has `currency` and `products`, each with `product`, `quantity` and `amount` for all its pieces.
 - **Personal data:** Primrow does not keep the address, the browser or the number of the order. It does not keep a search text with "@". It also does not keep a text that finds nothing and has 7 digits or more with only spaces and signs between them. Such texts can be an address or a telephone number. Primrow counts the search without its text, also when the number is a barcode. With letters between the digits, such as `205/55 r16 91v`, the text stays.
 - **Deletion:** the server deletes each event after 90 days, and all events together with the store.
-- **Limits:** a request has 20 events at most, and an order 100 products. Each product of an order counts as one event. One shopper can send 5 events each second, and 300 at once. Requests with events have the same limit as searches, 100 each second and 200 at once. This needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, and with a secret key, all shoppers of the key together can send 100 events each second, and 2000 at once. After status 429, a page can ignore the events. The events do not use the limit of the searches.
+- **Limits:** a request has 20 events at most, and an order 100 products. Each product of an order counts as one event. One shopper can send 5 events each second, and 300 at once. Requests with events have a separate limit of the same size as the one of the searches, 100 each second and 200 at once. This needs [the setting for your proxy](#tell-the-server-about-your-proxy). Without it, and with a secret key, all shoppers of the key together can send 100 events each second, and 2000 at once. After status 429, a page can ignore the events.
 
 ### Filters
 

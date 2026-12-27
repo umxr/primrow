@@ -2977,8 +2977,8 @@ export interface components {
                 partial?: boolean;
                 /** @description Primrow does not keep a text with "@", or with a long number that finds nothing, because it can be personal */
                 text: string;
-                /** @description `total` of the answer */
-                total: number;
+                /** @description `total` of the answer. Absent when the shopper opened a suggestion */
+                total?: number;
                 /** @enum {string} */
                 type: "search";
             } | {
