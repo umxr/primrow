@@ -424,6 +424,35 @@ it("reads the next changes while the engine writes, and keeps a change after thi
   expect(caps.total).toBe(ids.length - 2);
 }, 40_000);
 
+it("writes a late change also when the store gets new changes all the time", async () => {
+  const ids = Array.from({ length: 1200 }, (_, i) => String(1000 + i));
+  const store = await newStore([product("late", "Hat")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["late"]);
+  await soon(() => store.readChangedProducts(), []);
+  await stopIndexers();
+
+  // This save has the lowest revision, but no other connection sees it before its commit.
+  const client = await pool.connect();
+  await client.query("begin");
+  await catalog.forStore(store.id, client).saveProducts([product("late", "Glove")]);
+  await store.saveProducts(ids.map((id) => product(id, "Cap")));
+  let writes = 0;
+  startIndexer({
+    async write(index, changes) {
+      if (++writes === 1) {
+        await client.query("commit");
+        client.release();
+      }
+      // Each write leaves a new change, so the list is never empty.
+      await store.saveProducts([product("1000", `Cap ${writes}`)]);
+      return engine.write(index, changes);
+    },
+  });
+  await soon(() => find(store.id, "glove"), ["late"]);
+  expect(writes).toBeGreaterThan(20);
+}, 40_000);
+
 it("sends several writes at the same time only while no shopper can search", async () => {
   // In the usual database, the stores of the other tests have an index.
   await pool.query("create database empty");

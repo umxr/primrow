@@ -35,7 +35,11 @@ const LOOK_FOR_CHANGES_MS = 500;
 const COMPARE_MS = 3000;
 /** Shoppers must see a change soon after the engine operates again. */
 const MAX_WAIT_MS = 10_000;
-/** After these batches, a store with many changes gives its place to a store that waits. */
+/**
+ * After these batches, a store with many changes gives its place to a store that waits. The next pass
+ * starts again from the oldest change, and only this finds a late save with a lower revision. With a
+ * higher limit, such a change waits longer.
+ */
 const MAX_BATCHES = 20;
 
 const NO_INDEXES: StoreIndexes = { others: [] };
