@@ -1,4 +1,4 @@
-import type { Keys, StoreId } from "@primrow/core";
+import { type Keys, MAX_KEYS, type StoreId } from "@primrow/core";
 import { type Graphql, ShopifyError } from "./api.ts";
 
 /** The merchant sees this name in the list of the keys. */
@@ -16,6 +16,13 @@ const READ = `{
 const WRITE = `mutation ($metafields: [MetafieldsSetInput!]!) {
   metafieldsSet(metafields: $metafields) { userErrors { code } }
 }`;
+
+/**
+ * `waiting`: the next comparison with Shopify makes the connection. `no_address`: the server does not
+ * know its public address. `too_many_keys`: the store has no space for the key of the theme.
+ */
+export const THEME_STATES = ["connected", "waiting", "no_address", "too_many_keys"] as const;
+export type ThemeState = (typeof THEME_STATES)[number];
 
 interface Installed {
   currentAppInstallation: { id: string; metafield: { value: string } | null };
@@ -38,22 +45,37 @@ function parse(value = ""): { url?: unknown; key?: unknown } {
   }
 }
 
-/**
- * Gives the block of the theme the address of the server and a public key. Makes a new key when the
- * merchant deleted the last one. Two calls for one shop must not run at the same time.
- */
-export async function connectTheme(graphql: Graphql, { keys, storeId, url }: Options) {
+/** Compares the connection that the theme reads with the address and the keys of the store. */
+async function readConnection(graphql: Graphql, { keys, storeId, url }: Options) {
   const { currentAppInstallation: app } = await graphql<Installed>(READ);
   const known = parse(app.metafield?.value);
   const all = await keys.list(storeId);
   const usable = all.filter(({ type, name }) => type === "public" && name === KEY_NAME);
   const present = usable.find(({ key }) => key === known.key) ?? usable[0];
-  if (present && present.key === known.key && known.url === url) return;
+  const isCorrect = present !== undefined && present.key === known.key && known.url === url;
+  return { appId: app.id, present, isCorrect, hasSpace: all.length < MAX_KEYS };
+}
 
+/** Changes nothing. */
+export async function readThemeState(graphql: Graphql, options: Options): Promise<ThemeState> {
+  const { present, isCorrect, hasSpace } = await readConnection(graphql, options);
+  if (isCorrect) return "connected";
+  return present || hasSpace ? "waiting" : "too_many_keys";
+}
+
+/**
+ * Gives the block of the theme the address of the server and a public key. Makes a new key when the
+ * merchant deleted the last one. Two calls for one shop must not run at the same time.
+ */
+export async function connectTheme(graphql: Graphql, options: Options) {
+  const { appId, present, isCorrect } = await readConnection(graphql, options);
+  if (isCorrect) return;
+
+  const { keys, storeId, url } = options;
   const { key } = present ?? (await keys.create(storeId, { type: "public", name: KEY_NAME }));
   const metafield = { ...METAFIELD, type: "json", value: JSON.stringify({ url, key }) };
   const { metafieldsSet } = await graphql<Written>(WRITE, {
-    metafields: [{ ownerId: app.id, ...metafield }],
+    metafields: [{ ownerId: appId, ...metafield }],
   });
   const [refusal] = metafieldsSet.userErrors;
   if (refusal)
