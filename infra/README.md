@@ -43,7 +43,7 @@ aws configure set credential_process "aws configure export-credentials --profile
    export PRIMROW_DNS_ZONE=example.com
    ```
 
-   `PRIMROW_DNS_ZONE` is only for a domain with a Route 53 zone in this account. Terraform then makes the DNS records. If the two records exist already, delete them first.
+   `PRIMROW_DNS_ZONE` is only for a domain with a Route 53 zone in this account. Terraform then makes the DNS records. If you made the two records by hand before, delete them first.
 
 3. Make the place for the state. Do this only one time.
 
