@@ -271,13 +271,19 @@ it("reads the state again when the server gives no answer", async () => {
   expect(await part().getByRole("alert").count()).toBe(0);
 }, 60_000);
 
-it("shows no failure when the server did the work, but its answer did not arrive", async () => {
+it("shows a lost request as a failure, but not a lost answer", async () => {
   const shop = await newShop();
   await shop.permit(true);
   await shop.open();
   await show("off");
+  const changes = "**/v1/collection-orders/*";
+  await page.route(changes, (route) => route.abort(), { times: 1 });
+  await button(TURN_ON).click();
+  await told("alert", "The server does not answer");
+  await button(TURN_ON).waitFor();
+
   await page.route(
-    "**/v1/collection-orders/*",
+    changes,
     async (route) => {
       await route.fetch();
       await route.abort();
