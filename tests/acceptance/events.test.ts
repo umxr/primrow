@@ -201,6 +201,14 @@ it("refuses an incorrect request, and keeps no part of it", async () => {
   for (const event of wrong) {
     expect(await statusOf({ ...body, events: [good, event] }), JSON.stringify(event)).toBe(400);
   }
+  // The limit of a shopper would refuse so many lines each time, also after a pause.
+  const line = { product: "1", quantity: 1, amount: "1" };
+  const large = () => {
+    const products = Array.from({ length: 100 }, () => line);
+    return { id: randomUUID(), type: "order", currency: "GBP", products };
+  };
+  expect(await statusOf({ ...body, events: [large(), large(), good] })).toBe(400);
+  expect(await statusOf({ ...visit(), events: [large(), large()] })).toBe(204);
   expect(await statusOf({ ...body, events: [] })).toBe(400);
   expect(await statusOf({ ...body, country: undefined, events: [good] })).toBe(400);
   expect(await statusOf({ ...body, country: undefined, market: "other", events: [good] })).toBe(
