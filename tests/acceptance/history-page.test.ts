@@ -73,13 +73,13 @@ async function changesOf(version: number) {
   return all.getByRole("listitem").allTextContents();
 }
 
-async function newShop() {
+async function newShop(collections = [{ id: 1, title: "Summer", productIds: [1, 2, 3] }]) {
   const shop = await installShop(server, shopify, `past-${++shops}.myshopify.com`, {
     locales: [{ locale: "en", published: true }],
     markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
     definitions: [],
     products: [1, 2, 3].map((id) => ({ id, title: "Shirt" })),
-    collections: [{ id: 1, title: "Summer", productIds: [1, 2, 3] }],
+    collections,
   });
   await vi.waitFor(async () => expect((await shop.get("search")).total).toBe(3), IN_TIME);
   const draft = async () =>
@@ -136,6 +136,14 @@ it("tells who changed and published each version, and which one shoppers have", 
   }
   await page.reload();
   await entry(2).getByText("Published by a deleted key").waitFor();
+  await page.route("**/v1/people", (route) => route.fulfill({ json: { people: [] } }));
+  await page.reload();
+  await entry(2).getByText("Changed by a person without access now").waitFor();
+  // Without an answer, the page does not know if the person has access.
+  await page.route("**/v1/people", (route) => route.abort());
+  await page.reload();
+  await entry(2).getByText("Changed by a person", { exact: false }).waitFor();
+  expect(await entry(2).getByText("without access").count()).toBe(0);
 });
 
 it("tells what each version changed", async () => {
@@ -176,6 +184,21 @@ it("tells what each version changed", async () => {
   expect(await changesOf(1)).toEqual([
     "“shirt”: Pin has 2 more products.",
     "Summer: Hide has 1 more product.",
+  ]);
+});
+
+it("tells the titles of more collections than one answer of the server has", async () => {
+  const ids = Array.from({ length: 101 }, (_, place) => place + 1);
+  const shop = await newShop(
+    ids.map((id) => ({ id, title: `List ${id}`, productIds: id === 1 ? [1, 2, 3] : [] })),
+  );
+  const one = (id: number) => ({ collections: [gid("Collection", id)], pin: products(1) });
+  await shop.publish([...ids.map(one), one(999)]);
+  await open(shop);
+  await waitForVersions(1);
+  expect(await changesOf(1)).toEqual([
+    ...ids.map((id) => `List ${id}: Pin has 1 more product.`),
+    "a deleted collection: Pin has 1 more product.",
   ]);
 });
 
