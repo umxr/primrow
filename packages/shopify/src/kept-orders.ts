@@ -3,7 +3,7 @@ import { inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import { NoAccessError, ShopifyError } from "./api.ts";
-import type { CollectionOrders } from "./collection-order.ts";
+import { type CollectionOrders, MAX_DELAY_S } from "./collection-order.ts";
 import { describeError } from "./errors.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { Installation } from "./shopify.ts";
@@ -93,16 +93,17 @@ export function createKeptOrders(
         await client.query("select from shopify_shop where store_id = $1 for no key update", [
           storeId,
         ]);
+        // With a new `seen_at`, an active check of the previous order cannot save its result.
         const { rowCount } = await client.query(
-          `insert into shopify_collection_order (shop, collection_id)
-           select domain, $2 from shopify_shop
+          `insert into shopify_collection_order (shop, collection_id, seen_at)
+           select domain, $2, clock_timestamp() from shopify_shop
            where store_id = $1 and (
              select count(*) from shopify_collection_order
              where shop = domain and collection_id <> $2
            ) < ${MAX_KEPT_ORDERS}
            on conflict (shop, collection_id) do update
-             set is_wanted = true, due_at = now(), written_at = null, attempts = 0,
-               failure = null`,
+             set is_wanted = true, due_at = now(), seen_at = excluded.seen_at,
+               written_at = null, attempts = 0, failure = null`,
           [storeId, collectionId],
         );
         return rowCount === 0 ? "too_many" : "started";
@@ -150,16 +151,29 @@ const update = (changes: string) =>
   `update shopify_collection_order set ${changes}
    where shop = $1 and collection_id = $2 and is_wanted = $3`;
 const TRY_SOON = update("due_at = now() + interval '3 seconds'");
-/** A change on Shopify during the write can be from the merchant, and then the next check looks. */
+/**
+ * A new `seen_at` tells of a change on Shopify or of a new request during the work. Then the result
+ * is old, and the next check comes now. A different job can have changed `due_at` in between.
+ */
+const IS_NEWEST = "seen_at::text is not distinct from $4";
+const PAUSE = `due_at = now() + case when ${IS_NEWEST} then $5::float else 0 end * interval '1 second'`;
 const COMPLETE = update(`
-  written = case when seen_at::text is not distinct from $4 then $5::bytea end,
-  written_at = coalesce(written_at, now()), attempts = 0, failure = null,
-  due_at = now() + $6 * interval '1 second'`);
-const SKIP = update("due_at = now() + $4 * interval '1 second'");
+  written = case when ${IS_NEWEST} then $6::bytea end,
+  written_at = case when ${IS_NEWEST} then coalesce(written_at, now()) else written_at end,
+  attempts = 0, failure = null, ${PAUSE}`);
+const SKIP = update(PAUSE);
+/**
+ * Our own write also changes `seen_at`, so a failure always has its pause. `least` ignores null.
+ * Without an answer to a change, a try before the end of its time fails.
+ */
 const FAIL = update(`
   attempts = attempts + 1,
   failure = coalesce($4, case when attempts + 1 >= ${MANY_ATTEMPTS} then 'unavailable' end),
-  due_at = now() + least(power(2, attempts), ${MAX_WAIT_S}) * interval '1 second'`);
+  due_at = least(
+    now() + least(power(2, attempts), ${MAX_WAIT_S}) * interval '1 second',
+    case when sent_at > now() - ${MAX_DELAY_S} * interval '1 second'
+      then sent_at + ${MAX_DELAY_S} * interval '1 second' end
+  )`);
 
 /** Gives undefined for a failure that can disappear without an action. */
 function failureOf(error: unknown): OrderFailure | undefined {
@@ -194,13 +208,13 @@ export async function runKeptOrders(
     const seconds = ((performance.now() - start) / 1000) * PAUSE_FACTOR;
     const pause = Math.max(SECONDS_BETWEEN_CHECKS, seconds);
     // Without the collection in the catalog, we do not know its order.
-    if (!ids) return void (await pool.query(SKIP, [...row, pause]));
+    if (!ids) return void (await pool.query(SKIP, [...row, seenAt, pause]));
     const hash = hashOf(ids);
     if (!written?.equals(hash)) {
       const isDone = await orders.orderCollection(installation, collectionId, ids, signal);
-      if (!isDone) return void (await pool.query(SKIP, [...row, pause]));
+      if (!isDone) return void (await pool.query(SKIP, [...row, seenAt, pause]));
     }
-    await pool.query(COMPLETE, [...row, seenAt, hash, pause]);
+    await pool.query(COMPLETE, [...row, seenAt, pause, hash]);
   }
 
   async function endAfter(error: unknown, { shop, collectionId, storeId, isWanted }: Claim) {

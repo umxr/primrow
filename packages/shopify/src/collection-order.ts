@@ -18,7 +18,7 @@ const MAX_POLL_MS = 5000;
 /** The largest collection needs 1000 requests of some seconds. */
 const TIMEOUT_MS = 60 * 60_000;
 /** After this time, a change without an answer cannot arrive. A request ends after 30 seconds. */
-const MAX_DELAY_S = 600;
+export const MAX_DELAY_S = 600;
 const USER_ERROR = "USER_ERROR";
 const REFUSED_CODES = ["THROTTLED", "ACCESS_DENIED", USER_ERROR];
 const REFUSED_STATUS = [401, 403, 429];
