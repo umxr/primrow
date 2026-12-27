@@ -498,6 +498,36 @@ it("keeps each click, also while Primrow prepares an answer", async () => {
   expect(page.url()).toBe(`${shop.url}/collections/all`);
 });
 
+it("keeps a number when the next click is on a link", async () => {
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+  await delay(/v1/, 300);
+  const prices = page.getByRole("group", { name: "Prix" });
+  const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
+  await max.fill("80");
+  await link("Page suivante").click();
+  await page.getByRole("status").getByText("Produits : 33").waitFor();
+  // The second page of the old list has no use. The new list starts at its first page.
+  expect(page.url()).toBe(`${shop.url}/collections/socks?filter.price.max=80`);
+  expect(await max.inputValue()).toBe("80");
+
+  // A wrong number is not in the address, and "Clear all" also removes it.
+  await min.fill("-5");
+  await min.press("Enter");
+  await link("Tout effacer").click();
+  await page.getByRole("status").getByText("Produits : 50").waitFor();
+  expect([await min.inputValue(), await max.inputValue()]).toEqual(["", ""]);
+
+  // An answer that is on its way does not bring an old number back.
+  await go("/collections/socks?filter.price.max=80");
+  await page.getByRole("status").getByText("Produits : 33").waitFor();
+  await link("Tout effacer").click();
+  await min.fill("60");
+  await min.press("Enter");
+  await page.getByRole("status").getByText("Produits : 38").waitFor();
+  expect(page.url()).toBe(`${shop.url}/collections/socks?filter.price.min=60`);
+});
+
 it("sends only values that Primrow accepts", async () => {
   await go("/collections/socks");
   await waitForTitles(socks(1));
