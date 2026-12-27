@@ -69,7 +69,18 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 6. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again. If the store is not in your Shopify organization, also add the public IP address of your server to the IP allowlist of the app.
 7. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store and the import of the catalog.
 
-Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
+Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, the order of the collections needs the optional scope `write_products`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
+
+### Write the order of your rules to Shopify
+
+The usual collection pages of a theme do not know the rules of Primrow. For each collection that you select, the server can write the order of the published rules to Shopify:
+
+- **Permission:** this needs the scope `write_products`. It is optional, and the merchant gives it only for this function.
+- **Start:** send `PUT /v1/collection-orders/{id}`. The server first saves the present sort order of the collection. Then it sets the collection to the manual order and moves the products. `GET /v1/collection-orders` shows the state.
+- **Changes:** the server compares the order again after 15 seconds or more. It writes each difference: new rules, the start and the end of a rule, stock, tags and new products. If you move the products by hand in the Shopify admin, the server puts them back.
+- **End:** send `DELETE /v1/collection-orders/{id}`. The collection then gets its old order again. Do this before you uninstall the app. After that, the server has no access to Shopify, and the last order stays.
+
+A hidden product goes to the end of the collection, because Shopify cannot hide a product in only one collection. Shopify has one order for all markets.
 
 ### Show the products in your theme
 
