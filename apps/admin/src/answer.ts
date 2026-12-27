@@ -6,7 +6,8 @@ const WAIT_MS = 200;
 
 /** Reads the address again after each change. The last answer stays until the next one comes. */
 export function useAnswer<T>(callServer: CallServer, path: string | undefined) {
-  const [answer, setAnswer] = useState<{ data?: T; error?: string }>({});
+  /** `path` is the address of this answer, and not of the next one. */
+  const [answer, setAnswer] = useState<{ data?: T; error?: string; path?: string }>({});
 
   useEffect(() => {
     if (path === undefined) return setAnswer({});
@@ -16,8 +17,8 @@ export function useAnswer<T>(callServer: CallServer, path: string | undefined) {
     };
     const timer = setTimeout(() => {
       callServer<T>("GET", path).then(
-        (data) => show({ data }),
-        (error: Error) => show({ error: error.message }),
+        (data) => show({ data, path }),
+        (error: Error) => show({ error: error.message, path }),
       );
     }, WAIT_MS);
     return () => {
