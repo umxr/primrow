@@ -306,7 +306,7 @@ it("never removes what the shopper writes", async () => {
   await searchBox().fill("wool");
   await page.getByRole("checkbox", { name: /^Red/ }).check();
   await page.waitForLoadState("networkidle");
-  await sleep(200);
+  await waitForTitles("Linen shirt");
   expect(await searchBox().inputValue()).toBe("wool");
   expect(await page.getByRole("checkbox", { name: /^Red/ }).isChecked()).toBe(true);
 
@@ -327,6 +327,35 @@ it("never removes what the shopper writes", async () => {
   await page.goBack();
   await waitForTitles("Linen shirt", "Linen shirt & tie");
   expect(await searchBox().inputValue()).toBe("linen");
+});
+
+it("shows the filters of the products also after a search that stops a click", async () => {
+  await go("/search?q=linen");
+  await slowDown("search");
+  await page.getByRole("checkbox", { name: /^Red/ }).click();
+  await searchBox().press("Enter");
+  await vi.waitFor(
+    async () => expect(await page.getByRole("checkbox", { checked: true }).count()).toBe(0),
+    WAIT,
+  );
+  await waitForTitles("Linen shirt", "Linen shirt & tie");
+});
+
+it("does not send a price that Primrow refuses", async () => {
+  await go("/search?q=linen");
+  requests = [];
+  await page.getByRole("spinbutton", { name: "Lowest price" }).fill("1e2");
+  await page.getByRole("spinbutton", { name: "Highest price" }).fill("50");
+  await page.getByRole("spinbutton", { name: "Highest price" }).press("Enter");
+  await page.getByRole("checkbox", { name: /^Red/ }).click();
+  await sleep(300);
+  expect(requests).toEqual([]);
+  // The shopper corrects the first field, and the click also counts.
+  await page.getByRole("spinbutton", { name: "Lowest price" }).fill("");
+  await page.getByRole("spinbutton", { name: "Highest price" }).fill("3e3");
+  await page.getByRole("spinbutton", { name: "Highest price" }).press("Enter");
+  await waitForTitles("Linen shirt");
+  expect(new URL(page.url()).searchParams.get("filter.price.max")).toBe("3000");
 });
 
 it("has more than one page of products", async () => {
@@ -416,6 +445,14 @@ it("uses only the public SDK, and keeps the secret key on the server", async () 
   }
   // The browser sends its key in the address, and only the server sends the secret one.
   expect([...proxy.keys].toSorted()).toEqual(["", `Bearer ${shop.secretKey}`]);
+});
+
+it("shows products for a wrong address, and does not write its text into the log", async () => {
+  // The message of Primrow contains the name of the filter.
+  await go("/search?filter.anna%40example.com=1");
+  expect(await titles()).toHaveLength(24);
+  const lines = log.split("\n").filter((line) => line.startsWith("Primrow:"));
+  expect(lines).toEqual(["Primrow: status 400"]);
 });
 
 it.each(["down", "hangs", "refuses"] as const)(
