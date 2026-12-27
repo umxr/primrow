@@ -317,6 +317,103 @@ it("saves and publishes nothing over the change of a different person", async ()
   expect((await shop.draft()).published).toBe(false);
 });
 
+it("publishes only the changes before the button", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  await field("Synonyms", "Texts that mean the same").waitFor();
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await button("Publish").click();
+  await field("Redirects", "Search texts").fill("returns");
+  await field("Redirects", "Page").fill("/pages/returns");
+  await page.keyboard.press("Enter");
+  release();
+  await waitForRows("Redirects", "returns → /pages/returns");
+  await vi.waitFor(async () => expect(await shop.find("sofa")).toEqual([1, 2]), IN_TIME);
+  expect((await shop.draft()).published).toBe(false);
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
+it("publishes two times without a wait, and asks before the page closes only until all is complete", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["shoe", "boot"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "shoe = boot");
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.type());
+    await dialog.dismiss();
+  });
+  const releaseFirst = await hold("**/v1/rules/publish", "POST");
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await button("Publish").click();
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await button("Publish").click();
+  releaseFirst();
+  // The first publication is complete, and the save waits.
+  await vi.waitFor(async () => expect((await shop.draft()).published).toBe(true), WAIT);
+  await sleep(300);
+  await page.evaluate(() => location.reload());
+  await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
+  release();
+  await vi.waitFor(async () => {
+    const { published, synonyms } = await shop.draft();
+    expect({ published, count: synonyms?.length }).toEqual({ published: true, count: 2 });
+  }, WAIT);
+  await told("status", "Published");
+  expect(await page.getByRole("alert").count()).toBe(0);
+  const releaseRead = await hold("**/v1/rules/draft", "GET");
+  await button("Remove: sofa = couch").click();
+  await waitForRows("Synonyms", "shoe = boot");
+  const answer = page.waitForResponse("**/v1/rules/publish");
+  await button("Publish").click();
+  await answer;
+  await sleep(100);
+  // The page only reads now, so the browser does not ask.
+  await page.reload();
+  releaseRead();
+  expect(questions).toHaveLength(1);
+});
+
+// In each case, the page reads the change of the other person while the second "Publish" waits.
+it.each([
+  ["the server refused the first publication", "**/v1/rules/publish", "POST", false],
+  ["the first publication is complete", "**/v1/rules/draft", "GET", true],
+])(
+  "publishes no change that the person did not see, when %s",
+  async (_, address, method, isDone) => {
+    const shop = await newShop();
+    await shop.save({ synonyms: [{ words: ["shoe", "boot"] }] });
+    await open(shop);
+    await waitForRows("Synonyms", "shoe = boot");
+    const theirs = { synonyms: [{ words: ["hat", "cap"] }] };
+    if (!isDone) await shop.save(theirs);
+    const release = await hold(address, method);
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/v1/rules/publish")) requests.push(request.method());
+    });
+    const first = isDone && page.waitForResponse("**/v1/rules/publish");
+    await button("Publish").click();
+    await first;
+    if (isDone) await shop.save(theirs);
+    await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+    await page.keyboard.press("Enter");
+    await button("Publish").click();
+    release();
+    // The own change stays in the draft.
+    await waitForRows("Synonyms", "hat = cap", "sofa = couch");
+    await told("alert", "different person");
+    // Time for the request that must not occur.
+    await sleep(300);
+    expect(requests).toHaveLength(1);
+    expect((await shop.draft()).published).toBe(false);
+  },
+);
+
 it("removes one entry with a double click, and not the entry that takes its place", async () => {
   const shop = await newShop();
   const synonyms = ["sofa couch", "hat cap", "coat jacket"].map((one) => ({
