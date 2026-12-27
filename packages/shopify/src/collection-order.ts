@@ -112,7 +112,7 @@ export const forgetMerchantOrder = (database: Database, shop: string, id: string
     id,
   ]);
 
-/** Only the process with the lock removes a row, so a wanted one stays during a write. */
+/** The end of our order removes the row only with the lock, so this stays true during a write. */
 async function isWanted(database: Database, shop: string, id: string) {
   const { rowCount } = await database.query(
     "select from shopify_collection_order where shop = $1 and collection_id = $2 and is_wanted",
