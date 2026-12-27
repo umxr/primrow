@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { type StoreId, UnknownStoreError } from "./model.ts";
 import { inTransaction } from "./transaction.ts";
+import { queueMessages } from "./webhooks.ts";
 
 /** The products of a rule: these IDs, or each product with one of the values. */
 export type RuleProducts =
@@ -161,6 +162,18 @@ const removeOldVersions = (client: PoolClient, storeId: StoreId) =>
 const removeDraft = (client: PoolClient, storeId: StoreId) =>
   client.query("delete from rule_version where store_id = $1 and published_at is null", [storeId]);
 
+/** The message has no person, because it goes to a different server. */
+const tellPublication = (
+  client: PoolClient,
+  storeId: StoreId,
+  { version, publishedAt, restoredFrom }: PublishedVersion,
+) =>
+  queueMessages(client, storeId, {
+    type: "rules.published",
+    timestamp: publishedAt,
+    data: { version, restoredFrom },
+  });
+
 export function createRuleSets(pool: Pool): RuleSets {
   const change = <T>(storeId: StoreId, work: (client: PoolClient, last: Last) => Promise<T>) =>
     inTransaction(pool, async (client) => {
@@ -214,7 +227,9 @@ export function createRuleSets(pool: Pool): RuleSets {
         );
         if (!rows[0]) throw new StaleVersionError(`The draft has version ${last.version}`);
         await removeOldVersions(client, storeId);
-        return toPublished(rows[0]);
+        const published = toPublished(rows[0]);
+        if (last.isDraft) await tellPublication(client, storeId, published);
+        return published;
       }),
 
     restore: (storeId, version, { by, basedOn, replaces } = {}) =>
@@ -246,7 +261,9 @@ export function createRuleSets(pool: Pool): RuleSets {
         if (!rows[0]) return undefined;
         await removeDraft(client, storeId);
         await removeOldVersions(client, storeId);
-        return toPublished(rows[0]);
+        const published = toPublished(rows[0]);
+        await tellPublication(client, storeId, published);
+        return published;
       }),
 
     async listVersions(storeId) {

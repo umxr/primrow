@@ -56,6 +56,8 @@ const schema = z
     ENCRYPTION_KEY: optional(encryptionKey),
     /** The number of proxies in front of the server. Absent when the owner did not tell it. */
     TRUSTED_PROXIES: optional(z.coerce.number().int().min(0).max(10)),
+    /** For a server whose merchants are all known, because a webhook can then reach its network. */
+    WEBHOOKS_TO_PRIVATE_ADDRESSES: optional(z.enum(["true", "false"])),
     /** The address of this server in a browser. */
     PUBLIC_URL: optional(publicUrl),
     SMTP_URL: optional(z.url({ protocol: /^smtps?$/, hostname: /./ })),

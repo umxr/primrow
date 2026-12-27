@@ -27,6 +27,8 @@ export interface AppDependencies {
     | "ruleSets"
     | "engine"
     | "turns"
+    | "webhooks"
+    | "webhooksToPrivate"
     | "trustedProxies"
   >;
   /** For people who come without a platform. */
