@@ -145,18 +145,24 @@ afterAll(async () => {
   await Promise.all([database?.stop(), engine?.stop()]);
 });
 
+/** How many searches of the last attack have an answer. */
+let attackAnswers = 0;
+
 /** Starts many slow searches at the same time, and waits until the engine has some of them. */
 async function attack(shop: Shop, addressOf: (request: number) => string, key?: string) {
   slowEngine.most = 0;
-  const answers = Array.from({ length: 100 }, (_, i) => shop.search("slow", addressOf(i), key));
+  attackAnswers = 0;
+  const answers = Array.from({ length: 100 }, (_, i) =>
+    shop.search("slow", addressOf(i), key).finally(() => attackAnswers++),
+  );
   await expect.poll(() => slowEngine.running).toBeGreaterThan(0);
   return Promise.all(answers);
 }
 
 /**
- * Gives the status of a search that starts while the attack has all places that it can get. No
- * search of the attack ends before this answer. A search that needs one of these places thus gets
- * no answer from the engine, on a fast and on a slow computer.
+ * Gives the status of a search that starts while the attack has all places that it can get. The
+ * engine holds the attack, so its first answers come when the server refuses them after 1 second.
+ * A search with an answer before them did not wait for the attack.
  */
 async function searchDuring(startAttack: () => Promise<unknown>, search: () => Promise<Answer>) {
   const { promise, resolve } = Promise.withResolvers<void>();
@@ -167,8 +173,11 @@ async function searchDuring(startAttack: () => Promise<unknown>, search: () => P
       seen = slowEngine.running;
     }
     const { status } = await search();
+    const answersBefore = attackAnswers;
     resolve();
+    // An attack that continues would disturb the next test.
     await attacked;
+    expect(answersBefore).toBe(0);
     return status;
   } finally {
     resolve();
