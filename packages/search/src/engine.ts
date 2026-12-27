@@ -243,9 +243,13 @@ export interface SearchEngine {
   ): Promise<Map<string, RuleMark>>;
   /**
    * Gives the options, the metafields and the numbers that the products of the store have, or had
-   * since the last new index. Has the errors of `listCollection`.
+   * since the last new index. `partial` tells that the store has more options than this list. Has
+   * the errors of `listCollection`.
    */
-  listFilters(storeId: StoreId, inTurn?: InTurn): Promise<NamedFilter[]>;
+  listFilters(
+    storeId: StoreId,
+    inTurn?: InTurn,
+  ): Promise<{ filters: NamedFilter[]; partial?: true }>;
   /** Asks the servers to make a new index of all products. Does not wait for it. */
   requestRebuild(storeId: StoreId): Promise<void>;
 

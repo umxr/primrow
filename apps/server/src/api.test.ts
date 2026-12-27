@@ -34,7 +34,7 @@ function start({
   readMarkets = async () => ({ byCountry: new Map() }),
   listMarkets = async () => [],
   markRules = async () => new Map(),
-  listFilters = async () => [],
+  listFilters = async () => ({ filters: [] }),
   store = {},
   ...changes
 }: Partial<Keys> &
@@ -147,6 +147,34 @@ it("gives each search of the engine its own turn, also when one request needs ma
   const { read } = start({ search });
   expect((await read()).status).toBe(200);
   expect(most).toBe(limitsFor(4).perStore);
+});
+
+it("gives the list of the possible filters its turns, and refuses too many of them", async () => {
+  let running = 0;
+  let most = 0;
+  let wait = 1;
+  const listFilters: SearchEngine["listFilters"] = async (_storeId, inTurn) => {
+    const one = async () => {
+      most = Math.max(most, ++running);
+      await setTimeout(wait);
+      running--;
+    };
+    await Promise.all(Array.from({ length: 20 }, () => inTurn?.(one)));
+    return { filters: [{ by: "option", name: "x".repeat(300) }], partial: true };
+  };
+  const { app } = start({ listFilters });
+  const headers = { authorization: `Bearer ${secretKey}` };
+  const response = await app.request("/v1/filters/available", { headers });
+  expect(response.status).toBe(200);
+  const { filters, partial } = (await response.json()) as { filters: object[]; partial?: true };
+  expect(partial).toBe(true);
+  expect(filters, "a store cannot save the long name").toHaveLength(5);
+  expect(most).toBe(limitsFor(4).perStore);
+  // The last search must wait longer than a request can wait.
+  wait = 100;
+  const refused = await app.request("/v1/filters/available", { headers });
+  expect(refused.status).toBe(429);
+  expect(refused.headers.get("retry-after")).toBe("1");
 });
 
 it("lets a page on a different origin read each answer of the search, and only of the search", async () => {

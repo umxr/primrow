@@ -11,6 +11,7 @@ import type {
   Countable,
   Filter,
   FilterGroups,
+  InTurn,
   ListRules,
   Range,
   SearchEngine,
@@ -328,16 +329,53 @@ describe("with the real engine", () => {
         },
       ),
     ]);
-    const filters = await engine.listFilters(id);
+    let turns = 0;
+    const inTurn: InTurn = (search) => {
+      turns++;
+      return search();
+    };
+    const { filters, partial } = await engine.listFilters(id, inTurn);
+    // Two or more for the options, and one for the metafields.
+    expect(turns).toBeGreaterThanOrEqual(3);
+    expect(partial).toBeUndefined();
     const namesOf = (by: string) =>
       filters.flatMap((one) => (one.by === by && "name" in one ? [one.name] : []));
     expect(namesOf("option").toSorted()).toEqual([...strange, "Many"].toSorted());
     expect(namesOf("metafield")).toContain("custom.a.b*c");
     expect(namesOf("number")).toEqual(["custom.width"]);
     const { id: empty } = await newStore([]);
-    expect(await engine.listFilters(empty)).toEqual([]);
+    expect(await engine.listFilters(empty)).toEqual({ filters: [] });
     const missing = engine.listFilters(randomUUID() as StoreId);
     await expect(missing).rejects.toThrow("index_not_found_exception");
+  });
+
+  it("tells the options after one with many values, and when it does not tell all", async () => {
+    const LENGTH = 1000;
+    /** Each product has 1,000 values of one option. */
+    const storeWith = (...names: string[]) =>
+      newStore(
+        names.map((name, part) =>
+          product(
+            `${part}`,
+            {},
+            {
+              variants: Array.from({ length: LENGTH }, (_, index) => ({
+                ...{ id: `${index}`, available: true, prices: {} },
+                options: [{ name: { en: name }, value: { en: `${part} ${index}` } }],
+              })),
+            },
+          ),
+        ),
+      );
+    const [large, many] = await Promise.all([
+      storeWith(...Array<string>(21).fill("Color"), "Size"),
+      storeWith(...Array.from({ length: 21 }, (_, index) => `Option ${index + 10}`)),
+    ]);
+    const toOptions = (...names: string[]) => names.map((name) => ({ by: "option", name }));
+    expect(await engine.listFilters(large.id)).toEqual({ filters: toOptions("Color", "Size") });
+    const { filters, partial } = await engine.listFilters(many.id);
+    expect(partial).toBe(true);
+    expect(filters).toHaveLength(20);
   });
 
   it("gives the products of one collection in its own order or by price", async () => {
