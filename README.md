@@ -105,11 +105,13 @@ A developer can change the look with the variables in `primrow.css`. For a diffe
 
 ### What the theme tells Primrow
 
-The blocks tell your server which texts a shopper searches, how many products each search finds, and which products the shopper opens from a search or a suggestion. Nothing goes to a different company.
+The blocks tell your server which texts a shopper searches, how many products each search finds, and which products the shopper opens from a search or a suggestion, with their positions. They also send the country, the language and a random ID of the visit. The blocks send nothing to a different company.
 
-- **Consent:** the blocks ask Shopify if the shopper permits the analytics. Shopify knows the answer from your cookie banner and the rules of the region, which you set in **Settings** > **Customer privacy**. Without the consent, the blocks send nothing and keep nothing in the browser. When the shopper agrees later, the blocks tell only the searches and the clicks of the page that is open then.
-- **In the browser:** the blocks keep one entry with the name `primrow:session` in the local storage. It has a random ID and the texts of the visit. A new visit starts after 30 minutes without a search or a click. When the shopper takes the consent back on a page with a block, the blocks remove the entry. Name it in your cookie policy.
-- **One count:** a text counts one time in a visit, also on its next pages and with a different order. A search that starts with a filter does not count, because its number of products is wrong for the text. A search that goes to a different page does not count.
+- **Consent:** the blocks ask Shopify if the shopper permits the analytics. Shopify knows the answer from your cookie banner and the rules of the region, which you set in **Settings** > **Customer privacy**. Without the consent, the blocks send no event and keep no visit in the browser. When the shopper agrees later, the blocks tell only the searches and the clicks of the page that is open then.
+- **The visit in the browser:** with the consent, the blocks keep the entry `primrow:session` in the local storage. It has a random ID and the last 50 texts of the visit. The visit ends after 30 minutes without a search or a click, or when the shopper takes the consent back. The blocks then remove the entry on the next page that has a block.
+- **The redirects in the browser:** when [a redirect](#redirects) goes from one search to a different search, the blocks keep the entry `primrow:redirects` in the session storage, also without the consent. It has the text and the time of the search, and stops redirects that go in a circle. The blocks do not send it. The browser removes it when the shopper closes the tab. Name the two entries in your cookie policy.
+- **Lost events:** a shopper can leave the page before the consent script of Shopify is ready. The events of this page are then lost.
+- **One count:** a text counts one time in a visit, also on its next pages and with a different order. A search that starts with a filter does not count, because its number of products is wrong for the text. A search that goes to a different page does not count. When it goes to a different search, the text of that search counts.
 - **Not counted:** collection pages, the theme editor, and each search that shows the products of Shopify.
 
 ### Test on a development store
@@ -255,7 +257,7 @@ In the app, **Reports** shows the numbers of all searches, of each day and of ea
 curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."
 ```
 
-- **One search** is one text in one visit. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
+- **One search** is one text in one visit. When the shopper searches the same text again, it does not count again on the same day in UTC. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
 - **An order** goes to the last click on the same product before it, in the same visit. `revenue` has only these products, and not the full order. It counts for the day of the search, also when the order comes after midnight.
 - **A suggestion** that a shopper opens is in `suggestions` and in `revenue`, but not in `searches`, because a suggestion without a click is not known.
 - **`only=withoutResults`** gives only the texts that found no product. `partial` counts the searches whose products have only some of the words.

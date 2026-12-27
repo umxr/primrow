@@ -1,5 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { type SearchNumbers, type SearchReport, TOTAL_MONTHS } from "@primrow/core";
+import { storable } from "./http.ts";
 
 const DAY_MS = 86_400_000;
 const USUAL_DAYS = 30;
@@ -13,7 +14,7 @@ const rate = (description: string) =>
     .nullable()
     .openapi({ description: `${description}, from 0 to 1`, example: 0.25 });
 const Numbers = z.object({
-  searches: count("A text counts one time in a visit"),
+  searches: count("A text counts one time in a visit, and again after midnight in UTC"),
   withoutResults: count("The searches that found no product"),
   partial: count("The searches whose products have only some of the words"),
   suggestions: count("The suggestions that the shoppers opened. They are not in `searches`"),
@@ -27,7 +28,11 @@ const Numbers = z.object({
     .array(z.object({ currency: z.string(), amount: z.string().openapi({ example: "39.80" }) }))
     .openapi({ description: "For the ordered products of a search or a suggestion" }),
 });
-const day = z.iso.date().openapi({ example: "2027-01-31" });
+const FIRST_DAY = "2020-01-01";
+const day = z.iso
+  .date()
+  .refine((value) => value >= FIRST_DAY, `The first possible day is ${FIRST_DAY}`)
+  .openapi({ example: "2027-01-31" });
 export const Report = z
   .object({
     from: day,
@@ -48,7 +53,7 @@ export const ReportParameters = z
       description: `The first day, in UTC. Without it, the report has ${USUAL_DAYS} days`,
     }),
     to: day.optional().openapi({ description: "The last day, in UTC. Without it, today" }),
-    market: z.string().min(1).max(200).optional().openapi({ description: "The ID of a market" }),
+    market: storable(200).optional().openapi({ description: "The ID of a market" }),
     only: z.literal("withoutResults").optional().openapi({
       description: "Gives only the texts that found no product",
     }),

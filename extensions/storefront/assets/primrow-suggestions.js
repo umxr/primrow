@@ -172,7 +172,6 @@ export class PrimrowSuggestions extends HTMLElement {
     });
     list.replaceChildren(...all);
     this.#shown = { text, products };
-    prepareEvents();
     this.#active = -1;
     field.role = "combobox";
     field.autocomplete = "off";
@@ -215,6 +214,8 @@ export class PrimrowSuggestions extends HTMLElement {
   #write = ({ target }) => {
     if (!this.#use(target)) return;
     this.#isHidden = false;
+    // This needs some time, and the shopper can open a product soon.
+    prepareEvents();
     // A new text is newer than each press.
     this.#pressed = Promise.resolve();
     // The key "Enter" must search for the new text, and not open an old suggestion.
@@ -301,8 +302,10 @@ export class PrimrowSuggestions extends HTMLElement {
     if (!(event.target instanceof Element) || event.button > 1) return;
     const option = event.target.closest("[role=option]");
     // The browser follows a link, also into a new tab.
-    if (event.target.closest("a")) this.#tellClick(option);
-    else if (option && event.button === 0) this.#open(option);
+    if (event.target.closest("a")) {
+      // The second click of two is not a new action.
+      if (event.detail < 2) this.#tellClick(option);
+    } else if (option && event.button === 0) this.#open(option);
   };
 
   /** @param {Element | null | undefined} option */

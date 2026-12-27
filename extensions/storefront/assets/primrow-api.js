@@ -51,6 +51,9 @@ export class Connection {
   }
 }
 
+/** The name of the visit in the local storage. */
+export const VISIT = "primrow:session";
+
 /**
  * An extension of the browser can block this script, and the products must not need it.
  *
@@ -67,6 +70,12 @@ export const prepareEvents = () =>
 
 // The shopper can take the consent back on a page without a search.
 document.addEventListener("visitorConsentCollected", prepareEvents);
+try {
+  // It can be old, or without the consent now.
+  if (localStorage.getItem(VISIT)) prepareEvents();
+} catch {
+  // The browser forbids the access.
+}
 
 /** @param {Parameters<typeof import("./primrow-events.js").tell>} action */
 export const tell = (...action) =>

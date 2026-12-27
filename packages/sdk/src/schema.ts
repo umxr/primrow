@@ -3362,7 +3362,7 @@ export interface components {
                 amount: string;
                 currency: string;
             }[];
-            /** @description A text counts one time in a visit */
+            /** @description A text counts one time in a visit, and again after midnight in UTC */
             searches: number;
             /** @description The suggestions that the shoppers opened. They are not in `searches` */
             suggestions: number;
@@ -3405,7 +3405,7 @@ export interface components {
                     amount: string;
                     currency: string;
                 }[];
-                /** @description A text counts one time in a visit */
+                /** @description A text counts one time in a visit, and again after midnight in UTC */
                 searches: number;
                 /** @description The suggestions that the shoppers opened. They are not in `searches` */
                 suggestions: number;
@@ -3447,7 +3447,7 @@ export interface components {
                     amount: string;
                     currency: string;
                 }[];
-                /** @description A text counts one time in a visit */
+                /** @description A text counts one time in a visit, and again after midnight in UTC */
                 searches: number;
                 /** @description The suggestions that the shoppers opened. They are not in `searches` */
                 suggestions: number;

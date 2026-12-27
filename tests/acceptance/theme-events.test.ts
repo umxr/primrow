@@ -131,9 +131,19 @@ const answer = (analyticsAllowed: boolean) =>
     const detail = { analyticsAllowed };
     document.dispatchEvent(new CustomEvent("visitorConsentCollected", { detail }));
   }, analyticsAllowed);
+/** Shopify needs some time for its script, and a page that closes earlier loses its events. */
+const waitForShopify = () => page.waitForFunction("window.Shopify?.customerPrivacy");
 /** What the browser of the shopper keeps for Primrow. */
 const kept = () =>
   page.evaluate(() => Object.keys(localStorage).filter((name) => name.startsWith("primrow")));
+
+/** Makes the visit in the browser older. */
+const age = (minutes: number) =>
+  page.evaluate((minutes) => {
+    const visit = JSON.parse(localStorage.getItem("primrow:session") ?? "");
+    visit.time -= minutes * 60_000;
+    localStorage.setItem("primrow:session", JSON.stringify(visit));
+  }, minutes);
 
 const search = async (words: string, more = "") => {
   await page.goto(`${shop.url}/search?q=${encodeURIComponent(words)}${more}`);
@@ -214,6 +224,33 @@ it("tells nothing before the consent, and forgets the visit after it ends", asyn
   expect(second?.session).not.toBe(first?.session);
 });
 
+it("forgets the actions before a refusal", async () => {
+  await addShopify(false);
+  await search("linen");
+  await waitForShopify();
+  await answer(false);
+  await answer(true);
+  await pause();
+  expect(sent).toEqual([]);
+  await product("Linen shirt").click();
+  expect((await waitForLines(2)).map(({ type }) => type)).toEqual(["search", "click"]);
+});
+
+it("forgets an old visit on the next page, and each visit without the consent", async () => {
+  await addShopify(true);
+  for (const change of [
+    () => age(31),
+    // The shopper took it back on a page without a block, so no script of Primrow got the event.
+    () => page.evaluate(() => localStorage.setItem("answer", "false")),
+  ]) {
+    await search("linen");
+    await vi.waitFor(async () => expect(await kept()).toEqual(["primrow:session"]), WAIT);
+    await change();
+    await page.goto(`${shop.url}/collections/all`);
+    await vi.waitFor(async () => expect(await kept()).toEqual([]), WAIT);
+  }
+});
+
 it("forgets the visit also on a page without a search", async () => {
   await addShopify(true);
   await search("linen");
@@ -231,26 +268,29 @@ it("starts a new visit after 30 minutes without an action", async () => {
   await addShopify(true);
   await search("linen");
   await waitForLines(1);
-  const wait = (minutes: number) =>
-    page.evaluate((minutes) => {
-      const visit = JSON.parse(localStorage.getItem("primrow:session") ?? "");
-      visit.time -= minutes * 60_000;
-      localStorage.setItem("primrow:session", JSON.stringify(visit));
-    }, minutes);
-  await wait(29);
+  await age(29);
   await search("wool");
   const [first, second] = await waitForLines(2);
   expect(second?.session).toBe(first?.session);
-  await wait(31);
+  // The last search made the visit longer.
+  await age(29);
+  await search("hat");
+  expect((await waitForLines(3))[2]?.session).toBe(first?.session);
+  await age(31);
   await search("linen");
-  const [, , third] = await waitForLines(3);
+  const [, , , third] = await waitForLines(4);
   expect(third).toMatchObject({ type: "search", text: "linen" });
   expect(third?.session).not.toBe(first?.session);
 
   // A different script can use the same name.
-  await page.evaluate(() => localStorage.setItem("primrow:session", '{"time":"now"}'));
-  await search("wool");
-  expect(await waitForLines(4)).toHaveLength(4);
+  for (const [at, wrong] of [
+    '{"time":"now"}',
+    `{"id":"1","time":${Date.now()},"searches":{}}`,
+  ].entries()) {
+    await page.evaluate((wrong) => localStorage.setItem("primrow:session", wrong), wrong);
+    await search("wool");
+    await waitForLines(5 + at);
+  }
 });
 
 it("tells a suggestion that the shopper opens, but not each text of the field", async () => {
@@ -275,6 +315,7 @@ it("tells a suggestion that the shopper opens, but not each text of the field", 
   await page.goto(`${shop.url}/collections/all`);
   await page.getByLabel("Search").pressSequentially("linen");
   await options.first().waitFor();
+  await waitForShopify();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await page.waitForURL(/\/products\//);
@@ -285,6 +326,46 @@ it("tells a suggestion that the shopper opens, but not each text of the field", 
   await search("linen");
   const [, , , last] = await waitForLines(4);
   expect(last).toMatchObject({ type: "search", text: "linen", total: 3 });
+});
+
+it("tells the text of the list, and not a newer text of the field", async () => {
+  await addShopify(true);
+  await context.route("**/v1/autocomplete?*q=linen*", () => {});
+  await page.goto(`${shop.url}/collections/all`);
+  await page.getByLabel("Search").fill("wool");
+  const hat = page.getByRole("option").first().getByRole("link");
+  await hat.waitFor();
+  await waitForShopify();
+  await page.getByLabel("Search").fill("linen");
+  // The second click of a fast shopper is not a new action.
+  await hat.dblclick({ modifiers: ["ControlOrMeta"] });
+  await pause();
+  const [first, second, ...others] = await lines();
+  expect(first).toMatchObject({ type: "search", text: "wool" });
+  expect(second).toMatchObject({ type: "click", product_id: gid("Product", 4) });
+  expect(others).toEqual([]);
+});
+
+it("tells only the clicks that open a product, also with a card of the theme", async () => {
+  await addShopify(true);
+  const { layout } = theme;
+  theme.layout = layout.replace(
+    "{block}",
+    `<template id="primrow-card"><li>
+      <a data-field="link"><b data-field="title"></b></a> <a href="#later">Later</a>
+    </li></template>{block}`,
+  );
+  try {
+    await search("wool");
+    await waitForShopify();
+    await page.getByRole("link", { name: "Later" }).click();
+    await product("Wool hat").click();
+    await page.waitForURL(/\/products\//);
+  } finally {
+    theme.layout = layout;
+  }
+  await pause();
+  expect((await lines()).map(({ type }) => type)).toEqual(["search", "click"]);
 });
 
 it("tells one click for each product that the shopper opens in a new tab", async () => {
@@ -335,6 +416,23 @@ it.each([
         Storage.prototype.setItem = () => {
           throw new DOMException("Full", "QuotaExceededError");
         };
+      });
+    },
+  ],
+  [
+    "when the browser forbids each access to its storage",
+    async () => {
+      await addShopify(true);
+      await context.addInitScript(() => {
+        const get = () => {
+          throw new DOMException("Forbidden", "SecurityError");
+        };
+        Object.defineProperty(window, "localStorage", { get });
+        const customerPrivacy = { analyticsProcessingAllowed: () => true };
+        Object.assign(window, { Shopify: { customerPrivacy } });
+        const detail = { analyticsAllowed: false };
+        const event = () => new CustomEvent("visitorConsentCollected", { detail });
+        setTimeout(() => document.dispatchEvent(event()), 300);
       });
     },
   ],
