@@ -3,6 +3,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Browser, BrowserContext, Page } from "playwright-core";
@@ -94,6 +95,12 @@ afterEach(async () => {
   expect(errors).toEqual([]);
 });
 
+const sendRule = (address: string, body: unknown, path = "/rule?q=coffee") =>
+  fetch(url + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": address },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
 const go = (path: string, on = page) => on.goto(url + path, { waitUntil: "networkidle" });
 const titlesOf = (on: Page) =>
   on.getByRole("list", { name: "Products" }).getByRole("heading").allTextContents();
@@ -206,6 +213,61 @@ it("lets the visitor make a rule, which operates only for this visitor and does 
   await vi.waitFor(async () => expect(await titlesOf(page)).toContain(espresso), WAIT);
   await page.reload({ waitUntil: "networkidle" });
   await waitForTitles(coffee);
+  // The rule itself is gone too, and not only its result.
+  expect(await ruleSwitch().isChecked()).toBe(false);
+  expect(await page.getByRole("button", { name: /^Undo/ }).count()).toBe(0);
+});
+
+it("changes only what the visitor asks for", async () => {
+  await go("/search?q=coffee");
+  const espresso = "Espresso Machine";
+  const pin = page.getByRole("button", { name: `Pin ${espresso}`, exact: true });
+  await pin.click();
+  await waitForTitles([espresso, ...without(espresso)]);
+  expect(await pin.getAttribute("aria-pressed")).toBe("true");
+  // Capital letters make no difference for a rule.
+  await page.getByRole("combobox", { name: "Search" }).fill("COFFEE");
+  await page.getByRole("combobox", { name: "Search" }).press("Enter");
+  await page.getByRole("heading", { level: 1, name: "COFFEE" }).waitFor();
+  await waitForTitles([espresso, ...without(espresso)]);
+
+  await press("Undo:", espresso);
+  await waitForTitles(coffee);
+  expect(await pin.getAttribute("aria-pressed")).toBe("false");
+  expect(await ruleSwitch().isChecked()).toBe(false);
+});
+
+it("tells the truth while the rule is on its way, and in an order by price", async () => {
+  await go("/search?q=coffee");
+  const isFree = Promise.withResolvers<void>();
+  await page.route("**/rule?*", async (route) => {
+    await isFree.promise;
+    await route.continue();
+  });
+  await ruleSwitch().click();
+  const list = page.getByRole("list", { name: "Products" });
+  await vi.waitFor(async () => expect(await list.getAttribute("aria-busy")).toBe("true"), WAIT);
+  expect(await page.getByText("This rule changes nothing").count()).toBe(0);
+  isFree.resolve();
+  await waitForTitles(["Stoneware Mug Set of 4"]);
+  expect(await list.getAttribute("aria-busy")).toBe("false");
+
+  await go("/search?q=coffee&sort=price_asc");
+  const [first, second] = await titlesOf(page);
+  await press("Pin", second ?? "");
+  await page.getByText("In an order by price, a rule can only hide products").waitFor();
+  await waitForTitles([first ?? ""]);
+});
+
+it("keeps the keyboard in its place when a product or a button goes away", async () => {
+  await go("/search?q=coffee");
+  const focused = () => page.evaluate(() => document.activeElement?.textContent);
+  await page.getByRole("button", { name: "Hide Espresso Machine", exact: true }).press("Enter");
+  await waitForTitles(without("Espresso Machine"));
+  await vi.waitFor(async () => expect(await focused()).toBe("You are the merchant"), WAIT);
+  await page.getByRole("button", { name: "Undo: Espresso Machine", exact: true }).press("Enter");
+  await waitForTitles(coffee);
+  await vi.waitFor(async () => expect(await focused()).toBe("You are the merchant"), WAIT);
 });
 
 it("shows the list without the rule when the rule gets no answer", async () => {
@@ -217,12 +279,7 @@ it("shows the list without the rule when the rule gets no answer", async () => {
 });
 
 it("accepts only products of the demo in a rule, and no text of a visitor", async () => {
-  const send = (body: unknown, path = "/rule?q=coffee") =>
-    fetch(url + path, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-forwarded-for": "10.1.1.1" },
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    });
+  const send = (body: unknown, path?: string) => sendRule("10.1.1.1", body, path);
   const correct = { giftsFirst: false, choices: { "oak-coffee-table": "pin" } };
   const answer = await send(correct);
   expect(answer.status).toBe(200);
@@ -237,6 +294,7 @@ it("accepts only products of the demo in a rule, and no text of a visitor", asyn
     { ...correct, giftsFirst: "yes" },
     { ...correct, choices: { unknown: "pin" } },
     { ...correct, choices: { "oak-coffee-table": "delete" } },
+    { giftsFirst: true, choices: { "oak-coffee-table": "delete" } },
     { ...correct, choices: { "oak-coffee-table": ["pin"] } },
     { ...correct, choices: "pin" },
     { ...correct, choices: { __proto__x: "pin" } },
@@ -249,6 +307,22 @@ it("accepts only products of the demo in a rule, and no text of a visitor", asyn
   expect((await send(correct, "/rule")).status).toBe(400);
 });
 
+it("uses the filters, the order and the synonyms of the shop with a rule", async () => {
+  const titlesWith = async (address: string, choices: object) => {
+    const answer = await sendRule("10.1.1.2", { giftsFirst: false, choices }, `/rule?${address}`);
+    expect(answer.status, address).toBe(200);
+    const { products } = (await answer.json()) as { products: { title: string }[] };
+    return products.map(({ title }) => title);
+  };
+  const tables = "q=coffee&filter.type=Tables";
+  expect(await titlesWith(tables, { "espresso-machine": "boost" })).toEqual(["Oak Coffee Table"]);
+  const cheapFirst = await titlesWith("q=coffee&sort=price_asc", { "espresso-machine": "hide" });
+  expect(cheapFirst[0]).toBe("Coffee Beans Dark Roast 1 kg");
+  expect(cheapFirst.at(-1)).toBe("Oak Coffee Table");
+  const couches = await titlesWith("q=couch", { "corner-sofa-bed": "pin" });
+  expect(couches).toContain("Velvet Sofa 3 Seater");
+});
+
 it("limits the requests of one visitor, and not those of the others", async () => {
   const from = (address: string, path = "/search?q=coffee") =>
     fetch(url + path, { headers: { "x-forwarded-for": address } });
@@ -258,6 +332,43 @@ it("limits the requests of one visitor, and not those of the others", async () =
   expect(Number(refused[0]?.headers.get("retry-after"))).toBeGreaterThan(0);
   expect(many.filter(({ status }) => status === 200).length).toBeGreaterThan(10);
   expect((await from("10.2.2.3")).status).toBe(200);
+
+  const rule = { giftsFirst: true, choices: {} };
+  const rules = await Promise.all(Array.from({ length: 60 }, () => sendRule("10.2.2.4", rule)));
+  expect(rules.filter(({ status }) => status === 429).length).toBeGreaterThan(20);
+  const pictures = await Promise.all(
+    Array.from({ length: 400 }, () => from("10.2.2.5", "/pictures/linen-shirt.svg")),
+  );
+  expect(pictures.filter(({ status }) => status === 429).length).toBeGreaterThan(50);
+  // All visitors share the 100 requests each second of the one secret key, so a visitor who does
+  // not stop must get only a small part of them.
+  let accepted = 0;
+  const end = performance.now() + 2000;
+  while (performance.now() < end) {
+    if ((await from("10.2.2.2")).status === 200) accepted++;
+    await sleep(25);
+  }
+  expect(accepted).toBeGreaterThan(0);
+  expect(accepted).toBeLessThanOrEqual(6);
+});
+
+it("does not start with wrong settings", async () => {
+  const correct = {
+    ...{ PATH: process.env.PATH, PORT: "1", TRUSTED_PROXIES: "1" },
+    ...{ VITE_PRIMROW_URL: primrow.url, VITE_PRIMROW_KEY: "pk_1", PRIMROW_SECRET_KEY: "sk_1" },
+  };
+  for (const [name, value] of [
+    ["TRUSTED_PROXIES", "yes"],
+    ["TRUSTED_PROXIES", "-1"],
+    ["TRUSTED_PROXIES", "1.5"],
+    ["VITE_PRIMROW_URL", "primrow"],
+    ["VITE_PRIMROW_KEY", ""],
+    ["PRIMROW_SECRET_KEY", ""],
+  ] as const) {
+    const env = { ...correct, [name]: value };
+    const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
+    await expect(start, `${name}=${value}`).rejects.toThrow(name);
+  }
 });
 
 it("is usable on a phone and without a mouse", async () => {
@@ -290,6 +401,13 @@ it("keeps the secret key and the searches of visitors to itself", async () => {
   }
   expect(await page.content()).not.toContain(secretKey);
   expect(log).not.toContain(secretKey);
+  const rule = { giftsFirst: true, choices: {} };
+  const answer = await sendRule("10.4.4.4", rule, "/rule?q=coffee-of-jane");
+  expect(answer.status).toBe(200);
+  expect(await answer.text()).not.toContain(secretKey);
+  for (const path of ["/%jane", "/pictures/%jane", "/jane?q=jane", "/search?q=%jane"]) {
+    await fetch(url + path);
+  }
   expect(log).not.toContain("jane");
   // A search engine must not show an address with the text of a different person.
   expect(await page.locator("meta[name=robots]").getAttribute("content")).toBe("noindex");
