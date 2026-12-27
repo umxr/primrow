@@ -319,6 +319,10 @@ it("brings nothing back with a double click or a held key", async () => {
   // The server answers between the two clicks.
   await button("Bring version 1 back").dblclick({ delay: 150 });
   await confirm.waitFor();
+  // On a narrow page, the second click can come to this button.
+  await confirm.dispatchEvent("click", { detail: 2 });
+  await sleep(300);
+  await waitForVersions(2, 1);
   await confirm.click({ clickCount: 2 });
   await sleep(300);
   await waitForVersions(3, 2, 1);
