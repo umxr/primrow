@@ -935,14 +935,17 @@ it("suggests products while the shopper writes", async () => {
   expect(await active.innerText()).toContain(SHOW_ALL);
   const status = page.locator("primrow-suggestions [role=status]");
   expect(await status.textContent()).toBe("Suggestions : 2");
-  // The key closes the list first, and the menu of the theme after that.
+  // The theme gets a key only when the list did not use it. The theme can have its own suggestions, and
+  // its menu closes with "Escape".
   await field().evaluate((one) => {
     for (const type of ["keydown", "keyup"]) {
       one.closest("div")?.addEventListener(type, (event) => {
-        if ((event as KeyboardEvent).key === "Escape") document.title += ` ${type}`;
+        document.title += ` ${type}-${(event as KeyboardEvent).key}`;
       });
     }
   });
+  await field().press("ArrowUp");
+  await field().press("ArrowDown");
   await field().press("Escape");
   await waitForOptions([]);
   expect(await status.textContent()).toBe("");
@@ -953,12 +956,19 @@ it("suggests products while the shopper writes", async () => {
   await waitForOptions([...LINEN, SHOW_ALL]);
   await field().press("Escape");
   await field().press("Escape");
-  expect(await page.title()).toBe("Shop keydown keyup");
+  expect(await page.title()).toBe(
+    "Shop keydown-ArrowDown keyup-ArrowDown keydown-Escape keyup-Escape",
+  );
   await field().fill("lin");
   await waitForOptions([...LINEN, SHOW_ALL]);
+  await page.evaluate(() => (document.title = "Shop"));
   await field().press("ArrowDown");
+  // The browser must stay on the page, so that the test sees the key.
+  await context.route("**/products/*", (route) => route.fulfill({ status: 204 }));
+  const product = page.waitForRequest(`${shop.url}/products/linen-shirt`);
   await field().press("Enter");
-  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+  await product;
+  expect(await page.title()).toBe("Shop");
 });
 
 it("suggests as many products as the merchant selected", async () => {
