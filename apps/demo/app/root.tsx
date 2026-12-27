@@ -25,6 +25,7 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
+  const { state } = useNavigation();
   return (
     <html lang={LOCALE}>
       <head>
@@ -41,7 +42,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </Link>
           <SearchBox />
         </header>
-        <main>{children}</main>
+        <main aria-busy={state !== "idle"}>{children}</main>
         <footer>
           <a href={CODE}>Code</a> <a href={`${CODE}#start-the-full-system`}>Host it yourself</a>
         </footer>
@@ -52,14 +53,7 @@ export function Layout({ children }: { children: ReactNode }) {
   );
 }
 
-export default function App() {
-  const { state } = useNavigation();
-  return (
-    <div aria-busy={state !== "idle"} className="page">
-      <Outlet />
-    </div>
-  );
-}
+export default Outlet;
 
 const MESSAGES: Record<number, [title: string, text: string]> = {
   400: ["This address is not correct", "Search again with the field above."],
