@@ -26,6 +26,7 @@ import {
 } from "@primrow/core";
 import {
   COLLECTION_SORT_ORDERS,
+  expandGroups,
   type Filter,
   type InTurn,
   type ListQuery,
@@ -785,7 +786,7 @@ export function addApi(
     { caller, filters, counts: names }: PageContext["var"],
     { rulesOf, find }: List,
     visit: Visit,
-    { withGroups }: { withGroups: boolean },
+    { countGroups }: { countGroups: boolean },
   ) {
     const isNecessary = needsStoreFilters(filters, names);
     const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
@@ -794,9 +795,9 @@ export function addApi(
     const query = {
       market: visit.market,
       rules,
-      filters,
+      filters: countGroups ? filters : expandGroups(filters, groups),
       counts: named.map(({ one }) => one),
-      groups: withGroups ? groups : [],
+      groups: countGroups ? groups : [],
     };
     const { counts = [], ...result } = await find(query, visit);
     const counted = counts.map(({ range, ...count }, index) => ({
@@ -813,18 +814,18 @@ export function addApi(
     list: List,
   ) =>
     answer(c, c.var.caller, { rules, country, market }, async (visit) => {
-      const { result } = await readPage(c.var, list, visit, { withGroups: true });
+      const { result } = await readPage(c.var, list, visit, { countGroups: true });
       return { ...result, page };
     });
 
-  /** Also tells what the draft does in the list. A rule selects exact values, and not groups. */
+  /** Also tells what the draft does in the list. A rule selects exact values, so it counts no groups. */
   const answerPreview = (
     c: PageContext,
     { page, country, market }: Place & { page: number },
     list: List,
   ) =>
     answer(c, c.var.caller, { rules: "draft", country, market }, async (visit) => {
-      const { rules, result } = await readPage(c.var, list, visit, { withGroups: false });
+      const { rules, result } = await readPage(c.var, list, visit, { countGroups: false });
       const ids = result.products.map(({ id }) => id);
       const marks =
         rules && (await engine.markRules(c.var.caller.storeId, { ids, rules }, visit.inTurn));

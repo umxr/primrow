@@ -153,7 +153,10 @@ function Lists({
             <p role="status" className={isPublished ? "" : "note"}>
               {isPublished
                 ? "Published. Shoppers see a change after 10 seconds at most."
-                : canPublish && "Shoppers do not see your last changes."}
+                : canPublish &&
+                  (canEdit
+                    ? "Your store has changes that shoppers do not see. “Publish” sends all of them, also those of other people and other lists."
+                    : "Your store has changes that shoppers do not see.")}
             </p>
             {canEdit && (
               // With "disabled", the button would lose the focus after the person used it.

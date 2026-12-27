@@ -147,6 +147,8 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     unsaved: false,
   });
   const version = useRef(0);
+  /** The version that the last save of this page made. */
+  const saved = useRef(0);
   const failures = useRef(0);
 
   const enqueue = useCallback((work: () => Promise<void>) => {
@@ -176,6 +178,14 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
     enqueue(load);
   }, [wanted, enqueue, load]);
 
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (newest.current.unsaved) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
+
   function change(edit: (rule: Rule) => Rule) {
     if (!view) return;
     const before = newest.current.own ?? view.rules.own;
@@ -185,18 +195,20 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
       setError(`A list can have ${MAX_PINNED} pinned products at most.`);
       return;
     }
+    const failuresBefore = failures.current;
     newest.current.own = own;
     newest.current.unsaved = true;
     setChanged(own);
     setError(undefined);
     enqueue(async () => {
-      // A later change contains this one, or an earlier one failed.
-      if (newest.current.own !== own) return;
+      // This change contains the one that failed.
+      if (failures.current !== failuresBefore) return;
       const { version: _, published: __, ...rest } = view.draft;
       const rules = joinRules({ ...view.rules, own });
       try {
         const data = { ...rest, rules, basedOn: version.current };
-        version.current = (await callServer<Draft>("PUT", "/v1/rules/draft", data)).version;
+        saved.current = (await callServer<Draft>("PUT", "/v1/rules/draft", data)).version;
+        version.current = saved.current;
       } catch (error) {
         failures.current++;
         newest.current = { ...newest.current, own: undefined, unsaved: false };
@@ -209,6 +221,7 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
             )
           : error;
       }
+      // The list comes after the last change.
       if (newest.current.own !== own) return;
       newest.current.unsaved = false;
       await load();
@@ -216,13 +229,16 @@ export function useList(callServer: CallServer, locale: string, wanted: Wanted |
   }
 
   function publish() {
+    if (!view) return;
     const before = failures.current;
+    // A different person can save before the request, and this person did not see that version.
+    const seen = newest.current.own ? undefined : view.draft.version;
     setError(undefined);
     enqueue(async () => {
       // The person wanted to publish a change that the server did not save.
       if (failures.current !== before) return;
       try {
-        await callServer("POST", "/v1/rules/publish", { version: version.current });
+        await callServer("POST", "/v1/rules/publish", { version: seen ?? saved.current });
       } catch (error) {
         if (!isStale(error)) throw error;
         await load();
