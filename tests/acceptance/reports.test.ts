@@ -27,8 +27,9 @@ let other: Shop;
 
 beforeAll(async () => {
   [database, shopify] = await Promise.all([startPostgres(), startFalseShopify()]);
-  // A merchant can use a PostgreSQL with a different time zone. The days stay in UTC.
-  await database.run("alter role current_user set timezone = 'Asia/Tokyo'");
+  // A merchant can use a PostgreSQL with a different time zone. The days stay in UTC. In Cairo, one
+  // day of each year starts at 01:00, because the summer time starts at midnight.
+  await database.run("alter role current_user set timezone = 'Africa/Cairo'");
   server = await createPrimrowServer(database.url, shopify.url, undefined, {
     TRUSTED_PROXIES: "1",
   });
@@ -407,4 +408,16 @@ it("does not count a day again when a part of its events is away", async () => {
   await server.start();
   const totals = () => database.run("select string_agg(text || searches, ' ') from search_total");
   await expect.poll(totals, { timeout: 10_000 }).toBe("rest100");
+});
+
+it("shows each day also when the clock of the database changes", async () => {
+  await database.run(
+    `insert into search_total (store_id, day, market_id, text, searches)
+     select store_id, ${TODAY} - n, market_id, 'clock', 1
+     from (select * from search_total limit 1) as one, generate_series(1, 700) as n`,
+  );
+  const { total, days } = await read({ from: dayBefore(700), to: dayBefore(1) });
+  expect(days).toHaveLength(700);
+  expect(days.filter(({ searches }) => searches === 0)).toEqual([]);
+  expect(total.searches).toBe(days.reduce((all, day) => all + day.searches, 0));
 });
