@@ -26,6 +26,7 @@ export interface AppDependencies {
     | "catalog"
     | "ruleSets"
     | "events"
+    | "reports"
     | "engine"
     | "turns"
     | "collectionOrders"

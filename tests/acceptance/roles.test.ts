@@ -174,6 +174,7 @@ describe("the permitted actions", () => {
       undefined,
       ["owner", "editor", "viewer"],
     ],
+    ["GET", "/v1/reports/searches", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/collection-orders", undefined, ["owner", "editor", "viewer"]],
     ["PUT", `/v1/collection-orders/${ID}`, undefined, ["owner", "editor"]],
     ["DELETE", `/v1/collection-orders/${ID}`, undefined, ["owner", "editor"]],

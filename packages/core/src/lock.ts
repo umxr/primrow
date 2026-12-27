@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
  * Two types of work on the same store do not wait for each other. All versions of the server must use
  * the same numbers. The Shopify connector uses 0 for its installations.
  */
-const TYPES = { import: 1, index: 2, save: 3, order: 4 };
+const TYPES = { import: 1, index: 2, save: 3, order: 4, report: 5 };
 
 /**
  * Waits until no other transaction has a conflict with this lock, and keeps it until the end of the

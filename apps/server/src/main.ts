@@ -6,6 +6,7 @@ import {
   createKeys,
   createMarkets,
   createPeople,
+  createReports,
   createRuleSets,
   createSignIn,
   createStoreFilters,
@@ -112,6 +113,7 @@ const app = createApp({
       readNewer: createRuleSets(keyDatabase).readNewer,
     },
     events,
+    reports: createReports(database),
     turns,
     webhooks,
     collectionOrders: shopify?.collectionOrders,
@@ -170,17 +172,18 @@ async function followEngine(signal: AbortSignal) {
 }
 void followEngine(stopping.signal);
 
-/** Deletes old data now and then each hour. */
-function forgetEachHour(name: string, forget: () => Promise<unknown>) {
-  const run = () =>
-    forget().catch((error: Error & { code?: string }) => {
-      log(`The server did not delete the old ${name}: ${error.code ?? error.name}`);
+/** Does a small task now and then again and again. */
+function repeat(minutes: number, task: string, run: () => Promise<unknown>) {
+  const attempt = () =>
+    run().catch((error: Error & { code?: string }) => {
+      log(`The server did not ${task}: ${error.code ?? error.name}`);
     });
-  void run();
-  setInterval(run, 3_600_000).unref();
+  void attempt();
+  setInterval(attempt, minutes * 60_000).unref();
 }
-forgetEachHour("sessions", signIn.forgetExpired);
-forgetEachHour("events", events.forgetOld);
+repeat(60, "delete the old sessions", signIn.forgetExpired);
+repeat(60, "delete the old events", events.forgetOld);
+repeat(10, "count the searches", createReports(eventDatabase).refresh);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;

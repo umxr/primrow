@@ -1771,6 +1771,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/searches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what the shoppers search, and what each search brings
+         * @description The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for 25 months. An order goes to the last click on the same product in the same visit, and to the day of its search. `texts` does not have the texts that can contain personal data, but `total` and `days` count them.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description The first day, in UTC. Without it, the report has 30 days */
+                    from?: string;
+                    /** @description The number of texts. The most frequent ones are first */
+                    limit?: number;
+                    /** @description The ID of a market */
+                    market?: string;
+                    /** @description Gives only the texts that found no product */
+                    only?: "withoutResults";
+                    /** @description The last day, in UTC. Without it, today */
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The numbers of the days */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SearchReport"];
+                    };
+                };
+                /** @description A parameter is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rules/draft": {
         parameters: {
             query?: never;
@@ -3236,6 +3331,136 @@ export interface components {
             basedOn?: number;
             /** @description The version that shoppers had when you decided. When a different person published after that, the status is 409 */
             replaces?: number;
+        };
+        SearchNumbers: {
+            /** @description The searches whose product came into the cart */
+            carted: number;
+            /**
+             * @description `carted` for each search, from 0 to 1
+             * @example 0.25
+             */
+            cartRate: number | null;
+            /** @description The searches with a click on a product */
+            clicked: number;
+            /**
+             * @description `clicked` for each search, from 0 to 1
+             * @example 0.25
+             */
+            clickRate: number | null;
+            /**
+             * @description `ordered` for each search, from 0 to 1
+             * @example 0.25
+             */
+            conversionRate: number | null;
+            /** @description The searches whose product the shopper ordered */
+            ordered: number;
+            /** @description The searches whose products have only some of the words */
+            partial: number;
+            /** @description For the ordered products of a search or a suggestion */
+            revenue: {
+                /** @example 39.80 */
+                amount: string;
+                currency: string;
+            }[];
+            /** @description A text counts one time in a visit, and again after midnight in UTC */
+            searches: number;
+            /** @description The suggestions that the shoppers opened. They are not in `searches` */
+            suggestions: number;
+            /** @description The searches that found no product */
+            withoutResults: number;
+        };
+        SearchReport: {
+            days: {
+                /** @description The searches whose product came into the cart */
+                carted: number;
+                /**
+                 * @description `carted` for each search, from 0 to 1
+                 * @example 0.25
+                 */
+                cartRate: number | null;
+                /** @description The searches with a click on a product */
+                clicked: number;
+                /**
+                 * @description `clicked` for each search, from 0 to 1
+                 * @example 0.25
+                 */
+                clickRate: number | null;
+                /**
+                 * @description `ordered` for each search, from 0 to 1
+                 * @example 0.25
+                 */
+                conversionRate: number | null;
+                /**
+                 * Format: date
+                 * @example 2027-01-31
+                 */
+                day: string;
+                /** @description The searches whose product the shopper ordered */
+                ordered: number;
+                /** @description The searches whose products have only some of the words */
+                partial: number;
+                /** @description For the ordered products of a search or a suggestion */
+                revenue: {
+                    /** @example 39.80 */
+                    amount: string;
+                    currency: string;
+                }[];
+                /** @description A text counts one time in a visit, and again after midnight in UTC */
+                searches: number;
+                /** @description The suggestions that the shoppers opened. They are not in `searches` */
+                suggestions: number;
+                /** @description The searches that found no product */
+                withoutResults: number;
+            }[];
+            /**
+             * Format: date
+             * @example 2027-01-31
+             */
+            from: string;
+            texts: {
+                /** @description The searches whose product came into the cart */
+                carted: number;
+                /**
+                 * @description `carted` for each search, from 0 to 1
+                 * @example 0.25
+                 */
+                cartRate: number | null;
+                /** @description The searches with a click on a product */
+                clicked: number;
+                /**
+                 * @description `clicked` for each search, from 0 to 1
+                 * @example 0.25
+                 */
+                clickRate: number | null;
+                /**
+                 * @description `ordered` for each search, from 0 to 1
+                 * @example 0.25
+                 */
+                conversionRate: number | null;
+                /** @description The searches whose product the shopper ordered */
+                ordered: number;
+                /** @description The searches whose products have only some of the words */
+                partial: number;
+                /** @description For the ordered products of a search or a suggestion */
+                revenue: {
+                    /** @example 39.80 */
+                    amount: string;
+                    currency: string;
+                }[];
+                /** @description A text counts one time in a visit, and again after midnight in UTC */
+                searches: number;
+                /** @description The suggestions that the shoppers opened. They are not in `searches` */
+                suggestions: number;
+                text: string;
+                /** @description The searches that found no product */
+                withoutResults: number;
+            }[];
+            /**
+             * Format: date
+             * @example 2027-01-31
+             */
+            to: string;
+            total: components["schemas"]["SearchNumbers"];
         };
         SearchResults: {
             /** @description Only when the request has `count`, and in the same order */

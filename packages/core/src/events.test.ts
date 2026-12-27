@@ -52,6 +52,8 @@ it.each([
   ["07946_095·812", 0, null],
   ["0\u200b7\u202a9\u202c4\u200b6\u200b0\u200b9", 0, null],
   ["ann＠example.com", 9, null],
+  // Each digit is an emoji of a key.
+  [[..."0794609"].map((digit) => `${digit}\ufe0f\u20e3`).join(""), 0, null],
   ["5012345678900", 1, "5012345678900"],
 ])("keeps the text %j with %i products as %j", async (text, total, kept) => {
   const visit = newVisit();

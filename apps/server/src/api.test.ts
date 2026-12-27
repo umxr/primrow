@@ -70,7 +70,10 @@ function start({
   // Without a platform, the server has no people.
   const people = {} as People;
   const events = { save: saveEvents, forgetOld: async () => {} };
-  const api = { keys, people, storeFilters, markets, catalog, ruleSets, events, engine, turns };
+  const reports = { read: vi.fn() };
+  const api = {
+    ...{ keys, people, storeFilters, markets, catalog, ruleSets, events, reports, engine, turns },
+  };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(

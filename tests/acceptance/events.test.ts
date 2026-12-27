@@ -217,6 +217,10 @@ it("refuses an incorrect request, and keeps no part of it", async () => {
     { id: randomUUID(), type: "cart", product, quantity: 0 },
     { id: randomUUID(), type: "click", product, position: 1 },
     {
+      ...{ id: randomUUID(), type: "click", product, position: 1 },
+      search: "c232ab00-9414-11ec-b3c8-9f6bdeced846",
+    },
+    {
       id: randomUUID(),
       type: "order",
       currency: "GBP",
