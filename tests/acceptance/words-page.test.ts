@@ -1,0 +1,239 @@
+// UMA-308: a person makes the synonyms and the redirects on a page, in a real browser.
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { shareOpenSearch } from "./opensearch.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { installShop, type Shop } from "./shop.ts";
+import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import { gid } from "./shopify-store.ts";
+
+const WAIT = { timeout: 5000 };
+/** Shoppers get a published change in less than 10 seconds. */
+const IN_TIME = { timeout: 15_000, interval: 200 };
+const VIEWER = "2";
+const RULES = [{ queries: ["sofa"], pin: [gid("Product", 1)] }];
+
+let database: TestDatabase;
+let shopify: FalseShopify;
+let pages: Awaited<ReturnType<typeof buildPages>>;
+let browser: Browser;
+let server: PrimrowServer;
+let shops = 0;
+
+beforeAll(async () => {
+  browser = await startBrowser();
+  const [postgres, engine] = await Promise.all([startPostgres(), shareOpenSearch()]);
+  database = postgres;
+  [shopify, pages] = await Promise.all([startFalseShopify(), buildPages()]);
+  server = await createPrimrowServer(database.url, shopify.url, engine.url, {
+    TRUSTED_PROXIES: "1",
+    ADMIN_DIR: pages.folder,
+  });
+  await server.start();
+}, 300_000);
+afterAll(async () => {
+  await Promise.all([browser?.close(), server?.crash()]);
+  await Promise.all([shopify?.close(), database?.stop(), pages?.remove()]);
+});
+
+let context: BrowserContext;
+let page: Page;
+let errors: string[];
+beforeEach(async () => {
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  page = await context.newPage();
+  page.setDefaultTimeout(WAIT.timeout);
+  errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+});
+afterEach(async () => {
+  await context.close();
+  expect(errors).toEqual([]);
+});
+
+const button = (name: string | RegExp) => page.getByRole("button", { name });
+const told = (role: "alert" | "status", text: string | RegExp) =>
+  page.getByRole(role).filter({ hasText: text }).waitFor();
+const section = (name: "Synonyms" | "Redirects") => page.getByRole("region", { name });
+const rowsOf = (name: "Synonyms" | "Redirects") =>
+  section(name).getByRole("listitem").locator("span").allTextContents();
+const waitForRows = (name: "Synonyms" | "Redirects", ...expected: string[]) =>
+  vi.waitFor(async () => expect(await rowsOf(name)).toEqual(expected), WAIT);
+
+async function newShop() {
+  const shop = await installShop(server, shopify, `words-${++shops}.myshopify.com`, {
+    locales: [{ locale: "en", published: true }],
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: [
+      { id: 1, title: "Blue sofa" },
+      { id: 2, title: "Red couch" },
+      { id: 3, title: "Notebook" },
+    ],
+    collections: [],
+  });
+  await vi.waitFor(async () => expect((await shop.get("search")).total).toBe(3), IN_TIME);
+  const draft = async () =>
+    (await (await shop.send("GET", "rules/draft")).json()) as {
+      version: number;
+      published: boolean;
+      rules: object[];
+      synonyms?: object[];
+      redirects?: object[];
+    };
+  const save = async (data: object) =>
+    expect((await shop.send("PUT", "rules/draft", { rules: RULES, ...data })).status).toBe(200);
+  const find = async (q: string) =>
+    (await shop.get("search", { q })).products.map(({ id }) => Number(id.split("/").pop()));
+  return { ...shop, draft, save, find };
+}
+async function open({ domain }: Shop, user?: string) {
+  await openInShopify(page, server, domain, user);
+  await button("Synonyms and redirects").click();
+  await section("Synonyms").waitFor();
+}
+
+it("adds synonyms with the keyboard only, and a shopper finds more after the publication", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  await section("Synonyms").getByLabel("Texts that mean the same").focus();
+  await page.keyboard.type("sofa, couch ,");
+  await page.keyboard.press("Enter");
+  await waitForRows("Synonyms", "sofa = couch");
+  // The person can write the next one immediately.
+  const field = section("Synonyms").getByLabel("Texts that mean the same");
+  expect(await field.inputValue()).toBe("");
+  expect(await field.evaluate((one) => one === document.activeElement)).toBe(true);
+
+  await section("Synonyms").getByLabel("A search for").fill("laptop");
+  await section("Synonyms").getByLabel("Also finds").fill("notebook, portable computer");
+  await page.keyboard.press("Enter");
+  await waitForRows("Synonyms", "sofa = couch", "laptop → notebook, portable computer");
+  expect(await shop.draft()).toMatchObject({
+    rules: RULES,
+    synonyms: [
+      { words: ["sofa", "couch"] },
+      { from: ["laptop"], to: ["notebook", "portable computer"] },
+    ],
+  });
+  expect(await shop.find("laptop"), "before the person publishes").toEqual([]);
+
+  await page.getByText("Shoppers do not see your last changes").waitFor();
+  await button("Publish").focus();
+  await page.keyboard.press("Enter");
+  await told("status", "Published");
+  await vi.waitFor(async () => expect(await shop.find("laptop")).toEqual([3]), IN_TIME);
+  expect((await shop.find("couch")).toSorted()).toEqual([1, 2]);
+});
+
+it("adds a redirect, and a shopper gets the page", async () => {
+  const shop = await newShop();
+  const synonyms = [{ words: ["sofa", "couch"] }];
+  await shop.save({ synonyms });
+  await open(shop);
+  await section("Redirects").getByLabel("Search texts").fill("delivery, shipping costs");
+  await section("Redirects").getByLabel("Page").fill("/pages/delivery");
+  await section("Redirects").getByRole("button", { name: "Add" }).click();
+  await waitForRows("Redirects", "delivery, shipping costs → /pages/delivery");
+  const redirects = [{ queries: ["delivery", "shipping costs"], url: "/pages/delivery" }];
+  expect(await shop.draft()).toMatchObject({ rules: RULES, synonyms, redirects });
+  await button("Publish").click();
+  await told("status", "Published");
+  const pageOf = async (q: string) =>
+    ((await shop.get("search", { q })) as { redirect?: string }).redirect;
+  await vi.waitFor(
+    async () => expect(await pageOf("Shipping costs")).toBe("/pages/delivery"),
+    IN_TIME,
+  );
+});
+
+it("removes synonyms and redirects", async () => {
+  const shop = await newShop();
+  await shop.save({
+    synonyms: [{ words: ["sofa", "couch"] }, { from: ["laptop"], to: ["notebook"] }],
+    redirects: [{ queries: ["delivery"], url: "/pages/delivery" }],
+  });
+  await open(shop);
+  await button("Remove: sofa = couch").click();
+  await waitForRows("Synonyms", "laptop → notebook");
+  // The button went away. Without this, the next Tab key starts at the top of the page.
+  const focused = () => page.evaluate(() => document.activeElement?.textContent);
+  await vi.waitFor(async () => expect(await focused()).toBe("Synonyms"), WAIT);
+  await button("Remove: delivery → /pages/delivery").click();
+  await waitForRows("Redirects");
+  const { rules, synonyms, redirects } = await shop.draft();
+  expect({ rules, synonyms, redirects }).toEqual({
+    rules: RULES,
+    synonyms: [{ from: ["laptop"], to: ["notebook"] }],
+    redirects: [],
+  });
+});
+
+it("keeps the text of the person when the server refuses it", async () => {
+  const shop = await newShop();
+  await shop.save({ redirects: [{ queries: ["delivery"], url: "/pages/delivery" }] });
+  await open(shop);
+  const field = section("Redirects").getByLabel("Page");
+  await section("Redirects").getByLabel("Search texts").fill("returns");
+  await field.fill("javascript:alert(1)");
+  await page.keyboard.press("Enter");
+  await told("alert", 'must start with "/" or "https://"');
+  expect(await field.inputValue()).toBe("javascript:alert(1)");
+  // The same text for a shopper cannot have two pages.
+  await field.fill("/pages/returns");
+  await section("Redirects").getByLabel("Search texts").fill("Delivery");
+  await page.keyboard.press("Enter");
+  await told("alert", "two pages");
+  await section("Redirects").getByLabel("Search texts").fill("returns");
+  await page.keyboard.press("Enter");
+  await waitForRows("Redirects", "delivery → /pages/delivery", "returns → /pages/returns");
+  expect(await page.getByRole("alert").count()).toBe(0);
+
+  await section("Synonyms").getByLabel("Texts that mean the same").fill("sofa");
+  await page.keyboard.press("Enter");
+  await told("alert", "two texts");
+  expect((await shop.draft()).synonyms ?? []).toEqual([]);
+});
+
+it("saves and publishes nothing over the change of a different person", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  await section("Synonyms").getByLabel("Texts that mean the same").waitFor();
+  await shop.save({ synonyms: [{ words: ["hat", "cap"] }] });
+  await section("Synonyms").getByLabel("Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await told("alert", "different person");
+  await waitForRows("Synonyms", "hat = cap");
+  // The text is still in the field, so the person can do it again.
+  await page.keyboard.press("Enter");
+  await waitForRows("Synonyms", "hat = cap", "sofa = couch");
+
+  await shop.save({ synonyms: [{ words: ["shoe", "boot"] }] });
+  await button("Publish").click();
+  await told("alert", "different person");
+  await waitForRows("Synonyms", "shoe = boot");
+  expect((await shop.draft()).published).toBe(false);
+});
+
+it("lets a viewer see all and change nothing", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);
+  const answer = await server.asMerchant(shop.domain, "/v1/people");
+  const { people } = (await answer.json()) as { people: { id: string; isYou: boolean }[] };
+  const viewer = people.find(({ isYou }) => !isYou);
+  const init = { method: "PUT", body: JSON.stringify({ role: "viewer" }) };
+  const changed = await server.asMerchant(shop.domain, `/v1/people/${viewer?.id}`, init);
+  expect(changed.status).toBe(200);
+  await open(shop, VIEWER);
+  await waitForRows("Synonyms", "sofa = couch");
+  await section("Redirects").getByText("no redirects").waitFor();
+  const menu = page.getByRole("navigation");
+  for (const role of ["button", "textbox"] as const) {
+    expect(await page.getByRole(role).count(), role).toBe(await menu.getByRole(role).count());
+  }
+});
