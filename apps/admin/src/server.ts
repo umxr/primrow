@@ -60,7 +60,7 @@ export const callFromShopify =
   };
 
 const SESSION_ENDED =
-  "Your session ended. Open Primrow in a different tab and sign in. Then go on here, because your changes are still on this page.";
+  "Your session ended. Open Primrow in a different tab and sign in. Then do your last action here again. The filters that you did not save are still on this page.";
 
 /** The browser adds the cookie of the session. */
 export const callFromSession =

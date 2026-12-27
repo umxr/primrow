@@ -315,7 +315,7 @@ interface FiltersProps extends ReturnType<typeof useFilters> {
 
 /** Here a person selects the filters that shoppers get, their order and their groups. */
 export function Filters(props: FiltersProps) {
-  const { callServer, canEdit, filters, hasChanges, isSaved, isSaving } = props;
+  const { callServer, canEdit, filters, hasChanges, isSaved, isSaving, isUnsure } = props;
   const { saveError, readError, setSaveError, load, change, save, discard } = props;
   const error = saveError ?? readError;
   const all = useRef<HTMLUListElement>(null);
@@ -394,7 +394,9 @@ export function Filters(props: FiltersProps) {
             ? "Saving your changes…"
             : hasChanges || hasText
               ? "Your changes are not saved. Shoppers get them after you select “Save”."
-              : isSaved && "Saved. Shoppers get a change after 10 seconds at most."}
+              : isUnsure
+                ? !readError && "Reading the newest filters…"
+                : isSaved && "Saved. Shoppers get a change after 10 seconds at most."}
         </p>
         {canEdit && (
           // With "disabled", a button would lose the focus after the person used it.

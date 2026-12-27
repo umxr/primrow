@@ -150,7 +150,8 @@ export function OutsideShopify() {
   useEffect(() => {
     const read = () => {
       const token = takeToken();
-      if (token) setToken(token);
+      // The person can also use the link in a different tab, and then go on here.
+      if (token && mayLeave()) setToken(token);
       const problem = takeProblem();
       if (problem) setError(problem);
     };
