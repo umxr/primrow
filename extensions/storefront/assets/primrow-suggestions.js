@@ -18,8 +18,8 @@ export class PrimrowSuggestions extends HTMLElement {
   #field;
   /** The place of the active suggestion, or -1. */
   #active = -1;
-  /** The shopper closed the list with the key "Escape", and still holds it. */
-  #escaped = false;
+  /** The key that the list used, until the shopper releases it. */
+  #used = "";
 
   connectedCallback() {
     const list = this.#list;
@@ -161,30 +161,33 @@ export class PrimrowSuggestions extends HTMLElement {
     if (event.target !== this.#field || event.isComposing) return;
     const options = this.#options;
     const { key } = event;
+    if (options.length === 0) {
+      if (key === "ArrowDown" || key === "ArrowUp") this.#ask();
+      return;
+    }
     if (key === "ArrowDown" || key === "ArrowUp") {
-      event.preventDefault();
-      if (options.length === 0) return void this.#ask();
       const count = options.length + 1;
       // The place after the last suggestion is the field.
       const step = key === "ArrowDown" ? 1 : -1;
       this.#select(((this.#active + 1 + step + count) % count) - 1);
-    } else if (key === "Escape" && options.length > 0) {
-      // The browser also removes the text.
-      event.preventDefault();
-      event.stopPropagation();
-      this.#escaped = true;
+    } else if (key === "Escape") {
       this.close();
     } else if (key === "Enter" && this.#active >= 0) {
-      event.preventDefault();
       this.#open(options[this.#active]);
+    } else {
+      return;
     }
+    // The browser removes the text with "Escape". A theme closes its menu, or opens its own suggestion.
+    event.preventDefault();
+    event.stopPropagation();
+    this.#used = key;
   };
 
   /** @param {KeyboardEvent} event */
   #release = (event) => {
-    if (event.key !== "Escape" || !this.#escaped) return;
+    if (event.key !== this.#used) return;
     event.stopPropagation();
-    this.#escaped = false;
+    this.#used = "";
   };
 
   /** @param {number} at */
