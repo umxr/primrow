@@ -3,7 +3,10 @@ node_modules
 **/dist
 .git
 .github
-.env
-.env.*
-assets
+**/.env
+**/.env.*
+assets/*
+!assets/icon.svg
 .claude
+**/build
+**/.react-router
