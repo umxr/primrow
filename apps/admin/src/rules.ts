@@ -10,6 +10,9 @@ export interface Rule {
   boost?: RuleProducts[];
   bury?: RuleProducts[];
   hide?: RuleProducts[];
+  /** The rule operates only between these times. */
+  startsAt?: string;
+  endsAt?: string;
 }
 
 /** The page changes only the rules, and the server gets the rest back as it was. */
@@ -31,7 +34,7 @@ export type Action = "pin" | GroupAction;
 
 /** The rules of the store, as one list needs them. */
 export interface ListRules {
-  /** The rule for this list and for no other one. The page changes only this rule. */
+  /** The rule for this list and for no other one, at all times. The page changes only this rule. */
   own: Rule;
   /** All other rules of the store. */
   others: Rule[];
@@ -43,8 +46,8 @@ export interface ListRules {
 
 /** `places` are the rules that operate in the list. Only the server knows which texts are equal. */
 export function splitRules(rules: Rule[], places: number[], list: List): ListRules {
-  const isOwn = ({ queries = [], collections = [] }: Rule) =>
-    queries.length + collections.length === 1;
+  const isOwn = ({ queries = [], collections = [], startsAt, endsAt }: Rule) =>
+    queries.length + collections.length === 1 && !startsAt && !endsAt;
   const ownPlace = places.find((place) => rules[place] && isOwn(rules[place]));
   const others = rules.filter((_, place) => place !== ownPlace);
   const shared = places.flatMap((place) =>

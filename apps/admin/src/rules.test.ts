@@ -52,6 +52,18 @@ describe("the rules of a list", () => {
     expect([split.own, split.shared]).toEqual([own, [second]]);
   });
 
+  it("have no plan for a sale as the own rule, because the page would change it for all times", () => {
+    for (const times of [
+      { startsAt: "2027-11-26T09:00:00Z" },
+      { endsAt: "2027-11-30T09:00:00Z" },
+    ]) {
+      const plan = { ...own, ...times };
+      const split = splitRules([plan, own], [0, 1], SUMMER);
+      expect([split.own, split.shared]).toEqual([own, [plan]]);
+      expect(splitRules([plan], [0], SUMMER).own).toEqual({ collections: ["c1"] });
+    }
+  });
+
   it("keep the text of the rule when the person wrote an equal one", () => {
     const rule = { queries: ["Shirt"], pin: ["a"] };
     expect(splitRules([rule], [0], { text: "shirts" }).own).toBe(rule);

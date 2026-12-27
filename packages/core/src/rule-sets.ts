@@ -21,6 +21,10 @@ export interface Rule {
   hide?: RuleProducts[] | undefined;
   boost?: RuleProducts[] | undefined;
   bury?: RuleProducts[] | undefined;
+  /** The rule operates from this time, in the form of ISO 8601. Absent for "always". */
+  startsAt?: string | undefined;
+  /** The rule does not operate at this time and later. */
+  endsAt?: string | undefined;
 }
 
 /** Texts that mean the same, or texts that a search for `from` also finds. */
