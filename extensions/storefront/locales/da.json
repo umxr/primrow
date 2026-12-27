@@ -1,0 +1,37 @@
+{
+  "results": {
+    "products": "Produkter",
+    "some": "Produkter: {{ number }}",
+    "none": "Ingen produkter fundet",
+    "partial": "Intet produkt indeholder alle disse ord. Disse produkter indeholder nogle af dem.",
+    "sort": "Sortér efter",
+    "relevance": "Bedste match",
+    "featured": "Udvalgte",
+    "price_asc": "Pris: lav til høj",
+    "price_desc": "Pris: høj til lav",
+    "pages": "Sider",
+    "previous": "Forrige side",
+    "next": "Næste side"
+  },
+  "card": {
+    "from": "Fra",
+    "sold_out": "Udsolgt"
+  },
+  "filters": {
+    "title": "Filtre",
+    "clear": "Ryd alle",
+    "vendor": "Mærke",
+    "type": "Type",
+    "tag": "Tag",
+    "available": "Tilgængelighed",
+    "in_stock": "På lager",
+    "price": "Pris",
+    "min": "Minimum",
+    "max": "Maksimum"
+  },
+  "suggestions": {
+    "title": "Forslag",
+    "some": "Forslag: {{ number }}",
+    "all": "Vis alle resultater"
+  }
+}

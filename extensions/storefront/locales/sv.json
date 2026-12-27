@@ -1,0 +1,37 @@
+{
+  "results": {
+    "products": "Produkter",
+    "some": "Produkter: {{ number }}",
+    "none": "Inga produkter hittades",
+    "partial": "Ingen produkt innehåller alla dessa ord. Dessa produkter innehåller några av dem.",
+    "sort": "Sortera efter",
+    "relevance": "Bästa träff",
+    "featured": "Utvalda",
+    "price_asc": "Pris: lågt till högt",
+    "price_desc": "Pris: högt till lågt",
+    "pages": "Sidor",
+    "previous": "Föregående sida",
+    "next": "Nästa sida"
+  },
+  "card": {
+    "from": "Från",
+    "sold_out": "Slutsåld"
+  },
+  "filters": {
+    "title": "Filter",
+    "clear": "Rensa alla",
+    "vendor": "Varumärke",
+    "type": "Typ",
+    "tag": "Tagg",
+    "available": "Tillgänglighet",
+    "in_stock": "I lager",
+    "price": "Pris",
+    "min": "Minimum",
+    "max": "Maximum"
+  },
+  "suggestions": {
+    "title": "Förslag",
+    "some": "Förslag: {{ number }}",
+    "all": "Visa alla resultat"
+  }
+}

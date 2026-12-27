@@ -1,0 +1,37 @@
+{
+  "results": {
+    "products": "Produtos",
+    "some": "Produtos: {{ number }}",
+    "none": "Nenhum produto encontrado",
+    "partial": "Nenhum produto contém todas essas palavras. Estes produtos contêm algumas delas.",
+    "sort": "Ordenar por",
+    "relevance": "Mais relevantes",
+    "featured": "Em destaque",
+    "price_asc": "Preço: do menor para o maior",
+    "price_desc": "Preço: do maior para o menor",
+    "pages": "Páginas",
+    "previous": "Página anterior",
+    "next": "Próxima página"
+  },
+  "card": {
+    "from": "A partir de",
+    "sold_out": "Esgotado"
+  },
+  "filters": {
+    "title": "Filtros",
+    "clear": "Limpar tudo",
+    "vendor": "Marca",
+    "type": "Tipo",
+    "tag": "Tag",
+    "available": "Disponibilidade",
+    "in_stock": "Em estoque",
+    "price": "Preço",
+    "min": "Mínimo",
+    "max": "Máximo"
+  },
+  "suggestions": {
+    "title": "Sugestões",
+    "some": "Sugestões: {{ number }}",
+    "all": "Mostrar todos os resultados"
+  }
+}
