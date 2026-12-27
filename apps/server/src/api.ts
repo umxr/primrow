@@ -26,10 +26,10 @@ import {
 } from "@primrow/core";
 import {
   COLLECTION_SORT_ORDERS,
+  expandGroups,
   type Filter,
   type InTurn,
   type ListQuery,
-  type ListRules,
   MAX_COUNTED_VALUES,
   MAX_RESULTS,
   type SearchEngine,
@@ -56,7 +56,13 @@ import {
 } from "./filters.ts";
 import { bearerTokenOf, content, failure, isUnique, wellFormed } from "./http.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
-import { type ActiveRules, activate, RULES_DESCRIPTION, ruleSetShape } from "./rules.ts";
+import {
+  type ActiveListRules,
+  type ActiveRules,
+  activate,
+  RULES_DESCRIPTION,
+  ruleSetShape,
+} from "./rules.ts";
 import { NoTurnError, type Turns } from "./turns.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
@@ -297,10 +303,20 @@ const Preview = SearchResults.extend({
     OneProduct.extend({
       rule: z.enum(["pin", "bury", "boost"]).optional().openapi({
         description:
-          "The action of the draft that gives the product its place. Absent when it has none",
+          "The action of the draft for the product. It gives the product its place, but not in an order by price. Absent when it has none",
       }),
     }).openapi("PreviewProduct"),
   ),
+  draft: z
+    .object({
+      version: z.number().int(),
+      rules: z.array(z.number().int()).openapi({
+        description:
+          "The rules that operate in this list, as places in the `rules` of the draft. The first place is 0",
+        example: [0, 3],
+      }),
+    })
+    .openapi({ description: "The draft that gave this list" }),
 }).openapi("Preview");
 
 const StoreAnswer = z
@@ -316,7 +332,7 @@ const StoreAnswer = z
       )
       .openapi({
         description:
-          "The first market also has the shoppers from all countries that are in no market",
+          "When the platform has a market for all other countries, it is the first one. A new market can have no products until the import is complete",
       }),
   })
   .openapi("Store");
@@ -326,7 +342,7 @@ const searchText = z
   .max(200)
   .refine((text) => !text.includes("\0"), "The text has a character that is not permitted");
 const FindCollections = z.object({
-  q: searchText.optional().openapi({
+  q: searchText.trim().optional().openapi({
     description: "A part of the title. Without it, the answer has all collections",
   }),
   page: z.coerce.number().int().min(1).max(MAX_RESULTS).default(1),
@@ -754,7 +770,7 @@ export function addApi(
   }
   /** One list of products, for the shoppers and for the preview of the merchant. */
   interface List {
-    rulesOf: (active: ActiveRules) => ListRules | undefined;
+    rulesOf: (active: ActiveRules) => ActiveListRules | undefined;
     find: (
       query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">> &
         Pick<ListQuery, "rules">,
@@ -765,50 +781,61 @@ export function addApi(
     Variables: { caller: Caller; filters: Filter[]; counts: string[] };
   }>;
 
-  /** Gives one page with the filters of the request and the groups of the store. */
-  function answerPage(
-    c: PageContext,
-    { page, rules: wanted, country, market }: Wanted & { page: number },
+  /** Reads one page with the filters of the request. */
+  async function readPage(
+    { caller, filters, counts: names }: PageContext["var"],
     { rulesOf, find }: List,
-    { withMarks = false } = {},
+    visit: Visit,
+    { countGroups }: { countGroups: boolean },
   ) {
-    const { caller, filters, counts: names } = c.var;
-    return answer(c, caller, { rules: wanted, country, market }, async (visit) => {
-      const isNecessary = needsStoreFilters(filters, names);
-      const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
-      const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
-      const rules = visit.rules && rulesOf(visit.rules);
-      const query = {
-        market: visit.market,
-        rules,
-        filters,
-        counts: named.map(({ one }) => one),
-        groups,
-      };
-      const { counts = [], products, ...result } = await find(query, visit);
-      const ids = products.map(({ id }) => id);
-      const marks =
-        withMarks && rules
-          ? await engine.markRules(caller.storeId, { ids, rules }, visit.inTurn)
-          : undefined;
-      const counted = counts.map(({ range, ...count }, index) => ({
-        filter: named[index]?.filter ?? "",
-        ...count,
-        ...range,
-      }));
-      return {
-        products: products.map((product) => {
-          const rule = marks?.get(product.id);
-          return { ...product, ...(rule && { rule }) };
-        }),
-        ...result,
-        page,
-        ...(names.length > 0 && { filters: counted }),
-      };
-    });
+    const isNecessary = needsStoreFilters(filters, names);
+    const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
+    const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
+    const rules = visit.rules && rulesOf(visit.rules);
+    const query = {
+      market: visit.market,
+      rules,
+      filters: countGroups ? filters : expandGroups(filters, groups),
+      counts: named.map(({ one }) => one),
+      groups: countGroups ? groups : [],
+    };
+    const { counts = [], ...result } = await find(query, visit);
+    const counted = counts.map(({ range, ...count }, index) => ({
+      filter: named[index]?.filter ?? "",
+      ...count,
+      ...range,
+    }));
+    return { rules, result: { ...result, ...(names.length > 0 && { filters: counted }) } };
   }
-  const answerPreview = (c: PageContext, query: Place & { page: number }, list: List) =>
-    answerPage(c, { ...query, rules: "draft" }, list, { withMarks: true });
+
+  const answerPage = (
+    c: PageContext,
+    { page, rules, country, market }: Wanted & { page: number },
+    list: List,
+  ) =>
+    answer(c, c.var.caller, { rules, country, market }, async (visit) => {
+      const { result } = await readPage(c.var, list, visit, { countGroups: true });
+      return { ...result, page };
+    });
+
+  /** Also tells what the draft does in the list. A rule selects exact values, so it counts no groups. */
+  const answerPreview = (
+    c: PageContext,
+    { page, country, market }: Place & { page: number },
+    list: List,
+  ) =>
+    answer(c, c.var.caller, { rules: "draft", country, market }, async (visit) => {
+      const { rules, result } = await readPage(c.var, list, visit, { countGroups: false });
+      const ids = result.products.map(({ id }) => id);
+      const marks =
+        rules && (await engine.markRules(c.var.caller.storeId, { ids, rules }, visit.inTurn));
+      const products = result.products.map((product) => {
+        const rule = marks?.get(product.id);
+        return { ...product, ...(rule && { rule }) };
+      });
+      const draft = { version: visit.rules?.version ?? 0, rules: rules?.places ?? [] };
+      return { ...result, products, page, draft };
+    });
 
   const searchOf = (
     { storeId }: Caller,

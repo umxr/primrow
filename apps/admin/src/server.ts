@@ -6,6 +6,15 @@ export interface AppBridge {
 /** Sends a request about the selected store. */
 export type CallServer = <T>(method: string, path: string, data?: object) => Promise<T>;
 
+/** The server refused a request, or a different program answered. */
+export class ServerError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /** The browser gives only a technical text when there is no connection. */
 const ask = (path: string, init?: RequestInit) =>
   fetch(path, init).catch(() => {
@@ -17,7 +26,7 @@ async function read<T>(response: Response): Promise<T> {
   // A different program, such as a proxy, can answer in place of the server.
   const body = await response.json().catch(() => undefined);
   if (!response.ok || body === undefined) {
-    throw new Error(body?.error ?? "The server gave no answer.");
+    throw new ServerError(body?.error ?? "The server gave no answer.", response.status);
   }
   return body as T;
 }

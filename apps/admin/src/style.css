@@ -27,6 +27,13 @@ p {
   margin: 0.5rem 0;
   max-width: 45rem;
 }
+ul {
+  padding: 0;
+  list-style: none;
+}
+li {
+  padding: 0.35rem 0;
+}
 section {
   margin: 1rem 0;
   padding: 1rem;
@@ -41,6 +48,8 @@ button,
 .button,
 input,
 select {
+  box-sizing: border-box;
+  max-width: 100%;
   padding: 0.35rem 0.7rem;
   color: inherit;
   background: #fff;
@@ -73,7 +82,16 @@ button.main {
 button.main:hover {
   background: #1a1a1a;
 }
-button:disabled {
+nav {
+  display: flex;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+nav button {
+  background: none;
+  border-color: transparent;
+}
+button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: default;
 }
@@ -115,6 +133,7 @@ p[role="status"] {
   border-radius: 0.5rem;
   font-size: 0.8rem;
   font-weight: 400;
+  white-space: nowrap;
 }
 .bar {
   display: flex;
@@ -147,19 +166,149 @@ thead th {
   color: #616161;
   font-weight: 550;
 }
+nav button[aria-current],
+.results button[aria-pressed="true"] {
+  background: #fff;
+  border-color: #303030;
+}
+h3 {
+  margin: 1.5rem 0 0.25rem;
+  font-size: 0.9rem;
+}
+.note,
+p.note[role="status"]:not(:empty) {
+  padding: 0.6rem 0.8rem;
+  background: #fff3d6;
+  border-radius: 0.5rem;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  align-items: start;
+}
+.choices form {
+  margin: 0;
+}
+.results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+.results li {
+  padding: 0;
+}
+.results button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.rows li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #ebebeb;
+  overflow-wrap: anywhere;
+}
+/* The button to publish stays in view in a long list, and does not cover an element with the focus. */
+.draft {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.5rem 0;
+  background: #fff;
+}
+.draft p {
+  margin: 0;
+}
+.card :is(select, button) {
+  scroll-margin: 5rem 0 1rem;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0.75rem;
+}
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem;
+  border: 1px solid #ebebeb;
+  border-radius: 0.6rem;
+}
+.card[draggable] {
+  cursor: grab;
+}
+/* The line shows where the product goes. */
+.card:is(.before, .after)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.45rem;
+  width: 3px;
+  background: #005bd3;
+}
+.card.after::before {
+  right: -0.45rem;
+  left: auto;
+}
+.picture {
+  aspect-ratio: 1;
+  background: #f1f1f1;
+  border-radius: 0.4rem;
+  overflow: hidden;
+}
+.picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.card h4 {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.card p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.3rem;
+  margin: 0.15rem 0 0.5rem;
+}
+.card .tag {
+  margin: 0;
+}
+.tag.pin {
+  background: #d5ebff;
+}
+.tag.boost {
+  background: #cdfee1;
+}
+.tag.bury {
+  background: #ffe6c7;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: auto;
+}
+.controls select {
+  flex: 1 1 3.5rem;
+  min-width: 0;
+}
+.controls button {
+  padding-inline: 0.5rem;
+}
 .actions {
   text-align: right;
   white-space: nowrap;
 }
 .actions button + button {
   margin-left: 0.4rem;
-}
-ul {
-  padding: 0;
-  list-style: none;
-}
-li {
-  padding: 0.35rem 0;
 }
 .facts {
   display: flex;
@@ -175,6 +324,10 @@ code {
 
 /* The table is wider than a phone. The buttons for a change must stay visible. */
 @media (max-width: 40rem) {
+  .cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr));
+    gap: 0.5rem;
+  }
   .actions {
     position: sticky;
     right: 0;

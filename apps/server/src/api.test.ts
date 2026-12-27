@@ -32,6 +32,7 @@ function start({
   readStoreFilters = async () => [],
   readRules = async () => ({ version: 0, content: { rules: [] } }),
   readMarkets = async () => ({ byCountry: new Map() }),
+  listMarkets = async () => [],
   markRules = async () => new Map(),
   store = {},
   ...changes
@@ -41,6 +42,7 @@ function start({
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
     readMarkets?: Markets["read"];
+    listMarkets?: Markets["list"];
   } = {}) {
   const log = vi.fn();
   const onError = vi.fn();
@@ -56,7 +58,7 @@ function start({
   const turns = createTurns(limitsFor(4), 50);
   const storeFilters = { read: readStoreFilters, save: async () => {} };
   const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
-  const markets = { read: readMarkets, list: async () => [] };
+  const markets = { read: readMarkets, list: listMarkets };
   // Without a platform, the server has no people.
   const people = {} as People;
   const api = { keys, people, storeFilters, markets, catalog, ruleSets, engine, turns };
@@ -519,7 +521,8 @@ it("gives the engine the rules of the text or the collection, also while the dat
   const { read } = start({ search, listCollection, readRules });
   const none = { hide: [], pin: [], bury: [], boost: [] };
   const all = { by: "id", values: ["b"] };
-  const merged = { ...none, pin: ["a", "c"], hide: [{ by: "available", value: false }, all] };
+  const hidden = [{ by: "available", value: false }, all];
+  const merged = { ...none, places: [0, 1], pin: ["a", "c"], hide: hidden };
   for (let round = 0; round < 3; round++) {
     // In the second round, the database has no new version.
     if (round === 2) readRules.mockRejectedValue(new Error("no database"));
@@ -534,7 +537,7 @@ it("gives the engine the rules of the text or the collection, also while the dat
       expect(search).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
     }
     expect((await read({}, "/v1/collections/1/products")).status).toBe(200);
-    const query = expect.objectContaining({ rules: { ...none, pin: ["a"] } });
+    const query = expect.objectContaining({ rules: { ...none, places: [0], pin: ["a"] } });
     expect(listCollection).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
     vi.advanceTimersByTime(6000);
   }
@@ -562,7 +565,8 @@ it("tells the action of each product in a preview, and never to a shopper", asyn
   const plain = ["a", "b"].map(card);
   const [pinned, other] = plain;
   expect((await ask("shirt")).products).toEqual([{ ...pinned, rule: "pin" }, other]);
-  const query = { ids: ["a", "b"], rules: { hide: [], pin: ["a"], bury: [], boost: [] } };
+  const rules = { places: [0], hide: [], pin: ["a"], bury: [], boost: [] };
+  const query = { ids: ["a", "b"], rules };
   expect(markRules).toHaveBeenCalledExactlyOnceWith(storeId, query, expect.any(Function));
   expect((await ask("hat")).products, "a text without a rule").toEqual(plain);
   expect((await ask("shirt", "search?rules=draft&")).products).toEqual(plain);
@@ -586,15 +590,24 @@ it("refuses a wrong question about the collections and the products", async () =
   }
   expect(findCollections).not.toHaveBeenCalled();
   expect(nameProducts).not.toHaveBeenCalled();
-  expect(await statusOf("collections?limit=100&q=a%20b")).toBe(200);
+  expect(await statusOf("collections?limit=100&q=%20a%20b%20")).toBe(200);
   expect(findCollections).toHaveBeenCalledExactlyOnceWith({ text: "a b", page: 1, limit: 100 });
 
-  const down = start({ store: { nameProducts: () => Promise.reject(new Error("secret")) } });
-  const answer = await down.app.request("/v1/products?id=a", {
-    headers: { authorization: `Bearer ${secretKey}` },
-  });
-  expect([answer.status, answer.headers.get("retry-after")]).toEqual([503, "5"]);
-  expect(await answer.text()).not.toContain("secret");
+  const fail = () => Promise.reject(new Error("secret"));
+  const headers = { authorization: `Bearer ${secretKey}` };
+  const store = {
+    nameProducts: fail,
+    findCollections: fail,
+    readDefaultLocale: async () => undefined,
+  };
+  const down = start({ store, listMarkets: fail });
+  for (const path of ["products?id=a", "collections", "store"]) {
+    const answer = await down.app.request(`/v1/${path}`, { headers });
+    expect([answer.status, answer.headers.get("retry-after")], path).toEqual([503, "5"]);
+    expect(await answer.text()).not.toContain("secret");
+  }
+  const withoutStore = start({ store });
+  expect((await withoutStore.app.request("/v1/store", { headers })).status).toBe(401);
 });
 
 it("finds the market of a country, also while the database is down", async () => {
