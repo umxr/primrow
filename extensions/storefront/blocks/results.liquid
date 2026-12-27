@@ -1,7 +1,8 @@
 {%- comment -%}
   The products of a search or a collection. The page always contains the products of Shopify. The
   shopper sees them when Primrow does not answer in time, and without JavaScript. The page
-  "/collections/all" has no number, and Primrow then gives all products.
+  "/collections/all" has no number, and Primrow then gives all products. Primrow does not know the
+  products of a tag, a vendor or a type, so those pages have only the products of Shopify.
 {%- endcomment -%}
 {%- liquid
   assign connection = app.metafields.primrow.connection.value
@@ -10,10 +11,13 @@
   if request.page_type == 'search'
     assign is_search = true
   endif
+  assign is_ours = true
+  if connection.url == blank or current_tags.size > 0 or collection.current_vendor or collection.current_type
+    assign is_ours = false
+  endif
 -%}
 <primrow-results
-  data-url="{{ connection.url | escape }}"
-  data-key="{{ connection.key | escape }}"
+  {% if is_ours %}data-url="{{ connection.url | escape }}" data-key="{{ connection.key | escape }}"{% endif %}
   data-country="{{ localization.country.iso_code }}"
   data-locale="{{ localization.language.iso_code }}"
   data-root="{{ routes.root_url }}"
@@ -22,7 +26,7 @@
   {% if collection.id > 0 %}data-collection="gid://shopify/Collection/{{ collection.id }}"{% endif %}
   {{ block.shopify_attributes }}
 >
-  {%- if connection.url != blank -%}
+  {%- if is_ours -%}
     <link rel="preconnect" href="{{ connection.url | escape }}" crossorigin>
     <script type="module" src="{{ 'primrow-results.js' | asset_url }}"></script>
     <script>
@@ -35,8 +39,11 @@
         }, 2500);
       }
     </script>
-  {%- elsif request.design_mode -%}
-    <p>Open the Primrow app one time to connect this block. The shoppers see the products of Shopify now.</p>
+  {%- elsif request.design_mode and connection.url == blank -%}
+    <p>
+      Open the Primrow app one time. Primrow connects this block some minutes after the import of the catalog. The
+      shoppers see the products of Shopify until then.
+    </p>
   {%- endif -%}
   <div data-part="primrow">
     <div class="primrow-bar">

@@ -24,7 +24,8 @@ primrow-results [data-part="products"] {
   transition: opacity 0.2s 0.3s;
 }
 primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
-  opacity: 0.5;
+  /* A text must stay easy to read. */
+  opacity: 0.7;
 }
 .primrow-bar {
   display: flex;

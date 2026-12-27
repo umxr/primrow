@@ -17,28 +17,49 @@ function resize(address, width) {
   return url.href;
 }
 
+/** The address without the part after "#", because that part does not change the products. */
+const here = () => location.pathname + location.search;
+
+/**
+ * Tells if a redirect has no end: it goes to the same search, or back to the search before it.
+ *
+ * @param {URL} target
+ * @param {URL} search The address of this page.
+ */
+function isEndless({ origin, pathname, searchParams }, search) {
+  if (origin !== search.origin || pathname !== search.pathname) return false;
+  const before = document.referrer ? [new URL(document.referrer)] : [];
+  return [search, ...before].some((one) => one.searchParams.get("q") === searchParams.get("q"));
+}
+
 export class PrimrowResults extends HTMLElement {
   #request = new AbortController();
-  /** The address of the products on the page. */
-  #shown = "";
-  #isReady = false;
+  /** The address of the products of Shopify in this element. */
+  #page = "";
+  /** The address that the shopper wants to see. */
+  #wanted = "";
 
   connectedCallback() {
-    // The block did it already, but not when the theme editor adds the element.
-    if (this.dataset.url && this.dataset.state !== "shop") this.dataset.state = "loading";
-    if (this.dataset.state !== "loading") return;
-    if (!this.#isReady) {
-      this.#isReady = true;
+    if (!this.dataset.url) return;
+    if (!this.#page) {
+      this.#page = here();
+      this.#wanted = this.#page;
       this.piece("sort")?.addEventListener("change", this.#sort);
       this.piece("pages")?.addEventListener("click", this.#turn);
     }
     addEventListener("popstate", this.#return);
+    // The script can come after the time limit of the block.
+    if (this.dataset.state === "shop") return;
+    // The block did it already, but not when the theme editor adds the element.
+    this.dataset.state = "loading";
     this.show(location.href);
   }
 
   disconnectedCallback() {
     removeEventListener("popstate", this.#return);
     this.#request.abort();
+    // An element that is not on the page must not load the page again.
+    this.#request = new AbortController();
   }
 
   /**
@@ -61,12 +82,15 @@ export class PrimrowResults extends HTMLElement {
     this.#request.abort();
     const request = new AbortController();
     this.#request = request;
-    const { searchParams, pathname, search } = new URL(address);
+    const { signal } = request;
+    const url = new URL(address);
+    url.hash = "";
+    this.#wanted = url.pathname + url.search;
     const { collection, limit = "24" } = this.dataset;
     /** @type {[string, string][]} */
     const parameters = [["limit", limit]];
     // An address can also have other names, such as "utm_source".
-    for (const [name, value] of searchParams) {
+    for (const [name, value] of url.searchParams) {
       const isKnown = name === "sort" || name === "page" || name.startsWith("filter.");
       if (value && (isKnown || (name === "q" && !collection))) parameters.push([name, value]);
     }
@@ -74,30 +98,39 @@ export class PrimrowResults extends HTMLElement {
     this.setAttribute("aria-busy", "true");
     // The shopper must not wait for a server that does not answer.
     const timer = setTimeout(() => request.abort(), Number(this.dataset.timeout));
+    let isLeaving = false;
+    addEventListener("beforeunload", () => (isLeaving = true), { signal });
     try {
-      const results = await new Connection(this.dataset).ask(path, parameters, request.signal);
+      const results = await new Connection(this.dataset).ask(path, parameters, signal);
       // The block also has a time limit, and the shopper can see the products of Shopify now.
-      if (this.#request !== request || this.dataset.state === "shop") return false;
-      if (results.redirect) {
-        location.replace(results.redirect);
-        return true;
+      if (this.dataset.state === "shop") return this.#useShopify();
+      const target = results.redirect && this.#translate(results.redirect);
+      if (target && !isEndless(target, url)) {
+        location.replace(target);
+        return false;
       }
-      this.#shown = pathname + search;
-      this.render(results, new URL(address));
+      this.render(results, url);
       this.dataset.state = "ready";
       this.dispatchEvent(new CustomEvent("primrow:results", { bubbles: true, detail: results }));
       return true;
     } catch (error) {
       if (this.#request !== request) return false;
       console.error(error);
-      // The first products come from Shopify. Later, a new page of the storefront gives them.
-      if (this.dataset.state === "loading") this.dataset.state = "shop";
-      else location.assign(address);
-      return false;
+      // The shopper selected a different page while Primrow did not answer.
+      return isLeaving ? false : this.#useShopify();
     } finally {
       clearTimeout(timer);
+      // This also removes the listener.
+      request.abort();
       if (this.#request === request) this.removeAttribute("aria-busy");
     }
+  }
+
+  /** Shows the products of Shopify. For a different address, only a new page contains them. */
+  #useShopify() {
+    if (this.#wanted === this.#page) this.dataset.state = "shop";
+    else location.reload();
+    return false;
   }
 
   /** @param {SearchResults} results @param {URL} address */
@@ -114,9 +147,11 @@ export class PrimrowResults extends HTMLElement {
 
     this.piece("products")?.replaceChildren(...products.map((one, at) => this.card(one, at)));
 
-    const last = Math.ceil(Math.min(total, MAX_PRODUCTS) / Number(this.dataset.limit));
+    const limit = Number(this.dataset.limit);
+    const last = Math.min(Math.ceil(total / limit), Math.floor(MAX_PRODUCTS / limit));
     for (const [name, number] of /** @type {const} */ ([
-      ["previous", page - 1],
+      // An old link can go to a page after the last one.
+      ["previous", Math.min(page - 1, last)],
       ["next", page + 1],
     ])) {
       const link = this.piece(name);
@@ -137,7 +172,7 @@ export class PrimrowResults extends HTMLElement {
    * @param {number} at
    */
   card(product, at) {
-    const own = document.getElementById("primrow-card") ?? this.piece("card");
+    const own = document.querySelector("template#primrow-card") ?? this.piece("card");
     if (!(own instanceof HTMLTemplateElement)) return "";
     const card = /** @type {DocumentFragment} */ (own.content.cloneNode(true));
     const { title, handle, image, price, available, vendor = "" } = product;
@@ -160,7 +195,7 @@ export class PrimrowResults extends HTMLElement {
       const name = element.getAttribute("data-field") ?? "";
       const value = values[name];
       if (element instanceof HTMLAnchorElement && name === "link") {
-        element.href = `${(this.dataset.root ?? "").replace(/\/$/, "")}/products/${handle}`;
+        element.href = this.#translate(`/products/${handle}`).href;
       } else if (element instanceof HTMLImageElement && image) {
         this.#fillImage(element, image, at);
       } else if (typeof value === "string" && value) {
@@ -180,6 +215,19 @@ export class PrimrowResults extends HTMLElement {
     element.src = resize(url, 600);
   }
 
+  /**
+   * The address of a page in the language of the shopper. An address of a different website, or one
+   * that has a language, stays the same.
+   *
+   * @param {string} address
+   */
+  #translate(address) {
+    const { root = "/" } = this.dataset;
+    const hasLanguage =
+      !/^\/(?!\/)/.test(address) || /^\/[a-z]{2}(-[a-z]{2})?(\/|$)/i.test(address);
+    return new URL(hasLanguage ? address : root.replace(/\/$/, "") + address, location.href);
+  }
+
   /** @param {string} currency */
   #money(currency) {
     const { locale = "en", country } = this.dataset;
@@ -196,7 +244,7 @@ export class PrimrowResults extends HTMLElement {
   #sort = () => {
     const sort = this.piece("sort");
     if (!(sort instanceof HTMLSelectElement)) return;
-    const address = new URL(location.href);
+    const address = new URL(here(), location.href);
     address.searchParams.delete("page");
     if (sort.value) address.searchParams.set("sort", sort.value);
     else address.searchParams.delete("sort");
@@ -216,8 +264,10 @@ export class PrimrowResults extends HTMLElement {
   };
 
   #return = () => {
-    // The part after "#" can also change.
-    if (location.pathname + location.search !== this.#shown) this.show(location.href);
+    if (here() === this.#wanted) return;
+    this.#wanted = here();
+    if (this.dataset.state === "shop") this.#useShopify();
+    else this.show(location.href);
   };
 }
 
