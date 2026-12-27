@@ -44,22 +44,28 @@ export interface PrimrowServer {
   url: string;
 }
 
+/** Without an address, this examines the port on all addresses, as the server uses it. */
+async function isFree(port: number, address?: string) {
+  const probe = createServer().listen(port, address);
+  try {
+    await once(probe, "listening");
+  } catch {
+    return false;
+  }
+  probe.close();
+  await once(probe, "close");
+  return true;
+}
+
 /**
- * The system and Docker give the ports above 32767 to each program that asks for a free one. A
- * different program can thus take such a port before the server listens. Nobody gives out a lower one.
+ * By default, the system and Docker give a port above 32767 to a program that asks for a free one.
+ * A different program can thus take such a port before the server listens, so this one is lower.
  */
-async function findPort(): Promise<number> {
+export async function findPort(): Promise<number> {
   for (let tries = 0; tries < 20; tries++) {
-    const port = randomInt(20_000, 32_000);
-    const probe = createServer().listen(port);
-    const isFree = await once(probe, "listening").then(
-      () => true,
-      () => false,
-    );
-    if (!isFree) continue;
-    probe.close();
-    await once(probe, "close");
-    return port;
+    const port = randomInt(20_000, 30_000);
+    // macOS lets a server listen on all addresses next to a program on 127.0.0.1.
+    if ((await isFree(port)) && (await isFree(port, "127.0.0.1"))) return port;
   }
   throw new Error("The test found no free port.");
 }
