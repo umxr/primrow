@@ -116,6 +116,25 @@ const TYPES: Record<string, () => [path: string, Pairs]> = {
   autocomplete: () => ["autocomplete", [["q", pick(NAMES).slice(0, 2 + random(5))]]],
 };
 
+/** The most expensive rules that the server accepts: a text has 200 characters at most. */
+const LARGE_RULES = JSON.stringify({
+  rules: Array.from({ length: 1000 }, (_, rule) => ({
+    queries: Array.from({ length: 4 }, (_, text) =>
+      // Each text is different, because its first words are the digits of its number.
+      [...String(10_000 + rule * 4 + text), ..."abcdefghijklmnopqrstuvwxyz".repeat(4)]
+        .slice(0, 100)
+        .join(" "),
+    ),
+    pin: ["1"],
+  })),
+});
+const LARGE_SYNONYMS = JSON.stringify({
+  rules: [],
+  synonyms: Array.from({ length: 990 }, (_, group) => ({
+    words: Array.from({ length: 11 }, (_, text) => `${group} ${text} b c d`),
+  })),
+});
+
 const seconds = (start: number) => `${((performance.now() - start) / 1000).toFixed(0)} s`;
 const percentile = (sorted: number[], part: number) =>
   sorted[Math.ceil(sorted.length * part) - 1] ?? Number.NaN;
@@ -236,8 +255,38 @@ try {
   await Promise.all(Array.from({ length: 4 }, warmUp));
   console.log(`The server is warm after ${seconds(start)}`);
 
+  /** Sends large rules of a different store again and again, until the end of the signal. */
+  async function sendLargeRules(signal: AbortSignal) {
+    const other = await catalog.createStore({ defaultLocale: "en" });
+    await catalog.forStore(other).saveMarkets([{ id: MARKET, currency: "GBP", countries: ["GB"] }]);
+    const { key } = await createKeys(pool).create(other, { type: "secret", name: "Speed" });
+    const answers = new Map<string, number[]>();
+    async function send(method: string, path: string, body: string) {
+      while (!signal.aborted) {
+        const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+        const started = performance.now();
+        const answer = await fetch(`${server.url}/v1/${path}`, { method, headers, body });
+        await answer.arrayBuffer();
+        const name = `${method} ${answer.status}`;
+        answers.set(name, [...(answers.get(name) ?? []), performance.now() - started]);
+      }
+    }
+    const preview = `preview/search?${new URLSearchParams({ market: MARKET, locale: "en", q: "a" })}`;
+    await Promise.all([
+      ...Array.from({ length: 4 }, () => send("PUT", "rules/draft", LARGE_RULES)),
+      ...Array.from({ length: 4 }, () => send("POST", preview, LARGE_SYNONYMS)),
+    ]);
+    for (const [name, times] of answers) {
+      const longest = Math.max(...times).toFixed(0);
+      console.log(`The other store: ${times.length} times ${name}, ${longest} ms at most`);
+    }
+    for (const name of ["PUT 200", "POST 200"]) {
+      if (!answers.has(name)) throw new Error(`The other store never got ${name}`);
+    }
+  }
+
   const slow: string[] = [];
-  for (const [type, make] of Object.entries(TYPES)) {
+  async function examine(type: string, make: () => [string, Pairs]) {
     const results: string[] = [];
     let isFast = false;
     for (let round = 0; round < ROUNDS && !isFast; round++) {
@@ -250,6 +299,13 @@ try {
     if (!isFast) slow.push(type);
     console.log(`${isFast ? "ok" : "TOO SLOW"}: ${type}: ${results.join(", ")}`);
   }
+  for (const [type, make] of Object.entries(TYPES)) await examine(type, make);
+  const stop = new AbortController();
+  const large = sendLargeRules(stop.signal);
+  const twoWords = TYPES["two words"] as (typeof TYPES)[string];
+  await examine("two words, during large changes of a different store", twoWords);
+  stop.abort();
+  await large;
   if (slow.length > 0) {
     console.log(`FAILED: the 95th percentile is more than ${LIMIT_MS} ms for: ${slow.join(", ")}`);
     process.exitCode = 1;
