@@ -566,3 +566,57 @@ describe("a refusal", () => {
     expect(await readDraft()).toEqual(before);
   });
 });
+
+// The last test, because it changes the drafts of both stores.
+it("does not let many large changes stop the small ones or a different store", {
+  timeout: 60_000,
+}, async () => {
+  const rules = Array.from({ length: 1000 }, (_, rule) => ({
+    queries: Array.from({ length: 4 }, (_, text) =>
+      [...String(10_000 + rule * 4 + text), ..."abcdefghijklmnopqrstuvwxyz".repeat(4)]
+        .slice(0, 100)
+        .join(" "),
+    ),
+    pin: ["1"],
+  }));
+  const body = JSON.stringify({ rules });
+  /** Without the second try of `shop.send`. */
+  const sendLarge = async ({ secretKey }: Shop) => {
+    const response = await fetch(`${server.url}/v1/rules/draft`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
+      body,
+    });
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const { error } = (await response.json()) as { error?: string };
+    return { status: response.status, retryAfter, error };
+  };
+
+  // The store has one turn, so the last ones wait for too long.
+  let isEnd = false;
+  const all = Promise.all(Array.from({ length: 80 }, () => sendLarge(shop))).finally(() => {
+    isEnd = true;
+  });
+  expect(await sendLarge(other)).toMatchObject({ status: 200 });
+  const small = await shop.send(
+    "POST",
+    `preview/search?${new URLSearchParams({ q: "shirt", locale: "en", market: gid("Market", 1) })}`,
+    {
+      rules: [],
+    },
+  );
+  expect(small.status, await small.text()).toBe(200);
+  expect(isEnd, "the large changes still wait").toBe(false);
+
+  const answers = await all;
+  expect(answers[0]).toMatchObject({ status: 200 });
+  const refused = answers.filter(({ status }) => status !== 200);
+  expect(refused).not.toHaveLength(0);
+  for (const answer of refused) {
+    expect(answer).toMatchObject({
+      status: 429,
+      error: "Too many large requests at the same time",
+    });
+    expect(answer.retryAfter).toBeGreaterThan(0);
+  }
+});

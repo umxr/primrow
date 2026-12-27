@@ -255,11 +255,15 @@ try {
   await Promise.all(Array.from({ length: 4 }, warmUp));
   console.log(`The server is warm after ${seconds(start)}`);
 
-  /** Sends large rules of a different store again and again, until the end of the signal. */
-  async function sendLargeRules(signal: AbortSignal) {
+  /**
+   * Sends large rules of a different store again and again, until the end of the signal. Calls
+   * `onStart` when the server accepted each kind of request one time.
+   */
+  async function sendLargeRules(signal: AbortSignal, onStart: () => void) {
     const other = await catalog.createStore({ defaultLocale: "en" });
     await catalog.forStore(other).saveMarkets([{ id: MARKET, currency: "GBP", countries: ["GB"] }]);
     const { key } = await createKeys(pool).create(other, { type: "secret", name: "Speed" });
+    const NEEDED = ["PUT 200", "POST 200"];
     const answers = new Map<string, number[]>();
     async function send(method: string, path: string, body: string) {
       while (!signal.aborted) {
@@ -269,6 +273,7 @@ try {
         await answer.arrayBuffer();
         const name = `${method} ${answer.status}`;
         answers.set(name, [...(answers.get(name) ?? []), performance.now() - started]);
+        if (NEEDED.every((needed) => answers.has(needed))) onStart();
       }
     }
     const preview = `preview/search?${new URLSearchParams({ market: MARKET, locale: "en", q: "a" })}`;
@@ -279,9 +284,6 @@ try {
     for (const [name, times] of answers) {
       const longest = Math.max(...times).toFixed(0);
       console.log(`The other store: ${times.length} times ${name}, ${longest} ms at most`);
-    }
-    for (const name of ["PUT 200", "POST 200"]) {
-      if (!answers.has(name)) throw new Error(`The other store never got ${name}`);
     }
   }
 
@@ -301,7 +303,12 @@ try {
   }
   for (const [type, make] of Object.entries(TYPES)) await examine(type, make);
   const stop = new AbortController();
-  const large = sendLargeRules(stop.signal);
+  const areAccepted = Promise.withResolvers<void>();
+  const large = sendLargeRules(stop.signal, areAccepted.resolve);
+  // A new store has no index at first, and the server then refuses its previews.
+  const isLate = AbortSignal.timeout(60_000);
+  isLate.onabort = () => areAccepted.reject(new Error("The server accepted no large rules"));
+  await Promise.race([areAccepted.promise, large]);
   const twoWords = TYPES["two words"] as (typeof TYPES)[string];
   await examine("two words, during large changes of a different store", twoWords);
   stop.abort();
