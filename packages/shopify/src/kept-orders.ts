@@ -1,0 +1,210 @@
+import { createHash } from "node:crypto";
+import type { StoreId } from "@primrow/core";
+import type { Pool } from "pg";
+import { WITH_ACCESS } from "./access.ts";
+import { NoAccessError, ShopifyError } from "./api.ts";
+import type { CollectionOrders } from "./collection-order.ts";
+import { describeError } from "./errors.ts";
+import { type RunOptions, repeat } from "./repeat.ts";
+import type { Installation } from "./shopify.ts";
+
+const MAX_JOBS = 4;
+/** Each check reads the collection and asks the search engine one time or more. */
+const SECONDS_BETWEEN_CHECKS = 15;
+/** A large collection needs a longer check. All its checks take 2 % of the time of one job. */
+const PAUSE_FACTOR = 50;
+/** After a crash, a different server can do the work after this time. */
+const CLAIM = "interval '1 minute'";
+const MAX_WAIT_S = 600;
+/** Before this number, a failure that can disappear is not a message for the merchant. */
+const MANY_ATTEMPTS = 5;
+const MAX_KEPT_ORDERS = 200;
+const PERMISSION = "write_products";
+
+type OrderFailure = "not_permitted" | "refused" | "unavailable";
+
+export interface KeptOrder {
+  id: string;
+  /** "ending" tells that Shopify does not have the order of the merchant again. */
+  state: "waiting" | "written" | "failed" | "ending";
+  /** Only for a failed one. The server continues to try. */
+  failure?: OrderFailure;
+}
+
+/** The collections whose order on Shopify comes from Primrow. */
+export interface KeptOrders {
+  read(storeId: StoreId): Promise<{ permitted: boolean; collections: KeptOrder[] }>;
+  start(storeId: StoreId, collectionId: string): Promise<"started" | "not_permitted" | "too_many">;
+  /** Gives false for a collection that has no order from Primrow. */
+  stop(storeId: StoreId, collectionId: string): Promise<boolean>;
+}
+
+/** Gives all products of the collection in the order for shoppers, or undefined without it. */
+export type OrderOf = (storeId: StoreId, collectionId: string) => Promise<string[] | undefined>;
+
+export function createKeptOrders(pool: Pool): KeptOrders {
+  const isPermitted = async (storeId: StoreId) => {
+    const { rowCount } = await pool.query(
+      `select from shopify_shop join shopify_installation on shop = domain
+       where store_id = $1 and tokens is not null and $2 = any(scopes) limit 1`,
+      [storeId, PERMISSION],
+    );
+    return rowCount === 1;
+  };
+
+  return {
+    async read(storeId) {
+      const { rows } = await pool.query<{
+        id: string;
+        isWanted: boolean;
+        isWritten: boolean;
+        failure: OrderFailure | null;
+      }>(
+        `select collection_id as id, is_wanted as "isWanted", written_at is not null as "isWritten",
+           failure
+         from shopify_collection_order join shopify_shop on domain = shop
+         where store_id = $1 order by collection_id`,
+        [storeId],
+      );
+      return {
+        permitted: await isPermitted(storeId),
+        collections: rows.map(({ id, isWanted, isWritten, failure }) => {
+          if (failure) return { id, state: "failed", failure };
+          if (!isWanted) return { id, state: "ending" };
+          return { id, state: isWritten ? "written" : "waiting" };
+        }),
+      };
+    },
+
+    async start(storeId, collectionId) {
+      if (!(await isPermitted(storeId))) return "not_permitted";
+      const { rowCount } = await pool.query(
+        `insert into shopify_collection_order (shop, collection_id)
+         select domain, $2 from shopify_shop
+         where store_id = $1 and (
+           select count(*) from shopify_collection_order
+           where shop = domain and collection_id <> $2
+         ) < ${MAX_KEPT_ORDERS}
+         on conflict (shop, collection_id) do update
+           set is_wanted = true, due_at = now(), attempts = 0, failure = null`,
+        [storeId, collectionId],
+      );
+      return rowCount === 0 ? "too_many" : "started";
+    },
+
+    async stop(storeId, collectionId) {
+      const { rowCount } = await pool.query(
+        `update shopify_collection_order
+         set is_wanted = false, due_at = now(), attempts = 0, failure = null, written = null
+         from shopify_shop where domain = shop and store_id = $1 and collection_id = $2`,
+        [storeId, collectionId],
+      );
+      return rowCount === 1;
+    },
+  };
+}
+
+interface Claim extends Installation {
+  collectionId: string;
+  storeId: StoreId;
+  isWanted: boolean;
+  written: Buffer | null;
+  seenAt: string | null;
+}
+
+const CLAIM_NEXT = `
+  with next as (
+    select kept.shop, kept.collection_id, installation.client_id, store_id
+    from shopify_collection_order kept
+    join shopify_import import on import.shop = kept.shop
+    join shopify_shop on domain = kept.shop ${WITH_ACCESS}
+    where due_at <= now() and import.plan is not null
+    order by due_at
+    limit $1
+    for update of kept skip locked
+  )
+  update shopify_collection_order kept set due_at = now() + ${CLAIM}
+  from next where kept.shop = next.shop and kept.collection_id = next.collection_id
+  returning kept.shop, kept.collection_id as "collectionId", next.client_id as "clientId",
+    store_id as "storeId", is_wanted as "isWanted", written, seen_at::text as "seenAt"`;
+
+/** The merchant can turn the order off during the work, and then the next work must come now. */
+const update = (changes: string) =>
+  `update shopify_collection_order set ${changes}
+   where shop = $1 and collection_id = $2 and is_wanted = $3`;
+const TRY_SOON = update("due_at = now() + interval '3 seconds'");
+/** A change on Shopify during the write can be from the merchant, and then the next check looks. */
+const COMPLETE = update(`
+  written = case when seen_at::text is not distinct from $4 then $5::bytea end,
+  written_at = coalesce(written_at, now()), attempts = 0, failure = null,
+  due_at = now() + $6 * interval '1 second'`);
+const SKIP = update("due_at = now() + $4 * interval '1 second'");
+const FAIL = update(`
+  attempts = attempts + 1,
+  failure = coalesce($4, case when attempts + 1 >= ${MANY_ATTEMPTS} then 'unavailable' end),
+  due_at = now() + least(power(2, attempts), ${MAX_WAIT_S}) * interval '1 second'`);
+
+/** Gives undefined for a failure that can disappear without an action. */
+function failureOf(error: unknown): OrderFailure | undefined {
+  if (!(error instanceof ShopifyError) || error.isTransient) return undefined;
+  return error.codes.includes("ACCESS_DENIED") ? "not_permitted" : "refused";
+}
+
+const hashOf = (ids: string[]) => createHash("sha256").update(ids.join("\n")).digest();
+
+/**
+ * Compares the order that shoppers must see with the one on Shopify, until the signal stops it. The
+ * rules, the time, the stock and the tags change that order, so it asks for it again and again. Only
+ * a different order goes to Shopify.
+ */
+export async function runKeptOrders(
+  { signal, log }: RunOptions,
+  pool: Pool,
+  orders: CollectionOrders,
+  orderOf: OrderOf,
+): Promise<void> {
+  async function keep(claim: Claim) {
+    const { shop, clientId, collectionId, storeId, isWanted, written, seenAt } = claim;
+    const row = [shop, collectionId, isWanted];
+    const installation = { shop, clientId };
+    if (!isWanted) {
+      const isDone = await orders.restoreCollection(installation, collectionId, signal);
+      if (!isDone) await pool.query(TRY_SOON, row);
+      return;
+    }
+    const start = performance.now();
+    const ids = await orderOf(storeId, collectionId);
+    const seconds = ((performance.now() - start) / 1000) * PAUSE_FACTOR;
+    const pause = Math.max(SECONDS_BETWEEN_CHECKS, seconds);
+    // Without the collection in the catalog, we do not know its order.
+    if (!ids) return void (await pool.query(SKIP, [...row, pause]));
+    const hash = hashOf(ids);
+    if (!written?.equals(hash)) {
+      const isDone = await orders.orderCollection(installation, collectionId, ids, signal);
+      if (!isDone) return void (await pool.query(TRY_SOON, row));
+    }
+    await pool.query(COMPLETE, [...row, seenAt, hash, pause]);
+  }
+
+  async function endAfter(error: unknown, { shop, collectionId, storeId, isWanted }: Claim) {
+    // Without access, the claim waits until the merchant opens the app again.
+    if (signal.aborted || error instanceof NoAccessError) return;
+    const failure = failureOf(error);
+    await pool.query(FAIL, [shop, collectionId, isWanted, failure]);
+    log(`Store ${storeId} cannot order ${collectionId}: ${describeError(error)}`);
+  }
+
+  let active = 0;
+  await repeat({ signal, log }, "orders", async (track) => {
+    if (active === MAX_JOBS) return;
+    const { rows } = await pool.query<Claim>(CLAIM_NEXT, [MAX_JOBS - active]);
+    for (const claim of rows) {
+      active++;
+      track(
+        keep(claim)
+          .catch((error) => endAfter(error, claim))
+          .finally(() => active--),
+      );
+    }
+  });
+}

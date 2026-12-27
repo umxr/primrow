@@ -20,6 +20,7 @@ import { loadConfig } from "./config.ts";
 import { connectDatabase } from "./database.ts";
 import { createEmailSender } from "./email.ts";
 import { createGoogle } from "./google.ts";
+import { createMerchandisedOrder } from "./merchandised-order.ts";
 import { runInThread } from "./thread.ts";
 import { createTurns, limitsFor } from "./turns.ts";
 
@@ -49,6 +50,11 @@ await migrate(database)
 
 const search = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
 
+/** A search that waits longer is too late for the shopper. */
+const MAX_WAIT_MS = 1000;
+/** Correct for a small engine, until the engine tells its number. */
+const turns = createTurns(limitsFor(4), MAX_WAIT_MS);
+
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
   apps && encryptionKey
@@ -58,6 +64,12 @@ const shopify =
         apps,
         encryptionKey,
         publicUrl: config.PUBLIC_URL,
+        orderOf: createMerchandisedOrder({
+          catalog: createCatalog(shopifyDatabase),
+          ruleSets: createRuleSets(shopifyDatabase),
+          engine: search,
+          turns,
+        }),
       })
     : undefined;
 
@@ -68,11 +80,6 @@ const log = (message: string) => console.log(message);
 const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database);
-
-/** A search that waits longer is too late for the shopper. */
-const MAX_WAIT_MS = 1000;
-/** Correct for a small engine, until the engine tells its number. */
-const turns = createTurns(limitsFor(4), MAX_WAIT_MS);
 
 const app = createApp({
   checks: {
@@ -101,6 +108,7 @@ const app = createApp({
     },
     turns,
     webhooks,
+    collectionOrders: shopify?.collectionOrders,
     webhooksToPrivate: config.WEBHOOKS_TO_PRIVATE_ADDRESSES === "true",
     trustedProxies: config.TRUSTED_PROXIES,
   },

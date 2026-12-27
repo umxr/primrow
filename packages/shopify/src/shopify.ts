@@ -22,6 +22,7 @@ import { type CollectionOrders, createCollectionOrders } from "./collection-orde
 import { runComparisons } from "./compare.ts";
 import { createImports, type ImportStatus } from "./import.ts";
 import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
+import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
 import { readLocales } from "./plan.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
@@ -58,6 +59,8 @@ export interface ShopifyOptions {
   encryptionKey: Uint8Array;
   /** The address of the API for the shoppers. Without it, the themes get no connection. */
   publicUrl?: string | undefined;
+  /** Without it, the server does not keep the order of the collections on Shopify. */
+  orderOf?: OrderOf | undefined;
 }
 
 export interface Shopify extends CollectionOrders {
@@ -98,6 +101,7 @@ export interface Shopify extends CollectionOrders {
   ): Promise<T>;
   /** Gives the domains of the shops. A store without a shop is absent. */
   nameStores(ids: StoreId[]): Promise<Map<StoreId, string>>;
+  collectionOrders: KeptOrders;
   /** Gives undefined when the shop never had an import. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
@@ -168,11 +172,13 @@ export function createShopify({
   apps,
   encryptionKey,
   publicUrl,
+  orderOf,
 }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const people = createPeople(pool);
   const vault = createVault(encryptionKey);
   const imports = createImports(pool, catalog, connectApi);
+  const orders = createCollectionOrders(pool, connectApi);
 
   /** The last work of each shop in this process. These promises never reject. */
   const queues = new Map<string, Promise<unknown>>();
@@ -456,6 +462,12 @@ export function createShopify({
              where shop = $1 and client_id = $2 and scopes_at <= $4`,
             [shop, clientId, payload.current, triggeredAt],
           );
+          // The merchant can give or take the permission to change the order of a collection.
+          await client.query(
+            `update shopify_collection_order set due_at = now(), attempts = 0
+             where shop = $1 and failure is not null`,
+            [shop],
+          );
         });
 
       case "shop/redact": {
@@ -516,13 +528,15 @@ export function createShopify({
       );
       return new Map(rows.map(({ id, domain }) => [id, domain]));
     },
-    ...createCollectionOrders(pool, connectApi),
+    ...orders,
+    collectionOrders: createKeptOrders(webhookPool),
     readImport: ({ shop }) => imports.readStatus(shop),
     async runJobs(options) {
       await Promise.all([
         imports.run(options),
         runChanges(options, pool, catalog, connectApi),
         runComparisons(options, pool, connectApi, publicUrl),
+        orderOf && runKeptOrders(options, pool, orders, orderOf),
       ]);
     },
   };

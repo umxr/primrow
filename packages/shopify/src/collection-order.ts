@@ -34,13 +34,17 @@ export async function readMerchantOrders(
 ): Promise<Map<string, MerchantOrder>> {
   const { rows } = await database.query<MerchantOrder & { id: string }>(
     `select collection_id as id, sort_order as "sortOrder", product_ids as "productIds"
-     from shopify_collection_order where shop = $1 and collection_id = any($2)`,
+     from shopify_collection_order
+     where shop = $1 and collection_id = any($2) and sort_order is not null`,
     [shop, ids],
   );
   return new Map(rows.map(({ id, ...order }) => [id, order]));
 }
 
-/** Does nothing when Primrow gave the order back during the read. */
+/**
+ * Does nothing when Primrow gave the order back during the read. The change on Shopify can be from
+ * the merchant, so the next check of the order must look at Shopify.
+ */
 export const updateMerchantOrder = (
   database: Database,
   shop: string,
@@ -48,7 +52,8 @@ export const updateMerchantOrder = (
   { sortOrder, productIds }: MerchantOrder,
 ) =>
   database.query(
-    `update shopify_collection_order set sort_order = $3, product_ids = $4
+    `update shopify_collection_order set sort_order = $3, product_ids = $4, written = null,
+       seen_at = clock_timestamp(), due_at = least(due_at, now())
      where shop = $1 and collection_id = $2`,
     [shop, id, sortOrder, productIds],
   );
@@ -58,6 +63,21 @@ export const forgetMerchantOrder = (database: Database, shop: string, id: string
     shop,
     id,
   ]);
+
+/** The merchant can want our order again during the restore. */
+async function endOrder(database: Database, shop: string, id: string) {
+  const { rowCount } = await database.query(
+    "delete from shopify_collection_order where shop = $1 and collection_id = $2 and not is_wanted",
+    [shop, id],
+  );
+  if (rowCount === 1) return;
+  await database.query(
+    `update shopify_collection_order set sort_order = null, product_ids = null, written = null,
+       due_at = now()
+     where shop = $1 and collection_id = $2`,
+    [shop, id],
+  );
+}
 
 const idsOf = ({ children }: ReadItem) => [...new Set(children.map(({ id }) => id))];
 
@@ -152,9 +172,14 @@ export interface CollectionOrders {
     installation: Installation,
     collectionId: string,
     productIds: readonly string[],
+    signal?: AbortSignal,
   ): Promise<boolean>;
   /** Gives a collection on Shopify the order of the merchant again. */
-  restoreCollection(installation: Installation, collectionId: string): Promise<boolean>;
+  restoreCollection(
+    installation: Installation,
+    collectionId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
 }
 
 interface Tools {
@@ -180,7 +205,8 @@ async function writeUntilEqual(
     if (moves.length === 0) return;
     await writer.move(moves);
   }
-  throw new ShopifyError("The collection changed during each write", 200);
+  // Without a status, a later try is useful.
+  throw new ShopifyError("The collection changed during each write");
 }
 
 export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): CollectionOrders {
@@ -188,6 +214,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
   async function withLock(
     { shop, clientId }: Installation,
     id: string,
+    signal: AbortSignal | undefined,
     work: (tools: Tools) => Promise<void>,
   ) {
     const lock = await tryLock(pool, "order", JSON.stringify([shop, id]));
@@ -200,7 +227,9 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       );
       const plan = rows[0]?.plan;
       if (!plan) throw new Error("The shop has no import");
-      const graphql = connectApi({ shop, clientId }, AbortSignal.timeout(TIMEOUT_MS));
+      const timeout = AbortSignal.timeout(TIMEOUT_MS);
+      const end = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      const graphql = connectApi({ shop, clientId }, end);
       const read = () => readItem(graphql, plan, id);
       await work({ client, read, writer: createWriter(graphql, id) });
       return true;
@@ -210,8 +239,8 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
   }
 
   return {
-    orderCollection: (installation, id, productIds) =>
-      withLock(installation, id, async (tools) => {
+    orderCollection: (installation, id, productIds, signal) =>
+      withLock(installation, id, signal, async (tools) => {
         const { client, writer } = tools;
         await writeUntilEqual(tools, productIds, async (present) => {
           const sortOrder = sortOrderOf(present);
@@ -222,7 +251,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
              values ($1, $2, $3, $4)
              on conflict (shop, collection_id) do update
                set sort_order = excluded.sort_order, product_ids = excluded.product_ids
-               where excluded.sort_order <> 'MANUAL'`,
+               where excluded.sort_order <> 'MANUAL' or shopify_collection_order.sort_order is null`,
             [installation.shop, id, sortOrder, isManual ? idsOf(present) : null],
           );
           if (!isManual) await writer.setSortOrder("MANUAL");
@@ -230,11 +259,11 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
         });
       }),
 
-    restoreCollection: (installation, id) =>
-      withLock(installation, id, async (tools) => {
+    restoreCollection: (installation, id, signal) =>
+      withLock(installation, id, signal, async (tools) => {
         const { client, read, writer } = tools;
         const order = (await readMerchantOrders(client, installation.shop, [id])).get(id);
-        if (!order) return;
+        if (!order) return endOrder(client, installation.shop, id);
         // With an order that is not manual, the merchant already selected a new one.
         const isOurs = (present: ReadItem) => sortOrderOf(present) === "MANUAL";
         if (order.productIds) {
@@ -243,7 +272,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
           const present = await read();
           if (present && isOurs(present)) await writer.setSortOrder(order.sortOrder);
         }
-        await forgetMerchantOrder(client, installation.shop, id);
+        await endOrder(client, installation.shop, id);
       }),
   };
 }

@@ -27,6 +27,7 @@ export interface AppDependencies {
     | "ruleSets"
     | "engine"
     | "turns"
+    | "collectionOrders"
     | "webhooks"
     | "webhooksToPrivate"
     | "trustedProxies"

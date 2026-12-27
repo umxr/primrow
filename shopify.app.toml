@@ -8,6 +8,8 @@ embedded = true
 
 [access_scopes]
 scopes = "read_products,read_locales,read_markets,read_translations,read_publications"
+# The merchant gives this one in the app, and only to show the order of the rules in a theme.
+optional_scopes = [ "write_products" ]
 
 [auth]
 redirect_urls = [ ]
