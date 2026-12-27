@@ -1,0 +1,251 @@
+:root {
+  --accent: light-dark(#c81e1e, #f87171);
+  --line: light-dark(#e2e2e6, #3a3a40);
+  --panel: light-dark(#fff, #1f1f23);
+  --quiet: light-dark(#5b5b66, #b0b0ba);
+  accent-color: var(--accent);
+  background: light-dark(#f7f7f8, #141417);
+}
+body {
+  max-width: 64rem;
+}
+a {
+  color: inherit;
+}
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+  margin: 1.5rem 0 1rem;
+}
+h2 {
+  font-size: 1.125rem;
+  margin: 0;
+}
+input:not([type="checkbox"]),
+select,
+button {
+  background: var(--panel);
+  border: 1px solid light-dark(#8a8a94, #6b6b75);
+  border-radius: 0.5rem;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+header {
+  flex-wrap: wrap;
+}
+.home {
+  align-items: center;
+  display: flex;
+  font-weight: 700;
+  gap: 0.5rem;
+  text-decoration: none;
+}
+.search {
+  min-width: min(100%, 16rem);
+}
+.search > input,
+.search > button {
+  padding: 0.6rem 0.8rem;
+}
+.search > button {
+  background: light-dark(#c81e1e, #b91c1c);
+  border-color: transparent;
+  color: #fff;
+}
+footer {
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 1.5rem;
+  margin-top: 2rem;
+  padding: 1rem 0;
+}
+
+.steps {
+  counter-reset: step;
+  display: grid;
+  gap: 1rem;
+  list-style: none;
+  padding: 0;
+}
+.steps > li,
+.rule,
+details {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+.steps > li {
+  counter-increment: step;
+}
+.steps h2::before {
+  color: var(--accent);
+  content: counter(step) ". ";
+}
+.steps p {
+  margin: 0.25rem 0;
+}
+.searches {
+  display: grid;
+  gap: 0.75rem;
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+.searches a {
+  border: 1px solid var(--accent);
+  border-radius: 99rem;
+  display: inline-block;
+  font-weight: 600;
+  margin-inline-end: 0.5rem;
+  padding: 0.25rem 0.9rem;
+  text-decoration: none;
+}
+.searches span {
+  color: var(--quiet);
+}
+
+.rule {
+  border: 2px solid var(--accent);
+  margin: 1rem 0;
+}
+.rule-title {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  justify-content: space-between;
+}
+.products p {
+  margin: 0;
+}
+.rule p {
+  color: var(--quiet);
+  margin: 0.5rem 0;
+}
+.rule p:empty {
+  margin: 0;
+}
+.rule ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+.switch {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  font-weight: 700;
+  gap: 0.5rem;
+}
+.switch input {
+  appearance: none;
+  background: light-dark(#8a8a94, #6b6b75);
+  border-radius: 99rem;
+  cursor: pointer;
+  height: 1.75rem;
+  margin: 0;
+  padding: 0.2rem;
+  transition: background 0.15s;
+  width: 3rem;
+}
+.switch input::before {
+  background: #fff;
+  border-radius: 50%;
+  content: "";
+  display: block;
+  height: 1.35rem;
+  transition: translate 0.15s;
+  width: 1.35rem;
+}
+.switch input:checked {
+  background: light-dark(#c81e1e, #b91c1c);
+}
+.switch input:checked::before {
+  translate: 1.25rem;
+}
+
+details {
+  padding-block: 0.6rem;
+}
+summary {
+  cursor: pointer;
+}
+.filters {
+  margin: 0.75rem 0;
+}
+.filters fieldset {
+  border-color: var(--line);
+  border-radius: 0.5rem;
+}
+
+.products {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+}
+.products > li {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  position: relative;
+}
+.products img {
+  aspect-ratio: 1;
+  border-radius: 0.5rem;
+  width: 100%;
+}
+.products h2 {
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+.products h2 a {
+  text-decoration: none;
+}
+.products h2 a:hover {
+  text-decoration: underline;
+}
+.products .mark {
+  background: #b91c1c;
+  border-radius: 99rem;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  left: 0.9rem;
+  padding: 0.1rem 0.7rem;
+  position: absolute;
+  top: 0.9rem;
+}
+.actions {
+  display: grid;
+  gap: 0.35rem;
+  grid-template-columns: 1fr 1fr;
+  margin-top: auto;
+  padding-top: 0.35rem;
+}
+.actions button {
+  font-size: 0.875rem;
+}
+.actions [aria-pressed="true"] {
+  background: #b91c1c;
+  border-color: transparent;
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch input,
+  .switch input::before {
+    transition: none;
+  }
+}

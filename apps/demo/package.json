@@ -5,14 +5,33 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "seed": "node seed.ts",
-    "typecheck": "tsc -p ."
+    "seed": "node --env-file-if-exists=.env seed.ts",
+    "develop": "react-router dev",
+    "build": "react-router build",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env server.ts",
+    "typecheck": "react-router typegen && tsc -p ."
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.13",
     "@primrow/core": "workspace:*",
-    "pg": "^8.23.1"
+    "@primrow/example-hydrogen": "workspace:*",
+    "@primrow/sdk": "workspace:*",
+    "@primrow/server": "workspace:*",
+    "@react-router/node": "8.5.5",
+    "hono": "^5.0.5",
+    "isbot": "^5.1.36",
+    "pg": "^8.23.1",
+    "react": "^19.2.9",
+    "react-dom": "^19.2.9",
+    "react-router": "8.5.5"
   },
   "devDependencies": {
-    "@types/pg": "^8.23.1"
+    "@react-router/dev": "8.5.5",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.3"
   }
 }
