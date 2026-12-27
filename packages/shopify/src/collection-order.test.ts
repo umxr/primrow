@@ -113,6 +113,19 @@ async function installShop(products: TestProduct[], collections: TestCollection[
   const catalog = createCatalog(pool).forStore(rows[0]?.store_id as StoreId);
   const find = (id: number) => shop.store.collections.find((each) => each.id === id);
   const context = { locale: "en", market: gid("Market", 1) };
+  /** The merchant turns our order on, and the server does not write it yet. */
+  const want = (id: number) =>
+    pool.query(
+      `insert into shopify_collection_order (shop, collection_id) values ($1, $2)
+       on conflict (shop, collection_id) do update set is_wanted = true`,
+      [domain, gid("Collection", id)],
+    );
+  /** The merchant turns our order off, and the server does not give the old one back yet. */
+  const refuse = (id: number) =>
+    pool.query(
+      "update shopify_collection_order set is_wanted = false where shop = $1 and collection_id = $2",
+      [domain, gid("Collection", id)],
+    );
 
   return {
     domain,
@@ -126,19 +139,18 @@ async function installShop(products: TestProduct[], collections: TestCollection[
     /** The IDs of the products in the catalog of Primrow, which must have the order of the merchant. */
     inCatalog: async (id: number) =>
       (await catalog.readCollectionForShopper(gid("Collection", id), context))?.productIds ?? [],
-    order: (id: number, productIds: string[]) =>
+    want,
+    refuse,
+    /** Writes an order that the merchant possibly does not want now. */
+    write: (id: number, productIds: string[]) =>
       server.orderCollection(installation, gid("Collection", id), productIds),
-    /** The merchant turned our order on, and the server did not write it yet. */
-    want: (id: number) =>
-      pool.query("insert into shopify_collection_order (shop, collection_id) values ($1, $2)", [
-        domain,
-        gid("Collection", id),
-      ]),
+    async order(id: number, productIds: string[]) {
+      await want(id);
+      return server.orderCollection(installation, gid("Collection", id), productIds);
+    },
+    end: (id: number) => server.restoreCollection(installation, gid("Collection", id)),
     async restore(id: number) {
-      await pool.query(
-        "update shopify_collection_order set is_wanted = false where shop = $1 and collection_id = $2",
-        [domain, gid("Collection", id)],
-      );
+      await refuse(id);
       return server.restoreCollection(installation, gid("Collection", id));
     },
     /** The number of the collections whose order Primrow must give back. */
@@ -316,6 +328,67 @@ it.concurrent("saves the order of the merchant at the first write, and not befor
   expect(shopify.mistakes).toEqual([]);
 }, 60_000);
 
+it.concurrent("does not write an order that the merchant turned off", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [
+      { id: 1, title: "By price", sortOrder: "PRICE_DESC", productIds: [1, 2, 3] },
+      { id: 2, title: "By hand", productIds: [2, 3, 1] },
+    ],
+  );
+  const before = [toIds([3, 2, 1]), toIds([2, 3, 1])];
+  const ours = toIds([1, 3, 2]);
+  // The merchant turns it off while the server calculates the order. The row is there, and then not.
+  for (const id of [1, 2]) {
+    await merchant.order(id, ours);
+    await merchant.refuse(id);
+    expect(await merchant.write(id, toIds([2, 1, 3]))).toBe(false);
+    expect(merchant.shown(id)).toEqual(ours);
+    await merchant.end(id);
+    expect(await merchant.write(id, ours)).toBe(false);
+  }
+  expect(await merchant.countSaved()).toBe(0);
+  expect([1, 2].map(merchant.shown)).toEqual(before);
+
+  // The merchant turns it on again while the server gives the old order back.
+  for (const id of [1, 2]) {
+    await merchant.order(id, ours);
+    await merchant.end(id);
+  }
+  expect([1, 2].map(merchant.shown)).toEqual(before);
+  expect(await merchant.countSaved()).toBe(2);
+  for (const id of [1, 2]) {
+    expect(await merchant.write(id, ours)).toBe(true);
+    expect(merchant.shown(id)).toEqual(ours);
+    await merchant.restore(id);
+  }
+  expect([1, 2].map(merchant.shown)).toEqual(before);
+  expect([1, 2].map(merchant.sortOrderOf)).toEqual(["PRICE_DESC", "MANUAL"]);
+}, 60_000);
+
+it.concurrent("follows the merchant when Shopify already has the order, and during a restore", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [1, 2].map((id) => ({ id, title: "By hand", productIds: [2, 3, 1] })),
+  );
+  // Nothing goes to Shopify, so a later move is one of the merchant.
+  await merchant.order(1, toIds([2, 3, 1]));
+  merchant.change(1, { productIds: [3, 2, 1] });
+  await merchant.follow(1);
+  expect(await merchant.inCatalog(1)).toEqual(toIds([3, 2, 1]));
+  await merchant.restore(1);
+  expect(merchant.shown(1)).toEqual(toIds([3, 2, 1]));
+
+  await merchant.order(2, toIds([1, 2, 3]));
+  merchant.shop.onCollectionPage = () => {
+    merchant.shop.onCollectionPage = undefined;
+    merchant.change(2, { sortOrder: "PRICE_DESC" });
+  };
+  await merchant.restore(2);
+  expect(merchant.sortOrderOf(2)).toBe("PRICE_DESC");
+  expect(merchant.shop.reorders).toHaveLength(1);
+}, 60_000);
+
 it.concurrent("keeps the order of the merchant when a write moves the products during a read", async () => {
   const numbers = Array.from({ length: 600 }, (_, index) => index + 1);
   const theirs = numbers.toReversed();
@@ -475,8 +548,124 @@ it.concurrent("does not replace a newer choice of the merchant with an old read"
   await merchant.order(1, toIds([3, 1, 2]));
   await updateMerchantOrder(pool, merchant.domain, id, old, { ...old, sortOrder: "ALPHA_DESC" });
   expect(await read()).toMatchObject({ sortOrder: "PRICE_ASC" });
+  // Two reads at the same time: the first one that saves its order wins.
+  const both = await read();
+  await updateMerchantOrder(pool, merchant.domain, id, both, { ...both, sortOrder: "PRICE_DESC" });
+  await updateMerchantOrder(pool, merchant.domain, id, both, { ...both, sortOrder: "CREATED" });
   await merchant.restore(1);
-  expect(merchant.sortOrderOf(1)).toBe("PRICE_ASC");
+  expect(merchant.sortOrderOf(1)).toBe("PRICE_DESC");
+}, 60_000);
+
+it.concurrent("does not save an old read when a newer row has the same values", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [{ id: 1, title: "All", sortOrder: "PRICE_DESC", productIds: [2, 3, 1] }],
+  );
+  const ours = toIds([1, 3, 2]);
+  await merchant.order(1, ours);
+  // The merchant selects the same order again. We write again while the server reads that choice.
+  merchant.change(1, { sortOrder: "PRICE_DESC" });
+  let pages = 0;
+  merchant.shop.onCollectionPage = () => {
+    // The second read is the one of the order that shoppers see.
+    if (++pages < 2) return;
+    merchant.shop.onCollectionPage = undefined;
+    return merchant.order(1, ours);
+  };
+  await merchant.follow(1);
+  expect(merchant.shown(1)).toEqual(ours);
+  for (let reads = 0; reads < 2; reads++) {
+    await merchant.follow(1);
+    expect(await merchant.inCatalog(1)).toEqual(toIds([3, 2, 1]));
+  }
+  await merchant.restore(1);
+  expect(merchant.sortOrderOf(1)).toBe("PRICE_DESC");
+}, 60_000);
+
+it.concurrent("decides nothing after a lost answer until Shopify is ready", async () => {
+  const merchant = await installShop(
+    [1, 2, 3, 4, 5].map((id) => product(id)),
+    [1, 2, 3].map((id) => ({ id, title: "By hand", productIds: [1, 2, 3, 4] })),
+  );
+  const ours = toIds([4, 1, 3, 2]);
+  merchant.shop.reorderMs = 3000;
+  await Promise.all(
+    [1, 2, 3].map(async (id) => {
+      merchant.shop.lostAnswers++;
+      await expect(merchant.order(id, ours)).rejects.toThrow();
+    }),
+  );
+  // Shopify still shows the first order, or a new member. A read must not forget our change.
+  merchant.change(2, { productIds: [1, 2, 3, 4, 5] });
+  await Promise.all([1, 2].map((id) => merchant.follow(id)));
+  await expect(merchant.restore(1)).rejects.toThrow("not sure");
+  await expect(merchant.order(3, toIds([2, 1, 3, 4]))).rejects.toThrow("not sure");
+  expect(merchant.shown(1)).toEqual(toIds([1, 2, 3, 4]));
+
+  await waitUntil(() => [1, 2, 3].every((id) => merchant.shown(id)[0] === ours[0]));
+  merchant.shop.reorderMs = 50;
+  await Promise.all([1, 2].map((id) => merchant.follow(id)));
+  expect(await merchant.inCatalog(1)).toEqual(toIds([1, 2, 3, 4]));
+  expect(await merchant.inCatalog(2)).toEqual(toIds([1, 2, 3, 4, 5]));
+  await merchant.order(3, toIds([2, 1, 3, 4]));
+  for (const id of [1, 3]) {
+    await merchant.restore(id);
+    expect(merchant.shown(id)).toEqual(toIds([1, 2, 3, 4]));
+  }
+}, 60_000);
+
+it.concurrent("uses the order that Shopify shows when a change did not arrive in time", async () => {
+  const merchant = await installShop(
+    [1, 2, 3, 4].map((id) => product(id)),
+    [1, 2].map((id) => ({ id, title: "By hand", productIds: [1, 2, 3, 4] })),
+  );
+  for (const id of [1, 2]) {
+    merchant.shop.lostAnswers = 1;
+    await expect(merchant.order(id, toIds([4, 1, 3, 2]))).rejects.toThrow();
+  }
+  await waitUntil(() => merchant.shown(2)[0] === gid("Product", 4));
+  // The merchant moves the products by hand.
+  for (const id of [1, 2]) merchant.change(id, { productIds: [3, 1, 4, 2] });
+  await expect(merchant.order(1, toIds([2, 1, 3, 4]))).rejects.toThrow("not sure");
+  await pool.query(
+    "update shopify_collection_order set sent_at = now() - interval '1 hour' where shop = $1",
+    [merchant.domain],
+  );
+  await merchant.follow(2);
+  expect(await merchant.inCatalog(2)).toEqual(toIds([3, 1, 4, 2]));
+  await merchant.order(1, toIds([2, 1, 3, 4]));
+  for (const id of [1, 2]) await merchant.restore(id);
+  expect([1, 2].map(merchant.shown)).toEqual([toIds([3, 1, 4, 2]), toIds([3, 1, 4, 2])]);
+}, 60_000);
+
+it.concurrent("keeps its order when a read ends before the answer of Shopify", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20), product(3, 30)],
+    [
+      { id: 1, title: "By hand", productIds: [1, 2, 3] },
+      { id: 2, title: "By price", sortOrder: "PRICE_ASC", productIds: [1, 2, 3] },
+    ],
+  );
+  const ours = toIds([3, 1, 2]);
+  // The first change is complete, but the job of the moves is not.
+  merchant.shop.reorderMs = 1500;
+  const writing = Promise.all([1, 2].map((id) => merchant.order(id, ours)));
+  await waitUntil(() => merchant.shop.reorders.length === 2);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const { rows } = await pool.query(
+    "select first_change, sent_at from shopify_collection_order where shop = $1",
+    [merchant.domain],
+  );
+  const accepted = { first_change: null, sent_at: null };
+  expect(rows).toEqual([accepted, accepted]);
+  await Promise.all([1, 2].map((id) => merchant.follow(id)));
+  await writing;
+  await Promise.all([1, 2].map((id) => merchant.follow(id)));
+  for (const id of [1, 2]) {
+    expect(await merchant.inCatalog(id)).toEqual(toIds([1, 2, 3]));
+    await merchant.restore(id);
+  }
+  expect([1, 2].map(merchant.shown)).toEqual([toIds([1, 2, 3]), toIds([1, 2, 3])]);
 }, 60_000);
 
 it.concurrent("completes an import with a bad collection and a collection whose members changed", async () => {

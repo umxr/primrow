@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { StoreId } from "@primrow/core";
+import { inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import { NoAccessError, ShopifyError } from "./api.ts";
@@ -9,6 +9,8 @@ import { type RunOptions, repeat } from "./repeat.ts";
 import type { Installation } from "./shopify.ts";
 
 const MAX_JOBS = 4;
+/** A store with a slow Shopify must not stop the other ones. */
+const MAX_JOBS_OF_SHOP = 2;
 /** Each check reads the collection and asks the search engine one time or more. */
 const SECONDS_BETWEEN_CHECKS = 15;
 /** A large collection needs a longer check. All its checks take 2 % of the time of one job. */
@@ -86,19 +88,25 @@ export function createKeptOrders(
         await readScopes(storeId);
         if (!(await isPermitted(storeId))) return "not_permitted";
       }
-      const { rowCount } = await pool.query(
-        `insert into shopify_collection_order (shop, collection_id)
-         select domain, $2 from shopify_shop
-         where store_id = $1 and (
-           select count(*) from shopify_collection_order
-           where shop = domain and collection_id <> $2
-         ) < ${MAX_KEPT_ORDERS}
-         on conflict (shop, collection_id) do update
-           set is_wanted = true, due_at = now(), written_at = null, attempts = 0,
-             failure = null`,
-        [storeId, collectionId],
-      );
-      return rowCount === 0 ? "too_many" : "started";
+      return inTransaction(pool, async (client) => {
+        // Two requests at the same time must not both use the last place.
+        await client.query("select from shopify_shop where store_id = $1 for no key update", [
+          storeId,
+        ]);
+        const { rowCount } = await client.query(
+          `insert into shopify_collection_order (shop, collection_id)
+           select domain, $2 from shopify_shop
+           where store_id = $1 and (
+             select count(*) from shopify_collection_order
+             where shop = domain and collection_id <> $2
+           ) < ${MAX_KEPT_ORDERS}
+           on conflict (shop, collection_id) do update
+             set is_wanted = true, due_at = now(), written_at = null, attempts = 0,
+               failure = null`,
+          [storeId, collectionId],
+        );
+        return rowCount === 0 ? "too_many" : "started";
+      });
     },
 
     async stop(storeId, collectionId) {
@@ -127,9 +135,9 @@ const CLAIM_NEXT = `
     from shopify_collection_order kept
     join shopify_import import on import.shop = kept.shop
     join shopify_shop on domain = kept.shop ${WITH_ACCESS}
-    where due_at <= now() and import.plan is not null
+    where due_at <= now() and import.plan is not null and kept.shop <> all($1)
     order by due_at
-    limit $1
+    limit 1
     for update of kept skip locked
   )
   update shopify_collection_order kept set due_at = now() + ${CLAIM}
@@ -190,7 +198,7 @@ export async function runKeptOrders(
     const hash = hashOf(ids);
     if (!written?.equals(hash)) {
       const isDone = await orders.orderCollection(installation, collectionId, ids, signal);
-      if (!isDone) return void (await pool.query(TRY_SOON, row));
+      if (!isDone) return void (await pool.query(SKIP, [...row, pause]));
     }
     await pool.query(COMPLETE, [...row, seenAt, hash, pause]);
   }
@@ -203,16 +211,19 @@ export async function runKeptOrders(
     log(`Store ${storeId} cannot order ${collectionId}: ${describeError(error)}`);
   }
 
-  let active = 0;
+  const active: string[] = [];
+  const isFull = (shop: string) =>
+    active.filter((each) => each === shop).length >= MAX_JOBS_OF_SHOP;
   await repeat({ signal, log }, "orders", async (track) => {
-    if (active === MAX_JOBS) return;
-    const { rows } = await pool.query<Claim>(CLAIM_NEXT, [MAX_JOBS - active]);
-    for (const claim of rows) {
-      active++;
+    while (active.length < MAX_JOBS) {
+      const { rows } = await pool.query<Claim>(CLAIM_NEXT, [active.filter(isFull)]);
+      const [claim] = rows;
+      if (!claim) return;
+      active.push(claim.shop);
       track(
         keep(claim)
           .catch((error) => endAfter(error, claim))
-          .finally(() => active--),
+          .finally(() => active.splice(active.indexOf(claim.shop), 1)),
       );
     }
   });

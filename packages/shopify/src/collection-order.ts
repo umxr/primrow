@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { tryLock } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
-import { type Graphql, ShopifyError } from "./api.ts";
+import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
 import { isSortOrder, type SortOrder } from "./items.ts";
 import { applyMoves, type Move, toMoves } from "./moves.ts";
 import type { Plan } from "./plan.ts";
@@ -18,6 +17,8 @@ const FIRST_POLL_MS = 250;
 const MAX_POLL_MS = 5000;
 /** The largest collection needs 1000 requests of some seconds. */
 const TIMEOUT_MS = 60 * 60_000;
+/** After this time, a change without an answer cannot arrive. A request ends after 30 seconds. */
+const MAX_DELAY_S = 600;
 
 /** The order that the merchant wants, for a collection that has our order on Shopify. */
 export interface MerchantOrder {
@@ -25,10 +26,16 @@ export interface MerchantOrder {
   /** Only for the manual order. */
   productIds: string[] | null;
   /**
-   * The hash of the order after our first change. Null after Shopify accepted that change. Until
-   * then, only a collection with this order has our change.
+   * The products in the order after our first change. Null after Shopify accepted that change, and
+   * empty when the collection has no change of ours.
    */
-  firstChange: Buffer | null;
+  firstChange: string[] | null;
+}
+
+export interface SavedOrder extends MerchantOrder {
+  /** Shopify did not answer our first change, and can still do it. */
+  isPending: boolean;
+  revision: string;
 }
 
 type Database = Pool | PoolClient;
@@ -37,10 +44,11 @@ export async function readMerchantOrders(
   database: Database,
   shop: string,
   ids: string[],
-): Promise<Map<string, MerchantOrder>> {
-  const { rows } = await database.query<MerchantOrder & { id: string }>(
+): Promise<Map<string, SavedOrder>> {
+  const { rows } = await database.query<SavedOrder & { id: string }>(
     `select collection_id as id, sort_order as "sortOrder", product_ids as "productIds",
-       first_change as "firstChange"
+       first_change as "firstChange", revision,
+       coalesce(sent_at > now() - ${MAX_DELAY_S} * interval '1 second', false) as "isPending"
      from shopify_collection_order
      where shop = $1 and collection_id = any($2) and sort_order is not null`,
     [shop, ids],
@@ -48,6 +56,7 @@ export async function readMerchantOrders(
   return new Map(rows.map(({ id, ...order }) => [id, order]));
 }
 
+/** Saves the order of the merchant before our first change. */
 const saveMerchantOrder = (
   database: Database,
   shop: string,
@@ -55,11 +64,19 @@ const saveMerchantOrder = (
   { sortOrder, productIds, firstChange }: MerchantOrder,
 ) =>
   database.query(
-    `insert into shopify_collection_order (shop, collection_id, sort_order, product_ids, first_change)
-     values ($1, $2, $3, $4, $5)
-     on conflict (shop, collection_id) do update set sort_order = excluded.sort_order,
-       product_ids = excluded.product_ids, first_change = excluded.first_change`,
+    `update shopify_collection_order set sort_order = $3, product_ids = $4, first_change = $5,
+       sent_at = now(), revision = gen_random_uuid()
+     where shop = $1 and collection_id = $2`,
     [shop, id, sortOrder, productIds, firstChange],
+  );
+
+/** Shopify accepted or refused our first change, so it is not pending now. */
+const endFirstChange = (database: Database, shop: string, id: string, isAccepted: boolean) =>
+  database.query(
+    `update shopify_collection_order
+     set first_change = $3, sent_at = null, revision = gen_random_uuid()
+     where shop = $1 and collection_id = $2`,
+    [shop, id, isAccepted ? null : []],
   );
 
 /**
@@ -70,23 +87,22 @@ export async function updateMerchantOrder(
   database: Database,
   shop: string,
   id: string,
-  saved: MerchantOrder,
-  { sortOrder, productIds, firstChange }: MerchantOrder,
+  saved: SavedOrder,
+  order: MerchantOrder,
 ) {
-  await database.query(
-    `update shopify_collection_order set sort_order = $3, product_ids = $4, first_change = $5
-     where shop = $1 and collection_id = $2 and sort_order = $6
-       and product_ids is not distinct from $7 and first_change is not distinct from $8`,
-    [
-      ...[shop, id, sortOrder, productIds, firstChange],
-      ...[saved.sortOrder, saved.productIds, saved.firstChange],
-    ],
-  );
   await database.query(
     `update shopify_collection_order set written = null, seen_at = clock_timestamp(),
        due_at = least(due_at, now())
      where shop = $1 and collection_id = $2`,
     [shop, id],
+  );
+  if (order === saved) return;
+  const { sortOrder, productIds, firstChange } = order;
+  await database.query(
+    `update shopify_collection_order set sort_order = $3, product_ids = $4, first_change = $5,
+       sent_at = null, revision = gen_random_uuid()
+     where shop = $1 and collection_id = $2 and revision = $6`,
+    [shop, id, sortOrder, productIds, firstChange, saved.revision],
   );
 }
 
@@ -95,6 +111,15 @@ export const forgetMerchantOrder = (database: Database, shop: string, id: string
     shop,
     id,
   ]);
+
+/** Only the process with the lock removes a row, so a wanted one stays during a write. */
+async function isWanted(database: Database, shop: string, id: string) {
+  const { rowCount } = await database.query(
+    "select from shopify_collection_order where shop = $1 and collection_id = $2 and is_wanted",
+    [shop, id],
+  );
+  return rowCount === 1;
+}
 
 /** The merchant can want our order again during the restore. */
 async function endOrder(database: Database, shop: string, id: string) {
@@ -105,7 +130,7 @@ async function endOrder(database: Database, shop: string, id: string) {
   if (rowCount === 1) return;
   await database.query(
     `update shopify_collection_order set sort_order = null, product_ids = null,
-       first_change = null, written = null, due_at = now()
+       first_change = null, sent_at = null, written = null, due_at = now()
      where shop = $1 and collection_id = $2`,
     [shop, id],
   );
@@ -118,25 +143,30 @@ function sortOrderOf({ sortOrder = "" }: ReadItem): SortOrder {
   return sortOrder;
 }
 
-const hashOf = (ids: readonly string[]) => createHash("sha256").update(ids.join("\n")).digest();
+/** Compares only the common products, because the members of a collection can change. */
+function haveSameOrder(some: readonly string[], others: readonly string[]) {
+  const [left, right] = [new Set(some), new Set(others)];
+  const common = others.filter((id) => left.has(id));
+  return some.filter((id) => right.has(id)).every((id, index) => id === common[index]);
+}
 
 /**
- * Tells if the collection has our order. We always write the manual order, so a different one is a
- * new choice of the merchant.
+ * Tells whose order the collection has. We always write the manual order, so a different one is a
+ * new choice of the merchant. It is not sure while Shopify can still do our first change.
  */
-const isOurs = (present: ReadItem, { firstChange }: MerchantOrder) =>
-  sortOrderOf(present) === "MANUAL" &&
-  (firstChange === null || firstChange.equals(hashOf(idsOf(present))));
+function ownerOf(present: ReadItem, saved: SavedOrder): "us" | "merchant" | "not sure" {
+  const { firstChange, isPending } = saved;
+  const isManual = sortOrderOf(present) === "MANUAL";
+  if (!firstChange) return isManual ? "us" : "merchant";
+  const isSent = firstChange.length > 0;
+  if (isManual && isSent && haveSameOrder(idsOf(present), firstChange)) return "us";
+  return isPending ? "not sure" : "merchant";
+}
 
 /** The order of a collection that has no change of ours. */
 function toMerchantOrder(present: ReadItem): MerchantOrder {
   const sortOrder = sortOrderOf(present);
-  const ids = idsOf(present);
-  return {
-    sortOrder,
-    productIds: sortOrder === "MANUAL" ? ids : null,
-    firstChange: hashOf(ids),
-  };
+  return { sortOrder, productIds: sortOrder === "MANUAL" ? idsOf(present) : null, firstChange: [] };
 }
 
 /**
@@ -147,7 +177,7 @@ export async function readInMerchantOrder(
   graphql: Graphql,
   plan: Plan,
   id: string,
-  saved: MerchantOrder,
+  saved: SavedOrder,
 ): Promise<{ item: ReadItem; order: MerchantOrder } | undefined> {
   const { sortOrder, productIds, firstChange } = saved;
   const readAsShown = () => readItem(graphql, plan, id);
@@ -155,19 +185,21 @@ export async function readInMerchantOrder(
   // Only the order that shoppers see tells if Shopify did the first change.
   const present = await (firstChange ? readAsShown() : readSorted());
   if (!present) return undefined;
-  if (!isOurs(present, saved)) {
+  const owner = ownerOf(present, saved);
+  if (owner === "not sure") return { item: present, order: saved };
+  if (owner === "merchant") {
     const item = firstChange ? present : await readAsShown();
     return item && { item, order: toMerchantOrder(item) };
   }
   const item = firstChange ? await readSorted() : present;
   if (!item) return undefined;
-  if (!productIds) return { item, order: saved };
+  if (!productIds) return { item, order: { sortOrder, productIds, firstChange: null } };
   // Shopify puts a new member at the end. A product that is not a member now keeps its place in the
   // list, so that no read can remove the place that the merchant gave it.
   const members = new Map(item.children.map((line) => [line.id, line]));
   const ids = [...new Set([...productIds, ...members.keys()])];
   const children = ids.flatMap((productId) => members.get(productId) ?? []);
-  return { item: { ...item, children }, order: { ...saved, productIds: ids } };
+  return { item: { ...item, children }, order: { sortOrder, productIds: ids, firstChange: null } };
 }
 
 const SET_SORT_ORDER = `mutation ($id: ID!, $sortOrder: CollectionSortOrder!) {
@@ -211,14 +243,9 @@ function createWriter(graphql: Graphql, id: string) {
 
   return {
     setSortOrder: (sortOrder: SortOrder) => change(SET_SORT_ORDER, { sortOrder }),
-    /** Shopify accepts a part of the moves, and does them after that. */
-    async move(moves: Move[], onAccept?: () => Promise<void>) {
-      for (let start = 0; start < moves.length; start += MAX_MOVES) {
-        const job = await change(REORDER, { moves: moves.slice(start, start + MAX_MOVES) });
-        if (start === 0) await onAccept?.();
-        if (job) await waitFor(job);
-      }
-    },
+    /** Gives a job, because Shopify first accepts the moves and does them after that. */
+    move: (moves: Move[]) => change(REORDER, { moves }),
+    waitFor,
   };
 }
 
@@ -226,7 +253,8 @@ export interface CollectionOrders {
   /**
    * Gives a collection on Shopify this order. The products that are not in the list go to the end.
    * Before the first change, it saves the order of the merchant, and the import continues to use that
-   * one. Gives false when a different process changes the order of this collection now.
+   * one. Gives false when a different process changes the order of this collection now, or when the
+   * merchant does not want our order.
    */
   orderCollection(
     installation: Installation,
@@ -249,22 +277,35 @@ interface Tools {
   writer: ReturnType<typeof createWriter>;
 }
 
+/** Shopify did not do the change, and will not do it later. */
+const isRefusal = (error: unknown) =>
+  error instanceof NoAccessError ||
+  (error instanceof ShopifyError && (error.isThrottled || !error.isTransient));
+
+/** An error without a status, because a later try is useful. */
+const notSure = () => new ShopifyError("The last change has no answer, so the order is not sure");
+
 /**
  * Writes until Shopify has the order. Before each write, `prepare` gets the collection and the moves.
- * It makes the order manual without a change for shoppers, or gives false to stop.
+ * It makes the order manual without a change for shoppers, or gives false to stop. `send` gets the
+ * request with the first moves of each write.
  */
 async function writeUntilEqual(
   { read, writer }: Tools,
   productIds: readonly string[],
   prepare: (present: ReadItem, moves: Move[]) => Promise<boolean>,
-  onAccept?: () => Promise<void>,
+  send = <T>(request: () => Promise<T>) => request(),
 ) {
   for (let writes = 0; writes <= MAX_WRITES; writes++) {
     const present = await read();
     if (!present) return;
     const moves = toMoves(idsOf(present), productIds);
     if (!(await prepare(present, moves)) || moves.length === 0) return;
-    await writer.move(moves, onAccept);
+    for (let start = 0; start < moves.length; start += MAX_MOVES) {
+      const request = () => writer.move(moves.slice(start, start + MAX_MOVES));
+      const job = await (start === 0 ? send(request) : request());
+      if (job) await writer.waitFor(job);
+    }
   }
   // Without a status, a later try is useful.
   throw new ShopifyError("The collection changed during each write");
@@ -276,7 +317,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
     { shop, clientId }: Installation,
     id: string,
     signal: AbortSignal | undefined,
-    work: (tools: Tools) => Promise<void>,
+    work: (tools: Tools) => Promise<boolean>,
   ) {
     const lock = await tryLock(pool, "order", JSON.stringify([shop, id]));
     if (!lock) return false;
@@ -292,8 +333,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       const end = signal ? AbortSignal.any([signal, timeout]) : timeout;
       const graphql = connectApi({ shop, clientId }, end);
       const read = () => readItem(graphql, plan, id);
-      await work({ client, read, writer: createWriter(graphql, id) });
-      return true;
+      return await work({ client, read, writer: createWriter(graphql, id) });
     } finally {
       await lock.release();
     }
@@ -304,38 +344,43 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       withLock(installation, id, signal, async (tools) => {
         const { client, writer } = tools;
         const { shop } = installation;
-        let order: MerchantOrder;
-        /** Writes the full order again, because a read can see our change before this. */
-        const confirm = async () => {
-          if (!order.firstChange) return;
-          order = { ...order, firstChange: null };
-          await saveMerchantOrder(client, shop, id, order);
-        };
+        // The merchant can turn our order off while the caller calculates it.
+        if (!(await isWanted(client, shop, id))) return false;
+        let isFirst = false;
+        /** The first change is the one that takes the order of the merchant away. */
+        async function send<T>(request: () => Promise<T>): Promise<T> {
+          if (!isFirst) return request();
+          try {
+            const answer = await request();
+            await endFirstChange(client, shop, id, true);
+            isFirst = false;
+            return answer;
+          } catch (error) {
+            if (isRefusal(error)) await endFirstChange(client, shop, id, false);
+            throw error;
+          }
+        }
         const prepare = async (present: ReadItem, moves: Move[]) => {
           const saved = (await readMerchantOrders(client, shop, [id])).get(id);
-          const theirs = toMerchantOrder(present);
-          const isManual = theirs.sortOrder === "MANUAL";
-          const isChanged =
-            saved !== undefined &&
-            isOurs(present, saved) &&
-            !(saved.firstChange && saved.productIds?.join() === theirs.productIds?.join());
-          if (isChanged) {
-            order = saved;
-            await confirm();
+          const owner = saved ? ownerOf(present, saved) : "merchant";
+          if (owner === "not sure") throw notSure();
+          if (owner === "us") {
+            await endFirstChange(client, shop, id, true);
             return true;
           }
+          const order = toMerchantOrder(present);
+          const isManual = order.sortOrder === "MANUAL";
           // The change to the manual order keeps the order that shoppers see.
           const firstMoves = isManual ? moves.slice(0, MAX_MOVES) : [];
-          const firstChange = hashOf(applyMoves(idsOf(present), firstMoves));
-          order = { ...theirs, firstChange };
-          await saveMerchantOrder(client, shop, id, order);
-          if (!isManual) {
-            await writer.setSortOrder("MANUAL");
-            await confirm();
-          }
+          const firstChange = applyMoves(idsOf(present), firstMoves);
+          await saveMerchantOrder(client, shop, id, { ...order, firstChange });
+          isFirst = true;
+          if (!isManual) await send(() => writer.setSortOrder("MANUAL"));
+          else if (moves.length === 0) await endFirstChange(client, shop, id, false);
           return true;
         };
-        await writeUntilEqual(tools, productIds, prepare, confirm);
+        await writeUntilEqual(tools, productIds, prepare, send);
+        return true;
       }),
 
     restoreCollection: (installation, id, signal) =>
@@ -343,18 +388,21 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
         const { client, read, writer } = tools;
         const { shop } = installation;
         const saved = (await readMerchantOrders(client, shop, [id])).get(id);
-        if (!saved) return endOrder(client, shop, id);
-        const present = await read();
-        if (present && isOurs(present, saved)) {
-          // The restore of a first change is one request, so a crash cannot leave a part of our order.
-          const order = { ...saved, firstChange: null };
-          if (order.productIds) {
-            await writeUntilEqual(tools, order.productIds, async (now) => isOurs(now, order));
+        const present = saved && (await read());
+        const owner = present && ownerOf(present, saved);
+        if (owner === "not sure") throw notSure();
+        if (saved && owner === "us") {
+          // After a crash, the collection can have a part of each order. That is also ours.
+          await endFirstChange(client, shop, id, true);
+          if (saved.productIds) {
+            const isManual = async (now: ReadItem) => sortOrderOf(now) === "MANUAL";
+            await writeUntilEqual(tools, saved.productIds, isManual);
           } else {
-            await writer.setSortOrder(order.sortOrder);
+            await writer.setSortOrder(saved.sortOrder);
           }
         }
         await endOrder(client, shop, id);
+        return true;
       }),
   };
 }
