@@ -1,3 +1,4 @@
+import { pbkdf2 } from "node:crypto";
 import { once } from "node:events";
 import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
 import type { Outcome, WebhookMessage, Webhooks } from "@primrow/core";
@@ -143,3 +144,40 @@ it("sends a message while 60 other receivers give no answer", async () => {
   ]);
   await vi.waitFor(() => expect(outcomes.get(last)).toEqual({ status: 204 }), WAIT);
 });
+
+it("stops a receiver that sends empty lines without an end", async () => {
+  let isOpen = true;
+  const { port } = await startReceiver((socket) => {
+    socket.setNoDelay().on("close", () => {
+      isOpen = false;
+    });
+    const write = () => {
+      if (isOpen) socket.write("\n", () => setImmediate(write));
+    };
+    write();
+  });
+  const url = `http://127.0.0.1:${port}/`;
+  const { outcomes } = deliver([url]);
+  await vi.waitFor(() => expect(outcomes.size).toBe(1), WAIT);
+  expect(outcomes.get(url)).toEqual({ error: "No last status in the answer" });
+  await vi.waitFor(() => expect(isOpen).toBe(false), WAIT);
+});
+
+it("finds an address without the threads that the database and the engine need", async () => {
+  // Node has 4 of these threads. A name server without an answer keeps one for many seconds.
+  let working = 8;
+  const work = Array.from(
+    { length: working },
+    () =>
+      new Promise<void>((resolve) =>
+        pbkdf2("a", "b", 3_000_000, 64, "sha512", () => {
+          working--;
+          resolve();
+        }),
+      ),
+  );
+  const { outcomes } = deliver(["https://localhost/"], { toPrivate: false });
+  await vi.waitFor(() => expect(outcomes.size).toBe(1), WAIT);
+  expect(working).toBe(8);
+  await Promise.all(work);
+}, 30_000);
