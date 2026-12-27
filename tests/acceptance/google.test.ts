@@ -273,26 +273,45 @@ describe("an answer that does not belong to this browser", () => {
 
   it("does not fill the browser with cookies", async () => {
     // A page of a different site can start very many sign-ins in the browser of a person.
-    const jar = new Map<string, string>();
-    let last = { url: "", cookie: "" };
+    const others = "other=1; __Host-primrow_session=mine";
+    const started: string[] = [];
+    let jar: string[] = [];
+    let url = "";
     for (let count = 0; count < 12; count++) {
-      const all = [...jar].map((pair) => pair.join("=")).join("; ");
-      const response = await open(`${PUBLIC_URL}/auth/google`, `other=1; ${all}`);
-      for (const text of response.headers.getSetCookie()) {
-        const [, name = "", value = ""] = /^([^=]+)=([^;]*)/.exec(text) ?? [];
-        if (/Max-Age=0/.test(text)) jar.delete(name);
-        else jar.set(name, value);
+      // Safari does not send the oldest cookie first.
+      const response = await open(
+        `${PUBLIC_URL}/auth/google`,
+        [others, ...jar.toReversed()].join("; "),
+      );
+      const changes = response.headers.getSetCookie();
+      const deleted = changes.filter((text) => /Max-Age=0/.test(text));
+      for (const text of deleted) {
+        // A browser ignores a change of this cookie without these parts.
+        expect(text).toMatch(/^__Host-primrow_google_[\w-]{8}=;/);
+        for (const part of ["Path=/", "Secure"]) expect(text).toContain(part);
       }
-      last = {
-        url: locationOf(response),
-        cookie: [...jar].map((pair) => pair.join("=")).join("; "),
-      };
+      const names = deleted.map((text) => text.split("=")[0]);
+      const cookie = cookiesOf(response);
+      started.push(cookie);
+      jar = [...jar.filter((text) => !names.includes(text.split("=")[0])), cookie];
+      url = locationOf(response);
+      // The time of the start tells which one is the oldest.
+      await sleep(2);
     }
-    expect(jar.size).toBe(5);
-    expect(await sessionOf(await open(google.select(last.url, company()), last.cookie))).toEqual([
-      200,
-      address,
-    ]);
+    expect(jar).toEqual(started.slice(-5));
+    const back = await open(google.select(url, company()), jar.join("; "));
+    expect(await sessionOf(back)).toEqual([200, address]);
+  });
+
+  it("does not count the cookies with a name that no server makes", async () => {
+    const strange = Array.from({ length: 8 }, (_, index) => `__Host-primrow_google_a/${index}(=1`);
+    const response = await open(`${PUBLIC_URL}/auth/google`, strange.join("; "));
+    expect(locationOf(response)).toContain("https://accounts.google.com/");
+    const back = await open(
+      google.select(locationOf(response), company()),
+      `${strange.join("; ")}; ${cookiesOf(response)}`,
+    );
+    expect(await sessionOf(back)).toEqual([200, address]);
   });
 
   it("is refused the second time", async () => {
@@ -380,8 +399,10 @@ describe("a problem", () => {
       expect([back.status, locationOf(back)]).toEqual([302, problem("failed")]);
       expect(cookiesOf(back)).toBe("");
       // The merchant must not look for the fault at Google.
-      expect(server.log.slice(before)).toMatch(/did not start a session: 42P01/);
-      expect(server.log.slice(before)).not.toMatch(/Google/);
+      const text = server.log.slice(before);
+      expect(text).toMatch(/did not start a session: 42P01/);
+      expect(text).not.toMatch(/Google/);
+      expect(text).not.toContain("example.com");
     } finally {
       await database.run("alter table session_away rename to session");
     }
@@ -399,6 +420,17 @@ describe("a problem", () => {
       Array.from({ length: 60 }, async () => locationOf(await open(`${PUBLIC_URL}/auth/google`))),
     );
     expect(places.filter((place) => place === problem("busy")).length).toBeGreaterThan(20);
+    // A page of a different site can cause these starts, so the person can still use a link.
+    const link = await fetch(`${server.url}/auth/link`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: PUBLIC_URL,
+        "x-forwarded-for": `10.1.0.${client}`,
+      },
+      body: JSON.stringify({ email: address }),
+    });
+    expect(link.status).toBe(202);
   });
 });
 
