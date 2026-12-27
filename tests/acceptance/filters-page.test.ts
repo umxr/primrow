@@ -535,6 +535,54 @@ it("does not tell that it is saved when the answer of a save is lost", async () 
   await told("status", /^Saved/);
 });
 
+it("does not trust an answer from before the failure of a save", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await waitForNames("Vendor", "Price");
+  const late = Promise.withResolvers<void>();
+  await page.route("**/v1/filters", async (route) => {
+    const response = await route.fetch();
+    if (route.request().method() === "PUT") return route.abort();
+    await late.promise;
+    await route.fulfill({ response });
+  });
+  // The server answers this question before the save, but the answer comes after it.
+  await button("People and keys").click();
+  const isAsked = page.waitForRequest("**/v1/filters");
+  await button("Filters").click();
+  await isAsked;
+  await sleep(300);
+  await button("Move Vendor later").click();
+  await button("Save").click();
+  await told("alert", "The server does not answer");
+  late.resolve();
+  await sleep(300);
+  await button("Move Vendor earlier").click();
+  await told("status", "not saved");
+});
+
+it("has nothing to save when a different person saved the same filters", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await another().selectOption("Tag");
+  await button("Add").click();
+  await shop.save({ name: "price" }, { name: "vendor" }, { name: "tag" });
+  await button("People and keys").click();
+  const isRead = page.waitForResponse("**/v1/filters");
+  await button("Filters").click();
+  await isRead;
+  await told("status", "not saved");
+  await button("Move Vendor later").click();
+  await waitForNames("Price", "Vendor", "Tag");
+  await told("status", /^Saved/);
+  await button("Remove Tag").click();
+  await button("Save").click();
+  await told("status", /^Saved/);
+  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
+});
+
 it("shows the newest filters after Discard", async () => {
   const shop = await newShop();
   await shop.save({ name: "vendor" }, { name: "price" });
