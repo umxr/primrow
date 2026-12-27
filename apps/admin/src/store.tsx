@@ -36,6 +36,8 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [error, setError] = useState<string>();
+  /** The work of a view that is not open now. */
+  const [lost, setLost] = useState<string>();
 
   const readPeople = useCallback(async () => {
     setPeople((await callServer<{ people: Person[] }>("GET", "/v1/people")).people);
@@ -47,6 +49,8 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
   const canEdit = isOwner || role === "editor";
+  const onLostIn = (view: ViewName) => (message: string) =>
+    setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
   return (
     <>
       <nav aria-label="Primrow">
@@ -58,6 +62,7 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
             onClick={() => {
               remember(name);
               setView(name);
+              setLost(undefined);
             }}
           >
             {VIEWS[name]}
@@ -65,8 +70,11 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
         ))}
       </nav>
       {error && <p role="alert">{error}</p>}
-      {view === "merchandising" && <Merchandising {...{ callServer, canEdit }} />}
-      {view === "words" && <Words {...{ callServer, canEdit }} />}
+      {lost && <p role="alert">{lost}</p>}
+      {view === "merchandising" && (
+        <Merchandising {...{ callServer, canEdit }} onLost={onLostIn("merchandising")} />
+      )}
+      {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
       {view === "people" && (
         <>
           {people ? (
