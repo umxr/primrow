@@ -1213,6 +1213,20 @@ describe("with the real engine", () => {
     expect(await find("car for", "en", { synonyms })).toEqual(["Toy car", "Red truck", "Charger"]);
   });
 
+  it("gives a synonym the place of the full word also before a number", async () => {
+    const { find } = await newStore([
+      named("Sneaker 100 pack"),
+      named("Insole", { description: { en: "For a sneaker of size 10" } }),
+      named("Trainer 10"),
+      named("Trainer 105"),
+    ]);
+    const synonyms = await createSynonyms([{ from: ["sneaker"], to: ["trainer"] }]);
+    // "sneaker 10" can also be one word, and then "sneaker" is a part of the last word.
+    const found = await find("sneaker 10", "en", { synonyms });
+    expect(found.slice(0, 2)).toEqual(["Trainer 10", "Insole"]);
+    expect(found.slice(2).toSorted()).toEqual(["Sneaker 100 pack", "Trainer 105"]);
+  });
+
   it("gives the last word no additional value when no product has all words", async () => {
     const { search } = await newStore([
       named("Backpack"),
