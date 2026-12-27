@@ -76,12 +76,16 @@ export function OrderTracking({ callServer, canEdit, askPermission, onLost }: Or
           Your theme tells Primrow only the searches and the clicks, so the numbers for the cart,
           the orders and the revenue stay at zero. To count them, Primrow needs a permission of
           Shopify. The dialog of Shopify names all data that such an app can read, for example the
-          IP address. Primrow keeps only the products, their number and their price. It does not
-          keep a name, an address or the number of an order.
+          IP address. Primrow keeps only the products, their number, the price that the shopper
+          paid, the time, the market and a random number for the visit. It does not keep a name, an
+          address or the number of an order.
         </p>
       )}
       {state === "waiting" && (
-        <p className="detail">Primrow connects the cart and the orders in some minutes.</p>
+        <p className="detail">
+          Primrow connects the cart and the orders in some minutes. Your theme needs an API key for
+          this. If the store already has 50 keys, delete one that you do not use.
+        </p>
       )}
       {state === "on" && (
         <p className="detail">

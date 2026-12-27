@@ -36,11 +36,12 @@ async function change(graphql: Graphql, query: string, variables: Record<string,
   if (refusal) throw new ShopifyError(`Shopify refused the pixel: ${refusal.code}`);
 }
 
-async function isPermitted(graphql: Graphql) {
+/** Gives the parts of the permission that the app has. */
+async function readScopes(graphql: Graphql) {
   type Answer = { currentAppInstallation: { accessScopes: { handle: string }[] } };
   const { currentAppInstallation } = await graphql<Answer>(READ_SCOPES);
   const given = currentAppInstallation.accessScopes.map(({ handle }) => handle);
-  return SCOPES.every((scope) => given.includes(scope));
+  return SCOPES.filter((scope) => given.includes(scope));
 }
 
 /** Shopify answers with an error when the app has no pixel. */
@@ -54,7 +55,7 @@ async function readPixel(graphql: Graphql): Promise<Pixel | undefined> {
 }
 
 async function compare(graphql: Graphql, options: ConnectionOptions) {
-  if (!(await isPermitted(graphql))) return { state: "off" as const };
+  if ((await readScopes(graphql)).length < SCOPES.length) return { state: "off" as const };
   const { present, isCorrect } = await readConnection(graphql, options);
   if (!present || !isCorrect) return { state: "waiting" as const };
   const wanted = { url: options.url, key: present.key };
@@ -77,16 +78,22 @@ export async function keepPixel(graphql: Graphql, options: ConnectionOptions): P
   const { state, pixel, wanted } = await compare(graphql, options);
   if (state !== "waiting" || !wanted) return state;
   const webPixel = { settings: JSON.stringify(wanted) };
-  await (pixel
-    ? change(graphql, UPDATE, { id: pixel.id, webPixel })
-    : change(graphql, CREATE, { webPixel }));
+  try {
+    await (pixel
+      ? change(graphql, UPDATE, { id: pixel.id, webPixel })
+      : change(graphql, CREATE, { webPixel }));
+  } catch (error) {
+    // Shopify permits one pixel. A different start at the same time possibly made it.
+    if (pixel || (await readPixelState(graphql, options)) !== "on") throw error;
+  }
   return "on";
 }
 
 /** Gives the permission back, so that no later comparison makes the pixel again. */
 export async function removePixel(graphql: Graphql) {
-  if (!(await isPermitted(graphql))) return;
+  const scopes = await readScopes(graphql);
+  if (scopes.length === 0) return;
   const pixel = await readPixel(graphql);
   if (pixel) await change(graphql, DELETE, { id: pixel.id });
-  await change(graphql, REVOKE, { scopes: SCOPES });
+  await change(graphql, REVOKE, { scopes });
 }

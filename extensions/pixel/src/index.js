@@ -6,10 +6,12 @@
  * The parts of the events that Primrow uses. It does not read the name, the address or the number of
  * the order.
  *
- * @typedef {{ product: { id: string | null } } | null} Variant
- * @typedef {{ variant: Variant, quantity: number, finalLinePrice: { amount: number } }} LineItem
+ * @typedef {{ amount: number, currencyCode: string }} Money
+ * @typedef {{ product: { id: string | null }, price: Money } | null} Variant
+ * @typedef {{ variant: Variant, quantity: number, finalLinePrice?: Money }} LineItem
  * @typedef {{ data: { cartLine: { merchandise: Variant, quantity: number } | null } }} Added
- * @typedef {{ data: { checkout: { currencyCode: string, lineItems: LineItem[] } } }} Completed
+ * @typedef {{ currencyCode: string | null, subtotalPrice: Money | null, lineItems: LineItem[] }} Checkout
+ * @typedef {{ data: { checkout: Checkout } }} Completed
  *
  * @typedef {object} Pixel
  * @property {{ subscribe(name: string, run: (event: any) => Promise<void>): void }} analytics
@@ -74,14 +76,22 @@ function start({ analytics, browser, settings }) {
   analytics.subscribe("checkout_completed", async (/** @type {Completed} */ { data }) => {
     const visit = await readVisit();
     if (!visit) return;
-    const { currencyCode: currency, lineItems } = data.checkout;
+    const { currencyCode, subtotalPrice, lineItems } = data.checkout;
+    const currency = currencyCode ?? subtotalPrice?.currencyCode;
+    const lines = lineItems.map(({ variant, quantity, finalLinePrice }) => ({
+      ...{ product: productOf(variant), quantity },
+      // An old checkout has no price for the line.
+      price: finalLinePrice?.amount ?? (variant?.price.amount ?? 0) * quantity,
+    }));
+    // The price of a line does not contain a discount for the full order, but the subtotal does. Each
+    // line thus gets its part of this discount.
+    const sum = lines.reduce((all, { price }) => all + price, 0);
+    const paid = subtotalPrice && sum > 0 ? Math.min(1, subtotalPrice.amount / sum) : 1;
     // A product that the merchant wrote by hand into an order has no ID.
-    const products = lineItems.flatMap(({ variant, quantity, finalLinePrice }) => {
-      const product = productOf(variant);
+    const products = lines.flatMap(({ product, quantity, price }) =>
       // 0.1 + 0.2 is a number with 17 digits.
-      const amount = String(Number(finalLinePrice.amount.toFixed(4)));
-      return product ? [{ product, quantity, amount }] : [];
-    });
+      product ? [{ product, quantity, amount: String(Number((price * paid).toFixed(4))) }] : [],
+    );
     for (let at = 0; at < products.length; at += MAX_PRODUCTS) {
       const part = products.slice(at, at + MAX_PRODUCTS);
       await tell(visit, { type: "order", currency, products: part });
