@@ -5,6 +5,7 @@ import {
   joinRules,
   type List,
   type ListRules,
+  type Places,
   plansOf,
   type Rule,
   splitRules,
@@ -38,7 +39,7 @@ export interface Preview {
   partial?: true;
   redirect?: string;
   filters?: { filter: string; values?: { value: string }[] }[];
-  draft: { version: number; rules: number[]; otherTimes: number[] };
+  draft: { version: number } & Places;
 }
 export interface NamedProduct {
   id: string;
@@ -123,8 +124,8 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
     if (all.some((preview) => preview.draft.version !== draft.version)) continue;
 
     const { draft: used, filters = [], ...rest } = first;
-    const rules = splitRules(draft.rules, used.rules, list, plan);
-    const { own: usual } = splitRules(draft.rules, used.rules, list);
+    const rules = splitRules(draft.rules, used, list, plan);
+    const { own: usual } = splitRules(draft.rules, used, list);
     const plans = plansOf(draft.rules, [...used.rules, ...used.otherTimes]);
     const products = all.flatMap((preview) => preview.products);
     const inList = new Set(products.map(({ id }) => id));

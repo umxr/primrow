@@ -1,11 +1,14 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, useRef, useState } from "react";
+import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { View } from "./list.ts";
-import type { Rule } from "./rules.ts";
+import { hasAction, type Rule } from "./rules.ts";
 import {
   describeTimes,
   fromField,
+  isInOrder,
   isNow,
   isOver,
+  isPlan,
   isSameTime,
   momentOf,
   type Times,
@@ -17,20 +20,27 @@ interface TimesFormProps {
   title: string;
   action: string;
   times?: Times;
+  /** The plans that already have their times. */
+  taken?: Times[];
   onSave: (times: Times) => void;
 }
-function TimesForm({ title, action, times = {}, onSave }: TimesFormProps) {
+function TimesForm({ title, action, times = {}, taken = [], onSave }: TimesFormProps) {
   const [error, setError] = useState<string>();
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const [startsAt, endsAt] = [data.get("start"), data.get("end")].map((text) =>
-      fromField(String(text)),
-    ) as [string, string];
-    if (startsAt >= endsAt) return setError("The end must be after the start.");
+    const startsAt = fromField(String(data.get("start")), times.startsAt);
+    const endsAt = fromField(String(data.get("end")), times.endsAt);
+    const next = { ...(startsAt && { startsAt }), ...(endsAt && { endsAt }) };
+    if (!isInOrder(next)) return setError("The end must be after the start.");
+    if (taken.some((one) => isSameTime(one, next))) {
+      return setError("This list has a different plan with these times.");
+    }
     setError(undefined);
-    onSave({ startsAt, endsAt });
+    onSave(next);
   }
+  /** A program can make a plan without a start or without an end. */
+  const isRequired = (time: string | undefined) => Boolean(time) || !isPlan(times);
   return (
     <details>
       <summary>{title}</summary>
@@ -40,7 +50,7 @@ function TimesForm({ title, action, times = {}, onSave }: TimesFormProps) {
           <input
             type="datetime-local"
             name="start"
-            required
+            required={isRequired(times.startsAt)}
             max="9999-12-31T23:59"
             defaultValue={toField(times.startsAt)}
           />
@@ -50,7 +60,7 @@ function TimesForm({ title, action, times = {}, onSave }: TimesFormProps) {
           <input
             type="datetime-local"
             name="end"
-            required
+            required={isRequired(times.endsAt)}
             max="9999-12-31T23:59"
             defaultValue={toField(times.endsAt)}
           />
@@ -62,6 +72,60 @@ function TimesForm({ title, action, times = {}, onSave }: TimesFormProps) {
     </details>
   );
 }
+
+interface EditPlanProps {
+  plan: Times;
+  others: Times[];
+  own: Rule;
+  change: PlansProps["change"];
+  /** The plan has these times now, or none when the person removed it. */
+  onDone: (times: Times | undefined) => void;
+}
+function EditPlan({ plan, others, own, change, onDone }: EditPlanProps) {
+  const [isSelected, setIsSelected] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  function remove(event: MouseEvent) {
+    // A plan without a rule is not in the draft, so nothing can get lost.
+    if (hasAction(own)) {
+      if (!isSelected) return setIsSelected(true);
+      if (!isDecision(event)) return;
+      change(({ pin, boost, bury, hide, ...lists }) => lists);
+    }
+    onDone(undefined);
+  }
+  return (
+    <div className="bar">
+      <TimesForm
+        title="Change the times"
+        action="Save the times"
+        times={plan}
+        taken={others}
+        onSave={(times) => {
+          if (hasAction(own)) change(({ startsAt, endsAt, ...rule }) => ({ ...rule, ...times }));
+          onDone(times);
+        }}
+      />
+      <div className="buttons">
+        <button ref={button} type="button" onKeyDown={ignoreHeldKey} onClick={remove}>
+          {isSelected ? "Confirm: remove" : "Remove"} the plan
+        </button>
+        {isSelected && (
+          <button
+            type="button"
+            onClick={() => {
+              setIsSelected(false);
+              button.current?.focus();
+            }}
+          >
+            Keep the plan
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const keyOf = ({ startsAt, endsAt }: Times) => JSON.stringify([startsAt, endsAt]);
 
 interface PlansProps {
   view: View;
@@ -82,6 +146,11 @@ export function Plans({ view: { wanted, plans, rules }, canEdit, change, onSelec
   const stateOf = (one: Times) => (isNow(one) ? " (now)" : isOver(one) ? " (ended)" : "");
   const others = plans.filter((one) => isNow(one) && !(plan && isSameTime(one, plan)));
   const moment = plan && momentOf(plan);
+  function select(times: Times | undefined) {
+    onSelect(times);
+    // The button with the focus goes away.
+    choice.current?.focus();
+  }
 
   return (
     <div className="plans">
@@ -94,7 +163,7 @@ export function Plans({ view: { wanted, plans, rules }, canEdit, change, onSelec
         >
           <option value={-1}>Always</option>
           {all.map((one, index) => (
-            <option key={describeTimes(one)} value={index}>
+            <option key={keyOf(one)} value={index}>
               {describeTimes(one)}
               {stateOf(one)}
             </option>
@@ -113,39 +182,20 @@ export function Plans({ view: { wanted, plans, rules }, canEdit, change, onSelec
           select it above.
         </p>
       )}
-      {plan && place < 0 && (
+      {plan && !hasAction(rules.own) && (
         <p className="note">This plan has no rule yet. Pin, boost, bury or hide a product.</p>
       )}
-      {canEdit && !plan && (
-        <TimesForm title="Plan a sale" action="Add the plan" onSave={onSelect} />
-      )}
+      {canEdit && !plan && <TimesForm title="Plan a sale" action="Add the plan" onSave={select} />}
       {canEdit && plan && (
-        <div className="bar">
-          <TimesForm
-            // The fields have the times of this plan.
-            key={describeTimes(plan)}
-            title="Change the times"
-            action="Save the times"
-            times={plan}
-            onSave={(times) => {
-              if (rules.own !== undefined && place >= 0) change((rule) => ({ ...rule, ...times }));
-              onSelect(times);
-              choice.current?.focus();
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              const { pin, boost, bury, hide, ...lists } = rules.own;
-              if (place >= 0) change(() => lists);
-              onSelect(undefined);
-              // This button goes away.
-              choice.current?.focus();
-            }}
-          >
-            Remove the plan
-          </button>
-        </div>
+        <EditPlan
+          // The fields have the times of this plan.
+          key={keyOf(plan)}
+          plan={plan}
+          others={plans.filter((one) => !isSameTime(one, plan))}
+          own={rules.own}
+          change={change}
+          onDone={select}
+        />
       )}
     </div>
   );

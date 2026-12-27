@@ -151,8 +151,9 @@ function Lists({
           // The fields of a list belong to this list only.
           key={JSON.stringify(shown.wanted.list)}
           {...{ callServer, locale, canEdit, view: shown, change, isBusy }}
-          onPlan={(plan) => setWanted({ ...shown.wanted, plan, pages: 1 })}
-          onMore={() => setWanted({ ...shown.wanted, pages: shown.wanted.pages + 1 })}
+          // The person can select a market before its list comes.
+          onPlan={(plan) => setWanted({ ...shown.wanted, market, plan, pages: 1 })}
+          onMore={() => setWanted({ ...shown.wanted, market, pages: shown.wanted.pages + 1 })}
         >
           <DraftBar {...{ canEdit, isPublished, canPublish, publish, error }} />
         </ProductList>
