@@ -318,12 +318,16 @@ it("tells that no product has all the words, and shows a page in place of produc
   expect(await titles()).toEqual([]);
   await go("/search?q=delivery");
   await page.waitForURL(`${shop.url}/pages/delivery`);
+  // The same search, from the page that it shows.
+  loads = [];
+  await page.evaluate(() => location.assign("/search?q=delivery"));
+  await vi.waitFor(() => expect(loads).toEqual(["/search?q=delivery", "/pages/delivery"]), WAIT);
   theme.root = "/fr";
   await go("/fr/search?q=delivery");
   await page.waitForURL(`${shop.url}/fr/pages/delivery`);
   await go("/fr/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
-  expect(await link("Linen shirt").getAttribute("href")).toBe("/fr/products/linen-shirt");
+  expect(await link("Linen shirt").getAttribute("href")).toMatch(/\d\/fr\/products\/linen-shirt$/);
 });
 
 it("does not go to a page again and again", async () => {
@@ -406,6 +410,7 @@ it("shows the next page of Shopify when Primrow stops while the shopper is on th
 
   // The link to the content of a page adds the last part.
   await context.unroute(primrow);
+  await go("/pages/delivery");
   await go("/collections/socks#main");
   await waitForTitles(socks(1));
   await context.route(primrow, () => {});
@@ -430,6 +435,19 @@ it("loads the page one time when the script is late and Primrow does not answer"
   await pause(500);
   await waitForTitles(shopify(1));
   expect(loads).toHaveLength(1);
+
+  // The answer comes when the shopper sees the products of Shopify. They must not change then.
+  await context.unroute(`${server.url}/**`);
+  await context.route(`${server.url}/**`, async (route) => {
+    await pause(1800);
+    await route.continue();
+  });
+  const answer = page.waitForEvent("requestfinished", (one) => one.url().startsWith(server.url));
+  await go("/collections/socks");
+  await answer;
+  await pause(300);
+  await waitForTitles(shopify(1));
+  expect(loads).toHaveLength(2);
 });
 
 it("operates without JavaScript", async () => {
