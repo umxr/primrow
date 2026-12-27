@@ -67,6 +67,17 @@ expect "a false address does not remove the limit of Primrow" yes \
   "$(limited search.demo.internal "/v1/search?key=$key&n=[1-100]")"
 expect "a false address does not remove the limit of the demo" yes \
   "$(limited demo.internal '/search?q=coffee&n=[1-10]')"
+# Without this setting, all visitors share one limit.
+expect "Primrow knows that Caddy is in front of it" 1 \
+  "$(docker compose exec -T server printenv TRUSTED_PROXIES)"
+
+docker compose stop --timeout 5 demo
+expect "a visitor gets an error when the demo does not answer" 502 \
+  "$(status demo.internal '/search?q=private-words')"
+log="$(docker compose logs caddy)"
+expect "Caddy writes the error into its log" yes "$(grep -q '"status":502' <<<"$log" && echo yes || echo no)"
+expect "the log has no address and no words of a visitor" no \
+  "$(grep -qE 'private-words|remote_ip|client_ip' <<<"$log" && echo yes || echo no)"
 
 before="$(cat .env)"
 infra/demo/start.sh

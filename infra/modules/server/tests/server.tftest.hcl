@@ -9,9 +9,14 @@ variables {
 
 run "release" {
   assert {
-    condition = toset([
-      for port in aws_lightsail_instance_public_ports.server.port_info : port.from_port if contains(coalesce(port.cidrs, []), "0.0.0.0/0")
-    ]) == toset([80, 443])
+    condition = jsonencode({
+      for port in aws_lightsail_instance_public_ports.server.port_info :
+      "${port.protocol} ${port.from_port}-${port.to_port}" => coalesce(port.cidrs, [])
+      }) == jsonencode({
+      "tcp 22-22"   = []
+      "tcp 80-80"   = ["0.0.0.0/0"]
+      "tcp 443-443" = ["0.0.0.0/0"]
+    })
     error_message = "The internet can reach only the ports 80 and 443. The database and the search engine have no password."
   }
 
@@ -71,8 +76,8 @@ run "next_release" {
   }
 
   assert {
-    condition     = one(aws_budgets_budget.server).notification != null
-    error_message = "The owner gets an email before the cost is a surprise."
+    condition     = toset([for email in one(aws_budgets_budget.server).notification : email.notification_type]) == toset(["ACTUAL", "FORECASTED"])
+    error_message = "AWS has no forecast in the first weeks, so the owner also needs the email about the true cost."
   }
 }
 
