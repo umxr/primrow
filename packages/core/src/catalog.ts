@@ -124,10 +124,11 @@ export interface StoreCatalog {
   readCollectionForMerchant(id: string): Promise<Collection | undefined>;
   /**
    * For the merchant. Gives one page of the collections with this text in the title, in the order of
-   * the titles. The first page is 1. The total is for all pages.
+   * the titles, and only those with one of the IDs. The first page is 1. The total is for all pages.
    */
   findCollections(query: {
     text?: string | undefined;
+    ids?: readonly string[] | undefined;
     page: number;
     limit: number;
   }): Promise<{ collections: CollectionSummary[]; total: number }>;
@@ -165,6 +166,7 @@ const FIND_COLLECTIONS = `
       and strpos(
         lower(title ->> coalesce(collection.default_locale, store.default_locale)), lower($2)
       ) > 0
+      and ($5::text[] is null or collection.id = any($5))
   ), page as (
     select * from found order by lower(title), id limit $3 offset $4
   )
@@ -718,10 +720,10 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
       return (await readCollection(READ_COLLECTION_FOR_MERCHANT, [id]))?.collection;
     },
 
-    async findCollections({ text = "", page, limit }) {
+    async findCollections({ text = "", ids, page, limit }) {
       const { rows } = await database.query<{ collections: CollectionSummary[]; total: number }>(
         FIND_COLLECTIONS,
-        [storeId, text, limit, (page - 1) * limit],
+        [storeId, text, limit, (page - 1) * limit, ids],
       );
       return rows[0] ?? { collections: [], total: 0 };
     },

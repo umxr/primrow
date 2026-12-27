@@ -346,7 +346,23 @@ const searchText = z
   .string()
   .max(200)
   .refine((text) => !text.includes("\0"), "The text has a character that is not permitted");
+const MAX_NAMED = 100;
+const idsOf = (type: "Product" | "Collection") =>
+  z
+    // One value in the address is a text, and more values are a list.
+    .preprocess(
+      (value) => (typeof value === "string" ? [value] : value),
+      z.array(searchText.min(1)).min(1).max(MAX_NAMED),
+    )
+    .openapi({
+      type: "array",
+      items: { type: "string" },
+      maxItems: MAX_NAMED,
+      description: `Repeat the parameter for more IDs. ${MAX_NAMED} at most`,
+      example: [`gid://shopify/${type}/1`],
+    });
 const FindCollections = z.object({
+  id: idsOf("Collection").optional(),
   q: searchText.trim().optional().openapi({
     description: "A part of the title. Without it, the answer has all collections",
   }),
@@ -368,22 +384,7 @@ const Collections = z
     page: z.number().int(),
   })
   .openapi("Collections");
-const MAX_NAMED = 100;
-const ProductIds = z.object({
-  id: z
-    // One value in the address is a text, and more values are a list.
-    .preprocess(
-      (value) => (typeof value === "string" ? [value] : value),
-      z.array(searchText.min(1)).min(1).max(MAX_NAMED),
-    )
-    .openapi({
-      type: "array",
-      items: { type: "string" },
-      maxItems: MAX_NAMED,
-      description: `Repeat the parameter for more products. ${MAX_NAMED} at most`,
-      example: ["gid://shopify/Product/1"],
-    }),
-});
+const ProductIds = z.object({ id: idsOf("Product") });
 const NamedProducts = z
   .object({
     products: z.array(
@@ -1065,10 +1066,10 @@ export function addApi(
       },
     }),
     async (c) => {
-      const { q: text, page, limit } = c.req.valid("query");
+      const { q: text, id: ids, page, limit } = c.req.valid("query");
       try {
         const store = catalog.forStore(c.var.caller.storeId);
-        return c.json({ ...(await store.findCollections({ text, page, limit })), page }, 200);
+        return c.json({ ...(await store.findCollections({ text, ids, page, limit })), page }, 200);
       } catch (error) {
         return databaseFailed(c, error);
       }

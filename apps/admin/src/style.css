@@ -237,12 +237,16 @@ main > .draft {
 .card :is(select, button) {
   scroll-margin-bottom: 1rem;
 }
-.filters > li {
+.history {
+  padding: 0;
+  list-style: none;
+}
+:is(.filters, .history) > li {
   padding: 0.6rem 0;
   border-bottom: 1px solid #ebebeb;
   overflow-wrap: anywhere;
 }
-.filters h3 {
+:is(.filters, .history) h3 {
   margin: 0;
 }
 summary {

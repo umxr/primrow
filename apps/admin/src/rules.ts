@@ -184,3 +184,7 @@ export function describe({ filter, values }: Condition) {
 }
 
 export const nameOf = (list: List) => ("text" in list ? `“${list.text}”` : list.title);
+
+export const describeSynonym = (one: Synonym) =>
+  "words" in one ? one.words.join(" = ") : `${one.from.join(", ")} → ${one.to.join(", ")}`;
+export const describeRedirect = ({ queries, url }: Redirect) => `${queries.join(", ")} → ${url}`;

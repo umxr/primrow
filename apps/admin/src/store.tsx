@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useFilters } from "./filters.ts";
 import { Filters } from "./filters-page.tsx";
+import { History } from "./history.tsx";
 import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person } from "./people.tsx";
@@ -11,6 +12,7 @@ const VIEWS = {
   merchandising: "Merchandising",
   words: "Synonyms and redirects",
   filters: "Filters",
+  history: "History",
   people: "People and keys",
 };
 type ViewName = keyof typeof VIEWS;
@@ -74,6 +76,7 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
       {view === "merchandising" && <Merchandising {...{ callServer, canEdit }} />}
       {view === "words" && <Words {...{ callServer, canEdit }} />}
       {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
+      {view === "history" && <History {...{ callServer, canEdit, people }} />}
       {view === "people" && (
         <>
           {people ? (

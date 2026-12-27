@@ -184,6 +184,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Repeat the parameter for more IDs. 100 at most */
+                    id?: string[];
                     limit?: number;
                     page?: number;
                     /** @description A part of the title. Without it, the answer has all collections */
@@ -1188,7 +1190,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    /** @description Repeat the parameter for more products. 100 at most */
+                    /** @description Repeat the parameter for more IDs. 100 at most */
                     id: string[];
                 };
                 header?: never;
