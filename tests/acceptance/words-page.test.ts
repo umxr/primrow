@@ -124,7 +124,7 @@ it("adds synonyms with the keyboard only, and a shopper finds more after the pub
   });
   expect(await shop.find("laptop"), "before the person publishes").toEqual([]);
 
-  await page.getByText("Shoppers do not see your last changes").waitFor();
+  await page.getByText("Your store has changes that shoppers do not see").waitFor();
   await button("Publish").focus();
   await page.keyboard.press("Enter");
   await told("status", "Published");
@@ -224,6 +224,35 @@ it("keeps the next text when the person writes it during a save", async () => {
   expect(await words.inputValue()).toBe("hat, cap");
   await page.keyboard.press("Enter");
   await waitForRows("Synonyms", "sofa = couch", "hat = cap");
+});
+
+it("asks the person before the page closes with a text that is not saved", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  const questions: string[] = [];
+  page.on("dialog", async (dialog) => {
+    questions.push(dialog.type());
+    await dialog.dismiss();
+  });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/v1/rules/draft", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  // The person stays on the page.
+  await page.evaluate(() => location.reload());
+  await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
+  release();
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.reload();
+  await waitForRows("Synonyms", "sofa = couch");
+  expect(questions).toHaveLength(1);
 });
 
 it("publishes nothing when the save before it failed", async () => {
