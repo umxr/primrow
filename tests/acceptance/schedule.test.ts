@@ -163,12 +163,11 @@ it("refuses times that cannot operate, and tells the reason", async () => {
 it("limits only the rules that operate in a list at the same time", async () => {
   const pin = [product(1)];
   const usual = { ...SHIRT, pin };
-  const plans = Array.from({ length: 20 }, (_, day) => ({
-    ...SHIRT,
-    startsAt: fromNow(day * DAY),
-    endsAt: fromNow((day + 1) * DAY - 1000),
-    pin,
-  }));
+  // Each plan starts at the time when the one before it ends.
+  const days = Array.from({ length: 21 }, (_, day) => fromNow(day * DAY));
+  const plans = days
+    .slice(1)
+    .map((endsAt, day) => ({ ...SHIRT, startsAt: days[day], endsAt, pin }));
   expect((await save(usual, usual, usual, usual, ...plans)).status).toBe(200);
   const refused = await save(usual, usual, usual, usual, usual, ...plans);
   expect(refused.status).toBe(400);
