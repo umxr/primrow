@@ -363,7 +363,7 @@ The answer has a `secret`. Save it immediately, because the server does not show
 ```
 
 - **Examine the signature.** All people can send a request to your address. The messages have the format of [Standard Webhooks](https://www.standardwebhooks.com), which has libraries for many languages. Give the library your secret and the full body as text.
-- Answer with a status from 200 to 299 in less than 10 seconds. After all other answers, the server tries again: after 2 seconds, 10 seconds, 1, 5 and 15 minutes, and then each hour for 3 days.
+- Answer with a status from 200 to 299 in less than 10 seconds. After all other answers, the server tries again: after 2 seconds, 10 seconds, 1, 5 and 15 minutes, and then each hour. After an attempt without success, the server deletes the messages that are older than 3 days.
 - The messages come in the order of the publications. The next one waits until your server accepts the one before it.
 - One message can come two times, for example after a network fault. The header `webhook-id` is then the same.
 - Shoppers can get the old rules for 10 seconds after the message.

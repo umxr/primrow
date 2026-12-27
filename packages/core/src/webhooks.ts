@@ -73,7 +73,9 @@ export const queueMessages = (
 ) =>
   client.query(
     `insert into webhook_message (id, webhook_id, body)
-     select gen_random_uuid(), id, $2 from webhook where store_id = $1`,
+     select gen_random_uuid(), id, $2 from webhook where store_id = $1
+     -- Without this lock, a webhook that goes away at the same time makes the publication fail.
+     for key share`,
     [storeId, JSON.stringify(event)],
   );
 
@@ -172,11 +174,13 @@ export function createWebhooks(pool: Pool, vault: Vault): Webhooks {
       const isDone = isAccepted(outcome);
       const [status, error] =
         "status" in outcome ? [outcome.status, null] : [undefined, outcome.error];
-      // Without this limit, the messages for a server that does not exist now stay for all time.
+      // Without this limit, the messages for a server that does not exist now stay for all time. A
+      // server that came back gets all of them.
       await pool.query(
         `with gone as (
            delete from webhook_message where webhook_id = $1
-             and (id = $2 and $3 or created_at < now() - interval '${KEEP_DAYS} days')
+             and case when $3 then id = $2
+               else created_at < now() - interval '${KEEP_DAYS} days' end
          )
          update webhook set
            failures = case when $3 then 0 else failures + 1 end,

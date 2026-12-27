@@ -9,7 +9,12 @@ import { arePublic, isPublicAddress } from "./public-address.ts";
 const MAX_URL_LENGTH = 2000;
 /** The database gives a message to a different server some seconds after this. */
 const MAX_WAIT_S = 10;
-const MAX_AT_ONCE = 20;
+/** Many, because a receiver without an answer keeps its place for the full wait. */
+const MAX_AT_ONCE = 100;
+/** Each new connection needs processor time that the searches also need. */
+const MAX_NEW_AT_ONCE = 20;
+/** A usual server sends one or two of them before its answer. */
+const MAX_TEMPORARY_ANSWERS = 10;
 const LOOK_FOR_MESSAGES_MS = 1000;
 
 const NOT_PUBLIC = "The address is not public";
@@ -35,8 +40,8 @@ class PrivateAddressError extends Error {}
  */
 const lookUpPublic: LookupFunction = (hostname, options, callback) =>
   findAddresses(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error, "");
-    const [first] = addresses;
+    // The merchant sees the reason, and must not learn which names the private network has.
+    const [first] = error ? [] : addresses;
     if (!first || !arePublic(addresses.map(({ address }) => address))) {
       return callback(new PrivateAddressError(NOT_PUBLIC), "");
     }
@@ -56,7 +61,8 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
   const timeout = AbortSignal.timeout(MAX_WAIT_S * 1000);
   const request = message.url.startsWith("https:") ? requestHttps : requestHttp;
   return new Promise((resolve) => {
-    request(message.url, {
+    let temporaryAnswers = 0;
+    const sent = request(message.url, {
       method: "POST",
       headers: {
         ...headers,
@@ -68,7 +74,14 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
       agent: false,
       signal: AbortSignal.any([signal, timeout]),
       ...(!toPrivate && { lookup: lookUpPublic }),
-    })
+    });
+    sent
+      // Node reads an answer such as 100 and waits for the next one, without a limit.
+      .on("information", () => {
+        if (++temporaryAnswers <= MAX_TEMPORARY_ANSWERS) return;
+        resolve({ error: "No last status in the answer" });
+        sent.destroy();
+      })
       .on("response", (response) => {
         resolve({ status: response.statusCode ?? 0 });
         // Nobody reads the answer, and it can be very large.
@@ -86,7 +99,7 @@ function send(message: WebhookMessage, toPrivate: boolean, signal: AbortSignal):
 }
 
 interface WebhookJobs {
-  webhooks: Webhooks;
+  webhooks: Pick<Webhooks, "take" | "finish">;
   /** Also sends to the private network of the server, and without https. */
   toPrivate: boolean;
   signal: AbortSignal;
@@ -112,8 +125,8 @@ export async function runWebhooks({ webhooks, toPrivate, signal, log }: WebhookJ
 
   while (!signal.aborted) {
     try {
-      const messages =
-        active.size < MAX_AT_ONCE ? await webhooks.take(MAX_AT_ONCE - active.size) : [];
+      const free = Math.min(MAX_AT_ONCE - active.size, MAX_NEW_AT_ONCE);
+      const messages = free > 0 ? await webhooks.take(free) : [];
       for (const message of messages) {
         const done = deliver(message).finally(() => active.delete(done));
         active.add(done);
