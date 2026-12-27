@@ -205,7 +205,9 @@ it("looks again when Shopify told about a change during a write", async () => {
   await kept.start(shop.storeId, "1");
   await pool.query("update shopify_collection_order set sort_order = 'PRICE_ASC'");
   let isRead = false;
+  const states: unknown[] = [];
   const order = async () => {
+    states.push(await shop.state());
     if (isRead) return true;
     isRead = true;
     const saved = (await readMerchantOrders(pool, shop.domain, ["1"])).get("1");
@@ -239,12 +241,8 @@ it("looks again when Shopify told about a change during a write", async () => {
     // With our order on Shopify, a change during a write keeps the state.
     isRead = false;
     await pool.query("update shopify_collection_order set written = null, due_at = now()");
-    const states: unknown[] = [];
-    await vi.waitFor(async () => {
-      states.push(await shop.state());
-      expect(calls.order).toHaveLength(4);
-    }, SOON);
-    expect(new Set(states)).toEqual(new Set(["written"]));
+    await end(5);
+    expect(states).toEqual(["waiting", "waiting", "written", "written"]);
   });
 });
 
