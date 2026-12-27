@@ -226,8 +226,8 @@ describe("the permitted actions", () => {
       ([method, path]) =>
         `${method} ${path.replace(/\?.*/, "").replace(ID, "{id}").replace("versions/1", "versions/{version}")}`,
     );
-    // These two tell only the state of the app.
-    const others = ["POST /shopify/session", "GET /shopify/import"];
+    // These tell only the state of the app.
+    const others = ["POST /shopify/session", "GET /shopify/import", "GET /shopify/theme"];
     expect(ofPeople.toSorted()).toEqual([...tested, ...others].toSorted());
   });
 });
