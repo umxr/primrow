@@ -46,12 +46,13 @@ export function ProductList({ results, orders, q }: Props) {
   );
 }
 
-/** Primrow refuses a negative number, "1e2", and a lowest number above the highest one. */
+/** Primrow refuses a negative price, "1e2", and a lowest number above the highest one. */
 function hasCorrectNumbers(form: HTMLFormElement) {
   for (const field of form.querySelectorAll<HTMLInputElement>("[type=number]")) {
     if (field.value) field.value = String(field.valueAsNumber);
     const lowest = form.elements.namedItem(field.name.replace(/max$/, "min"));
-    if (lowest !== field && lowest instanceof HTMLInputElement) field.min = lowest.value || "0";
+    if (lowest !== field && lowest instanceof HTMLInputElement)
+      field.min = lowest.value || lowest.min;
   }
   // The browser shows the fault next to the field.
   return form.reportValidity();
@@ -132,7 +133,8 @@ function Filters({ filters, orders, q }: Omit<Props, "results"> & { filters: Fil
             <input
               type="number"
               name={`${name}.${end}`}
-              min="0"
+              // Other numbers can be negative, for example the power of a lens.
+              min={name === "filter.price" ? "0" : undefined}
               step="any"
               defaultValue={address.get(`${name}.${end}`) ?? ""}
               placeholder={limit ? String(limit) : undefined}
