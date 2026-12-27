@@ -35,7 +35,11 @@ const LOOK_FOR_CHANGES_MS = 500;
 const COMPARE_MS = 3000;
 /** Shoppers must see a change soon after the engine operates again. */
 const MAX_WAIT_MS = 10_000;
-/** After these batches, a store with many changes gives its place to a store that waits. */
+/**
+ * After these batches, a store with many changes gives its place to a store that waits. The next pass
+ * starts again from the oldest change, and only this finds a late save with a lower revision. With a
+ * higher limit, such a change waits longer.
+ */
 const MAX_BATCHES = 20;
 
 const NO_INDEXES: StoreIndexes = { others: [] };
@@ -139,19 +143,26 @@ export async function runIndexer({ pool, engine, signal, log }: IndexerOptions):
     );
   }
 
-  /** Gives the number of changes. A crash before the end only repeats the same writes. */
+  /** A crash before the end only repeats the same writes. */
   async function writeNextChanges(store: StoreCatalog, storeId: StoreId, targets: string[]) {
     const changes = await store.readChangedProducts();
-    if (changes.length === 0) return 0;
+    if (changes.length === 0) return;
     await write(storeId, targets, toWrites(changes));
     await store.forgetChanges(changes);
-    return changes.length;
   }
 
   async function writeChangesTo(live: string, storeId: StoreId, store: StoreCatalog) {
-    for (let batch = 0; batch < MAX_BATCHES; batch++) {
+    let changes = await store.readChangedProducts();
+    for (let batch = 0; batch < MAX_BATCHES && changes.length > 0; batch++) {
       signal.throwIfAborted();
-      if ((await writeNextChanges(store, storeId, [live])) === 0) return;
+      // The next changes become ready while the engine writes. A product that changes after this read
+      // stays in the list with a new revision.
+      const [following] = await Promise.all([
+        store.readChangedProducts(changes.at(-1)?.revision),
+        write(storeId, [live], toWrites(changes)),
+      ]);
+      await store.forgetChanges(changes);
+      changes = following;
     }
   }
 

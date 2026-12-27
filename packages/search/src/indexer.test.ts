@@ -389,6 +389,70 @@ it("keeps a change of a product that the build read before and writes later", as
   await soon(countHats, 1196);
 }, 40_000);
 
+it("reads the next changes while the engine writes, and keeps a change after this read", async () => {
+  const ids = Array.from({ length: 1200 }, (_, i) => String(1000 + i));
+  const store = await newStore(ids.map((id) => product(id, "Hat")));
+  startIndexer();
+  await soon(async () => (await engine.search(store.id, HATS)).total, ids.length);
+  await soon(() => store.readChangedProducts(), []);
+  await stopIndexers();
+
+  await store.saveProducts(ids.map((id) => product(id, "Cap")));
+  const changes = await store.readChangedProducts();
+  const isFirst = new Set(changes.map(({ id }) => id));
+  const [changed = "", removed = ""] = ids.filter((id) => !isFirst.has(id));
+  const titles: unknown[] = [];
+  startIndexer({
+    async write(index, writes) {
+      // The products of the second batch change after their read, but before their write.
+      if (writes.some(({ id }) => id === changes[0]?.id)) {
+        await sleep(1000);
+        await store.saveProducts([product(changed, "Glove")]);
+        await store.removeProducts([removed]);
+      }
+      const write = writes.find(({ id }) => id === changed);
+      if (write) titles.push(write.document?.card.title.default);
+      // The products of a write that fails must stay in the list.
+      if (write && titles.length === 1) throw new SearchEngineError("busy");
+      return engine.write(index, writes);
+    },
+  });
+  await soon(() => find(store.id, "glove"), [changed]);
+  await soon(() => store.readChangedProducts(), []);
+  expect(titles).toEqual(["Cap", "Glove"]);
+  const caps = await engine.search(store.id, { ...HATS, text: "cap" });
+  expect(caps.total).toBe(ids.length - 2);
+}, 40_000);
+
+it("writes a late change also when the store gets new changes all the time", async () => {
+  const ids = Array.from({ length: 1200 }, (_, i) => String(1000 + i));
+  const store = await newStore([product("late", "Hat")]);
+  startIndexer();
+  await soon(() => find(store.id, "hat"), ["late"]);
+  await soon(() => store.readChangedProducts(), []);
+  await stopIndexers();
+
+  // This save has the lowest revision, but no other connection sees it before its commit.
+  const client = await pool.connect();
+  await client.query("begin");
+  await catalog.forStore(store.id, client).saveProducts([product("late", "Glove")]);
+  await store.saveProducts(ids.map((id) => product(id, "Cap")));
+  let writes = 0;
+  startIndexer({
+    async write(index, changes) {
+      if (++writes === 1) {
+        await client.query("commit");
+        client.release();
+      }
+      // Each write leaves a new change, so the list is never empty.
+      await store.saveProducts([product("1000", `Cap ${writes}`)]);
+      return engine.write(index, changes);
+    },
+  });
+  await soon(() => find(store.id, "glove"), ["late"]);
+  expect(writes).toBeGreaterThan(20);
+}, 40_000);
+
 it("sends several writes at the same time only while no shopper can search", async () => {
   // In the usual database, the stores of the other tests have an index.
   await pool.query("create database empty");

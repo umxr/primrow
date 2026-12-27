@@ -394,6 +394,20 @@ describe("the changes for the search index", () => {
     expect(await catalog.listChangedStores()).not.toContain(store.id);
   });
 
+  it("gives the changes after a revision, also of a product that changed again", async () => {
+    const store = await newStore();
+    await store.saveProducts([product("a"), product("b"), product("c")]);
+    const [first] = await store.readChangedProducts();
+    const after = first?.revision ?? 0;
+    const idsAfter = async (revision: number) =>
+      (await store.readChangedProducts(revision)).map(({ id }) => id).toSorted();
+    expect(await idsAfter(after)).toEqual(["a", "b", "c"].filter((id) => id !== first?.id));
+    await store.saveProducts([product(first?.id ?? "")]);
+    expect(await idsAfter(after)).toEqual(["a", "b", "c"]);
+    const last = (await store.readChangedProducts()).at(-1)?.revision ?? 0;
+    expect(await idsAfter(last)).toEqual([]);
+  });
+
   it("does not remove a product while a save of the same products is active", async () => {
     const store = await newStore();
     await store.saveProducts([product("a"), product("m"), product("z")]);
