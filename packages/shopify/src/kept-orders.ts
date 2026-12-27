@@ -153,19 +153,19 @@ const update = (changes: string) =>
 const TRY_SOON = update("due_at = now() + interval '3 seconds'");
 /**
  * A new `seen_at` tells of a change on Shopify or of a new request during the work. Then the result
- * is old, and the next check comes at the time that this event gave, or earlier.
+ * is old, and the next check comes now. A different job can have changed `due_at` in between.
  */
 const IS_NEWEST = "seen_at::text is not distinct from $4";
+const PAUSE = `due_at = now() + case when ${IS_NEWEST} then $5::float else 0 end * interval '1 second'`;
 const COMPLETE = update(`
-  written = case when ${IS_NEWEST} then $5::bytea end,
+  written = case when ${IS_NEWEST} then $6::bytea end,
   written_at = case when ${IS_NEWEST} then coalesce(written_at, now()) else written_at end,
-  attempts = 0, failure = null,
-  due_at = least(
-    case when not (${IS_NEWEST}) then due_at end,
-    now() + $6 * interval '1 second'
-  )`);
-const SKIP = update("due_at = now() + $4 * interval '1 second'");
-/** `least` ignores null. Without an answer to a change, a try before the end of its time fails. */
+  attempts = 0, failure = null, ${PAUSE}`);
+const SKIP = update(PAUSE);
+/**
+ * Our own write also changes `seen_at`, so a failure always has its pause. `least` ignores null.
+ * Without an answer to a change, a try before the end of its time fails.
+ */
 const FAIL = update(`
   attempts = attempts + 1,
   failure = coalesce($4, case when attempts + 1 >= ${MANY_ATTEMPTS} then 'unavailable' end),
@@ -208,13 +208,13 @@ export async function runKeptOrders(
     const seconds = ((performance.now() - start) / 1000) * PAUSE_FACTOR;
     const pause = Math.max(SECONDS_BETWEEN_CHECKS, seconds);
     // Without the collection in the catalog, we do not know its order.
-    if (!ids) return void (await pool.query(SKIP, [...row, pause]));
+    if (!ids) return void (await pool.query(SKIP, [...row, seenAt, pause]));
     const hash = hashOf(ids);
     if (!written?.equals(hash)) {
       const isDone = await orders.orderCollection(installation, collectionId, ids, signal);
-      if (!isDone) return void (await pool.query(SKIP, [...row, pause]));
+      if (!isDone) return void (await pool.query(SKIP, [...row, seenAt, pause]));
     }
-    await pool.query(COMPLETE, [...row, seenAt, hash, pause]);
+    await pool.query(COMPLETE, [...row, seenAt, pause, hash]);
   }
 
   async function endAfter(error: unknown, { shop, collectionId, storeId, isWanted }: Claim) {
