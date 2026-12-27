@@ -117,6 +117,11 @@ beforeAll(async () => {
       { queries: ["sock"], url: "/search?q=socks" },
       { queries: ["north"], url: "/search?q=south" },
       { queries: ["south"], url: "/search?q=north" },
+      { queries: ["spring"], url: "/search?q=autumn" },
+      { queries: ["autumn"], url: "/search?q=winter" },
+      { queries: ["winter"], url: "/search?q=spring" },
+      { queries: ["sale"], url: "/search?q=linen" },
+      { queries: ["home"], url: "/fr?from=search" },
     ],
   });
   await send("POST", "rules/publish", { version });
@@ -393,15 +398,28 @@ it("lets the shopper go to a product while Primrow does not answer", async () =>
   await page.waitForURL(`${shop.url}/products/linen-shirt`);
   expect(loads).toEqual(["/collections/summer", "/products/linen-shirt"]);
 
+  // This link does not leave the page, for example because it gives a file.
+  await context.route("**/file", (route) => route.fulfill({ status: 204 }));
+  theme.layout = theme.layout.replace("{block}", `<a href="/file">File</a>{block}`);
+  await context.unroute(`${server.url}/**`);
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  await context.route(`${server.url}/**`, () => {});
+  await page.getByRole("combobox").selectOption("price_asc");
+  await link("File").click();
+  await waitForTitles(shopify(1), { timeout: 15_000 });
+  expect(page.url()).toContain("sort=price_asc");
+
   // A theme can also remove the block.
   await context.unroute(`${server.url}/**`);
   await go("/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   await context.route(`${server.url}/**`, () => {});
   await page.getByRole("combobox").selectOption("price_asc");
+  loads = [];
   await page.locator("primrow-results").evaluate((one) => one.remove());
   await pause(500);
-  expect(loads).toHaveLength(3);
+  expect(loads).toEqual([]);
 });
 
 it("tells that no product has all the words, and shows a page in place of products", async () => {
@@ -423,17 +441,32 @@ it("tells that no product has all the words, and shows a page in place of produc
   theme.root = "/fr";
   await go("/fr/search?q=delivery");
   await page.waitForURL(`${shop.url}/fr/pages/delivery`);
+  await go("/fr/search?q=home");
+  await page.waitForURL(`${shop.url}/fr?from=search`);
   await go("/fr/collections/summer");
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   expect(await link("Linen shirt").getAttribute("href")).toMatch(/\d\/fr\/products\/linen-shirt$/);
 });
 
+it("goes to a different search, also from that search", async () => {
+  const linen = ["Linen shirt", "Linen shirt blue"];
+  await go("/search?q=linen");
+  await waitForTitles(linen);
+  await page.evaluate(() => location.assign("/search?q=sale"));
+  await vi.waitFor(() => expect(loads).toHaveLength(3), WAIT);
+  await waitForTitles(linen);
+  expect(page.url()).toBe(`${shop.url}/search?q=linen`);
+});
+
 it("does not go to a page again and again", async () => {
+  // A theme can hide the last address from the script.
+  theme.layout = theme.layout.replace("<meta", `<meta name="referrer" content="origin"><meta`);
   for (const [words, count, last] of [
     ["loop", 1, "loop"],
     ["loop&sort=price_asc", 1, "loop&sort=price_asc"],
     ["sock", 2, "socks"],
     ["north", 2, "south"],
+    ["spring", 3, "winter"],
   ] as const) {
     loads = [];
     await go(`/search?q=${words}`).catch(() => {});
@@ -443,6 +476,19 @@ it("does not go to a page again and again", async () => {
     expect(loads).toHaveLength(count);
     expect(page.url()).toBe(`${shop.url}/search?q=${last}`);
   }
+  // A browser can refuse to keep data.
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      get() {
+        throw new Error("Refused");
+      },
+    });
+  });
+  loads = [];
+  await go("/search?q=north");
+  await page.locator("[data-state=ready]").waitFor();
+  await pause(300);
+  expect(loads).toHaveLength(1);
 });
 
 it("shows the products of Shopify for a tag, a vendor and a type", async () => {
@@ -521,12 +567,16 @@ it("shows the next page of Shopify when Primrow stops while the shopper is on th
   await pause(500);
   expect(loads).toHaveLength(1);
   expect(requests).toHaveLength(2);
+  // The browser does not load the page again for an address with "#", but the script must.
+  await page.goBack();
+  expect(page.url()).toContain("#main");
+  await waitForTitles(shopify(1), { timeout: 10_000 });
 });
 
 it("loads the page one time when the script is late and Primrow does not answer", async () => {
   await context.route(`${server.url}/**`, () => {});
   await context.route("**/assets/primrow-results.js", async (route) => {
-    await pause(1000);
+    await pause(1500);
     await route.continue();
   });
   const end = page.waitForEvent("requestfailed", (one) => one.url().startsWith(server.url));
@@ -540,7 +590,7 @@ it("loads the page one time when the script is late and Primrow does not answer"
   // The answer comes when the shopper sees the products of Shopify. They must not change then.
   await context.unroute(`${server.url}/**`);
   await context.route(`${server.url}/**`, async (route) => {
-    await pause(1800);
+    await pause(1400);
     await route.continue();
   });
   const answer = page.waitForEvent("requestfinished", (one) => one.url().startsWith(server.url));

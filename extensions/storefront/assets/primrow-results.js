@@ -10,6 +10,8 @@ const MAX_PRODUCTS = 10_000;
 const WIDTHS = [200, 400, 600, 900];
 /** The shopper sees these immediately, so the browser must not wait to load them. */
 const FIRST_IMAGES = 4;
+/** After this time, a click on a link did not leave the page. The link was for a file, for example. */
+const LEAVE_MS = 5000;
 
 /** @param {string} address @param {number} width */
 function resize(address, width) {
@@ -21,16 +23,30 @@ function resize(address, width) {
 /** The address without the part after "#", because that part does not change the products. */
 const here = () => location.pathname + location.search;
 
+/** The searches that had a redirect in the last seconds. */
+const TRAIL = "primrow:redirects";
+const TRAIL_MS = 10_000;
+
 /**
- * Tells if a redirect has no end: it goes to the same search, or back to the search before it.
+ * Tells if a redirect from one search to a different one has no end.
  *
  * @param {URL} target
  * @param {URL} search The address of this page.
  */
-function isEndless({ origin, pathname, searchParams }, search) {
-  if (origin !== search.origin || pathname !== search.pathname) return false;
-  const before = document.referrer ? [new URL(document.referrer)] : [];
-  return [search, ...before].some((one) => one.searchParams.get("q") === searchParams.get("q"));
+function isEndless(target, search) {
+  if (target.origin !== search.origin || target.pathname !== search.pathname) return false;
+  const [to, from] = [target, search].map((one) => one.searchParams.get("q"));
+  try {
+    /** @type {[string, number][]} */
+    const all = JSON.parse(sessionStorage.getItem(TRAIL) ?? "[]");
+    const trail = all.filter(([, time]) => Date.now() - time < TRAIL_MS);
+    trail.push([from ?? "", Date.now()]);
+    sessionStorage.setItem(TRAIL, JSON.stringify(trail));
+    return trail.some(([one]) => one === to);
+  } catch {
+    // A browser that keeps no data cannot find a circle, so the shopper sees the products.
+    return true;
+  }
 }
 
 export class PrimrowResults extends HTMLElement {
@@ -65,6 +81,7 @@ export class PrimrowResults extends HTMLElement {
     this.#request.abort();
     // An element that is not on the page must not load the page again.
     this.#request = new AbortController();
+    this.removeAttribute("aria-busy");
   }
 
   /**
@@ -123,8 +140,12 @@ export class PrimrowResults extends HTMLElement {
     } catch (error) {
       if (this.#request !== request) return false;
       console.error(error);
-      // The shopper selected a different page while Primrow did not answer.
-      return isLeaving ? false : this.#useShopify();
+      // The shopper selected a different page. To load this page again would cancel that click.
+      if (isLeaving && this.#wanted !== this.#page) {
+        setTimeout(() => this.#request === request && this.#useShopify(), LEAVE_MS);
+        return false;
+      }
+      return this.#useShopify();
     } finally {
       clearTimeout(timer);
       // This also removes the listener.
@@ -232,10 +253,11 @@ export class PrimrowResults extends HTMLElement {
    * @param {string} address
    */
   #translate(address) {
-    const { root = "/" } = this.dataset;
-    const hasLanguage =
-      !/^\/(?!\/)/.test(address) || /^\/[a-z]{2}(-[a-z]{2})?(\/|$)/i.test(address);
-    return new URL(hasLanguage ? address : root.replace(/\/$/, "") + address, location.href);
+    const root = (this.dataset.root ?? "").replace(/\/$/, "");
+    const isPath = /^\/(?!\/)/.test(address);
+    const hasRoot = address.startsWith(root) && /^([/?#]|$)/.test(address.slice(root.length));
+    const hasLanguage = hasRoot || /^\/[a-z]{2}(-[a-z]{2})?([/?#]|$)/i.test(address);
+    return new URL(isPath && !hasLanguage ? root + address : address, location.href);
   }
 
   /** @param {string} currency */
