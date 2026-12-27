@@ -2,6 +2,7 @@ import { createCatalog, migrate, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
+import { ShopifyError } from "./api.ts";
 import type { CollectionOrders } from "./collection-order.ts";
 import { readMerchantOrders, updateMerchantOrder } from "./collection-order.ts";
 import { migrations } from "./index.ts";
@@ -116,6 +117,72 @@ it("does the last request of the merchant after a slow check", async () => {
     await vi.waitFor(() => expect(calls.order).toHaveLength(2), SOON);
     await vi.waitFor(async () => expect(await shop.state()).toBe("written"), SOON);
     expect(calls.restore).toHaveLength(1);
+  });
+});
+
+it("does not trust an old check after the merchant turned the order off and on", async () => {
+  const shop = await addShop();
+  const slow = Promise.withResolvers<string[]>();
+  let checks = 0;
+  const orderOf = async () => (++checks === 2 ? slow.promise : ["1", "2"]);
+  const restore = async () => {
+    await pool.query("delete from shopify_collection_order where not is_wanted");
+    return true;
+  };
+  const setDue = () => pool.query("update shopify_collection_order set due_at = now()");
+  await kept.start(shop.storeId, "1");
+  await withJob({ orderOf, restore }, async (calls) => {
+    await vi.waitFor(async () => expect(await shop.state()).toBe("written"), SOON);
+    // The second check finds the same order, but it is slow.
+    await setDue();
+    await vi.waitFor(() => expect(checks).toBe(2), SOON);
+    await kept.stop(shop.storeId, "1");
+    await vi.waitFor(async () => expect(await shop.state()).toBeUndefined(), SOON);
+    await kept.start(shop.storeId, "1");
+    await pool.query("update shopify_collection_order set due_at = now() + interval '1 hour'");
+    slow.resolve(["1", "2"]);
+    await vi.waitFor(async () => expect(await shop.wait()).toBeLessThan(3000), SOON);
+    await setDue();
+    await vi.waitFor(() => expect(calls.order).toHaveLength(2), SOON);
+  });
+});
+
+it("writes our order again after a part of the old one", async () => {
+  const shop = await addShop();
+  const restore = () => Promise.reject(new ShopifyError("Shopify did not answer"));
+  await kept.start(shop.storeId, "1");
+  await withJob({ restore }, async (calls) => {
+    await vi.waitFor(async () => expect(await shop.state()).toBe("written"), SOON);
+    await kept.stop(shop.storeId, "1");
+    await vi.waitFor(() => expect(calls.restore).not.toHaveLength(0), SOON);
+    await kept.start(shop.storeId, "1");
+    await vi.waitFor(() => expect(calls.order).toHaveLength(2), SOON);
+  });
+});
+
+it("tries again when a change without an answer cannot arrive now", async () => {
+  const shop = await addShop();
+  await kept.start(shop.storeId, "1");
+  // After many failures, the pause is 10 minutes.
+  const set = (sentAt: string) =>
+    pool.query(
+      `update shopify_collection_order set attempts = 12, due_at = now(),
+         sent_at = now() - $1::interval`,
+      [sentAt],
+    );
+  const order = () => Promise.reject(new ShopifyError("The order is not sure"));
+  await withJob({ order }, async (calls) => {
+    for (const [sentAt, from, to] of [
+      ["8 minutes", 100, 125],
+      ["11 minutes", 500, 601],
+    ] as const) {
+      const { length } = calls.order;
+      await set(sentAt);
+      await vi.waitFor(() => expect(calls.order).toHaveLength(length + 1), SOON);
+      await vi.waitFor(async () => expect(await shop.wait()).toBeGreaterThan(61), SOON);
+      expect(await shop.wait()).toBeGreaterThan(from);
+      expect(await shop.wait()).toBeLessThan(to);
+    }
   });
 });
 
