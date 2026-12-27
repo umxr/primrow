@@ -177,6 +177,11 @@ describe("with a false engine", () => {
       turns = 0;
       await expect(search(last), `${last} turns`).rejects.toThrow("no turn");
     }
+    const rules = { pin: [], hide: [], bury: [], boost: [{ by: "id" as const, values: ["1"] }] };
+    const mark = engine.markRules(randomUUID() as StoreId, { ids: ["1"], rules }, () =>
+      Promise.reject(new Error("no turn")),
+    );
+    await expect(mark).rejects.toThrow("no turn");
   });
 
   it("does not wait for the texts that a different shopper asks for", async () => {

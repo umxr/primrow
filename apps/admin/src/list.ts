@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type Draft,
+  hiddenBy,
+  joinRules,
+  type List,
+  type ListRules,
+  type Rule,
+  splitRules,
+} from "./rules.ts";
+import { type CallServer, ServerError } from "./server.ts";
+
+export interface Market {
+  id: string;
+  currency: string;
+  countries: string[];
+}
+export interface StoreFacts {
+  locale: string;
+  markets: Market[];
+}
+
+export interface Product {
+  id: string;
+  title: string;
+  image?: { url: string };
+  available: boolean;
+  price?: { min: string; max: string; currency: string };
+  /** The action of a rule that gives the product its place. */
+  rule?: "pin" | "boost" | "bury";
+}
+export interface Preview {
+  products: Product[];
+  total: number;
+  partial?: true;
+  redirect?: string;
+  filters?: { filter: string; values?: { value: string }[] }[];
+  draft: { version: number; rules: number[] };
+}
+export interface NamedProduct {
+  id: string;
+  title: string;
+  isPublished: boolean;
+}
+
+/** What a person wants to see. */
+export interface Wanted {
+  list: List;
+  market: string;
+  pages: number;
+}
+
+/** The products and the rules of one version of the draft. */
+export interface View extends Omit<Preview, "draft" | "filters"> {
+  wanted: Wanted;
+  draft: Draft;
+  rules: ListRules;
+  /** The products of the own rule that are not in the list. */
+  others: Map<string, NamedProduct>;
+  /** The values that the products of the list have, for example those of "vendor". */
+  values: Record<string, string[]>;
+}
+
+const PAGE_SIZE = 100;
+/** The server gives no products after this one. */
+const MAX_PRODUCTS = 10_000;
+const MAX_NAMED = 100;
+const MAX_PINNED = 50;
+/** A different person can save between two answers of the server. */
+const MAX_TRIES = 3;
+export const COUNTED = ["vendor", "tag", "type"];
+
+export const hasMore = ({ products, total, wanted }: View) =>
+  products.length < total && wanted.pages * PAGE_SIZE < MAX_PRODUCTS;
+
+async function readNames(callServer: CallServer, ids: string[]) {
+  const names = new Map<string, NamedProduct>();
+  for (let start = 0; start < ids.length; start += MAX_NAMED) {
+    const query = new URLSearchParams(
+      ids.slice(start, start + MAX_NAMED).map((id) => ["id", id] as [string, string]),
+    );
+    const path = `/v1/products?${query}`;
+    const { products } = await callServer<{ products: NamedProduct[] }>("GET", path);
+    for (const product of products) names.set(product.id, product);
+  }
+  return names;
+}
+
+async function readView(callServer: CallServer, locale: string, wanted: Wanted): Promise<View> {
+  const { list, market, pages } = wanted;
+  const query = new URLSearchParams({ locale, market, limit: String(PAGE_SIZE) });
+  if ("text" in list) query.set("q", list.text);
+  const path =
+    "text" in list ? "search" : `collections/${encodeURIComponent(list.collection)}/products`;
+  const counts = COUNTED.map((name) => `&count=${name}`).join("");
+  const readPage = (page: number) =>
+    callServer<Preview>(
+      "GET",
+      `/v1/preview/${path}?${query}&page=${page}${page === 1 ? counts : ""}`,
+    );
+
+  for (let tries = 0; tries < MAX_TRIES; tries++) {
+    const [draft, first] = await Promise.all([
+      callServer<Draft>("GET", "/v1/rules/draft"),
+      readPage(1),
+    ]);
+    const all = [first];
+    // One after the other, because the server limits the searches of one store at the same time.
+    for (let page = 2; page <= pages && (page - 1) * PAGE_SIZE < first.total; page++) {
+      all.push(await readPage(page));
+    }
+    if (all.some((preview) => preview.draft.version !== draft.version)) continue;
+
+    const { draft: used, filters = [], ...rest } = first;
+    const rules = splitRules(draft.rules, used.rules, list);
+    const products = all.flatMap((preview) => preview.products);
+    const inList = new Set(products.map(({ id }) => id));
+    const missing = [...(rules.own.pin ?? []), ...hiddenBy(rules.own)].filter(
+      (id) => !inList.has(id),
+    );
+    const others = await readNames(callServer, missing);
+    const values = Object.fromEntries(
+      filters.map(({ filter, values = [] }) => [
+        filter.replace(/^filter\./, ""),
+        values.map(({ value }) => value),
+      ]),
+    );
+    return { ...rest, products, wanted, draft, rules, others, values };
+  }
+  throw new Error("The rules change too often now. Try again.");
+}
+
+/**
+ * Shows a list and saves each change of its own rule. The requests go one after the other, because
+ * each save names the version that the save before it made.
+ */
+export function useList(callServer: CallServer, locale: string, wanted: Wanted | undefined) {
+  const [view, setView] = useState<View>();
+  /** The own rule with changes that `view` does not have yet. */
+  const [changed, setChanged] = useState<Rule>();
+  const [error, setError] = useState<string>();
+  const [waiting, setWaiting] = useState(0);
+
+  // The work in the queue needs the values of its own time, and not those of a render.
+  const queue = useRef(Promise.resolve());
+  const newest = useRef<{ wanted?: Wanted | undefined; own?: Rule | undefined; unsaved: boolean }>({
+    unsaved: false,
+  });
+  const version = useRef(0);
+  const failures = useRef(0);
+
+  const enqueue = useCallback((work: () => Promise<void>) => {
+    setWaiting((count) => count + 1);
+    queue.current = queue.current
+      .then(work)
+      .catch((error: Error) => setError(error.message))
+      .finally(() => setWaiting((count) => count - 1));
+  }, []);
+
+  const load = useCallback(async () => {
+    const { wanted } = newest.current;
+    if (!wanted) return;
+    const next = await readView(callServer, locale, wanted);
+    // A later request in the queue brings the state that the person waits for.
+    if (newest.current.wanted !== wanted || newest.current.unsaved) return;
+    version.current = next.draft.version;
+    newest.current.own = undefined;
+    setView(next);
+    setChanged(undefined);
+  }, [callServer, locale]);
+
+  useEffect(() => {
+    newest.current.wanted = wanted;
+    if (!wanted) return;
+    setError(undefined);
+    enqueue(load);
+  }, [wanted, enqueue, load]);
+
+  function change(edit: (rule: Rule) => Rule) {
+    if (!view) return;
+    const before = newest.current.own ?? view.rules.own;
+    const own = edit(before);
+    if (own === before) return;
+    if ((own.pin?.length ?? 0) > MAX_PINNED) {
+      setError(`A list can have ${MAX_PINNED} pinned products at most.`);
+      return;
+    }
+    newest.current.own = own;
+    newest.current.unsaved = true;
+    setChanged(own);
+    setError(undefined);
+    enqueue(async () => {
+      // A later change contains this one, or an earlier one failed.
+      if (newest.current.own !== own) return;
+      const { version: _, published: __, ...rest } = view.draft;
+      const rules = joinRules({ ...view.rules, own });
+      try {
+        const data = { ...rest, rules, basedOn: version.current };
+        version.current = (await callServer<Draft>("PUT", "/v1/rules/draft", data)).version;
+      } catch (error) {
+        failures.current++;
+        newest.current = { ...newest.current, own: undefined, unsaved: false };
+        setChanged(undefined);
+        // Also when only the answer is lost, because the server can have saved the change.
+        await load().catch(() => {});
+        throw isStale(error)
+          ? new Error(
+              "A different person changed the rules at the same time, so your last change is not saved. The list now has the rules of this person.",
+            )
+          : error;
+      }
+      if (newest.current.own !== own) return;
+      newest.current.unsaved = false;
+      await load();
+    });
+  }
+
+  function publish() {
+    const before = failures.current;
+    setError(undefined);
+    enqueue(async () => {
+      // The person wanted to publish a change that the server did not save.
+      if (failures.current !== before) return;
+      try {
+        await callServer("POST", "/v1/rules/publish", { version: version.current });
+      } catch (error) {
+        if (!isStale(error)) throw error;
+        await load();
+        throw new Error(
+          "A different person changed the rules, so nothing is published. Look at the list, then publish again.",
+        );
+      }
+      await load();
+    });
+  }
+
+  return {
+    view: view && { ...view, rules: { ...view.rules, own: changed ?? view.rules.own } },
+    isPublished: view !== undefined && !changed && view.draft.published,
+    /** Without a rule, there is nothing to publish. */
+    canPublish:
+      changed !== undefined ||
+      (view !== undefined && !view.draft.published && view.draft.version > 0),
+    error,
+    isBusy: waiting > 0,
+    change,
+    publish,
+  };
+}
+
+const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;

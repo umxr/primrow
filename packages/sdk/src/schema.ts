@@ -1957,11 +1957,23 @@ export interface components {
             synonyms?: components["schemas"]["Synonym"][];
         };
         Preview: components["schemas"]["SearchResults"] & {
+            /** @description The draft that gave this list */
+            draft: {
+                /**
+                 * @description The rules that operate in this list, as places in the `rules` of the draft. The first place is 0
+                 * @example [
+                 *       0,
+                 *       3
+                 *     ]
+                 */
+                rules: number[];
+                version: number;
+            };
             products?: components["schemas"]["PreviewProduct"][];
         };
         PreviewProduct: components["schemas"]["Product"] & {
             /**
-             * @description The action of the draft that gives the product its place. Absent when it has none
+             * @description The action of the draft for the product. It gives the product its place, but not in an order by price. Absent when it has none
              * @enum {string}
              */
             rule?: "pin" | "bury" | "boost";
@@ -2106,7 +2118,7 @@ export interface components {
              * @example en
              */
             locale: string;
-            /** @description The first market also has the shoppers from all countries that are in no market */
+            /** @description When the platform has a market for all other countries, it is the first one. A new market can have no products until the import is complete */
             markets: {
                 /**
                  * @example [

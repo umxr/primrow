@@ -262,12 +262,18 @@ export const ruleSetShape = {
 export const RULES_DESCRIPTION =
   "Pinned products are first, then boosted, then normal, then buried. In each group, the products keep their usual order. For a product with more than one action, the first of these wins: hide, pin, bury, boost. When two rules pin products, those of the first rule are first. A shopper who sorts by price gets the products of the rules, in the order of the price.";
 
+/** All rules of one list together. */
+export interface ActiveListRules extends ListRules {
+  /** The places of these rules in the rule set. */
+  places: number[];
+}
+
 /** The rules in a form that answers a search fast. */
 export interface ActiveRules {
   version: number;
   /** Gives undefined for a list without a rule. */
-  forText(text: string, locale: string): ListRules | undefined;
-  forCollection(id: string): ListRules | undefined;
+  forText(text: string, locale: string): ActiveListRules | undefined;
+  forCollection(id: string): ActiveListRules | undefined;
   /** The address of a page for this text. */
   redirectFor(text: string, locale: string): string | undefined;
   /** Absent when the store has none. */
@@ -290,9 +296,10 @@ export function activate(
     ),
   );
   // The lists of a rule share its content, because a rule can have many lists and many products.
-  const lists = new Map<string, ListRules[]>();
-  for (const rule of rules) {
-    const own: ListRules = {
+  const lists = new Map<string, ActiveListRules[]>();
+  for (const [place, rule] of rules.entries()) {
+    const own: ActiveListRules = {
+      places: [place],
       hide: toTargets(rule.hide),
       pin: rule.pin ?? [],
       bury: toTargets(rule.bury),
@@ -304,10 +311,11 @@ export function activate(
       else lists.set(list, [own]);
     }
   }
-  const find = (list: string): ListRules | undefined => {
+  const find = (list: string): ActiveListRules | undefined => {
     const all = lists.get(list);
     return (
       all && {
+        places: all.flatMap(({ places }) => places),
         hide: all.flatMap(({ hide }) => hide),
         pin: [...new Set(all.flatMap(({ pin }) => pin))],
         bury: all.flatMap(({ bury }) => bury),
