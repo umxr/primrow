@@ -246,6 +246,9 @@ main > .draft {
   border-bottom: 1px solid #ebebeb;
   overflow-wrap: anywhere;
 }
+.history .buttons {
+  flex-wrap: wrap;
+}
 :is(.filters, .history) h3 {
   margin: 0;
 }

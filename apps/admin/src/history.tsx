@@ -175,18 +175,20 @@ export function History({ callServer, canEdit, people }: HistoryProps) {
                 <time dateTime={publishedAt}>{timeOf(publishedAt)}</time>
                 {place === 0 && <span className="tag">Shoppers have this version</span>}
                 {canEdit && place > 0 && (
-                  <button
-                    type="button"
-                    onKeyDown={ignoreHeldKey}
-                    onClick={(event) => restore(version, event)}
-                  >
-                    {isSelected ? "Confirm: bring" : "Bring"} version {version} back
-                  </button>
-                )}
-                {isSelected && (
-                  <button type="button" onClick={() => setSelected(undefined)}>
-                    Keep the rules
-                  </button>
+                  <div className="buttons">
+                    <button
+                      type="button"
+                      onKeyDown={ignoreHeldKey}
+                      onClick={(event) => restore(version, event)}
+                    >
+                      {isSelected ? "Confirm: bring" : "Bring"} version {version} back
+                    </button>
+                    {isSelected && (
+                      <button type="button" onClick={() => setSelected(undefined)}>
+                        Keep the rules
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {isSelected && (
