@@ -661,6 +661,147 @@ it("lets a developer replace the card and the full list", async () => {
   expect(requests).toEqual([]);
 });
 
+/** A theme with a search field on each page, in a menu that cuts its content. */
+const withSearch = () => {
+  theme.layout = usual.layout.replace(
+    "<main>",
+    `<div style="overflow: hidden; height: 3em">
+      <form action="${theme.root.replace(/\/$/, "")}/search">
+        <input type="search" name="q" aria-label="Recherche">
+        <input type="hidden" name="type" value="product">
+      </form>
+    </div>{embed}<main>`,
+  );
+};
+const field = () => page.locator("input[name=q]");
+const options = () => page.getByRole("listbox", { name: "Suggestions" }).getByRole("option");
+const waitForOptions = (expected: string[]) =>
+  vi.waitFor(async () => {
+    const all = await options().allInnerTexts();
+    expect(all.map((one) => one.replace(/\s+/g, " ").trim())).toEqual(expected);
+  }, WAIT);
+const LINEN = ["Linen shirt 1 234,50 €", "Linen shirt blue 99,00 € 120,00 € Épuisé"];
+const SHOW_ALL = "Afficher tous les résultats";
+
+it("suggests products while the shopper writes", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().pressSequentially("lin", { delay: 20 });
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  expect(await field().getAttribute("role")).toBe("combobox");
+  expect(await field().getAttribute("aria-expanded")).toBe("true");
+  // One request for the products of the page. A fast person does not send one for each letter.
+  expect(requests.filter((one) => one.includes("/autocomplete")).length).toBeLessThan(3);
+
+  // The keyboard moves in the list, and the text of the shopper stays.
+  await field().press("ArrowDown");
+  await field().press("ArrowDown");
+  const active = page.getByRole("option", { selected: true });
+  expect(await active.count()).toBe(1);
+  expect(await active.innerText()).toContain("Linen shirt blue");
+  expect(await field().getAttribute("aria-activedescendant")).toBe(await active.getAttribute("id"));
+  expect(await field().inputValue()).toBe("lin");
+  await field().press("ArrowUp");
+  await field().press("ArrowUp");
+  expect(await active.innerText()).toContain(SHOW_ALL);
+  await field().press("Escape");
+  await waitForOptions([]);
+  expect(await field().getAttribute("aria-expanded")).toBe("false");
+  expect(await field().inputValue()).toBe("lin");
+  await field().press("ArrowDown");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("ArrowDown");
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+});
+
+it("goes to all results, or to a product, with the mouse", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("linen");
+  await options().last().click();
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  theme.root = "/fr";
+  withSearch();
+  await go("/fr/collections/socks");
+  await field().fill("linen");
+  await options().nth(1).click();
+  await page.waitForURL(`${shop.url}/fr/products/linen-shirt-blue`);
+});
+
+it("keeps the search field usable without suggestions", async () => {
+  withSearch();
+  await go("/collections/socks");
+  // The usual search, when no suggestion is active.
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // No products, no text, and a click on a different place.
+  await field().fill("qqqqqqqq");
+  await waitForOptions([]);
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await field().fill(" ");
+  await waitForOptions([]);
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await page.getByRole("heading", { name: "Products" }).click();
+  await waitForOptions([]);
+
+  // An old answer that comes after a newer text.
+  await context.route(/autocomplete.*q=linen/, async (route) => {
+    await pause(600);
+    await route.continue().catch(() => {});
+  });
+  await field().fill("linen");
+  await pause(200);
+  await field().fill("scarf");
+  await waitForOptions([`${ATTACK} 98,00 €`, SHOW_ALL]);
+  await pause(600);
+  expect(await options().count()).toBe(2);
+  expect(await page.title()).toBe("Shop");
+
+  // Primrow does not answer.
+  await context.route(/autocomplete/, (route) => route.abort());
+  await field().fill("sock");
+  await waitForOptions([]);
+  await field().press("Enter");
+  await page.waitForURL(`${shop.url}/search?q=sock&type=product`);
+  theme.connection = undefined;
+  [requests] = [[]];
+  await go("/collections/socks");
+  await field().fill("linen");
+  await pause(500);
+  expect(requests).toEqual([]);
+});
+
+it("shows the suggestions in front of a small menu, also on a phone", async () => {
+  await context.close();
+  await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  withSearch();
+  await go("/collections/socks");
+  await field().tap();
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  const list = await page.getByRole("listbox").boundingBox();
+  const input = await field().boundingBox();
+  if (!list || !input) throw new Error("The list and the field must have a place");
+  expect(list.x).toBeGreaterThanOrEqual(0);
+  expect(list.x + list.width).toBeLessThanOrEqual(360);
+  expect(list.width).toBeGreaterThan(280);
+  expect(Math.abs(list.y - input.y - input.height)).toBeLessThan(12);
+  expect(list.height).toBeGreaterThan(150);
+  // A tap on a result operates in front of the theme.
+  await options().first().tap();
+  await page.waitForURL(`${shop.url}/products/linen-shirt`);
+});
+
 it("is small, usable on a phone, and has only files that Shopify accepts", async () => {
   await context.close();
   await open({ viewport: { width: 360, height: 740 }, hasTouch: true });

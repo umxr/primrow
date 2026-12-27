@@ -27,7 +27,7 @@ export interface Theme {
   root: string;
   /** What the merchant changed in the settings of the block. */
   settings: Record<string, unknown>;
-  /** The theme of the merchant. The block is at the place of `{block}`. */
+  /** The theme of the merchant. The products are at the place of `{block}`, and the suggestions of `{embed}`. */
   layout: string;
 }
 
@@ -109,14 +109,8 @@ export async function startTheme(theme: Theme) {
       }));
     const list = { size: 50, all };
     const current = () => list.all.slice((page - 1) * list.size, page * list.size);
-    const block = await readFile(join(EXTENSION, "blocks/results.liquid"), "utf8");
-    const schema = JSON.parse(/{% schema %}([\s\S]*){% endschema %}/.exec(block)?.[1] ?? "{}");
-    const settings = Object.fromEntries(
-      (schema.settings as { id?: string; default?: unknown }[]).map((one) => [one.id, one.default]),
-    );
-    const html = await engine.parseAndRender(block, {
+    const scope = {
       app: { metafields: { primrow: { connection: { value: theme.connection } } } },
-      block: { id: "1", settings: { ...settings, ...theme.settings }, shopify_attributes: "" },
       localization: {
         country: { iso_code: theme.country },
         language: { iso_code: theme.language },
@@ -147,9 +141,29 @@ export async function startTheme(theme: Theme) {
           }),
       page_number: page,
       shop_list: { list },
-    });
-    const styles = `<link rel="stylesheet" href="/assets/${schema.stylesheet}">`;
-    return theme.layout.replace("</head>", `${styles}</head>`).replace("{block}", () => html);
+    };
+    let html = theme.layout;
+    for (const [place, name] of [
+      ["{block}", "results"],
+      ["{embed}", "suggestions"],
+    ] as const) {
+      if (!html.includes(place)) continue;
+      const block = await readFile(join(EXTENSION, `blocks/${name}.liquid`), "utf8");
+      const schema = JSON.parse(/{% schema %}([\s\S]*){% endschema %}/.exec(block)?.[1] ?? "{}");
+      const settings = Object.fromEntries(
+        (schema.settings as { id?: string; default?: unknown }[]).map((one) => [
+          one.id,
+          one.default,
+        ]),
+      );
+      const content = await engine.parseAndRender(block, {
+        ...scope,
+        block: { id: "1", settings: { ...settings, ...theme.settings }, shopify_attributes: "" },
+      });
+      const styles = `<link rel="stylesheet" href="/assets/${schema.stylesheet}">`;
+      html = html.replace("</head>", `${styles}</head>`).replace(place, () => content);
+    }
+    return html;
   }
 
   const server = createServer(async (request, response) => {
