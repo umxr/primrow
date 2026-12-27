@@ -252,6 +252,84 @@ it("continues to read the state after an answer that failed", async () => {
   await button(TURN_ON).waitFor();
 }, 60_000);
 
+it("reads the state again when the server gives no answer", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.clock.install();
+  await shop.open();
+  await show("off");
+  let reads = 0;
+  await page.route("**/v1/collection-orders", (route) => {
+    // The first request stays open.
+    if (++reads > 1) return route.continue();
+  });
+  await button(TURN_ON).click();
+  await vi.waitFor(() => expect(reads).toBe(1), WAIT);
+  await page.clock.fastForward(15_000);
+  await told("alert", "The server does not answer");
+  await told("status", "Your theme shows the order of the published rules");
+  expect(await part().getByRole("alert").count()).toBe(0);
+}, 60_000);
+
+it("shows no failure when the server did the work, but its answer did not arrive", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  await show("off");
+  await page.route(
+    "**/v1/collection-orders/*",
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await button(TURN_ON).click();
+  await told("status", "Your theme shows the order of the published rules");
+  expect(await part().getByRole("alert").count()).toBe(0);
+
+  // A different person ends it, and the page does not know that.
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await vi.waitFor(async () => {
+    const answer = await shop.send("GET", "collection-orders");
+    expect(await answer.json()).toMatchObject({ collections: [] });
+  }, IN_TIME);
+  await button(TURN_OFF).click();
+  await button(TURN_ON).waitFor();
+  expect(await part().getByRole("alert").count()).toBe(0);
+}, 60_000);
+
+it("does not show an old state that arrives late", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.clock.install();
+  await shop.open();
+  await show("off");
+  await button(TURN_ON).click();
+  await told("status", "Your theme shows the order of the published rules");
+  const [isRead, late] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  await page.route(
+    "**/v1/collection-orders",
+    async (route) => {
+      const response = await route.fetch();
+      isRead.resolve();
+      await late.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.clock.fastForward(30_000);
+  await isRead.promise;
+  await button(TURN_OFF).click();
+  await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  const arrives = page.waitForResponse("**/v1/collection-orders");
+  late.resolve();
+  await arrives;
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await button(TURN_ON).isVisible()).toBe(true);
+}, 60_000);
+
 it("shows nothing when the server has no connection to Shopify", async () => {
   const shop = await newShop();
   await shop.open();
