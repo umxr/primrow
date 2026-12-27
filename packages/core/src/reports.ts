@@ -35,11 +35,13 @@ export interface ReportOptions {
 
 export interface Reports {
   read(storeId: StoreId, options: ReportOptions): Promise<SearchReport>;
-  /** Counts the new events, and deletes the totals that are too old. */
+  /** Counts the new events, forgets old rare texts, and deletes the totals that are too old. */
   refresh(): Promise<void>;
 }
 
 export const TOTAL_MONTHS = 25;
+/** A text with fewer uses can tell about one person, such as a name. */
+export const RARE_USES = 5;
 
 /** The day in UTC, also when the database has a different time zone. */
 const TODAY = "(now() at time zone 'UTC')::date";
@@ -105,6 +107,40 @@ const COUNT = `
   group by 1, 2, 3, 4, 5
   on conflict (store_id, day, market_id, text, currency) do update set amount = excluded.amount
   where old.amount <> excluded.amount`;
+
+/**
+ * Moves the numbers of the rare texts to the line without a text. This occurs when the events of a day
+ * are away, because the days before have no new count. The new days also tell if a text is rare.
+ */
+const FORGET_RARE = `
+  with rare as (
+    select store_id, text from search_total where text <> ''
+    group by 1, 2
+    having sum(searches + suggestions) < ${RARE_USES} and min(day) < ${TODAY} - ${EVENT_DAYS}
+  ), gone as (
+    delete from search_total using rare
+    where (search_total.store_id, search_total.text) = (rare.store_id, rare.text)
+      and day < ${TODAY} - ${EVENT_DAYS}
+    returning search_total.*
+  ), kept as (
+    insert into search_total as old
+      (store_id, day, market_id, text, searches, without_results, partial, suggestions, clicked, carted, ordered)
+    select store_id, day, market_id, '', sum(searches), sum(without_results), sum(partial),
+           sum(suggestions), sum(clicked), sum(carted), sum(ordered)
+    from gone group by 1, 2, 3
+    on conflict (store_id, day, market_id, text) do update set
+      (searches, without_results, partial, suggestions, clicked, carted, ordered) =
+        (old.searches + excluded.searches, old.without_results + excluded.without_results,
+         old.partial + excluded.partial, old.suggestions + excluded.suggestions,
+         old.clicked + excluded.clicked, old.carted + excluded.carted,
+         old.ordered + excluded.ordered)
+  )
+  insert into search_revenue as old (store_id, day, market_id, text, currency, amount)
+  select store_id, day, market_id, '', currency, sum(amount)
+  from gone join search_revenue using (store_id, day, market_id, text)
+  group by 1, 2, 3, 5
+  on conflict (store_id, day, market_id, text, currency)
+    do update set amount = old.amount + excluded.amount`;
 
 const NUMBERS = `
   coalesce(sum(searches), 0)::int as searches,
@@ -184,14 +220,17 @@ export const createReports = (pool: Pool): Reports => ({
       await lock.client.query(`begin; set local statement_timeout = '${MAX_COUNT_TIME}'`);
       // A visit can go past midnight, so the day before the last one can also have new actions. The
       // server deletes the oldest events during a day, and a new count of this day would be too small.
-      const { rows } = await lock.client.query<{ day: string }>(
-        `select to_char(greatest(max(day) - 1, ${TODAY} - ${EVENT_DAYS - 2}), 'YYYY-MM-DD') as day
+      const { rows } = await lock.client.query<{ day: string; isNewDay: boolean | null }>(
+        `select to_char(greatest(max(day) - 1, ${TODAY} - ${EVENT_DAYS - 2}), 'YYYY-MM-DD') as day,
+                max(day) < ${TODAY} as "isNewDay"
          from search_total`,
       );
       await lock.client.query(COUNT, [rows[0]?.day]);
       await lock.client.query(
         `delete from search_total where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
       );
+      // This reads all totals, and a text gets old only at midnight.
+      if (rows[0]?.isNewDay) await lock.client.query(FORGET_RARE);
       await lock.client.query("commit");
     } finally {
       await lock.release();

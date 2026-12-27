@@ -424,3 +424,78 @@ it("shows each day also when the clock of the database changes", async () => {
   expect(days.filter(({ searches }) => searches === 0)).toEqual([]);
   expect(total.searches).toBe(days.reduce((all, day) => all + day.searches, 0));
 });
+
+it("forgets a rare text after its events are away, but keeps its numbers", async () => {
+  await database.run("delete from search_total");
+  const [britain, france] = [gid("Market", 1), gid("Market", 2)];
+  type Total = [number, string, string, number, string?, string?];
+  const add = async (domain: string, totals: Total[]) => {
+    for (const [day, market, text, count, amount, currency = "GBP"] of totals) {
+      const place = `(select store_id from shopify_shop where domain = '${domain}'),
+        ${TODAY} - ${day}, '${market}', '${text}'`;
+      // Also the other numbers, because each one must move to its own place.
+      const numbers = [count, 2, 3, 0, 4, 5, 6].join(", ");
+      await database.run(`insert into search_total values (${place}, ${numbers})`);
+      if (!amount) continue;
+      await database.run(`insert into search_revenue values (${place}, '${currency}', ${amount})`);
+    }
+  };
+  await add("reports.myshopify.com", [
+    // 4 searches in 2 markets and on 2 days.
+    [91, britain, "ann smith", 2, "10.50"],
+    [91, france, "ann smith", 1],
+    [200, britain, "ann smith", 1, "1"],
+    [91, france, "eve smith", 1, "8", "EUR"],
+    // It is rare in each market, but not in all of them together.
+    [91, britain, "silk", 3],
+    [91, france, "silk", 2],
+    // One day can have more than one rare text, and searches without a text.
+    [91, britain, "bob smith", 1, "20"],
+    [91, britain, "", 7, "5"],
+    // The new days also count for the number of the searches.
+    [91, britain, "linen", 2, "3"],
+    [1, britain, "linen", 3],
+    [90, britain, "carol smith", 1],
+    [91, britain, "in two stores", 3],
+    // The new day of a rare text stays until its events are away.
+    [91, britain, "new again", 1],
+    [2, britain, "new again", 1],
+  ]);
+  // Each store has its own rare texts.
+  await add("reports-other.myshopify.com", [
+    [91, britain, "in two stores", 3],
+    [91, britain, "linen", 1],
+  ]);
+  // A suggestion is also a use of the text.
+  await add("reports.myshopify.com", [[91, britain, "wool", 3]]);
+  await database.run("update search_total set suggestions = 2 where text in ('wool', 'bob smith')");
+  const from = dayBefore(300);
+  const [before, days] = [
+    await read({ from }),
+    await read({ from: dayBefore(91), to: dayBefore(91) }),
+  ];
+
+  const restart = async () => {
+    await server.stop();
+    await server.start();
+  };
+  await restart();
+  const texts = async (store = shop) => (await read({ from }, store)).texts.map(({ text }) => text);
+  const left = ["linen", "silk", "wool", "carol smith", "new again"];
+  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
+  expect(await texts(other)).toEqual([]);
+  const { texts: _, ...after } = await read({ from });
+  expect(after).toMatchObject({ total: before.total, days: before.days });
+  expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
+  expect((await read({ from, market: france })).total.searches).toBe(4);
+  expect(days.total.revenue).toEqual([
+    { currency: "EUR", amount: "8" },
+    { currency: "GBP", amount: "38.50" },
+  ]);
+
+  // A second run changes nothing.
+  await add("reports.myshopify.com", [[92, britain, "dan smith", 1]]);
+  await restart();
+  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
+  expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
+});
