@@ -10,10 +10,13 @@ export PRIMROW_PORT=0
 compose() { docker compose -p "$project" -f compose.yaml "$@"; }
 cleanup() {
   code=$?
-  if [ "$code" -ne 0 ]; then compose logs --tail 40 || true; fi
+  if [ "$code" -ne 0 ]; then
+    compose logs --tail 40 || true
+    docker logs --tail 40 "$project-demo" || true
+  fi
   docker rm --force "$project-demo" >/dev/null 2>&1 || true
   compose down --volumes --rmi local --timeout 5 >/dev/null 2>&1 || true
-  docker rmi "$project-demo" >/dev/null 2>&1 || true
+  docker rmi "$project-demo" "$project-seed" >/dev/null 2>&1 || true
   exit "$code"
 }
 trap cleanup EXIT
@@ -40,22 +43,32 @@ for type in latency cpu memory; do
 done
 
 # The demo, as its guide tells. The first image makes the store, because the pages need its key.
-demo() { docker run --rm --network "${project}_default" "$@"; }
-build_demo() { docker build -q -f apps/demo/Dockerfile -t "$project-demo" "$@" . >/dev/null; }
-build_demo
-settings="$(demo -e DATABASE_URL=postgres://primrow:primrow@postgres:5432/primrow \
-  "$project-demo" node apps/demo/seed.ts)"
-key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' <<<"$settings")"
-build_demo --build-arg VITE_PRIMROW_URL=http://server:3000 --build-arg "VITE_PRIMROW_KEY=$key"
-demo --detach --name "$project-demo" "$project-demo" >/dev/null
+build_demo() { docker build -q -f apps/demo/Dockerfile -t "$1" "${@:2}" . >/dev/null; }
+in_demo() { docker exec "$project-demo" node -e "$1"; }
+build_demo "$project-seed"
+settings="$(docker run --rm --network "${project}_default" \
+  -e DATABASE_URL=postgres://primrow:primrow@postgres:5432/primrow \
+  "$project-seed" node apps/demo/seed.ts)"
+setting() { sed -n "s/^$1=//p" <<<"$settings"; }
+build_demo "$project-demo" --build-arg VITE_PRIMROW_URL=http://server:3000 \
+  --build-arg "VITE_PRIMROW_KEY=$(setting VITE_PRIMROW_KEY)"
+docker run --detach --name "$project-demo" --network "${project}_default" \
+  -e "PRIMROW_SECRET_KEY=$(setting PRIMROW_SECRET_KEY)" "$project-demo" >/dev/null
 found=""
 for _ in $(seq 30); do
-  found="$(docker exec "$project-demo" node -e \
-    "fetch('http://127.0.0.1:3001/search').then(r=>r.text()).then(t=>console.log(/110 products/.exec(t)?.[0]),()=>{})")"
-  if [ "$found" = "110 products" ]; then break; fi
+  found="$(in_demo "
+    const url = 'http://127.0.0.1:3001';
+    const page = await (await fetch(url + '/search?q=coffee')).text();
+    const script = await fetch(url + /\/assets\/[^\"]+\.js/.exec(page)[0]);
+    const body = JSON.stringify({ giftsFirst: false, choices: { 'oak-coffee-table': 'pin' } });
+    const headers = { 'content-type': 'application/json' };
+    const rule = await fetch(url + '/rule?q=coffee', { method: 'POST', headers, body });
+    console.log(script.status, (await rule.json()).products[0].id);
+  " 2>/dev/null || true)"
+  if [ "$found" = "200 oak-coffee-table" ]; then break; fi
   sleep 1
 done
-expect "the demo shows its products" "110 products" "$found"
+expect "the demo shows its pages and uses a rule" "200 oak-coffee-table" "$found"
 
 compose stop --timeout 5 opensearch >/dev/null 2>&1
 expect "the system reports a stopped search engine" 503 "$(status "$url/readyz")"

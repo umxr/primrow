@@ -10,7 +10,18 @@ import { createRateLimiter } from "@primrow/server/src/rate-limiter.ts";
 import { Hono } from "hono";
 import { createRequestHandler } from "react-router";
 
+// Without them, each search or each rule fails, and only a visitor sees it.
+const { VITE_PRIMROW_URL: primrow = "", VITE_PRIMROW_KEY, PRIMROW_SECRET_KEY } = process.env;
+if (!URL.canParse(primrow) || !VITE_PRIMROW_KEY || !PRIMROW_SECRET_KEY) {
+  console.error(
+    "Set PRIMROW_SECRET_KEY, and build the demo with the address VITE_PRIMROW_URL and with VITE_PRIMROW_KEY.",
+  );
+  process.exit(1);
+}
+
 const MAX_RULE_BYTES = 10_000;
+/** A browser can keep a connection open without a request. */
+const MAX_STOP_MS = 5000;
 const trustedProxies = Number(process.env.TRUSTED_PROXIES || 0);
 /** All visitors share the limit of the secret key, so one visitor must not use all of it. */
 const limitRequests = createRateLimiter({ perSecond: 5, burst: 30 });
@@ -41,4 +52,9 @@ app.get("*", (c) => answer(c.req.raw));
 const server = serve({ fetch: app.fetch, port: Number(process.env.PORT || 3001) }, ({ port }) =>
   console.log(`The demo listens on port ${port}`),
 );
-for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => server.close());
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    server.close();
+    setTimeout(() => process.exit(0), MAX_STOP_MS).unref();
+  });
+}

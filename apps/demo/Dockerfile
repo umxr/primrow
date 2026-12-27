@@ -16,7 +16,9 @@ ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
 RUN pnpm --filter @primrow/demo build
 
 FROM base
-ENV NODE_ENV=production PORT=3001
+# The server examines them at its start.
+ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
+ENV NODE_ENV=production PORT=3001 VITE_PRIMROW_URL=$VITE_PRIMROW_URL VITE_PRIMROW_KEY=$VITE_PRIMROW_KEY
 RUN pnpm install --frozen-lockfile --prod --filter @primrow/demo...
 COPY --from=pages /app/apps/demo/build apps/demo/build
 USER node
