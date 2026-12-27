@@ -84,6 +84,7 @@ button.main:hover {
 }
 nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   margin: 1rem 0;
 }
@@ -135,13 +136,18 @@ p[role="status"] {
   font-weight: 400;
   white-space: nowrap;
 }
+.buttons {
+  display: flex;
+  gap: 0.4rem;
+}
 .bar {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
 }
-.bar button {
+.bar > button,
+.bar > .buttons {
   margin-left: auto;
 }
 .wide {
@@ -230,6 +236,43 @@ main > .draft {
 }
 .card :is(select, button) {
   scroll-margin-bottom: 1rem;
+}
+.filters > li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid #ebebeb;
+  overflow-wrap: anywhere;
+}
+.filters h3 {
+  margin: 0;
+}
+summary {
+  width: fit-content;
+  cursor: pointer;
+}
+fieldset {
+  min-width: 0;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.9rem 0.9rem;
+  border: 1px solid #c9c9c9;
+  border-radius: 0.5rem;
+}
+.values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+.values li {
+  padding: 0.1rem 0.2rem 0.1rem 0.6rem;
+  background: #ebebeb;
+  border-radius: 0.5rem;
+}
+.values button {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0 0.4rem;
+  background: none;
+  border-color: transparent;
 }
 .cards {
   display: grid;

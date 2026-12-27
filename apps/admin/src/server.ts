@@ -18,6 +18,10 @@ export class ServerError extends Error {
 /** A different person saved a newer version. */
 export const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;
 
+/** The server also names the place in the request, such as "redirects.1.url: ". */
+export const withoutPlace = (text: string) =>
+  text.replace(/^(rules|synonyms|redirects|filters)[^\s:]*: /, "");
+
 /** The browser gives only a technical text when there is no connection. */
 const ask = (path: string, init?: RequestInit) =>
   fetch(path, init).catch(() => {

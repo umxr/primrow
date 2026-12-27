@@ -1,0 +1,452 @@
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { useAnswer } from "./answer.ts";
+import {
+  canGroup,
+  changeGroups,
+  type Group,
+  kindOf,
+  labelOf,
+  type StoreFilter,
+  type useFilters,
+} from "./filters.ts";
+import type { Preview, StoreFacts } from "./list.ts";
+import type { CallServer } from "./server.ts";
+import { StickyBar } from "./sticky-bar.tsx";
+
+/** The limit of the server. */
+const MAX_FILTERS = 25;
+const KINDS = ["All products", "Options", "Metafields"];
+
+type FindNext = () => HTMLElement | null | undefined;
+/** An element with the focus can go away after a change. The next Tab key must not start at the top. */
+function useNextFocus() {
+  const next = useRef<FindNext>(undefined);
+  useLayoutEffect(() => {
+    next.current?.()?.focus();
+    next.current = undefined;
+  });
+  return (find: FindNext) => {
+    next.current = find;
+  };
+}
+
+interface AddFormProps {
+  onAdd: (read: (field: string) => string) => void;
+  children: ReactNode;
+}
+function AddForm({ onAdd, children }: AddFormProps) {
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    onAdd((field) => String(data.get(field)).trim());
+    form.reset();
+    // Not when "Save" adds the texts.
+    if (form.contains(document.activeElement)) form.querySelector("input")?.focus();
+  }
+  return (
+    <form onSubmit={add}>
+      {children}
+      <button type="submit">Add</button>
+    </form>
+  );
+}
+
+interface ChipsProps {
+  /** The key and the text of each entry. */
+  all: [key: string, text: string][];
+  group: string;
+  onRemove: ((key: string) => void) | undefined;
+}
+function Chips({ all, group, onRemove }: ChipsProps) {
+  if (all.length === 0) return null;
+  return (
+    <ul className="values">
+      {all.map(([key, text]) => (
+        <li key={key}>
+          <span>{text}</span>{" "}
+          {onRemove && (
+            <button
+              type="button"
+              aria-label={`Remove ${text} from ${group}`}
+              onClick={() => onRemove(key)}
+            >
+              ×
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface GroupFieldsProps {
+  group: Group;
+  canEdit: boolean;
+  /** The values of the products that are in no group. */
+  proposed: string[];
+  onChange: (edit: (group: Group) => Group) => void;
+  onRemove: () => void;
+}
+function GroupFields({ group, canEdit, proposed, onChange, onRemove }: GroupFieldsProps) {
+  const id = useId();
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const focusNext = useNextFocus();
+  const { value, labels = {}, values } = group;
+  const title = value.trim() || "New group";
+
+  const changeLabels = (edit: (labels: Record<string, string>) => Record<string, string>) =>
+    onChange(({ labels = {}, ...rest }) => {
+      const next = edit(labels);
+      return Object.keys(next).length > 0 ? { ...rest, labels: next } : rest;
+    });
+  const chips: ChipsProps = {
+    all: values.map((one) => [one, one]),
+    group: title,
+    onRemove: (one) => {
+      focusNext(() => fields.current?.querySelector<HTMLElement>("[name=value]"));
+      onChange((group) => ({ ...group, values: group.values.filter((other) => other !== one) }));
+    },
+  };
+  const languages: ChipsProps = {
+    all: Object.entries(labels).map(([locale, text]) => [locale, `${locale}: ${text}`]),
+    group: title,
+    onRemove: (locale) => {
+      focusNext(() => fields.current?.querySelector<HTMLElement>("[name=locale]"));
+      changeLabels(({ [locale]: _, ...others }) => others);
+    },
+  };
+  if (!canEdit) {
+    return (
+      <fieldset>
+        <legend>{title}</legend>
+        <Chips {...chips} onRemove={undefined} />
+        <Chips {...languages} onRemove={undefined} />
+      </fieldset>
+    );
+  }
+
+  return (
+    <fieldset ref={fields}>
+      <legend>{title}</legend>
+      <div className="bar">
+        <label>
+          Name{" "}
+          <input
+            name="name"
+            autoComplete="off"
+            maxLength={255}
+            value={value}
+            onChange={({ target: { value } }) => onChange((group) => ({ ...group, value }))}
+          />
+        </label>
+        <button
+          type="button"
+          aria-label={value.trim() ? `Remove the group ${title}` : "Remove the new group"}
+          onClick={onRemove}
+        >
+          Remove group
+        </button>
+      </div>
+      <Chips {...chips} />
+      <AddForm
+        onAdd={(read) =>
+          onChange((group) => ({
+            ...group,
+            values: [...new Set([...group.values, read("value")])],
+          }))
+        }
+      >
+        <label>
+          Value{" "}
+          <input
+            name="value"
+            required
+            pattern=".*\S.*"
+            autoComplete="off"
+            maxLength={255}
+            list={id}
+          />
+        </label>
+        <datalist id={id}>
+          {proposed.map((one) => (
+            <option key={one} value={one} />
+          ))}
+        </datalist>
+      </AddForm>
+      <Chips {...languages} />
+      <AddForm
+        onAdd={(read) => {
+          const [locale = ""] = Intl.getCanonicalLocales(read("locale"));
+          changeLabels((labels) => ({ ...labels, [locale]: read("text") }));
+        }}
+      >
+        <label>
+          Language{" "}
+          <input
+            name="locale"
+            required
+            autoComplete="off"
+            placeholder="fr"
+            size={6}
+            pattern="[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*"
+            title="The code of the language, such as fr or pt-BR"
+          />
+        </label>
+        <label>
+          Name in this language{" "}
+          <input name="text" required pattern=".*\S.*" autoComplete="off" maxLength={255} />
+        </label>
+      </AddForm>
+    </fieldset>
+  );
+}
+
+interface GroupsProps {
+  callServer: CallServer;
+  filter: StoreFilter;
+  canEdit: boolean;
+  onChange: (edit: (groups: Group[]) => Group[]) => void;
+}
+function Groups({ callServer, filter: { name, groups = [] }, canEdit, onChange }: GroupsProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const all = useRef<HTMLDetailsElement>(null);
+  const focusNext = useNextFocus();
+  const label = labelOf(name);
+
+  const { data: store } = useAnswer<StoreFacts>(
+    callServer,
+    isOpen && canEdit ? "/v1/store" : undefined,
+  );
+  const market = store?.markets[0]?.id;
+  const query = store && market && { locale: store.locale, market, limit: "1", count: name };
+  const { data, error } = useAnswer<Preview>(
+    callServer,
+    query ? `/v1/preview/search?${new URLSearchParams(query)}` : undefined,
+  );
+  // A product with the name of the group as its value is also in the group.
+  const used = new Set(groups.flatMap(({ value, values }) => [value, ...values]));
+  const proposed = (data?.filters?.[0]?.values ?? [])
+    .map(({ value }) => value)
+    .filter((value) => !used.has(value));
+
+  return (
+    <details ref={all} onToggle={({ currentTarget }) => setIsOpen(currentTarget.open)}>
+      <summary>
+        Groups of {label}
+        {groups.length > 0 && ` (${groups.length})`}
+      </summary>
+      <p className="detail">
+        Shoppers see a group as one value. For example, the group “Blue” has the values “Navy” and
+        “Sky”.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {groups.length === 0 && !canEdit && <p>This filter has no groups.</p>}
+      {groups.map((group, place) => (
+        <GroupFields
+          // A group has no other key, because its name can change.
+          key={place}
+          {...{ group, canEdit, proposed }}
+          onChange={(edit) =>
+            onChange((groups) => groups.map((one, index) => (index === place ? edit(one) : one)))
+          }
+          onRemove={() => {
+            focusNext(() => all.current?.querySelector("summary"));
+            onChange((groups) => groups.toSpliced(place, 1));
+          }}
+        />
+      ))}
+      {canEdit && (
+        <button
+          type="button"
+          aria-label={`Add a group to ${label}`}
+          onClick={() => {
+            focusNext(() =>
+              [...(all.current?.querySelectorAll<HTMLElement>("[name=name]") ?? [])].at(-1),
+            );
+            onChange((groups) => [...groups, { value: "", values: [] }]);
+          }}
+        >
+          Add a group
+        </button>
+      )}
+    </details>
+  );
+}
+
+interface FiltersProps extends ReturnType<typeof useFilters> {
+  callServer: CallServer;
+  canEdit: boolean;
+}
+
+/** Here a person selects the filters that shoppers get, their order and their groups. */
+export function Filters(props: FiltersProps) {
+  const { callServer, canEdit, filters, hasChanges, isSaved, error, setError } = props;
+  const { load, change, save, discard } = props;
+  const all = useRef<HTMLUListElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusNext = useNextFocus();
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const { data: available, error: errorOfNames } = useAnswer<{ filters: { name: string }[] }>(
+    callServer,
+    "/v1/filters/available",
+  );
+  const names = available?.filters.map(({ name }) => name);
+  const unused = names?.filter((name) => !filters?.some((filter) => filter.name === name)) ?? [];
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = String(new FormData(event.currentTarget).get("filter") ?? "");
+    if (!name || !filters) return;
+    if (filters.length >= MAX_FILTERS) {
+      setError(`A store can have ${MAX_FILTERS} filters at most.`);
+      return;
+    }
+    change((all) => [...all.filter((filter) => filter.name !== name), { name }]);
+  }
+  function move(name: string, step: -1 | 1, button: HTMLButtonElement) {
+    // The browser takes the focus away from an element that gets a different place.
+    focusNext(() => button);
+    change((all) => {
+      const from = all.findIndex((filter) => filter.name === name);
+      const [one, other] = [all[from], all[from + step]];
+      return one && other ? all.with(from, other).with(from + step, one) : all;
+    });
+  }
+
+  /** A text that the person wrote, but did not add, is also a change. */
+  function saveAll() {
+    for (const form of all.current?.querySelectorAll("form") ?? []) {
+      const texts = [...form.querySelectorAll("input")].map(({ value }) => value);
+      if (texts.every((text) => text === "")) continue;
+      // The browser shows its message only in an open part of the page.
+      const part = form.closest("details");
+      if (part) part.open = true;
+      if (!form.reportValidity()) return;
+      form.requestSubmit();
+    }
+    void save();
+  }
+
+  return (
+    <section aria-labelledby="filters">
+      <h2 id="filters" ref={heading} tabIndex={-1}>
+        Filters
+      </h2>
+      <p className="detail">
+        Shoppers make a list shorter with these filters. They get them in this order.
+      </p>
+      <StickyBar>
+        {error && <p role="alert">{error}</p>}
+        <p role="status" className={hasChanges ? "note" : ""}>
+          {hasChanges
+            ? "Your changes are not saved. Shoppers get them after you select “Save”."
+            : isSaved && "Saved. Shoppers get a change after 10 seconds at most."}
+        </p>
+        {canEdit && (
+          // With "disabled", a button would lose the focus after the person used it.
+          <div className="buttons">
+            <button
+              type="button"
+              aria-disabled={!hasChanges}
+              onClick={() => hasChanges && discard()}
+            >
+              Discard
+            </button>
+            <button type="button" className="main" aria-disabled={!hasChanges} onClick={saveAll}>
+              Save
+            </button>
+          </div>
+        )}
+      </StickyBar>
+      {!filters && !error && <p>Reading the filters…</p>}
+      {filters?.length === 0 && <p>Your store has no filters.</p>}
+      <ul aria-labelledby="filters" className="filters" ref={all}>
+        {filters?.map((filter, place) => {
+          const { name } = filter;
+          const label = labelOf(name);
+          return (
+            <li key={name}>
+              <div className="bar">
+                <h3>{label}</h3>
+                {names && !names.includes(name) && (
+                  <span className="detail">No product has this now.</span>
+                )}
+                {canEdit && (
+                  <div className="buttons">
+                    <button
+                      type="button"
+                      aria-label={`Move ${label} earlier`}
+                      aria-disabled={place === 0}
+                      onClick={({ currentTarget }) => place > 0 && move(name, -1, currentTarget)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move ${label} later`}
+                      aria-disabled={place === filters.length - 1}
+                      onClick={({ currentTarget }) =>
+                        place < filters.length - 1 && move(name, 1, currentTarget)
+                      }
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${label}`}
+                      onClick={() => {
+                        focusNext(() => heading.current);
+                        change((all) => all.filter((one) => one.name !== name));
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+              {canGroup(name) && (
+                <Groups
+                  {...{ callServer, filter, canEdit }}
+                  onChange={(edit) => change((all) => changeGroups(all, name, edit))}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {errorOfNames && <p role="alert">{errorOfNames}</p>}
+      {canEdit && filters && unused.length > 0 && (
+        <form onSubmit={add}>
+          <label>
+            Add a filter{" "}
+            <select name="filter">
+              {KINDS.map((kind) => (
+                <optgroup key={kind} label={kind}>
+                  {unused
+                    .filter((name) => kindOf(name) === kind)
+                    .map((name) => (
+                      <option key={name} value={name}>
+                        {labelOf(name)}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <button type="submit">Add</button>
+        </form>
+      )}
+    </section>
+  );
+}

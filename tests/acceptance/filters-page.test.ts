@@ -112,7 +112,10 @@ async function newShop() {
   /** The filters that a shopper gets, with their values. */
   const forShopper = async () =>
     ((await shop.get("search", { count: "store" })).filters ?? []).map(
-      ({ filter, values = [] }) => [filter, ...values.map(({ value }) => value).sort()],
+      ({ filter, values = [] }) => [
+        filter.replace("filter.", ""),
+        ...values.map(({ value }) => value).sort(),
+      ],
     );
   return { ...shop, saved, save, forShopper };
 }
@@ -223,7 +226,7 @@ it("changes and removes groups, and keeps the names in other languages", async (
   await button("Remove Sky from Blue").click();
   await nameField(group("Blue")).fill("Dark blue");
   const blue = group("Dark blue");
-  await blue.getByRole("textbox", { name: "Language" }).fill("de");
+  await blue.getByRole("textbox", { name: "Language", exact: true }).fill("de");
   await blue.getByRole("textbox", { name: "Name in this language" }).fill("Dunkelblau");
   await page.keyboard.press("Enter");
   await button("Remove de: Dunkelblau from Dark blue").waitFor();
@@ -256,7 +259,7 @@ it("does not save a group that is not complete, and tells which one", async () =
   await button("Save").click();
   await told("alert", "The group “Blue” of “Color” has no value.");
   expect(await shop.saved()).toEqual({ version: 1, filters: [{ name: COLOR }] });
-  // The person wrote a value, but did not add it.
+  // The person wrote a value, but did not add it. The alert goes away, and the click must operate.
   await valueField(group("Blue")).fill("Navy");
   await button("Save").click();
   await told("status", /^Saved/);
@@ -326,11 +329,9 @@ it("saves again after a failure, and keeps a change that the person makes during
   expect((await shop.saved()).filters).toEqual([{ name: "price" }]);
   await waitForNames("Price", "Vendor");
   await told("status", "not saved");
-  await vi.waitFor(async () => {
-    await button("Save").click();
-    expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
-  }, WAIT);
+  await button("Save").click();
   await told("status", /^Saved/);
+  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
   expect(await page.getByRole("alert").count()).toBe(0);
 });
 

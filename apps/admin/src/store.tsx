@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { useFilters } from "./filters.ts";
+import { Filters } from "./filters-page.tsx";
 import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person } from "./people.tsx";
@@ -8,6 +10,7 @@ import { Words } from "./words.tsx";
 const VIEWS = {
   merchandising: "Merchandising",
   words: "Synonyms and redirects",
+  filters: "Filters",
   people: "People and keys",
 };
 type ViewName = keyof typeof VIEWS;
@@ -36,6 +39,9 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [error, setError] = useState<string>();
+
+  // Not in the view, because the person can open a different view before they save.
+  const filters = useFilters(callServer);
 
   const readPeople = useCallback(async () => {
     setPeople((await callServer<{ people: Person[] }>("GET", "/v1/people")).people);
@@ -67,6 +73,7 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
       {error && <p role="alert">{error}</p>}
       {view === "merchandising" && <Merchandising {...{ callServer, canEdit }} />}
       {view === "words" && <Words {...{ callServer, canEdit }} />}
+      {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
       {view === "people" && (
         <>
           {people ? (
