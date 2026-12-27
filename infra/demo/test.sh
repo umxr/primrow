@@ -49,22 +49,24 @@ wait_for_coffee
 expect "the demo searches" yes "$(finds_coffee)"
 expect "Primrow is ready" 200 "$(status search.demo.internal /readyz)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
-search="/v1/search?q=coffee&key=$key"
-expect "a browser searches in Primrow" 200 "$(status search.demo.internal "$search")"
+expect "a browser searches in Primrow" 200 \
+  "$(status search.demo.internal "/v1/search?q=coffee&locale=en&country=GB&key=$key")"
 expect "only the owner can read the settings" 600 "$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)"
 expect "only Caddy has a public port" caddy \
   "$(docker compose ps --format '{{.Service}} {{.Publishers}}' | grep '0\.0\.0\.0' | cut -d' ' -f1)"
 
-# A visitor writes a false address. Without the true one, each request looks like a new visitor.
-limited=no
-for part in $(seq 8); do
-  codes="$(for at in $(seq 60); do
-    status search.demo.internal "$search" -H "X-Forwarded-For: 192.0.2.$((part * 20 + at % 20))" &
-    echo
+# One visitor writes 10 false addresses. If the system used them, each address would have its own limit,
+# and none of them gets to it. Primrow refuses these requests quickly, because they have no language.
+limited() {
+  codes="$(for visitor in $(seq 10); do
+    get "$1" "$2" -Z -H "X-Forwarded-For: 192.0.2.$visitor" -o /dev/null -w '%{http_code}\n' &
   done; wait)"
-  if grep -q 429 <<<"$codes"; then limited=yes; break; fi
-done
-expect "a false address does not remove the limit" yes "$limited"
+  grep -q 429 <<<"$codes" && echo yes || echo no
+}
+expect "a false address does not remove the limit of Primrow" yes \
+  "$(limited search.demo.internal "/v1/search?key=$key&n=[1-100]")"
+expect "a false address does not remove the limit of the demo" yes \
+  "$(limited demo.internal '/search?q=coffee&n=[1-10]')"
 
 before="$(cat .env)"
 infra/demo/start.sh
