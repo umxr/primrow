@@ -509,8 +509,10 @@ it("sends only values that Primrow accepts", async () => {
   await vi.waitFor(() => expect(page.url()).toContain("filter.price.max=100"), WAIT);
   requests = [];
   await min.fill("-5");
-  await min.press("Enter");
+  await min.press("Tab");
   await pause(300);
+  // The browser shows its message at the field.
+  expect(await min.evaluate((one) => one === document.activeElement)).toBe(true);
   expect(requests).toEqual([]);
   expect(page.url()).not.toContain("min");
   // 50 values at most.
