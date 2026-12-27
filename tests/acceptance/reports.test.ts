@@ -164,6 +164,7 @@ it("gives the numbers that a person counts by hand", async () => {
     { search: "snowbord", as: "a", total: 0, partial: true },
     { search: "red snowbord", as: "b", total: 7, partial: true },
     { search: "ann@example.com", as: "c", total: 0 },
+    { search: "bob@example.com", as: "d", total: 0 },
   ]);
   await visit(2, [{ search: "snowbord", as: "a", total: 0 }]);
   // A suggestion that the shopper opened, and an order in France.
@@ -182,7 +183,7 @@ it("gives the numbers that a person counts by hand", async () => {
   await server.stop();
   await server.start();
   const from = dayBefore(3);
-  await expect.poll(async () => (await read({ from })).total.searches, { timeout: 20_000 }).toBe(8);
+  await expect.poll(async () => (await read({ from })).total.searches, { timeout: 20_000 }).toBe(9);
 
   const none = {
     withoutResults: 0,
@@ -199,22 +200,22 @@ it("gives the numbers that a person counts by hand", async () => {
   const report = await read({ from });
   expect(report).toMatchObject({ from, to: dayBefore(0) });
   expect(report.total).toEqual({
-    searches: 8,
-    withoutResults: 3,
+    searches: 9,
+    withoutResults: 4,
     partial: 1,
     suggestions: 1,
     clicked: 4,
     carted: 3,
     ordered: 2,
-    clickRate: 0.5,
-    cartRate: 0.375,
-    conversionRate: 0.25,
+    clickRate: 0.4444,
+    cartRate: 0.3333,
+    conversionRate: 0.2222,
     revenue: [
       { currency: "EUR", amount: "30.00" },
       { currency: "GBP", amount: "30.50" },
     ],
   });
-  // The text with the address counts, but the report does not have it.
+  // The two texts with an address count, but the report does not have them.
   expect(report.texts).toEqual([
     {
       ...{ text: "linen shirt", searches: 2, withoutResults: 0, partial: 0, suggestions: 0 },
@@ -236,7 +237,7 @@ it("gives the numbers that a person counts by hand", async () => {
   // The order after midnight counts for the day of its search.
   expect(report.days.map(({ day, searches, ordered }) => [day, searches, ordered])).toEqual([
     [dayBefore(3), 4, 2],
-    [dayBefore(2), 4, 0],
+    [dayBefore(2), 5, 0],
     [dayBefore(1), 0, 0],
     [dayBefore(0), 0, 0],
   ]);
