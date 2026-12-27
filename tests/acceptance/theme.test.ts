@@ -696,12 +696,15 @@ it("suggests products while the shopper writes", async () => {
   // The keyboard moves in the list, and the text of the shopper stays.
   await field().press("ArrowDown");
   await field().press("ArrowDown");
-  const active = page.getByRole("option", { selected: true });
+  const active = page.getByRole("listbox").getByRole("option", { selected: true });
   expect(await active.count()).toBe(1);
   expect(await active.innerText()).toContain("Linen shirt blue");
   expect(await field().getAttribute("aria-activedescendant")).toBe(await active.getAttribute("id"));
   expect(await field().inputValue()).toBe("lin");
   await field().press("ArrowUp");
+  await field().press("ArrowUp");
+  // This place is the field, and the last suggestion is before it.
+  expect(await active.count()).toBe(0);
   await field().press("ArrowUp");
   expect(await active.innerText()).toContain(SHOW_ALL);
   await field().press("Escape");
