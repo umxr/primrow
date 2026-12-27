@@ -67,7 +67,7 @@ const waitForVersions = (...expected: number[]) =>
     expect(titles).toEqual(expected.map((version) => `Version ${version}`));
   }, WAIT);
 async function changesOf(version: number) {
-  await entry(version).getByText("Changes").click();
+  await entry(version).getByText("Changes", { exact: true }).click();
   const all = page.getByRole("list", { name: `Changes of version ${version}` });
   await all.waitFor();
   return all.getByRole("listitem").allTextContents();
@@ -255,7 +255,7 @@ it("lets a viewer read the history, and shows a failure of the server", async ()
   await page.route("**/v1/rules/versions/1", (route) => route.abort());
   await page.reload();
   await waitForVersions(2, 1);
-  await entry(2).getByText("Changes").click();
+  await entry(2).getByText("Changes", { exact: true }).click();
   await told("alert", "The server does not answer");
   await page.route("**/v1/rules/versions", (route) => route.abort());
   await page.reload();
