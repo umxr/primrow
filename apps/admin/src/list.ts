@@ -19,6 +19,15 @@ export interface Market {
   currency: string;
   countries: string[];
 }
+const MAX_COUNTRIES = 5;
+
+/** A market has no name here, so its currency and its countries tell it. */
+export function labelOf({ currency, countries }: Market) {
+  const more = countries.length - MAX_COUNTRIES;
+  const names = countries.toSorted().slice(0, MAX_COUNTRIES).join(", ");
+  return `${currency}: ${names}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
 export interface StoreFacts {
   locale: string;
   markets: Market[];

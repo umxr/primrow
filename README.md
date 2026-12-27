@@ -129,7 +129,7 @@ Each person who opens the app in the Shopify admin gets a role:
 
 | Role   | Permitted actions                                                       |
 | ------ | ----------------------------------------------------------------------- |
-| Viewer | Read the filters, the rules, the API keys and the list of people        |
+| Viewer | Read the reports, the filters, the rules, the API keys and the people   |
 | Editor | Also change the filters and the rules, and publish the rules            |
 | Owner  | Also make and delete API keys, and change the role of each other person |
 
@@ -251,7 +251,7 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 
 ### See what the shoppers search
 
-With a secret key, `GET /v1/reports/searches` gives the numbers of all searches, of each day and of each text. The app has no page for it yet:
+In the app, **Reports** shows the numbers of all searches, of each day and of the 100 most frequent texts. A program can read them with a secret key:
 
 ```sh
 curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."
