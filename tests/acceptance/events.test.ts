@@ -178,8 +178,8 @@ describe("personal data", () => {
     expect(saved).toHaveLength(texts.length);
     const kept = saved.flatMap(({ text }) => text ?? []);
     expect(kept.toSorted()).toEqual(["5012345678900", "iphone 15 256"]);
-    const all = await database.dump();
-    for (const text of ["ann@example", "7946"]) expect(all).not.toContain(text);
+    // The number with each separator. A random ID can contain "7946" alone.
+    expect(await database.dump()).not.toMatch(/ann@example|7946\D?0958/);
   });
 
   it("does not keep the address of the shopper", async () => {
