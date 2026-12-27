@@ -41,7 +41,9 @@ let context: BrowserContext;
 let page: Page;
 let errors: string[];
 beforeEach(async () => {
-  context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // The days of the report are in UTC, and the merchant is not.
+  const timezoneId = "America/Los_Angeles";
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId });
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];
@@ -183,6 +185,75 @@ it("selects the time, the market and the texts without results", async () => {
   await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(7), WAIT);
 });
 
+const utcDay = (daysAgo: number) =>
+  new Date(Date.now() - daysAgo * 86_400_000).toLocaleDateString("en-GB", {
+    ...{ dateStyle: "medium", timeZone: "UTC" },
+  });
+
+it("names the days in UTC", async () => {
+  await open(await newShop(TOTALS));
+  await waitForFacts({ Searches: "1,260" });
+  await page.getByText("Each day as a table").click();
+  const days = await rows("Searches of each day");
+  expect(days.map(([day]) => day)).toEqual(Array.from({ length: 30 }, (_, at) => utcDay(at)));
+  expect(await page.locator(".ends").innerText()).toMatch(
+    new RegExp(`^${utcDay(29)}\\s+${utcDay(0)}$`),
+  );
+});
+
+it("shows only the names and the numbers of the newest selection", async () => {
+  await open(await newShop(TOTALS));
+  await waitForFacts({ Searches: "1,260" });
+  const waiting: (() => void)[] = [];
+  await page.route("**/v1/reports/**", async (route) => {
+    if (!route.request().url().includes("only=")) return route.continue();
+    await new Promise<void>((resolve) => waiting.push(resolve));
+    // The page does not wait for an old answer.
+    await route.continue().catch(() => {});
+  });
+  const texts = page.getByRole("combobox", { name: "Texts" });
+  await texts.selectOption({ label: "Without results" });
+  await expect.poll(() => waiting.length, WAIT).toBe(1);
+  await page.getByText("Reading the numbers…").waitFor();
+  expect(await page.getByRole("heading", { name: "Texts without results" }).count()).toBe(0);
+  expect(await rows("Most frequent texts")).toHaveLength(4);
+
+  await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
+  await expect.poll(() => waiting.length, WAIT).toBe(2);
+  waiting[1]?.();
+  await waitForFacts({ Searches: "1,360" });
+  await page.getByRole("heading", { name: "Texts without results" }).waitFor();
+  waiting[0]?.();
+  await page.waitForTimeout(500);
+  expect(await facts()).toMatchObject({ Searches: "1,360" });
+  expect(await page.getByText("Reading the numbers…").count()).toBe(0);
+});
+
+it("tells about texts that Primrow did not keep, and about suggestions", async () => {
+  await open(
+    await newShop([
+      { daysAgo: 1, text: "", numbers: [4, 4, 0, 0, 0, 0, 0] },
+      { daysAgo: 1, text: "lin", numbers: [0, 0, 0, 7, 0, 0, 0], revenue: "1234567890" },
+    ]),
+  );
+  await waitForFacts({ Searches: "4", "Without results": "4", "Cart rate": "0%" });
+  await page.getByText("A text with 0 searches is a suggestion").waitFor();
+  await page.getByRole("combobox", { name: "Texts" }).selectOption({ label: "Without results" });
+  await page.getByText("Primrow did not keep the texts of 4 searches").waitFor();
+  expect(await page.getByText("No text of these days").count()).toBe(0);
+  // A large amount stays in its card.
+  const tiles = page.locator("dl.tiles > div");
+  for (const tile of await tiles.all()) {
+    expect(await tile.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+  }
+});
+
+it("does not call it empty when the shoppers only opened suggestions", async () => {
+  await open(await newShop([{ daysAgo: 1, text: "lin", numbers: [0, 0, 0, 7, 0, 0, 0] }]));
+  await waitForFacts({ Searches: "0", "Click rate": "–" });
+  expect(await page.getByText("There are no searches").count()).toBe(0);
+});
+
 it("tells the reason when there are no numbers, and shows an error", async () => {
   const shop = await newShop([], false);
   // A person who can only read sees the reports too.
@@ -213,6 +284,9 @@ it("is usable on a phone, and shows a long text", async () => {
   await open(await newShop([{ daysAgo: 1, text, numbers: [1, 0, 0, 0, 0, 0, 0] }]));
   await waitForFacts({ Searches: "1" });
   await page.getByText(text).waitFor();
+  // The numbers of a day stay after the finger goes away.
+  await page.locator("[data-day]").nth(28).tap();
+  await page.getByText(/: 1 searches, 0 without results$/).waitFor();
   await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
   await vi.waitFor(async () => expect(await page.locator("[data-day]").count()).toBe(90), WAIT);
   const { scroll, client } = await page.evaluate(() => ({
