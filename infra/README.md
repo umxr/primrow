@@ -13,11 +13,18 @@ Terraform makes one Lightsail server in London, and Terragrunt gives it the sett
 
 ## What it costs
 
-The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. We did not test a server with 2 GB yet. When this is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. We did not test a server with 2 GB yet. When this is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
 
 ## Release it
 
-You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later, [Terragrunt](https://docs.terragrunt.com/getting-started/install/) 1.0 or later, the AWS CLI with a profile for your account, and a domain. `aws login --profile your-profile` makes a profile without a permanent key.
+You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later, [Terragrunt](https://docs.terragrunt.com/getting-started/install/) 1.0 or later, the AWS CLI with a profile for your account, and a domain.
+
+If you use `aws login` and not a permanent key, make a second profile. The state storage of Terraform 1.14 cannot read a sign-in of `aws login`, so the AWS CLI gives it the keys:
+
+```sh
+aws login --profile your-login
+aws configure set credential_process "aws configure export-credentials --profile your-login --format process" --profile your-profile
+```
 
 1. Get the version that you want to release. The server runs the commit of your clone, so the commit must be on GitHub.
 
@@ -33,7 +40,10 @@ You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or 
    export PRIMROW_AWS_ACCOUNT=123456789012
    export PRIMROW_DEMO_DOMAIN=demo.example.com
    export PRIMROW_ALERT_EMAIL=you@example.com
+   export PRIMROW_DNS_ZONE=example.com
    ```
+
+   `PRIMROW_DNS_ZONE` is only for a domain with a Route 53 zone in this account. Terraform then makes the DNS records. If you made the two records by hand before, delete them first.
 
 3. Make the place for the state. Do this only one time.
 
@@ -48,7 +58,7 @@ You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or 
    terragrunt apply
    ```
 
-5. Make the two DNS records that the output `dns_records` shows: `demo.example.com` and `search.demo.example.com`. Do not put a proxy or a CDN in front of them. If you do, all visitors share one limit.
+5. Without `PRIMROW_DNS_ZONE`, make the two DNS records that the output `dns_records` shows: `demo.example.com` and `search.demo.example.com`. Do not put a proxy or a CDN in front of them. If you do, all visitors share one limit.
 
 The server needs some minutes for the installation. Then open `https://search.demo.example.com/readyz` and `https://demo.example.com`.
 
@@ -57,16 +67,16 @@ The server needs some minutes for the installation. Then open `https://search.de
 Open the server in the Lightsail console, and select **Connect using SSH**. No other computer can use SSH.
 
 - `sudo tail -n 50 /var/log/primrow.log` shows the installation.
-- `cd /opt/primrow && sudo DEMO_DOMAIN=demo.example.com ./infra/demo/start.sh` starts it again after an installation that stopped. Use your domain.
+- `cd /opt/primrow && sudo DEMO_DOMAIN=demo.example.com ./infra/demo/start.sh` starts it again when `start.sh` stopped. Use your domain. When the log shows an earlier error, make a new server: `terragrunt apply -replace=aws_lightsail_instance.server`.
 - `cd /opt/primrow && sudo COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml docker compose ps` shows the containers.
 
 ## Release a new version
 
-Run `git pull` in your clone, then `terragrunt plan` and `terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
+Run `git pull` in your clone and give all settings of step 2 again. Without `PRIMROW_DNS_ZONE`, Terraform removes the DNS records that it made. Then run `terragrunt plan` and `terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
 
 ## Remove it
 
-`terragrunt destroy` removes the server, its address and the alert. Also delete the two DNS records, and the bucket `primrow-terraform-` with your account number.
+`terragrunt destroy` removes the server, its address, the alert, and the DNS records that Terraform made. If you made the two DNS records by hand, delete them. Also delete the bucket `primrow-terraform-` with your account number.
 
 ## Test a change
 

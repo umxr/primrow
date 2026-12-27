@@ -1,5 +1,9 @@
 # One Lightsail server that runs all containers. It has only invented data, so a release replaces it.
 
+locals {
+  names = toset([var.domain, "search.${var.domain}"])
+}
+
 resource "aws_lightsail_instance" "server" {
   name              = var.name
   availability_zone = var.zone
@@ -48,6 +52,21 @@ resource "aws_lightsail_instance_public_ports" "server" {
   lifecycle {
     replace_triggered_by = [aws_lightsail_instance.server]
   }
+}
+
+data "aws_route53_zone" "server" {
+  count        = var.dns_zone == "" ? 0 : 1
+  name         = var.dns_zone
+  private_zone = false
+}
+
+resource "aws_route53_record" "server" {
+  for_each = var.dns_zone == "" ? toset([]) : local.names
+  zone_id  = data.aws_route53_zone.server[0].zone_id
+  name     = each.key
+  type     = "A"
+  ttl      = 300
+  records  = [aws_lightsail_static_ip.server.ip_address]
 }
 
 # The price of the server is fixed. Only traffic above the included 3 TB can make it higher.
