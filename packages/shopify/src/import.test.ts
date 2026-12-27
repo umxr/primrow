@@ -274,6 +274,42 @@ it("finds new settings directly after an import, also when they changed during t
   await vi.waitUntil(async () => (await readPrice()) === 30, { timeout: 20_000 });
 }, 40_000);
 
+it("starts no import when Shopify gives the same settings in a different order", async () => {
+  const definition = { type: "single_line_text_field", isPublic: true };
+  const { domain, shop } = addShop(
+    newStore({
+      products: [{ id: 1, title: "Good" }],
+      locales: ["en", "de", "fr"].map((locale) => ({ locale, published: true })),
+      markets: [
+        { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
+        { id: 2, countries: ["DE"], currency: "EUR", rate: 2 },
+      ],
+      definitions: ["custom.fabric", "custom.care"].map((key) => ({ ...definition, key })),
+      backupRegion: "GB",
+    }),
+  );
+  await openApp(domain);
+  await waitForEnd(domain);
+  const compare = () =>
+    pool.query("update shopify_import set next_comparison_at = now() where shop = $1", [domain]);
+  // The first comparison of the prices starts an import.
+  await compare();
+  await operationsAfter(shop, 2);
+  await waitForEnd(domain);
+  const { length } = shop.operations;
+  const { locales, markets, definitions } = shop.store;
+  const [first, ...others] = locales;
+  shop.store = {
+    ...shop.store,
+    locales: [...(first ? [first] : []), ...others.toReversed()],
+    markets: markets.toReversed(),
+    definitions: definitions.toReversed(),
+  };
+  await compare();
+  await sleep(1500);
+  expect(shop.operations).toHaveLength(length);
+}, 30_000);
+
 it("tries again after one hour when an import with new settings fails", async () => {
   const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
   await openApp(domain);
