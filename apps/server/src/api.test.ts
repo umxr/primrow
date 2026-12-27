@@ -29,15 +29,18 @@ function start({
   search = noProducts,
   complete = async () => [],
   listCollection = noProducts,
-  readStoreFilters = async () => [],
+  readStoreFilters = async () => ({ version: 0, filters: [] }),
   readRules = async () => ({ version: 0, content: { rules: [] } }),
   readMarkets = async () => ({ byCountry: new Map() }),
   listMarkets = async () => [],
   markRules = async () => new Map(),
+  listFilters = async () => ({ filters: [] }),
   store = {},
   ...changes
 }: Partial<Keys> &
-  Partial<Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules">> & {
+  Partial<
+    Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules" | "listFilters">
+  > & {
     store?: Partial<StoreCatalog>;
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
@@ -53,10 +56,10 @@ function start({
     remove: async () => true,
     ...changes,
   };
-  const engine = { search, complete, listCollection, markRules };
+  const engine = { search, complete, listCollection, markRules, listFilters };
   const catalog = { forStore: () => store as StoreCatalog };
   const turns = createTurns(limitsFor(4), 50);
-  const storeFilters = { read: readStoreFilters, save: async () => {} };
+  const storeFilters = { read: readStoreFilters, save: async () => ({ version: 1, filters: [] }) };
   const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets, list: listMarkets };
   // Without a platform, the server has no people.
@@ -144,6 +147,34 @@ it("gives each search of the engine its own turn, also when one request needs ma
   const { read } = start({ search });
   expect((await read()).status).toBe(200);
   expect(most).toBe(limitsFor(4).perStore);
+});
+
+it("gives the list of the possible filters its turns, and refuses too many of them", async () => {
+  let running = 0;
+  let most = 0;
+  let wait = 1;
+  const listFilters: SearchEngine["listFilters"] = async (_storeId, inTurn) => {
+    const one = async () => {
+      most = Math.max(most, ++running);
+      await setTimeout(wait);
+      running--;
+    };
+    await Promise.all(Array.from({ length: 20 }, () => inTurn?.(one)));
+    return { filters: [{ by: "option", name: "x".repeat(300) }], partial: true };
+  };
+  const { app } = start({ listFilters });
+  const headers = { authorization: `Bearer ${secretKey}` };
+  const response = await app.request("/v1/filters/available", { headers });
+  expect(response.status).toBe(200);
+  const { filters, partial } = (await response.json()) as { filters: object[]; partial?: true };
+  expect(partial).toBe(true);
+  expect(filters, "a store cannot save the long name").toHaveLength(5);
+  expect(most).toBe(limitsFor(4).perStore);
+  // The last search must wait longer than a request can wait.
+  wait = 100;
+  const refused = await app.request("/v1/filters/available", { headers });
+  expect(refused.status).toBe(429);
+  expect(refused.headers.get("retry-after")).toBe("1");
 });
 
 it("lets a page on a different origin read each answer of the search, and only of the search", async () => {
@@ -455,7 +486,10 @@ it("gives the engine the filters and the groups of the store, also while the dat
   const search = vi.fn(noProducts);
   const groups = [{ value: "Blue", values: ["Navy"] }];
   const saved = [{ name: "option.Color", groups }, { name: "price" }];
-  const readStoreFilters = vi.fn<StoreFilters["read"]>(async () => saved);
+  const readStoreFilters = vi.fn<StoreFilters["read"]>(async () => ({
+    version: 1,
+    filters: saved,
+  }));
   vi.useFakeTimers({ toFake: ["performance"] });
   const { app, read } = start({ search, readStoreFilters });
   const address = `/v1/search?key=${publicKey}&market=uk&locale=en`;

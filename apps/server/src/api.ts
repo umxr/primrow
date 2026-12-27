@@ -2,6 +2,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
+  type Author,
   type Catalog,
   hasKeyFormat,
   hasRole,
@@ -47,6 +48,7 @@ import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import {
   FILTER_RULES,
+  FIXED_FILTERS,
   filterParameters,
   needsStoreFilters,
   readFilters,
@@ -101,7 +103,10 @@ export interface ApiDependencies {
   markets: Markets;
   catalog: Pick<Catalog, "forStore">;
   ruleSets: RuleSets;
-  engine: Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules">;
+  engine: Pick<
+    SearchEngine,
+    "search" | "complete" | "listCollection" | "markRules" | "listFilters"
+  >;
   /** Shares the engine between the stores and their shoppers. */
   turns: Turns;
   /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
@@ -456,19 +461,15 @@ const OneStoreFilter = z
     message: "This filter has no values for a group",
   })
   .openapi("StoreFilter");
-const AllStoreFilters = z
-  .strictObject({
-    filters: z
-      .array(OneStoreFilter)
-      .max(MAX_STORE_FILTERS)
-      .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
-      .refine(
-        (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
-        `A store can have ${MAX_STORE_GROUPS} groups at most`,
-      )
-      .openapi({ description: "The storefront gets them in this order" }),
-  })
-  .openapi("StoreFilters");
+const allStoreFilters = z
+  .array(OneStoreFilter)
+  .max(MAX_STORE_FILTERS)
+  .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
+  .refine(
+    (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
+    `A store can have ${MAX_STORE_GROUPS} groups at most`,
+  )
+  .openapi({ description: "The storefront gets them in this order" });
 const RoleName = z.enum(ROLES).openapi({
   description:
     "A viewer reads all. An editor also changes the filters and the rules. An owner also changes the keys and the roles",
@@ -490,6 +491,34 @@ const PersonAnswer = z
   .openapi("Person");
 /** The largest number that the database accepts. */
 const versionNumber = z.number().int().min(0).max(2_147_483_647);
+const NewStoreFilters = z
+  .strictObject({
+    filters: allStoreFilters,
+    basedOn: versionNumber.optional().openapi({
+      description:
+        "The version that you changed. When the filters have a different version now, the server refuses the request, and the changes of the other person stay",
+    }),
+    // A client can send the answer of the server back.
+    version: versionNumber
+      .optional()
+      .openapi({ description: "Has no function. Send it as `basedOn`" }),
+  })
+  .openapi("NewStoreFilters");
+const SavedStoreFilters = z
+  .object({
+    version: versionNumber.openapi({ description: "0 when the store saved no filters yet" }),
+    filters: allStoreFilters,
+  })
+  .openapi("StoreFilters");
+const AvailableFilters = z
+  .object({
+    filters: z.array(z.object({ name: z.string().openapi({ example: "option.Color" }) })),
+    partial: z
+      .literal(true)
+      .optional()
+      .openapi({ description: "The store can have more options than this list" }),
+  })
+  .openapi("AvailableFilters");
 const NewDraft = z
   .strictObject({
     ...ruleSetShape,
@@ -506,8 +535,24 @@ const Draft = z
     ...ruleSetShape,
   })
   .openapi("RuleDraft");
+const AuthorAnswer = z
+  .object({ type: z.enum(["person", "key"]), id: z.string() })
+  .openapi("RuleAuthor", { description: "The lists of the people and of the keys have the names" });
 const Published = z
-  .object({ version: versionNumber, publishedAt: z.iso.datetime() })
+  .object({
+    version: versionNumber,
+    publishedAt: z.iso.datetime(),
+    publishedBy: AuthorAnswer.optional().openapi({
+      description: "Absent for a version from before the server recorded this",
+    }),
+    changedBy: z.array(AuthorAnswer).openapi({
+      description:
+        "All who changed the draft after the version before this one. Empty for a restored version, and for a version from before the server recorded this",
+    }),
+    restoredFrom: versionNumber.optional().openapi({
+      description: "The older version that has the same rules",
+    }),
+  })
   .openapi("PublishedRules");
 const toPublishedAnswer = <T extends PublishedVersion>({ publishedAt, ...rest }: T) => ({
   ...rest,
@@ -563,7 +608,9 @@ export function addApi(
   }: ApiDependencies,
 ): void {
   const findOwner = createCheckedCache((key) => keys.findOwner(key), hasKeyFormat);
-  const findStoreFilters = createCheckedCache((storeId) => storeFilters.read(storeId as StoreId));
+  const findStoreFilters = createCheckedCache(
+    async (storeId) => (await storeFilters.read(storeId as StoreId)).filters,
+  );
   /** To activate the rules is slow for a large set, so the server does it only for a new version. */
   async function readRules(storeId: string, state: "draft" | "published", known?: ActiveRules) {
     const newer = await ruleSets.readNewer(storeId as StoreId, state, known?.version);
@@ -732,6 +779,18 @@ export function addApi(
   }
   type Wanted = Place & { rules?: "draft" | undefined };
 
+  function searchFailed(c: Context, storeId: StoreId, error: unknown) {
+    if (error instanceof NoTurnError) {
+      c.header("Retry-After", String(RETRY_TURN_AFTER_S));
+      return error.isOwnFault
+        ? c.json({ error: "Too many searches at the same time" }, 429)
+        : c.json({ error: "The service is busy. Try again later." }, 503);
+    }
+    if (!(error instanceof SearchEngineError)) throw error;
+    logFailure(`A search of store ${storeId} failed: ${error.code}`);
+    return unavailable(c);
+  }
+
   /** Gives the products, or the reason that there are none. */
   async function answer<T extends object>(
     c: Context,
@@ -753,19 +812,11 @@ export function addApi(
       const inTurn: InTurn = (search) => turns.take({ storeId, client }, search);
       return c.json(await find({ market, rules, inTurn }), 200);
     } catch (error) {
-      if (error instanceof NoTurnError) {
-        c.header("Retry-After", String(RETRY_TURN_AFTER_S));
-        return error.isOwnFault
-          ? c.json({ error: "Too many searches at the same time" }, 429)
-          : c.json({ error: "The service is busy. Try again later." }, 503);
-      }
       if (error instanceof SearchRefusedError) {
         return c.json({ error: "q: The text has too many words" }, 400);
       }
       if (error instanceof CheckError) return databaseFailed(c, error);
-      if (!(error instanceof SearchEngineError)) throw error;
-      logFailure(`A search of store ${storeId} failed: ${error.code}`);
-      return unavailable(c);
+      return searchFailed(c, storeId, error);
     }
   }
   /** One list of products, for the shoppers and for the preview of the merchant. */
@@ -1055,6 +1106,7 @@ export function addApi(
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
     ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
     ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
+    ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people", MAX_SMALL_REQUEST_BYTES],
     ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
   ] as const) {
@@ -1068,15 +1120,45 @@ export function addApi(
       summary: "Read the filters of the storefront",
       ...forMerchants("viewer"),
       responses: {
-        200: { description: "The filters of the merchant", content: content(AllStoreFilters) },
+        200: { description: "The filters of the merchant", content: content(SavedStoreFilters) },
         ...merchantRefusals,
       },
     }),
     async (c) => {
       try {
-        return c.json({ filters: await storeFilters.read(c.var.caller.storeId) }, 200);
+        return c.json(await storeFilters.read(c.var.caller.storeId), 200);
       } catch (error) {
         return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/filters/available",
+      summary: "List the filters that the storefront can have",
+      description:
+        "The options and the metafields come from the products in the index, also from those that shoppers cannot see. A metafield stays in the list until the next new index. The values of a filter are in the preview with `count`.",
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The names of the filters", content: content(AvailableFilters) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { storeId, shopper: client } = c.var.caller;
+      try {
+        const { filters, ...partial } = await engine.listFilters(storeId, (search) =>
+          turns.take({ storeId, client }, search),
+        );
+        const named = filters.map(({ by, name }) => `${by}.${name}`);
+        const all = [...FIXED_FILTERS, ...named].map((name) => ({ name }));
+        // A name can be too long for a filter of the store.
+        const possible = all.filter((filter) => OneStoreFilter.safeParse(filter).success);
+        return c.json({ filters: possible, ...partial }, 200);
+      } catch (error) {
+        return searchFailed(c, storeId, error);
       }
     },
   );
@@ -1089,26 +1171,22 @@ export function addApi(
       description:
         'A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.',
       ...forMerchants("editor"),
-      request: { body: { content: content(AllStoreFilters), required: true } },
+      request: { body: { content: content(NewStoreFilters), required: true } },
       responses: {
-        200: { description: "The new filters", content: content(AllStoreFilters) },
+        200: { description: "The new filters", content: content(SavedStoreFilters) },
         400: failure("The request is not valid. The old filters stay"),
+        409: failure("The filters now have a different version. Read them again"),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
         ...merchantRefusals,
       },
     }),
     async (c) => {
-      const { filters } = c.req.valid("json");
+      const { filters, basedOn } = c.req.valid("json");
       try {
-        await storeFilters.save(c.var.caller.storeId, filters);
-        return c.json({ filters }, 200);
+        return c.json(await storeFilters.save(c.var.caller.storeId, filters, basedOn), 200);
       } catch (error) {
-        // The store went away after the check of the key.
-        if (error instanceof UnknownStoreError) {
-          return c.json({ error: "The key is not valid" }, 401);
-        }
-        return databaseFailed(c, error);
+        return saveFailed(c, error);
       }
     },
   );
@@ -1119,8 +1197,12 @@ export function addApi(
     413: failure("The request is too large"),
     415: failure("The content type is not application/json"),
   };
-  /** Gives the answer for each error of a change of the rules. */
-  function rulesFailed(c: Context, error: unknown) {
+  const authorOf = ({ type, id }: Caller): Author => ({
+    type: type === "person" ? "person" : "key",
+    id,
+  });
+  /** Gives the answer for each error of a change of the rules or of the filters. */
+  function saveFailed(c: Context, error: unknown) {
     if (error instanceof StaleVersionError) return c.json({ error: error.message }, 409);
     // The store went away after the check of the key.
     if (error instanceof UnknownStoreError) return c.json({ error: "The key is not valid" }, 401);
@@ -1164,9 +1246,11 @@ export function addApi(
     async (c) => {
       const { basedOn, ...rules } = c.req.valid("json");
       try {
-        return c.json(await ruleSets.saveDraft(c.var.caller.storeId, rules, basedOn), 200);
+        const { caller } = c.var;
+        const options = { by: authorOf(caller), basedOn };
+        return c.json(await ruleSets.saveDraft(caller.storeId, rules, options), 200);
       } catch (error) {
-        return rulesFailed(c, error);
+        return saveFailed(c, error);
       }
     },
   );
@@ -1176,8 +1260,7 @@ export function addApi(
       method: "post",
       path: "/v1/rules/publish",
       summary: "Give the draft to the shoppers",
-      description:
-        "The change is visible after 10 seconds at most. To bring an old version back, save its rules as the draft and publish it.",
+      description: "The change is visible after 10 seconds at most.",
       ...forMerchants("editor"),
       request: {
         body: {
@@ -1200,10 +1283,11 @@ export function addApi(
     async (c) => {
       try {
         const { version } = c.req.valid("json");
-        const published = await ruleSets.publish(c.var.caller.storeId, version);
+        const { caller } = c.var;
+        const published = await ruleSets.publish(caller.storeId, version, authorOf(caller));
         return c.json(toPublishedAnswer(published), 200);
       } catch (error) {
-        return rulesFailed(c, error);
+        return saveFailed(c, error);
       }
     },
   );
@@ -1258,6 +1342,55 @@ export function addApi(
           : c.json({ error: "The store has no published version with this number" }, 404);
       } catch (error) {
         return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/rules/versions/{version}/restore",
+      summary: "Bring an old version of the rules back",
+      description:
+        "The shoppers get the rules of this version after 10 seconds at most. They become a new version, and the history stays.",
+      ...forMerchants("editor"),
+      request: {
+        params: z.object({ version: z.coerce.number().pipe(versionNumber) }),
+        body: {
+          content: content(
+            z
+              .strictObject({
+                basedOn: versionNumber.optional().openapi({
+                  description:
+                    "The version of the draft that you saw. It is necessary when the draft has changes that nobody published, because this request removes them",
+                }),
+              })
+              .openapi("RulesToRestore"),
+          ),
+          required: true,
+        },
+      },
+      responses: {
+        200: { description: "The new version", content: content(Published) },
+        404: failure("The store has no published version with this number"),
+        ...bodyRefusals,
+        409: failure(
+          "The draft has changes that nobody published, or it now has a different version than `basedOn`",
+        ),
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { caller } = c.var;
+      const { version } = c.req.valid("param");
+      try {
+        const options = { by: authorOf(caller), basedOn: c.req.valid("json").basedOn };
+        const restored = await ruleSets.restore(caller.storeId, version, options);
+        return restored
+          ? c.json(toPublishedAnswer(restored), 200)
+          : c.json({ error: "The store has no published version with this number" }, 404);
+      } catch (error) {
+        return saveFailed(c, error);
       }
     },
   );

@@ -35,8 +35,12 @@ export type Range = { min?: number; max?: number };
  * gets with this value and with all other filters. The values of the filter itself do not count.
  */
 export type Countable =
-  | { by: "vendor" | "productType" | "tag" | "available" | "price" }
-  | { by: "option" | "metafield" | "number"; name: string };
+  { by: "vendor" | "productType" | "tag" | "available" | "price" } | NamedFilter;
+/** A filter that only some stores have. */
+export interface NamedFilter {
+  by: "option" | "metafield" | "number";
+  name: string;
+}
 
 export interface FilterCounts {
   /** The name of an option in the language of the shopper. */
@@ -237,6 +241,15 @@ export interface SearchEngine {
     query: { ids: string[]; rules: ListRules },
     inTurn?: InTurn,
   ): Promise<Map<string, RuleMark>>;
+  /**
+   * Gives the options, the metafields and the numbers that the products of the store have, or had
+   * since the last new index. `partial` tells that the store has more options than this list. Has
+   * the errors of `listCollection`.
+   */
+  listFilters(
+    storeId: StoreId,
+    inTurn?: InTurn,
+  ): Promise<{ filters: NamedFilter[]; partial?: true }>;
   /** Asks the servers to make a new index of all products. Does not wait for it. */
   requestRebuild(storeId: StoreId): Promise<void>;
 

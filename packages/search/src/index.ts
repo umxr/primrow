@@ -10,6 +10,7 @@ export {
   type ListRules,
   MAX_COUNTED_VALUES,
   MAX_RESULTS,
+  type NamedFilter,
   type ProductCard,
   type Range,
   type RuleMark,

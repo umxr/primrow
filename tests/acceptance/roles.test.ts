@@ -158,6 +158,7 @@ describe("the permitted actions", () => {
   /** Each action, and the roles that can do it. */
   const ACTIONS: [method: string, path: string, body: unknown, roles: Role[]][] = [
     ["GET", "/v1/filters", undefined, ["owner", "editor", "viewer"]],
+    ["GET", "/v1/filters/available", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/draft", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions/1", undefined, ["owner", "editor", "viewer"]],
@@ -176,6 +177,7 @@ describe("the permitted actions", () => {
     ["PUT", "/v1/filters", { filters: [] }, ["owner", "editor"]],
     ["PUT", "/v1/rules/draft", RULES, ["owner", "editor"]],
     ["POST", "/v1/rules/publish", { version: 0 }, ["owner", "editor"]],
+    ["POST", "/v1/rules/versions/1/restore", {}, ["owner", "editor"]],
     ["POST", "/v1/keys", { type: "public", name: "Test" }, ["owner"]],
     ["DELETE", `/v1/keys/${ID}`, undefined, ["owner"]],
     ["POST", "/v1/people", { email: "guest@example.com", role: "viewer" }, ["owner"]],
@@ -189,7 +191,8 @@ describe("the permitted actions", () => {
 
   it.each(ACTIONS)("%s %s", async (method, path, body, permitted) => {
     // This server has no search engine, so a permitted search has no answer.
-    const done = path.startsWith("/v1/preview/") ? [503] : [200, 201, 204, 404, 409];
+    const needsEngine = path.startsWith("/v1/preview/") || path === "/v1/filters/available";
+    const done = needsEngine ? [503] : [200, 201, 204, 404, 409];
     for (const [role, user] of [
       ["owner", OWNER],
       ["editor", EDA],
@@ -219,6 +222,29 @@ describe("the permitted actions", () => {
     const others = ["POST /shopify/session", "GET /shopify/import"];
     expect(ofPeople.toSorted()).toEqual([...tested, ...others].toSorted());
   });
+});
+
+it("refuses a very large body on each endpoint that a person can use", async () => {
+  const { send } = await shopWithRoles();
+  const answer = await fetch(`${server.url}/openapi.json`);
+  const { paths } = (await answer.json()) as {
+    paths: Record<string, Record<string, { security?: object[]; requestBody?: object }>>;
+  };
+  const withBody = Object.entries(paths).flatMap(([path, methods]) =>
+    Object.entries(methods)
+      .filter(
+        ([, one]) => one.requestBody && one.security?.some((name) => "shopifyIdToken" in name),
+      )
+      .map(([method]) => [method.toUpperCase(), path.replace(/\{\w+\}/, "1")] as const),
+  );
+  expect(withBody.length).toBeGreaterThan(5);
+  const statuses = await Promise.all(
+    withBody.map(async ([method, path]) => {
+      const { status } = await send(OWNER, method, path, { text: "x".repeat(2_000_000) });
+      return [method, path, status];
+    }),
+  );
+  expect(statuses).toEqual(withBody.map((one) => [...one, 413]));
 });
 
 describe("a change of a role", () => {
