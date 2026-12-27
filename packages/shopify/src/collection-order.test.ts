@@ -433,8 +433,12 @@ it.concurrent("does not replace a newer choice of the merchant with an old read"
   await merchant.order(1, toIds([3, 1, 2]));
   await updateMerchantOrder(pool, merchant.domain, id, old, { ...old, sortOrder: "ALPHA_DESC" });
   expect(await read()).toMatchObject({ sortOrder: "PRICE_ASC" });
+  // Two reads at the same time: the first one that saves its order wins.
+  const both = await read();
+  await updateMerchantOrder(pool, merchant.domain, id, both, { ...both, sortOrder: "PRICE_DESC" });
+  await updateMerchantOrder(pool, merchant.domain, id, both, { ...both, sortOrder: "CREATED" });
   await merchant.restore(1);
-  expect(merchant.sortOrderOf(1)).toBe("PRICE_ASC");
+  expect(merchant.sortOrderOf(1)).toBe("PRICE_DESC");
 }, 60_000);
 
 it.concurrent("does not save an old read when a newer row has the same values", async () => {
