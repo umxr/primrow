@@ -5,6 +5,7 @@ import { type Market, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
 import type { CallServer } from "./server.ts";
+import { type AskPermission, ThemeOrder } from "./theme-order.tsx";
 
 const MAX_COUNTRIES = 5;
 
@@ -74,6 +75,7 @@ interface MerchandisingProps {
   canEdit: boolean;
   /** Tells about work that failed after the person opened a different view. */
   onLost: (message: string) => void;
+  askPermission: AskPermission | undefined;
 }
 
 /** Here a person gives the products of a collection or of a search their place. */
@@ -81,6 +83,7 @@ function Lists({
   callServer,
   canEdit,
   onLost,
+  askPermission,
   store: { locale, markets },
 }: MerchandisingProps & { store: StoreFacts }) {
   const [wanted, setWanted] = useState<Wanted>();
@@ -156,13 +159,19 @@ function Lists({
           onMore={() => setWanted({ ...shown.wanted, market, pages: shown.wanted.pages + 1 })}
         >
           <DraftBar {...{ canEdit, isPublished, canPublish, publish, error }} />
+          {"collection" in shown.wanted.list && (
+            <ThemeOrder
+              {...{ callServer, canEdit, askPermission }}
+              collectionId={shown.wanted.list.collection}
+            />
+          )}
         </ProductList>
       )}
     </>
   );
 }
 
-export function Merchandising({ callServer, canEdit, onLost }: MerchandisingProps) {
+export function Merchandising({ callServer, ...others }: MerchandisingProps) {
   const [store, setStore] = useState<StoreFacts>();
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -176,5 +185,5 @@ export function Merchandising({ callServer, canEdit, onLost }: MerchandisingProp
   if (store.markets.length === 0) {
     return <p role="alert">Your store has no market yet. Load this page again after the import.</p>;
   }
-  return <Lists {...{ callServer, canEdit, onLost, store }} />;
+  return <Lists {...{ callServer, store, ...others }} />;
 }

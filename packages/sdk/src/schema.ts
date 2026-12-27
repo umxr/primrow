@@ -2740,7 +2740,7 @@ export interface components {
         CollectionOrders: {
             collections: {
                 /**
-                 * @description Only for a failed one
+                 * @description The reason that the order, or its end, is not in the shop yet
                  * @enum {string}
                  */
                 failure?: "not_permitted" | "refused" | "unavailable";

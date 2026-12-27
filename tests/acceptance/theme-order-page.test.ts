@@ -58,6 +58,9 @@ afterEach(async () => {
 
 const part = () => page.getByRole("group", { name: "Order in your Shopify theme" });
 const button = (name: string) => part().getByRole("button", { name });
+/** The state is always visible. The text and the buttons are visible after a click on it. */
+const show = (state: string) =>
+  part().getByText(`Order in your Shopify theme: ${state}`).click(IN_TIME);
 const told = (role: "alert" | "status", text: string) =>
   part().getByRole(role).filter({ hasText: text }).waitFor({ timeout: IN_TIME.timeout });
 
@@ -112,6 +115,7 @@ it("asks for the permission, and gives the theme the order until the person turn
     shop.source.canWrite = true;
     return true;
   });
+  await show("off");
   await part().getByText("hidden products").waitFor();
   await button(TURN_ON).click();
   await told("status", "Your theme shows the order of the published rules");
@@ -121,13 +125,14 @@ it("asks for the permission, and gives the theme the order until the person turn
 
   // Each collection has its own state, and a search has none.
   await page.getByRole("button", { name: /^Winter/ }).click();
+  await show("off");
   await button(TURN_ON).waitFor();
   await page.getByLabel("Search text").fill("lamp");
   await page.getByRole("button", { name: "Show", exact: true }).click();
   await page.getByRole("heading", { name: /lamp/ }).waitFor();
   expect(await part().count()).toBe(0);
   await page.getByRole("button", { name: /^Summer/ }).click();
-
+  await show("on");
   await button(TURN_OFF).focus();
   await page.keyboard.press("Enter");
   await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
@@ -139,6 +144,7 @@ it("asks for the permission, and gives the theme the order until the person turn
 it("changes nothing when the merchant refuses the permission", async () => {
   const shop = await newShop();
   await shop.open(() => false);
+  await show("off");
   await button(TURN_ON).click();
   await told("alert", "Without this permission, nothing changes");
   await button(TURN_ON).waitFor();
@@ -168,10 +174,19 @@ it("tells when the permission is gone, and takes it again", async () => {
     shop.source.canWrite = true;
     return true;
   });
+  // A problem is visible without a click.
   await told("alert", "Primrow has no permission");
   await button("Give the permission").click();
   await told("status", "Your theme shows the order of the published rules");
   expect(shop.shown()).toEqual(products(2, 1, 3));
+
+  // The end also needs the permission. After it, the order must not start again.
+  shop.source.canWrite = false;
+  await button(TURN_OFF).click();
+  await told("alert", "Primrow has no permission");
+  await button("Give the permission").click();
+  await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  expect(shop.shown()).toEqual(products(1, 2, 3));
 }, 120_000);
 
 it("shows a viewer the state, but no button", async () => {
@@ -185,6 +200,7 @@ it("shows a viewer the state, but no button", async () => {
     body: JSON.stringify({ role: "viewer" }),
   });
   await shop.open(undefined, VIEWER);
+  await show("off");
   await part().getByText("the order that you selected in Shopify").waitFor();
   expect(await part().getByRole("button").count()).toBe(0);
 }, 60_000);
@@ -207,11 +223,13 @@ it("tells a person outside of the Shopify admin where to give the permission", a
   );
   await page.goto(server.url);
   await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("off");
   await part().getByText("Open Primrow in the Shopify admin").waitFor();
   expect(await part().getByRole("button").count()).toBe(0);
   await shop.permit(true);
   await page.reload();
   await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("off");
   await button(TURN_ON).click();
   await told("status", "Your theme shows the order of the published rules");
 }, 60_000);

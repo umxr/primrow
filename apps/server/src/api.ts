@@ -148,7 +148,9 @@ const KeptOrders = z
         failure: z
           .enum(["not_permitted", "refused", "unavailable"])
           .optional()
-          .openapi({ description: "Only for a failed one" }),
+          .openapi({
+            description: "The reason that the order, or its end, is not in the shop yet",
+          }),
       }),
     ),
   })
