@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   type Draft,
   hiddenBy,
@@ -201,8 +202,11 @@ export function useList(
     if (newest.current.wanted !== wanted || newest.current.unsaved) return;
     version.current = next.draft.version;
     newest.current.own = undefined;
-    setView(next);
-    setChanged(undefined);
+    // Without a wait, because a click on the old list would go into the new version of the draft.
+    flushSync(() => {
+      setView(next);
+      setChanged(undefined);
+    });
   }, [callServer, locale, earlier]);
 
   useEffect(() => {
