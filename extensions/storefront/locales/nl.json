@@ -1,0 +1,37 @@
+{
+  "results": {
+    "products": "Producten",
+    "some": "Producten: {{ number }}",
+    "none": "Geen producten gevonden",
+    "partial": "Geen enkel product bevat al deze woorden. Deze producten bevatten er enkele van.",
+    "sort": "Sorteren op",
+    "relevance": "Beste resultaat",
+    "featured": "Uitgelicht",
+    "price_asc": "Prijs: laag naar hoog",
+    "price_desc": "Prijs: hoog naar laag",
+    "pages": "Pagina's",
+    "previous": "Vorige pagina",
+    "next": "Volgende pagina"
+  },
+  "card": {
+    "from": "Vanaf",
+    "sold_out": "Uitverkocht"
+  },
+  "filters": {
+    "title": "Filters",
+    "clear": "Alles wissen",
+    "vendor": "Merk",
+    "type": "Type",
+    "tag": "Label",
+    "available": "Beschikbaarheid",
+    "in_stock": "Op voorraad",
+    "price": "Prijs",
+    "min": "Minimum",
+    "max": "Maximum"
+  },
+  "suggestions": {
+    "title": "Suggesties",
+    "some": "Suggesties: {{ number }}",
+    "all": "Alle resultaten tonen"
+  }
+}

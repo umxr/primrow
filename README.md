@@ -97,6 +97,8 @@ When you change `PUBLIC_URL` or delete the key, the server corrects the connecti
 
 Is there a proxy in front of your server? Then set `TRUSTED_PROXIES`, as in [Tell the server about your proxy](#tell-the-server-about-your-proxy). If you do not, all shoppers share one limit.
 
+The blocks have their texts in English, Danish, Dutch, French, German, Italian, Portuguese (Brazil and Portugal), Spanish and Swedish. A shop in a different language shows the English texts. To add a language, copy `extensions/storefront/locales/en.default.json` to a file with the code of the language, such as `pl.json`, and translate the texts.
+
 A developer can change the look with the variables in `primrow.css`. For a different product card, add `<template id="primrow-card">` to the theme, with the `data-field` names of `snippets/primrow-card.liquid`.
 
 ### Test on a development store
