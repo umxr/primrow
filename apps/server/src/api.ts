@@ -69,7 +69,7 @@ import {
   RULES_DESCRIPTION,
   ruleSetShape,
 } from "./rules.ts";
-import { NoTurnError, type Turns } from "./turns.ts";
+import { createTurns, NoTurnError, type Turns } from "./turns.ts";
 import { refuseWebhookUrl } from "./webhooks.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
@@ -79,6 +79,8 @@ const LOG_AGAIN_MS = 10_000;
 const MAX_SMALL_REQUEST_BYTES = 10_000;
 const MAX_FILTERS_REQUEST_BYTES = 200_000;
 const MAX_RULES_REQUEST_BYTES = 1_000_000;
+/** The check of so many rules can need half a second, so a store has one such request at a time. */
+const MAX_LARGE_WAIT_MS = 5000;
 /** Enough for all rules of one list. The server activates them again for each request. */
 const MAX_PREVIEW_REQUEST_BYTES = 200_000;
 /** Only some merchants examine their draft at the same time. */
@@ -671,13 +673,14 @@ export function addApi(
   /** To activate the rules is slow for a large set, so the server does it only for a new version. */
   async function readRules(storeId: string, state: "draft" | "published", known?: ActiveRules) {
     const newer = await ruleSets.readNewer(storeId as StoreId, state, known?.version);
-    return newer.content ? activate(newer.version, newer.content) : known;
+    return newer.content ? await activate(newer.version, newer.content) : known;
   }
   const findMarkets = createCheckedCache((storeId) => markets.read(storeId as StoreId));
   const findPublishedRules = createCheckedCache<ActiveRules>((storeId, known) =>
     readRules(storeId, "published", known),
   );
   const drafts = new Map<StoreId, ActiveRules>();
+  const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   const limitRequests = createRateLimiter(RATE);
 
   let logAgainAt = 0;
@@ -839,13 +842,14 @@ export function addApi(
   /** The rules are the published ones, the draft, or some that nobody saved. */
   type Wanted = Place & { rules?: "draft" | ActiveRules | undefined; at?: string | undefined };
 
+  function refuseTurn(c: Context, { isOwnFault }: NoTurnError, tasks: string) {
+    c.header("Retry-After", String(RETRY_TURN_AFTER_S));
+    return isOwnFault
+      ? c.json({ error: `Too many ${tasks} at the same time` }, 429)
+      : c.json({ error: "The service is busy. Try again later." }, 503);
+  }
   function searchFailed(c: Context, storeId: StoreId, error: unknown) {
-    if (error instanceof NoTurnError) {
-      c.header("Retry-After", String(RETRY_TURN_AFTER_S));
-      return error.isOwnFault
-        ? c.json({ error: "Too many searches at the same time" }, 429)
-        : c.json({ error: "The service is busy. Try again later." }, 503);
-    }
+    if (error instanceof NoTurnError) return refuseTurn(c, error, "searches");
     if (!(error instanceof SearchEngineError)) throw error;
     logFailure(`A search of store ${storeId} failed: ${error.code}`);
     return unavailable(c);
@@ -994,6 +998,20 @@ export function addApi(
     app.use(path, limitBody(maxSize));
   }
 
+  /** Must be behind `allow`, which reads the body. */
+  const takeTurnWhenLarge = createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
+    // The handler tells the client about a broken body.
+    const body = await c.req.arrayBuffer().catch(() => undefined);
+    if (!body || body.byteLength <= MAX_SMALL_REQUEST_BYTES) return next();
+    const { storeId, id: client } = c.var.caller;
+    try {
+      return await largeTurns.take({ storeId, client }, next);
+    } catch (error) {
+      if (error instanceof NoTurnError) return refuseTurn(c, error, "large requests");
+      throw error;
+    }
+  });
+
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
   const failures = {
@@ -1098,7 +1116,7 @@ export function addApi(
       summary: "Search with rules that nobody saved",
       description: `Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. ${FILTER_RULES}`,
       security: merchantSecurity,
-      middleware: [allowMerchants, readFilters] as const,
+      middleware: [allowMerchants, takeTurnWhenLarge, readFilters] as const,
       parameters: filterParameters,
       request: {
         query: SearchPreviewParameters,
@@ -1110,9 +1128,9 @@ export function addApi(
         415: failure("The content type is not application/json"),
       },
     }),
-    (c) => {
+    async (c) => {
       const query = c.req.valid("query");
-      const unsaved = activate(0, c.req.valid("json"));
+      const unsaved = await activate(0, c.req.valid("json"));
       return answerPreview(c, query, searchOf(c.var.caller, query), unsaved);
     },
   );
@@ -1333,7 +1351,8 @@ export function addApi(
       path: "/v1/rules/draft",
       summary: "Replace the draft of the rules",
       description: `The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. ${RULES_DESCRIPTION}`,
-      ...forMerchants("editor"),
+      security: merchantSecurity,
+      middleware: [allow(["secret", "person"], "editor"), takeTurnWhenLarge] as const,
       request: { body: { content: content(NewDraft), required: true } },
       responses: {
         200: { description: "The new draft", content: content(Draft) },

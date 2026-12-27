@@ -12,6 +12,7 @@ import {
 } from "@primrow/search";
 import { toCountable } from "./filters.ts";
 import { isUnique, wellFormed } from "./http.ts";
+import { pause } from "./pause.ts";
 
 const MAX_RULES = 1000;
 /** A list uses all of its rules in one search, and the engine has a limit for the size of a search. */
@@ -163,17 +164,24 @@ const listsOf = ({ queries = [], collections = [] }: Pick<Rule, "queries" | "col
     ...collections.map(ofCollection),
   ]);
 
-/** Finds a text or a collection in too many entries. */
-function isInFew(lists: Iterable<string>, max: number) {
-  const counts = new Map<string, number>();
-  for (const list of lists) counts.set(list, (counts.get(list) ?? 0) + 1);
-  return [...counts.values()].every((count) => count <= max);
+/** Finds a text with two pages. */
+async function hasOnePage(redirects: Redirect[]) {
+  const known = new Set<string>();
+  for (const redirect of redirects) {
+    await pause();
+    for (const list of listsOf(redirect)) {
+      if (known.has(list)) return false;
+      known.add(list);
+    }
+  }
+  return true;
 }
 
 /** Finds a list with too many rules that operate at the same time. */
-function hasFewRulesAtOnce(rules: Rule[]) {
+async function hasFewRulesAtOnce(rules: Rule[]) {
   const changes = new Map<string, [time: number, change: 1 | -1][]>();
   for (const rule of rules) {
+    await pause();
     for (const list of listsOf(rule)) {
       const all = changes.get(list) ?? [];
       changes.set(list, all);
@@ -192,14 +200,18 @@ function hasFewRulesAtOnce(rules: Rule[]) {
   });
 }
 
-const synonymText = wellFormed(100)
-  .refine(hasWord, "The text has no word")
-  .refine((text) => textKey(text, "").split(" ").length <= MAX_SYNONYM_WORDS, {
-    message: `The text can have ${MAX_SYNONYM_WORDS} words at most. Each Chinese or Japanese character is a word, but not in Katakana`,
-  })
-  .refine((text) => countTextParts(text) <= MAX_SYNONYM_PARTS, {
-    message: `The text can have ${MAX_SYNONYM_PARTS} parts at most. A sign in a word, such as the hyphen in "t-shirt", starts a new part`,
-  });
+const synonymText = wellFormed(100);
+/** Gives undefined for a correct text. */
+function errorIn(text: string): string | undefined {
+  if (!hasWord(text)) return "The text has no word";
+  if (textKey(text, "").split(" ").length > MAX_SYNONYM_WORDS) {
+    return `The text can have ${MAX_SYNONYM_WORDS} words at most. Each Chinese or Japanese character is a word, but not in Katakana`;
+  }
+  if (countTextParts(text) > MAX_SYNONYM_PARTS) {
+    return `The text can have ${MAX_SYNONYM_PARTS} parts at most. A sign in a word, such as the hyphen in "t-shirt", starts a new part`;
+  }
+  return undefined;
+}
 const synonymTexts = (min: number) =>
   z
     .array(synonymText)
@@ -226,9 +238,10 @@ const OneSynonym = z
 const toDirections = (one: SynonymTexts) =>
   "words" in one ? { from: one.words, to: one.words } : one;
 
-function hasFewSynonyms(all: SynonymTexts[]) {
+async function hasFewSynonyms(all: SynonymTexts[]) {
   const synonymsOf = new Map<string, Set<string>>();
   for (const { from, to } of all.map(toDirections)) {
+    await pause();
     // A key needs some time, and each text is in many pairs.
     const others = to.map((text) => textKey(text, "en"));
     for (const own of from.map((text) => textKey(text, "en"))) {
@@ -238,6 +251,26 @@ function hasFewSynonyms(all: SynonymTexts[]) {
     }
   }
   return [...synonymsOf.values()].every(({ size }) => size <= MAX_SYNONYMS);
+}
+
+/** Here and not in the schema of one text, because the schema cannot make a pause between two texts. */
+async function refuseSynonyms(all: SynonymTexts[], context: z.RefinementCtx) {
+  let isCorrect = true;
+  for (const [place, one] of all.entries()) {
+    await pause();
+    for (const [field, texts] of Object.entries(one) as [string, string[]][]) {
+      for (const [index, text] of texts.entries()) {
+        const message = errorIn(text);
+        if (!message) continue;
+        isCorrect = false;
+        context.addIssue({ code: "custom", path: [place, field, index], message });
+      }
+    }
+  }
+  if (isCorrect && !(await hasFewSynonyms(all))) {
+    const message = `A text can have ${MAX_SYNONYMS} synonyms at most`;
+    context.addIssue({ code: "custom", message });
+  }
 }
 
 const STOREFRONT = "https://storefront.invalid";
@@ -272,26 +305,14 @@ export const ruleSetShape = {
       hasFewRulesAtOnce,
       `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at the same time`,
     ),
-  synonyms: z
-    .array(OneSynonym)
-    .max(MAX_RULES)
-    .refine(hasFewSynonyms, `A text can have ${MAX_SYNONYMS} synonyms at most`)
-    .optional()
-    .openapi({
-      description:
-        "Texts that mean the same, for all languages. A synonym of a synonym does not count",
-    }),
+  synonyms: z.array(OneSynonym).max(MAX_RULES).superRefine(refuseSynonyms).optional().openapi({
+    description:
+      "Texts that mean the same, for all languages. A synonym of a synonym does not count",
+  }),
   redirects: z
     .array(OneRedirect)
     .max(MAX_RULES)
-    .refine(
-      (redirects) =>
-        isInFew(
-          redirects.flatMap((redirect) => [...listsOf(redirect)]),
-          1,
-        ),
-      "A search text has two pages",
-    )
+    .refine(hasOnePage, "A search text has two pages")
     .optional()
     .openapi({ description: "The pages that the storefront shows for some search texts" }),
 };
@@ -326,18 +347,19 @@ const toTargets = (all: RuleProducts[] = []) =>
     return target ? [target] : [];
   });
 
-export function activate(
+export async function activate(
   version: number,
   { rules, synonyms = [], redirects = [] }: RuleSet,
-): ActiveRules {
-  const pages = new Map(
-    redirects.flatMap((redirect: Redirect) =>
-      [...listsOf(redirect)].map((list) => [list, redirect.url] as const),
-    ),
-  );
+): Promise<ActiveRules> {
+  const pages = new Map<string, string>();
+  for (const redirect of redirects) {
+    await pause();
+    for (const list of listsOf(redirect)) pages.set(list, redirect.url);
+  }
   // The lists of a rule share its content, because a rule can have many lists and many products.
   const lists = new Map<string, (ActiveListRules & { start: number; end: number })[]>();
   for (const [place, rule] of rules.entries()) {
+    await pause();
     const own = {
       start: startOf(rule),
       end: endOf(rule),
@@ -373,6 +395,8 @@ export function activate(
     placesForText: (text, locale) => placesOf(ofText(text, locale)),
     placesForCollection: (id) => placesOf(ofCollection(id)),
     redirectFor: (text, locale) => pages.get(ofText(text, locale)),
-    ...(synonyms.length > 0 && { synonyms: createSynonyms(synonyms.map(toDirections)) }),
+    ...(synonyms.length > 0 && {
+      synonyms: await createSynonyms(synonyms.map(toDirections), pause),
+    }),
   };
 }

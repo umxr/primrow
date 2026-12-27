@@ -53,13 +53,17 @@ const keyOf = (words: SearchWord[], locale: Locale) =>
 
 type Table = Map<string, Map<string, SearchWord[]>>;
 
-function toTable(all: readonly Synonym[], locale: Locale): Table {
+/** The caller can use the time between two entries for other work. */
+type Pause = () => Promise<void>;
+
+async function toTable(all: readonly Synonym[], locale: Locale, pause: Pause): Promise<Table> {
   const table: Table = new Map();
   const read = (text: string) => {
     const words = neededIn(text, locale);
     return { key: keyOf(words, locale), words };
   };
   for (const { from, to } of all) {
+    await pause();
     // A key needs some time, and each text is in many pairs.
     const others = to.map(read);
     for (const { key } of from === to ? others : from.map(read)) {
@@ -71,9 +75,12 @@ function toTable(all: readonly Synonym[], locale: Locale): Table {
   return table;
 }
 
-export function createSynonyms(all: readonly Synonym[]): Synonyms {
+export async function createSynonyms(
+  all: readonly Synonym[],
+  pause: Pause = async () => {},
+): Promise<Synonyms> {
   // English has rules for its plural and its small words. All other languages have no rules.
-  const [english, others] = [toTable(all, "en"), toTable(all, "")];
+  const [english, others] = [await toTable(all, "en", pause), await toTable(all, "", pause)];
   const longest = Math.max(
     0,
     ...[english, others].flatMap((table) => [...table.keys()].map((key) => key.split(" ").length)),

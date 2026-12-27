@@ -95,7 +95,7 @@ describe("with a false engine", () => {
       response.writeHead(400, { "content-type": "application/json" });
       response.end(JSON.stringify({ error: { type: "too_many_clauses" }, status: 400 }));
     });
-    const synonyms = createSynonyms([{ from: ["sofa"], to: ["couch"] }]);
+    const synonyms = await createSynonyms([{ from: ["sofa"], to: ["couch"] }]);
     const requestsFor = async (text: string) => {
       requests = 0;
       const query = { text, synonyms, locale: "en", market: "uk", limit: 1 };
@@ -215,7 +215,7 @@ describe("with a false engine", () => {
       bodies.push(body);
       return body.includes("fuzziness") && body.includes("couch");
     });
-    const synonyms = createSynonyms([{ from: ["sofa"], to: ["couch"] }]);
+    const synonyms = await createSynonyms([{ from: ["sofa"], to: ["couch"] }]);
     await search("blue cotton shrit sofa", synonyms);
     const similar = bodies.filter((body) => body.includes("fuzziness"));
     expect(similar.some((body) => !body.includes("couch"))).toBe(true);
@@ -590,7 +590,7 @@ describe("with the real engine", () => {
     const { find } = await newStore([named("Jacket"), named("Parka"), named("Hat")]);
     const letters = "abcdefghij".split("");
     const other = letters.map((letter) => `ultra-warm winter ${letter}`);
-    const synonyms = createSynonyms([
+    const synonyms = await createSynonyms([
       { from: ["jacket", "coat", "anorak"], to: ["parka", ...other.slice(1)] },
     ]);
     const many = Array.from({ length: 250 }, (_, index) => `Product ${index}`);
@@ -639,7 +639,7 @@ describe("with the real engine", () => {
       everywhere(others.join(" ")),
       ...similar.map((word) => everywhere(`${own.join(" ")} ${word}`)),
     ]);
-    const synonyms = createSynonyms(
+    const synonyms = await createSynonyms(
       own.map((word, index) => ({
         from: [word],
         to: others.slice(index * 10, index * 10 + 10),
@@ -684,7 +684,7 @@ describe("with the real engine", () => {
       product("Described", {}, { description: { en: "A trainer" } }),
       product("Divided", {}, { title: { en: "Shoe" }, description: { en: "For running" } }),
     ]);
-    const synonyms = createSynonyms([
+    const synonyms = await createSynonyms([
       { from: ["trainer", "runner"], to: ["trainer", "running shoe"] },
     ]);
     expect(await find("trainer", "en", { synonyms })).toEqual([
@@ -1192,7 +1192,7 @@ describe("with the real engine", () => {
   // 8 synonyms with numbers have so many joined words that the engine refuses some searches with an
   // error in a word. The answer then has no synonyms at all.
   it("gives both spellings of a number to the words of the shopper, and not to synonyms", async () => {
-    const synonyms = createSynonyms([{ from: ["weight"], to: ["16 kg"] }]);
+    const synonyms = await createSynonyms([{ from: ["weight"], to: ["16 kg"] }]);
     const { find } = await newStore([named("Kettlebell 16kg"), named("Kettlebell 16 kg")]);
     expect(await find("16 kg", "en", { synonyms })).toHaveLength(2);
     expect(await find("weight", "en", { synonyms })).toEqual(["Kettlebell 16 kg"]);
