@@ -145,10 +145,9 @@ const KeptOrders = z
           description:
             'The order is not in the shop yet ("waiting"), it was there ("written"), the server tries again ("failed"), or the shop gets the order of the merchant again ("ending")',
         }),
-        failure: z
-          .enum(["not_permitted", "refused", "unavailable"])
-          .optional()
-          .openapi({ description: "Only for a failed one" }),
+        failure: z.enum(["not_permitted", "refused", "unavailable"]).optional().openapi({
+          description: "The reason that the order, or its end, is not in the shop yet",
+        }),
       }),
     ),
   })
@@ -1637,7 +1636,11 @@ export function addApi(
     c.json({ error: "This server has no ENCRYPTION_KEY, so it has no webhooks" }, 503);
 
   const noPlatform = (c: Context) =>
-    c.json({ error: "This server has no connection to a shop platform" }, 503);
+    c.json({ error: "This server has no connection to a shop platform" }, 501);
+  const platformRefusals = {
+    501: failure("This server has no connection to a shop platform"),
+    ...merchantRefusals,
+  };
   const orderParameters = z.object({ id: wellFormed(200) });
   const noOrder = failure("The store has no such collection, or it has no order from Primrow");
 
@@ -1649,7 +1652,7 @@ export function addApi(
       ...forMerchants("viewer"),
       responses: {
         200: { description: "The collections and their state", content: content(KeptOrders) },
-        ...merchantRefusals,
+        ...platformRefusals,
       },
     }),
     async (c) => {
@@ -1676,7 +1679,7 @@ export function addApi(
         400: failure("A parameter is not valid"),
         404: noOrder,
         409: failure("The app has no permission to change collections, or too many have an order"),
-        ...merchantRefusals,
+        ...platformRefusals,
       },
     }),
     async (c) => {
@@ -1713,7 +1716,7 @@ export function addApi(
         204: { description: "The server restores the order soon" },
         400: failure("A parameter is not valid"),
         404: noOrder,
-        ...merchantRefusals,
+        ...platformRefusals,
       },
     }),
     async (c) => {

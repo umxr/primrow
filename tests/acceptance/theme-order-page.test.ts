@@ -1,0 +1,351 @@
+// UMA-311: a person gives a collection page of the Shopify theme the order of the rules.
+import type { Browser, BrowserContext, Page, Route } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { shareOpenSearch } from "./opensearch.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { installShop } from "./shop.ts";
+import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import { gid, listMembers, type TestCollection } from "./shopify-store.ts";
+
+const WAIT = { timeout: 5000 };
+/** A change of the rules must be on Shopify after this time. */
+const IN_TIME = { timeout: 40_000, interval: 200 };
+const VIEWER = "2";
+const SUMMER = gid("Collection", 1);
+const TURN_ON = "Show this order in your theme";
+const TURN_OFF = "Give the old order back";
+const products = (...ids: number[]) => ids.map((id) => gid("Product", id));
+
+let database: TestDatabase;
+let shopify: FalseShopify;
+let pages: Awaited<ReturnType<typeof buildPages>>;
+let browser: Browser;
+let server: PrimrowServer;
+let shops = 0;
+
+beforeAll(async () => {
+  browser = await startBrowser();
+  const [postgres, engine] = await Promise.all([startPostgres(), shareOpenSearch()]);
+  database = postgres;
+  [shopify, pages] = await Promise.all([startFalseShopify(), buildPages()]);
+  server = await createPrimrowServer(database.url, shopify.url, engine.url, {
+    TRUSTED_PROXIES: "1",
+    ADMIN_DIR: pages.folder,
+  });
+  await server.start();
+}, 300_000);
+afterAll(async () => {
+  await Promise.all([browser?.close(), server?.crash()]);
+  await Promise.all([shopify?.close(), database?.stop(), pages?.remove()]);
+});
+
+let context: BrowserContext;
+let page: Page;
+let errors: string[];
+beforeEach(async () => {
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  page = await context.newPage();
+  page.setDefaultTimeout(WAIT.timeout);
+  errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+});
+afterEach(async () => {
+  await context.close();
+  expect(errors).toEqual([]);
+});
+
+const part = () => page.getByRole("group", { name: "Order in your Shopify theme" });
+const button = (name: string) => part().getByRole("button", { name });
+/** The state is always visible. The text and the buttons are visible after a click on it. */
+const show = (state: string) =>
+  part().getByText(`Order in your Shopify theme: ${state}`).click(IN_TIME);
+const told = (role: "alert" | "status", text: string) =>
+  part().getByRole(role).filter({ hasText: text }).waitFor({ timeout: IN_TIME.timeout });
+
+/** A shop whose rule pins product 3. The app has no permission to change collections. */
+async function newShop() {
+  const shop = await installShop(server, shopify, `theme-${++shops}.myshopify.com`, {
+    locales: [{ locale: "en", published: true }],
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: [1, 2, 3].map((id) => ({ id, title: `Lamp ${id}` })),
+    collections: [
+      { id: 1, title: "Summer", productIds: [1, 2, 3] },
+      { id: 2, title: "Winter", productIds: [1, 2] },
+    ],
+  });
+  const { source, domain } = shop;
+  const path = `collections/${encodeURIComponent(SUMMER)}/products`;
+  await vi.waitFor(async () => expect((await shop.get(path)).total).toBe(3), IN_TIME);
+  const rules = [{ collections: [SUMMER], pin: products(3) }];
+  const saved = await shop.send("PUT", "rules/draft", { rules });
+  const { version } = (await saved.json()) as { version: number };
+  expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
+  /** Shopify tells the server only with a webhook. */
+  async function permit(canWrite: boolean) {
+    source.canWrite = canWrite;
+    const current = canWrite ? ["read_products", "write_products"] : ["read_products"];
+    await server.sendWebhook(domain, "app/scopes_update", { current });
+  }
+  await permit(false);
+  return {
+    ...shop,
+    permit,
+    /** What the collection page of the theme shows. */
+    shown() {
+      const found = source.store.collections[0] as TestCollection;
+      return listMembers(source.store, found).map(({ id }) => gid("Product", id));
+    },
+    async open(askPermission?: (scopes: string[]) => boolean, user?: string) {
+      await openInShopify(page, server, domain, user, askPermission);
+      await page.getByRole("button", { name: /^Summer/ }).click();
+      await part().waitFor();
+    },
+  };
+}
+
+it("asks for the permission, and gives the theme the order until the person turns it off", async () => {
+  const shop = await newShop();
+  const asked: string[][] = [];
+  await shop.open((scopes) => {
+    asked.push(scopes);
+    // The webhook of Shopify can come much later, so the page must operate without it.
+    shop.source.canWrite = true;
+    return true;
+  });
+  await part().getByText("Order in your Shopify theme: off").waitFor();
+  await part().locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await part().getByText("hidden products").waitFor();
+  await button(TURN_ON).focus();
+  await page.keyboard.press("Enter");
+  await told("status", "Your theme shows the order of the published rules");
+  expect(shop.shown()).toEqual(products(3, 1, 2));
+  expect(asked).toEqual([["write_products"]]);
+  await part().getByText("before you uninstall").waitFor();
+
+  // Each collection has its own state, and a search has none.
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await show("off");
+  await button(TURN_ON).waitFor();
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
+  expect(await part().count()).toBe(0);
+  await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("on");
+  await button(TURN_OFF).focus();
+  await page.keyboard.press("Enter");
+  await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  expect(shop.shown()).toEqual(products(1, 2, 3));
+  // The button that had the focus is gone, and the next Tab key must not start at the top.
+  expect(await part().evaluate((node) => node.contains(document.activeElement))).toBe(true);
+}, 120_000);
+
+it("changes nothing when the merchant refuses the permission", async () => {
+  const shop = await newShop();
+  await shop.open(() => false);
+  await show("off");
+  await button(TURN_ON).click();
+  await told("alert", "Without this permission, nothing changes");
+  await button(TURN_ON).waitFor();
+  const answer = await shop.send("GET", "collection-orders");
+  expect(await answer.json()).toEqual({ permitted: false, collections: [] });
+}, 60_000);
+
+it("tells when the permission is gone, and takes it again", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await shop.permit(false);
+  const rules = [{ collections: [SUMMER], pin: products(2) }];
+  const saved = await shop.send("PUT", "rules/draft", { rules });
+  const { version } = (await saved.json()) as { version: number };
+  await shop.send("POST", "rules/publish", { version });
+  await vi.waitFor(async () => {
+    const answer = await shop.send("GET", "collection-orders");
+    expect(((await answer.json()) as { collections: object[] }).collections).toMatchObject([
+      { failure: "not_permitted" },
+    ]);
+  }, IN_TIME);
+
+  await shop.open(() => {
+    shop.source.canWrite = true;
+    return true;
+  });
+  // A problem is visible without a click.
+  await told("alert", "Primrow has no permission");
+  await button("Give the permission").click();
+  await told("status", "Your theme shows the order of the published rules");
+  expect(shop.shown()).toEqual(products(2, 1, 3));
+
+  // The end also needs the permission. After it, the order must not start again.
+  shop.source.canWrite = false;
+  await button(TURN_OFF).click();
+  await told("alert", "Primrow has no permission");
+  // The server can complete the end before the page asks for it the second time.
+  let ends = 0;
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    if (++ends === 2) {
+      await vi.waitFor(async () => {
+        const answer = await shop.send("GET", "collection-orders");
+        expect(await answer.json()).toMatchObject({ collections: [] });
+      }, IN_TIME);
+    }
+    await route.continue();
+  });
+  await button("Give the permission").click();
+  await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  expect(ends).toBe(2);
+  expect(await part().getByRole("alert").count()).toBe(0);
+  expect(shop.shown()).toEqual(products(1, 2, 3));
+}, 120_000);
+
+it("ends the order also when the merchant refuses the permission", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await shop.permit(false);
+  await shop.open(() => false);
+  await show("on");
+  await button(TURN_OFF).click();
+  await told("alert", "gives the old order back when it has the permission");
+  await part().getByText("Order in your Shopify theme: problem").waitFor(IN_TIME);
+  expect(shop.shown()).toEqual(products(3, 1, 2));
+  await shop.permit(true);
+  await show("off");
+  expect(shop.shown()).toEqual(products(1, 2, 3));
+  expect(await part().getByRole("alert").count()).toBe(0);
+}, 60_000);
+
+it("continues to read the state after an answer that failed", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.clock.install();
+  await shop.open();
+  await show("off");
+  const failures = [
+    (route: Route) => route.abort(),
+    (route: Route) => route.fulfill({ status: 503, json: { error: "Not available now." } }),
+  ];
+  await page.route("**/v1/collection-orders", (route) => {
+    const fail = failures.shift();
+    return fail ? fail(route) : route.continue();
+  });
+  await button(TURN_ON).click();
+  await told("alert", "The server does not answer");
+  await told("alert", "Not available now");
+  await told("status", "Your theme shows the order of the published rules");
+  expect(await part().getByRole("alert").count()).toBe(0);
+
+  // A different person turns it off.
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(1, 2, 3)), IN_TIME);
+  await page.clock.fastForward(30_000);
+  await button(TURN_ON).waitFor();
+}, 60_000);
+
+it("shows nothing when the server has no connection to Shopify", async () => {
+  const shop = await newShop();
+  await shop.open();
+  const isRead = page.waitForResponse("**/v1/collection-orders");
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ status: 501, json: { error: "No connection" } }),
+  );
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await isRead;
+  await page.getByRole("heading", { name: /Winter/ }).waitFor();
+  await vi.waitFor(async () => expect(await part().count()).toBe(0), WAIT);
+}, 60_000);
+
+it("leaves the focus where the person works, and tells about a failure after they left", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  const answers: (() => void)[] = [];
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    await new Promise<void>((resolve) => answers.push(resolve));
+    await (answers.length === 1
+      ? route.continue()
+      : route.fulfill({ status: 500, json: { error: "The server has a fault." } }));
+  });
+  await show("off");
+  await button(TURN_ON).click();
+  await vi.waitFor(() => expect(answers).toHaveLength(1), WAIT);
+  const field = page.getByLabel("Search text");
+  await field.pressSequentially("red ");
+  answers[0]?.();
+  await told("status", "Your theme shows the order of the published rules");
+  await page.keyboard.type("lamp");
+  expect(await field.inputValue()).toBe("red lamp");
+
+  await button(TURN_OFF).click();
+  await vi.waitFor(() => expect(answers).toHaveLength(2), WAIT);
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await show("off");
+  answers[1]?.();
+  await page.getByRole("alert").filter({ hasText: "The server has a fault" }).waitFor();
+}, 60_000);
+
+it("tells the person what to do when Shopify cannot open its dialog", async () => {
+  const shop = await newShop();
+  await shop.open(() => {
+    throw new Error("E42 of the bridge");
+  });
+  await show("off");
+  await button(TURN_ON).click();
+  await told("alert", "Shopify did not ask for the permission");
+  expect(await part().getByText("E42").count()).toBe(0);
+}, 60_000);
+
+it("shows a viewer the state, but no button", async () => {
+  const shop = await newShop();
+  expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);
+  const list = await server.asMerchant(shop.domain, "/v1/people");
+  const { people } = (await list.json()) as { people: { id: string; isYou: boolean }[] };
+  const { id } = people.find(({ isYou }) => !isYou) ?? {};
+  await server.asMerchant(shop.domain, `/v1/people/${id}`, {
+    method: "PUT",
+    body: JSON.stringify({ role: "viewer" }),
+  });
+  await shop.open(undefined, VIEWER);
+  await show("off");
+  await part().getByText("the order that you selected in Shopify").waitFor();
+  expect(await part().getByRole("button").count()).toBe(0);
+}, 60_000);
+
+it("tells a person outside of the Shopify admin where to give the permission", async () => {
+  const shop = await newShop();
+  // A session of a person who signed in with an email.
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({
+      json: { email: "eda@example.com", stores: [{ id: "1", name: shop.domain }] },
+    }),
+  );
+  await page.route("**/v1/**", (route) =>
+    route.continue({
+      headers: {
+        ...route.request().headers(),
+        authorization: `Bearer ${server.idToken(shop.domain, "1")}`,
+      },
+    }),
+  );
+  await page.goto(server.url);
+  await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("off");
+  await part().getByText("Open Primrow in the Shopify admin").waitFor();
+  expect(await part().getByRole("button").count()).toBe(0);
+  await shop.permit(true);
+  await page.reload();
+  await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("off");
+  await button(TURN_ON).click();
+  await told("status", "Your theme shows the order of the published rules");
+}, 60_000);

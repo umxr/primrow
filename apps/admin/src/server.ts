@@ -3,6 +3,7 @@ import { hasUnsavedWork } from "./unsaved.ts";
 /** App Bridge. The server adds it only when the page opens in the Shopify admin. */
 export interface AppBridge {
   idToken(): Promise<string>;
+  scopes: { request(scopes: string[]): Promise<{ result: "granted-all" | "declined-all" }> };
 }
 
 /** Sends a request about the selected store. */

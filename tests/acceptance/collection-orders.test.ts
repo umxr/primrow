@@ -249,3 +249,26 @@ it.concurrent("needs the permission of the merchant, and tells when it is gone",
     IN_TIME,
   );
 });
+
+it.concurrent("asks Shopify for the permission, but believes newer news", {
+  timeout: TEST_MS,
+}, async () => {
+  const shop = await openShop([{ id: 1, title: "All", productIds: ALL }]);
+  await shop.permit(false);
+  // Shopify gives no useful answer.
+  shop.source.throttled = 1;
+  expect(await shop.turn(true, 1)).toBe(409);
+
+  // The merchant takes the permission away while Shopify answers with the old state.
+  shop.source.canWrite = true;
+  shop.source.latency = 1000;
+  const turning = shop.turn(true, 1);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const current = ["read_products"];
+  const answer = await server.sendWebhook(shop.domain, "app/scopes_update", { current });
+  expect(answer.status).toBe(200);
+  expect(await turning).toBe(409);
+
+  shop.source.latency = 0;
+  expect(await shop.turn(true, 1), "the next question gets the newest state").toBe(204);
+});

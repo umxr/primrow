@@ -221,6 +221,11 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     };
   }
 
+  const scopesOf = ({ canWrite }: FalseShop) => [
+    ...["read_products", "read_locales", "read_markets", "read_translations", "read_publications"],
+    ...(canWrite ? ["write_products"] : []),
+  ];
+
   function toOperations(shop: FalseShop): Entity {
     const find = ({ id }: Record<string, unknown>) => {
       const refusal = shop.refusals.shift();
@@ -232,6 +237,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     return {
       currentAppInstallation: () => ({
         id: INSTALLATION,
+        accessScopes: scopesOf(shop).map((handle) => ({ handle })),
         metafield: ({ namespace, key }: Record<string, unknown>) => {
           shop.metafieldReads++;
           const value = shop.appMetafields[`${namespace}.${key}`];
@@ -339,10 +345,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       return reply(200, {
         access_token: secret("shpat_"),
         refresh_token: secret("shprt_"),
-        scope: [
-          "read_products,read_locales,read_markets,read_translations,read_publications",
-          ...(shop.canWrite ? ["write_products"] : []),
-        ].join(","),
+        scope: scopesOf(shop).join(","),
         expires_in: 3600,
         refresh_token_expires_in: 7_776_000,
       });

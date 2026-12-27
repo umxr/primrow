@@ -29,7 +29,7 @@ export interface KeptOrder {
   id: string;
   /** "ending" tells that Shopify does not have the order of the merchant again. */
   state: "waiting" | "written" | "failed" | "ending";
-  /** Only for a failed one. The server continues to try. */
+  /** Only for a failed one, and for an end that failed. The server continues to try. */
   failure?: OrderFailure;
 }
 
@@ -44,7 +44,11 @@ export interface KeptOrders {
 /** Gives all products of the collection in the order for shoppers, or undefined without it. */
 export type OrderOf = (storeId: StoreId, collectionId: string) => Promise<string[] | undefined>;
 
-export function createKeptOrders(pool: Pool): KeptOrders {
+/** `readScopes` asks Shopify for the present permissions of the store, and saves them. */
+export function createKeptOrders(
+  pool: Pool,
+  readScopes: (storeId: StoreId) => Promise<void>,
+): KeptOrders {
   const isPermitted = async (storeId: StoreId) => {
     const { rowCount } = await pool.query(
       `select from shopify_shop join shopify_installation on shop = domain
@@ -71,15 +75,19 @@ export function createKeptOrders(pool: Pool): KeptOrders {
       return {
         permitted: await isPermitted(storeId),
         collections: rows.map(({ id, isWanted, isWritten, failure }) => {
+          if (!isWanted) return { id, state: "ending", ...(failure && { failure }) };
           if (failure) return { id, state: "failed", failure };
-          if (!isWanted) return { id, state: "ending" };
           return { id, state: isWritten ? "written" : "waiting" };
         }),
       };
     },
 
     async start(storeId, collectionId) {
-      if (!(await isPermitted(storeId))) return "not_permitted";
+      if (!(await isPermitted(storeId))) {
+        // The merchant can give the permission now, and its webhook comes later.
+        await readScopes(storeId);
+        if (!(await isPermitted(storeId))) return "not_permitted";
+      }
       return inTransaction(pool, async (client) => {
         // Two requests at the same time must not both use the last place.
         await client.query("select from shopify_shop where store_id = $1 for no key update", [
@@ -93,7 +101,8 @@ export function createKeptOrders(pool: Pool): KeptOrders {
              where shop = domain and collection_id <> $2
            ) < ${MAX_KEPT_ORDERS}
            on conflict (shop, collection_id) do update
-             set is_wanted = true, due_at = now(), attempts = 0, failure = null`,
+             set is_wanted = true, due_at = now(), written_at = null, attempts = 0,
+               failure = null`,
           [storeId, collectionId],
         );
         return rowCount === 0 ? "too_many" : "started";

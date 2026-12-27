@@ -6,6 +6,7 @@ import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
+import type { AskPermission } from "./theme-order.tsx";
 import { Words } from "./words.tsx";
 
 const VIEWS = {
@@ -36,8 +37,15 @@ function remember(view: ViewName) {
   }
 }
 
+interface StoreProps {
+  callServer: CallServer;
+  hasSignIn: boolean;
+  /** Only in the Shopify admin. */
+  askPermission?: AskPermission;
+}
+
 /** What a person sees of a store, in the Shopify admin and outside of it. */
-export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSignIn: boolean }) {
+export function Store({ callServer, hasSignIn, askPermission }: StoreProps) {
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [error, setError] = useState<string>();
@@ -84,7 +92,10 @@ export function Store({ callServer, hasSignIn }: { callServer: CallServer; hasSi
         <p role="alert">{textOfLost("filters", filters.saveError)}</p>
       )}
       {view === "merchandising" && (
-        <Merchandising {...{ callServer, canEdit }} onLost={onLostIn("merchandising")} />
+        <Merchandising
+          {...{ callServer, canEdit, askPermission }}
+          onLost={onLostIn("merchandising")}
+        />
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
       {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}

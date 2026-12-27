@@ -17,7 +17,7 @@ beforeAll(async () => {
   pool = new Pool({ connectionString: database.url });
   await migrate(pool);
   await migrate(pool, migrations);
-  kept = createKeptOrders(pool);
+  kept = createKeptOrders(pool, async () => {});
 }, 120_000);
 beforeEach(() => pool.query("delete from shopify_collection_order"));
 afterAll(async () => {

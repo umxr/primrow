@@ -258,6 +258,19 @@ export function createShopify({
     );
   }
 
+  /** Does nothing when we have newer ones. */
+  const saveScopes = (
+    database: Pool | PoolClient,
+    { clientId, shop }: Installation,
+    scopes: string[],
+    changedAt: Date,
+  ) =>
+    database.query(
+      `update shopify_installation set scopes = $3, scopes_at = $4
+       where shop = $1 and client_id = $2 and scopes_at <= $4`,
+      [shop, clientId, scopes, changedAt],
+    );
+
   /** With `uninstalledAt`, does nothing when the merchant gave access again after that time. */
   async function removeTokens(
     client: PoolClient,
@@ -415,6 +428,28 @@ export function createShopify({
     return requestGraphql<T>(shop, next.accessToken, query, variables, signal);
   }
 
+  /** The webhook about a new permission can come late. Without an answer, nothing changes. */
+  async function readScopes(storeId: StoreId) {
+    const { rows } = await pool.query<Installation>(
+      `select shop, client_id as "clientId" from shopify_installation
+       join shopify_shop on domain = shop
+       where store_id = $1 and tokens is not null`,
+      [storeId],
+    );
+    type Answer = { currentAppInstallation: { accessScopes: { handle: string }[] } };
+    const query = "{ currentAppInstallation { accessScopes { handle } } }";
+    for (const { shop, clientId } of rows) {
+      const askedAt = new Date();
+      try {
+        const answer = await graphql<Answer>({ shop, clientId }, query);
+        const scopes = answer.currentAppInstallation.accessScopes.map(({ handle }) => handle);
+        await saveScopes(pool, { shop, clientId }, scopes, askedAt);
+      } catch (error) {
+        if (!(error instanceof ShopifyError || error instanceof NoAccessError)) throw error;
+      }
+    }
+  }
+
   function connectApi(installation: Installation, signal: AbortSignal): Graphql {
     return (query, variables) => {
       const timeout = AbortSignal.timeout(BACKGROUND_TIMEOUT_MS);
@@ -447,7 +482,7 @@ export function createShopify({
   }
 
   async function processWebhook(webhook: Webhook) {
-    const { topic, clientId, shop, triggeredAt, payload } = webhook;
+    const { topic, shop, triggeredAt, payload } = webhook;
     switch (topic) {
       case "app/uninstalled":
         return withShopLock(shop, async (client) => {
@@ -457,11 +492,7 @@ export function createShopify({
 
       case "app/scopes_update":
         return withShopLock(shop, async (client) => {
-          await client.query(
-            `update shopify_installation set scopes = $3, scopes_at = $4
-             where shop = $1 and client_id = $2 and scopes_at <= $4`,
-            [shop, clientId, payload.current, triggeredAt],
-          );
+          await saveScopes(client, webhook, payload.current as string[], triggeredAt);
           // The merchant can give or take the permission to change the order of a collection.
           await client.query(
             `update shopify_collection_order set due_at = now(), attempts = 0
@@ -529,7 +560,7 @@ export function createShopify({
       return new Map(rows.map(({ id, domain }) => [id, domain]));
     },
     ...orders,
-    collectionOrders: createKeptOrders(webhookPool),
+    collectionOrders: createKeptOrders(webhookPool, readScopes),
     readImport: ({ shop }) => imports.readStatus(shop),
     async runJobs(options) {
       await Promise.all([
