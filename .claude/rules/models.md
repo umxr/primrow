@@ -2,10 +2,10 @@
 
 For each thread of this project in T3 Code. Claude writes most of the code, and a model of a different company finds faults that Claude does not see.
 
-| Role | Provider | Model | Level |
-| --- | --- | --- | --- |
-| Main work and first review | `claudeAgent` | `claude-opus-5-6` | `high` |
-| Second review | `antigravity` (Google) | `gemini-4-carbon` | `high` |
+| Role                       | Provider               | Model             | Level  |
+| -------------------------- | ---------------------- | ----------------- | ------ |
+| Main work and first review | `claudeAgent`          | `claude-opus-5-6` | `high` |
+| Second review              | `antigravity` (Google) | `gemini-4-carbon` | `high` |
 
 `gemini-4-carbon` with `high` is our equivalent of Opus 5.6 with `high`. It has no higher level.
 
