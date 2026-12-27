@@ -405,8 +405,11 @@ it("shows the next page of Shopify when Primrow stops while the shopper is on th
   await link("Page suivante").click();
   await waitForTitles(shopify(2));
   expect(page.url()).toBe(`${shop.url}/collections/socks?page=2`);
+  // The shopper does not wait for Primrow before the page loads.
+  requests = [];
   await page.goBack();
   await waitForTitles(shopify(1));
+  expect(requests).toHaveLength(1);
 
   // The link to the content of a page adds the last part.
   await context.unroute(primrow);
