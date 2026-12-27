@@ -273,7 +273,13 @@ p.note[role="status"]:not(:empty) {
   overflow-wrap: anywhere;
 }
 .card p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.3rem;
   margin: 0.15rem 0 0.5rem;
+}
+.card .tag {
+  margin: 0;
 }
 .tag.pin {
   background: #d5ebff;
