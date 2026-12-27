@@ -469,7 +469,7 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   };
   await restart();
   const texts = async (store = shop) => (await read({ from }, store)).texts.map(({ text }) => text);
-  await expect.poll(texts, { timeout: 10_000 }).toEqual(["linen", "wool", "carol smith"]);
+  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(["linen", "wool", "carol smith"]);
   expect(await texts(other)).toEqual([]);
   const { texts: _, ...after } = await read({ from });
   expect(after).toMatchObject({ total: before.total, days: before.days });
@@ -480,6 +480,6 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   // A second run changes nothing.
   await add("reports.myshopify.com", [[92, britain, "dan smith", 1]]);
   await restart();
-  await expect.poll(texts, { timeout: 10_000 }).toEqual(["linen", "wool", "carol smith"]);
+  await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(["linen", "wool", "carol smith"]);
   expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
 });

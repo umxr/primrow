@@ -263,6 +263,7 @@ curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&on
 - **`only=withoutResults`** gives only the texts that found no product. `partial` counts the searches whose products have only some of the words.
 - **Parameters:** `from` and `to` are days in UTC, 800 at most. Without them, the report has the last 30 days. `market` is the ID of a market, and `limit` the number of texts, 1000 at most.
 - **Time:** the server counts the new events each 10 minutes. It keeps the totals for 25 months, without the visits.
+- **Rare texts:** a text with fewer than 5 uses can tell about one person, such as a name. After 90 days, the server removes such a text from the totals and adds its numbers to the searches without a text. A use is a search or an opened suggestion, in all markets and on all days that the totals have.
 - **Missing shoppers:** the numbers have only the shoppers who permit the analytics. Compare the days with each other, and not with the orders of Shopify.
 
 ### Filters
