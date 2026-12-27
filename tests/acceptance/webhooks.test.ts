@@ -233,7 +233,10 @@ it("does not count a stop of the server as a failure of the receiver", async () 
   };
   const version = await publish();
   await waitForVersions(version);
+  const start = performance.now();
   expect(await server.stop()).toBe(0);
+  // After 5 seconds, the server stops without the end of its work.
+  expect(performance.now() - start).toBeLessThan(3000);
   release();
   await server.start();
   const [webhook] = await list();
