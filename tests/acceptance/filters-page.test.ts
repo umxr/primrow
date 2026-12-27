@@ -205,7 +205,10 @@ it("puts values into a group, and proposes only the values without a group", asy
   await button("Remove Sky from Blue").waitFor();
   await button("Add a group to Color").click();
   expect(await proposed(group("New group"))).toEqual(["Red"]);
-  await button("Remove the new group").click();
+  // A product with the name of the group as its value is already in the group.
+  await nameField().fill("Red");
+  expect(await proposed(group("Red"))).toEqual([]);
+  await button("Remove the group Red").click();
 
   await button("Save").click();
   await told("status", /^Saved/);
@@ -467,6 +470,24 @@ it("saves one time, and does not discard what it already sends", async () => {
   expect(await page.getByRole("alert").count()).toBe(0);
 });
 
+it("does not lose a change during a save that brings the old filters back", async () => {
+  const shop = await newShop();
+  const filters = [{ name: "vendor" }, { name: "price" }];
+  await shop.save(...filters);
+  await open(shop);
+  await button("Move Price earlier").click();
+  const release = await hold("PUT");
+  await button("Save").click();
+  await button("Move Price later").click();
+  release();
+  await told("status", "not saved");
+  await waitForNames("Vendor", "Price");
+  expect((await shop.saved()).filters).toEqual(filters.toReversed());
+  await button("Save").click();
+  await told("status", /^Saved/);
+  expect((await shop.saved()).filters).toEqual(filters);
+});
+
 it("does not show an old answer after a save", async () => {
   const shop = await newShop();
   await shop.save({ name: "vendor" });
@@ -511,6 +532,9 @@ it.each(["en-12", "aa-a1", "de-de-de", "french"])(
     // "Save" opens the part with the problem.
     await groupsOf("Color").click();
     await language.waitFor({ state: "hidden" });
+    // Without the name, the server must also not get the other changes.
+    await another().selectOption("Price");
+    await button("Add").last().click();
     await button("Save").click();
     await language.waitFor();
     expect(await language.evaluate((field) => field === document.activeElement)).toBe(true);
@@ -522,6 +546,7 @@ it.each(["en-12", "aa-a1", "de-de-de", "french"])(
     await told("status", /^Saved/);
     expect((await shop.saved()).filters).toEqual([
       { name: COLOR, groups: [{ ...BLUE, labels: { fr: "Bleu", "de-AT": "Blau" } }] },
+      { name: "price" },
     ]);
   },
 );
@@ -593,6 +618,8 @@ it("tells the limits in clear words", async () => {
   await another().selectOption("Vendor");
   await button("Add").click();
   await told("alert", "A store can have 25 filters at most.");
+  await button("Move Price earlier").click();
+  expect(await page.getByRole("alert").count()).toBe(0);
   await groupsOf("Color").click();
   await button("Add a group to Color").click();
   await nameField().fill("One more");
@@ -606,7 +633,11 @@ it("puts the focus near an entry that goes away, and a held key removes only one
   const green = { value: "Green", values: ["Olive", "Mint", "Lime"] };
   await shop.save({ name: "vendor" }, { name: COLOR, groups: [green] }, { name: "price" });
   await open(shop);
-  const focused = () => page.evaluate(() => document.activeElement?.outerHTML ?? "");
+  const focused = () =>
+    page.evaluate(() => {
+      const { activeElement: one } = document;
+      return one?.getAttribute("name") ?? one?.id;
+    });
   const holdEnter = async () => {
     for (let repeats = 0; repeats < 3; repeats++) await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
@@ -616,11 +647,11 @@ it("puts the focus near an entry that goes away, and a held key removes only one
   await holdEnter();
   await button("Remove Olive from Green").waitFor({ state: "detached" });
   expect(await group("Green").getByRole("listitem").count()).toBe(2);
-  expect(await focused()).toContain('name="value"');
+  expect(await focused()).toBe("value");
   await button("Remove Vendor").focus();
   await holdEnter();
   await waitForNames("Color", "Price");
-  expect(await focused()).toContain('id="filters"');
+  expect(await focused()).toBe("filters");
 });
 
 it("shows the saved filters when the search engine does not answer", async () => {
