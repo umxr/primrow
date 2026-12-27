@@ -19,6 +19,9 @@ const MAX_POLL_MS = 5000;
 const TIMEOUT_MS = 60 * 60_000;
 /** After this time, a change without an answer cannot arrive. A request ends after 30 seconds. */
 const MAX_DELAY_S = 600;
+const USER_ERROR = "USER_ERROR";
+const REFUSED_CODES = ["THROTTLED", "ACCESS_DENIED", USER_ERROR];
+const REFUSED_STATUS = [401, 403, 429];
 
 /** The order that the merchant wants, for a collection that has our order on Shopify. */
 export interface MerchantOrder {
@@ -33,7 +36,9 @@ export interface MerchantOrder {
 }
 
 export interface SavedOrder extends MerchantOrder {
-  /** Shopify did not answer our first change, and can still do it. */
+  /** We sent the first change, and Shopify did not answer. */
+  isSent: boolean;
+  /** Shopify can still do that change. */
   isPending: boolean;
   revision: string;
 }
@@ -47,7 +52,7 @@ export async function readMerchantOrders(
 ): Promise<Map<string, SavedOrder>> {
   const { rows } = await database.query<SavedOrder & { id: string }>(
     `select collection_id as id, sort_order as "sortOrder", product_ids as "productIds",
-       first_change as "firstChange", revision,
+       first_change as "firstChange", revision, sent_at is not null as "isSent",
        coalesce(sent_at > now() - ${MAX_DELAY_S} * interval '1 second', false) as "isPending"
      from shopify_collection_order where shop = $1 and collection_id = any($2)`,
     [shop, ids],
@@ -124,11 +129,13 @@ function haveSameOrder(some: readonly string[], others: readonly string[]) {
  * new choice of the merchant. It is not sure while Shopify can still do our first change.
  */
 function ownerOf(present: ReadItem, saved: SavedOrder): "us" | "merchant" | "not sure" {
-  const { firstChange, isPending } = saved;
+  const { productIds, firstChange, isSent, isPending } = saved;
   const isManual = sortOrderOf(present) === "MANUAL";
   if (!firstChange) return isManual ? "us" : "merchant";
-  const isSent = firstChange.length > 0;
-  if (isManual && isSent && haveSameOrder(idsOf(present), firstChange)) return "us";
+  const ids = idsOf(present);
+  // With less than two common products, each order is the same. The saved one is then correct.
+  const isUnchanged = productIds !== null && haveSameOrder(ids, productIds);
+  if (isManual && isSent && !isUnchanged && haveSameOrder(ids, firstChange)) return "us";
   return isPending ? "not sure" : "merchant";
 }
 
@@ -197,7 +204,10 @@ function createWriter(graphql: Graphql, id: string) {
     type Answer = { job?: { id: string } | null; userErrors: { message: string }[] };
     const { change } = await ask<{ change: Answer }>(query, variables);
     const [refusal] = change.userErrors;
-    if (refusal) throw new ShopifyError(`Shopify refused the order: ${refusal.message}`, 200);
+    if (refusal) {
+      const message = `Shopify refused the order: ${refusal.message}`;
+      throw new ShopifyError(message, 200, undefined, [USER_ERROR]);
+    }
     return change.job;
   }
 
@@ -240,10 +250,15 @@ interface Tools {
   writer: ReturnType<typeof createWriter>;
 }
 
-/** Shopify did not do the change, and will not do it later. */
+/**
+ * Only these answers prove that Shopify did nothing. After each other error, the change can still
+ * arrive.
+ */
 export const isRefusal = (error: unknown) =>
   error instanceof NoAccessError ||
-  (error instanceof ShopifyError && (error.isThrottled || !error.isTransient));
+  (error instanceof ShopifyError &&
+    (REFUSED_STATUS.includes(error.status ?? 0) ||
+      (error.codes.length > 0 && error.codes.every((code) => REFUSED_CODES.includes(code)))));
 
 /** An error without a status, because a later try is useful. */
 const notSure = () => new ShopifyError("The last change has no answer, so the order is not sure");
