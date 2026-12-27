@@ -1,0 +1,18 @@
+{
+  "name": "@primrow/demo",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "seed": "node seed.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@primrow/core": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

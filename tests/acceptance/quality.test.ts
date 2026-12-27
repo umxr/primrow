@@ -1,10 +1,11 @@
 // UMA-306: a change must not make the search results worse.
 import { readFile, writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { PRODUCTS } from "../../apps/demo/products.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
-import { type Expectation, PRODUCTS, SEARCHES } from "./quality-store.ts";
+import { type Expectation, SEARCHES } from "./quality-store.ts";
 import { installShop, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 import type { TestProduct } from "./shopify-store.ts";
