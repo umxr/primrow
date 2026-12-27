@@ -150,14 +150,14 @@ it("brings the same store back to the first state when it runs again", async () 
     rules: [{ queries: ["snowboard"], hide: [{ products: ["all-mountain-snowboard"] }] }],
   });
   await send("POST", "rules/publish", { version });
-  await expect.poll(() => titlesOf("snowbord"), IN_TIME).not.toContain("All Mountain Snowboard");
+  await expect.poll(() => titlesOf("snowboard"), IN_TIME).not.toContain("All Mountain Snowboard");
 
   // The keys operate, so the script makes no new ones.
   expect(await seed({ DEMO_STORE_ID: id, ...keys() })).toEqual({ DEMO_STORE_ID: id });
   await expect.poll(() => titlesOf("zebra"), IN_TIME).toEqual([]);
   expect((await search(""))?.total).toBe(PRODUCTS);
   expect(await titlesOf("linen shirt")).toContain("Linen Shirt");
-  await expect.poll(() => titlesOf("snowbord"), IN_TIME).toContain("All Mountain Snowboard");
+  await expect.poll(() => titlesOf("snowboard"), IN_TIME).toContain("All Mountain Snowboard");
   expect(filtersOf(await search("", { count: "store" }))).toEqual(FILTERS);
   expect((await titlesOf("couch"))?.slice(0, 2)).toContain("Corner Sofa Bed");
   expect(await catalog.listProductIds(id)).toHaveLength(PRODUCTS);
@@ -175,7 +175,7 @@ it("does not make a new store for a wrong ID", async () => {
 it("does not change a store that it did not make", async () => {
   const catalog = await driver.open(database.url);
   const id = await catalog.createStore({ defaultLocale: "en" });
-  await catalog.saveMarket(id, { id: "world", currency: "EUR", countries: ["DE"] });
+  await catalog.saveMarket(id, { id: "world", currency: "EUR" });
   await catalog.close();
   const before = await database.dump();
   await expect(seed({ DEMO_STORE_ID: id })).rejects.toThrow("is not a store of the demo");
