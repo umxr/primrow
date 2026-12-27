@@ -331,6 +331,25 @@ it("refuses a filter that it does not know, and values that are not possible", a
   expect((await read("autocomplete", { q: "sh", "filter.vendor": "Northfell" })).status).toBe(400);
 });
 
+it("tells a merchant which filters the products have", async () => {
+  const path = "/v1/filters/available";
+  const answer = await server.asMerchant(DOMAIN, path);
+  expect(answer.status).toBe(200);
+  const { filters } = (await answer.json()) as { filters: { name: string }[] };
+  const names = filters.map(({ name }) => name);
+  expect(names).toEqual([
+    ...["vendor", "type", "tag", "available", "price"],
+    ...["option.Color", "option.Size"],
+    ...["metafield.custom.material", "metafield.custom.organic", "metafield.custom.uses"],
+    ...["number.custom.weight", "number.custom.widths"],
+  ]);
+  // The merchant can save each of them.
+  const init = { method: "PUT", body: JSON.stringify({ filters }) };
+  expect((await server.asMerchant(DOMAIN, "/v1/filters", init)).status).toBe(200);
+  const shopper = await fetch(server.url + path, { headers: { authorization: `Bearer ${key}` } });
+  expect(shopper.status).toBe(403);
+});
+
 it("describes the filters in the API description", async () => {
   const { paths } = (await (await fetch(`${server.url}/openapi.json`)).json()) as {
     paths: Record<string, { get?: { parameters: { name: string }[] } }>;
