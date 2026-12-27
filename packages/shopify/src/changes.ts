@@ -2,6 +2,12 @@ import { type Catalog, inTransaction, type StoreCatalog, type StoreId } from "@p
 import type { Pool, PoolClient } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import { ShopifyError } from "./api.ts";
+import {
+  forgetMerchantOrder,
+  readInMerchantOrder,
+  readMerchantOrders,
+  updateMerchantOrder,
+} from "./collection-order.ts";
 import { describeError, isAboutData } from "./errors.ts";
 import { type Item, isProductId, toCollection, toItemId, toProduct } from "./items.ts";
 import type { Plan } from "./plan.ts";
@@ -228,7 +234,7 @@ export async function runChanges(
   function save(
     { shop, itemId, revision, readAt, plan, storeId }: Claim,
     updatedAt: string | undefined,
-    operation: (store: StoreCatalog) => Promise<void>,
+    operation: (store: StoreCatalog, client: PoolClient) => Promise<unknown>,
   ) {
     return inTransaction(pool, async (client) => {
       const { rows } = await client.query<{ isCurrent: boolean }>(
@@ -240,7 +246,7 @@ export async function runChanges(
         await client.query(RELEASE, [shop, itemId]);
         return;
       }
-      await operation(catalog.forStore(storeId, client));
+      await operation(catalog.forStore(storeId, client), client);
       // This is the last statement, so that a webhook for the same item does not wait for a save.
       const { rowCount } = await client.query(COMPLETE, [
         shop,
@@ -255,9 +261,20 @@ export async function runChanges(
 
   async function refresh(claim: Claim) {
     const { shop, clientId, itemId, plan, storeId } = claim;
-    const item = await readItem(connectApi({ clientId, shop }, signal), plan, itemId);
+    const graphql = connectApi({ clientId, shop }, signal);
+    const saved = isProductId(itemId)
+      ? undefined
+      : (await readMerchantOrders(pool, shop, [itemId])).get(itemId);
+    const { item, order } = saved
+      ? { ...(await readInMerchantOrder(graphql, plan, itemId, saved)) }
+      : { item: await readItem(graphql, plan, itemId) };
+    const operation = toOperation(itemId, item, plan);
     try {
-      await save(claim, item?.updatedAt, toOperation(itemId, item, plan));
+      await save(claim, item?.updatedAt, async (store, client) => {
+        await operation(store);
+        if (order) await updateMerchantOrder(client, shop, itemId, order);
+        else if (saved) await forgetMerchantOrder(client, shop, itemId);
+      });
     } catch (error) {
       if (!isAboutData(error)) throw error;
       log(`Store ${storeId} cannot have ${itemId}: ${describeError(error)}`);

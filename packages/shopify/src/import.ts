@@ -8,6 +8,12 @@ import {
 import type { Pool, PoolClient } from "pg";
 import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
 import { download, type Group, readGroups, readOperation, startOperation } from "./bulk.ts";
+import {
+  type MerchantOrder,
+  readInMerchantOrder,
+  readMerchantOrders,
+  updateMerchantOrder,
+} from "./collection-order.ts";
 import { describeError, isAboutData } from "./errors.ts";
 import { queueRegularImports } from "./import-queue.ts";
 import { collectionsQuery, productsQuery, toCollection, toProduct, uniqueById } from "./items.ts";
@@ -221,14 +227,40 @@ async function isInCatalog({ store }: Run, { step }: FileState, id: string) {
 }
 
 /**
+ * The file has the collections in the order that shoppers see, and that order can be ours. Reads
+ * these collections again, and gives them with the order of the merchant.
+ */
+async function readOrdered(
+  { client, shop, graphql }: Run,
+  { step, plan }: FileState,
+  all: Group[],
+) {
+  const orders = new Map<string, MerchantOrder>();
+  if (step === "products") return { groups: all, orders };
+  const ids = all.map(({ id }) => id);
+  const groups = [...all];
+  for (const [id, saved] of await readMerchantOrders(client, shop, ids)) {
+    const found = await readInMerchantOrder(graphql, plan, id, saved);
+    // Shopify sends a webhook for a collection that is not there now.
+    if (!found) continue;
+    orders.set(id, found.order);
+    groups.forEach((group, index) => {
+      if (group.id === id) groups[index] = { ...group, ...found.item };
+    });
+  }
+  return { groups, orders };
+}
+
+/**
  * Saves the items together with the position in the file, so that a crash cannot separate them.
  * When the database refuses an item, two smaller batches find it, and the import continues.
  */
-async function saveBatch(run: Run, state: FileState, groups: Group[]): Promise<FileState> {
+async function saveBatch(run: Run, state: FileState, all: Group[]): Promise<FileState> {
+  const { groups, orders } = await readOrdered(run, state, all);
   const after = (imported: number, skipped: number): FileState => ({
     ...state,
-    offset: groups.at(-1)?.end ?? state.offset,
-    lines: groups.reduce((lines, { children }) => lines + 1 + children.length, state.lines),
+    offset: all.at(-1)?.end ?? state.offset,
+    lines: all.reduce((lines, { children }) => lines + 1 + children.length, state.lines),
     [state.step]: {
       imported: state[state.step].imported + imported,
       skipped: state[state.step].skipped + skipped,
@@ -240,6 +272,10 @@ async function saveBatch(run: Run, state: FileState, groups: Group[]): Promise<F
       const refreshed = await findRefreshed(run, groups);
       const groupsToSave = uniqueById(groups).filter(({ id }) => !refreshed.has(id));
       const saved = await saveItems(run, state, groupsToSave);
+      for (const { id } of groupsToSave) {
+        const order = orders.get(id);
+        if (order) await updateMerchantOrder(run.client, run.shop, id, order);
+      }
       const next = after(refreshed.size + saved, groupsToSave.length - saved);
       await saveProgress(run, next);
       return next;

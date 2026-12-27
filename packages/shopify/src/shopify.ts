@@ -18,6 +18,7 @@ import {
   ShopifyError,
 } from "./api.ts";
 import { markChange, runChanges } from "./changes.ts";
+import { type CollectionOrders, createCollectionOrders } from "./collection-order.ts";
 import { runComparisons } from "./compare.ts";
 import { createImports, type ImportStatus } from "./import.ts";
 import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
@@ -59,7 +60,7 @@ export interface ShopifyOptions {
   publicUrl?: string | undefined;
 }
 
-export interface Shopify {
+export interface Shopify extends CollectionOrders {
   /**
    * Throws an InvalidIdTokenError when Shopify did not make the token for one of our apps. An
    * expired token still tells which shop shows the page, but it must not give access to data.
@@ -515,6 +516,7 @@ export function createShopify({
       );
       return new Map(rows.map(({ id, domain }) => [id, domain]));
     },
+    ...createCollectionOrders(pool, connectApi),
     readImport: ({ shop }) => imports.readStatus(shop),
     async runJobs(options) {
       await Promise.all([

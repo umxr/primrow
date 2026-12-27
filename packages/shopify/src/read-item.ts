@@ -5,6 +5,7 @@ import {
   type Item,
   isProductId,
   type Selection,
+  type SortOrder,
   selectCollection,
   selectProduct,
 } from "./items.ts";
@@ -22,8 +23,16 @@ const MAX_PAUSES = 10;
 export const MAX_COUNT = 25_000;
 
 type Answer = {
-  item: (Line & { updatedAt: string; productsCount?: { count: number } | null }) | null;
+  item:
+    | (Line & { updatedAt: string; sortOrder?: string; productsCount?: { count: number } | null })
+    | null;
 };
+
+export interface ReadItem extends Item {
+  updatedAt: string;
+  /** The order that a collection has now. */
+  sortOrder?: string | undefined;
+}
 
 const selectPage = ({ name, filter, fields }: Selection["connections"][number]) => `
   ${name}(${filter ? `${filter}, ` : ""}first: $first, after: $after) {
@@ -34,16 +43,18 @@ const selectPage = ({ name, filter, fields }: Selection["connections"][number]) 
 /**
  * Reads one product or collection with the fields of the bulk query, and all pages of its lists.
  * Gives undefined when Shopify does not have it. A change between two pages can give a mix, but
- * Shopify sends a webhook for that change, and `updatedAt` is from before it.
+ * Shopify sends a webhook for that change, and `updatedAt` is from before it. With `order`, the
+ * products of a collection have that order.
  */
 export async function readItem(
   graphql: Graphql,
   plan: Plan,
   id: string,
-): Promise<(Item & { updatedAt: string }) | undefined> {
+  order?: SortOrder,
+): Promise<ReadItem | undefined> {
   const [type, ownFields, { fields, connections }] = isProductId(id)
     ? ["product", "updatedAt", selectProduct(plan)]
-    : ["collection", "updatedAt productsCount { count }", selectCollection(plan)];
+    : ["collection", "updatedAt sortOrder productsCount { count }", selectCollection(plan, order)];
   const sizes = PAGE_SIZES.values();
   let first = sizes.next().value;
 
@@ -89,5 +100,5 @@ export async function readItem(
   if ((root.productsCount?.count ?? 0) > MAX_COUNT && children.length <= MAX_COUNT) {
     throw new ShopifyError(`Shopify gave only ${children.length} products of the collection`, 200);
   }
-  return { root, children, updatedAt: root.updatedAt };
+  return { root, children, updatedAt: root.updatedAt, sortOrder: root.sortOrder };
 }

@@ -55,6 +55,7 @@ export {
   ROLES,
   type Role,
 } from "./people.ts";
+export { findOrdered } from "./positions.ts";
 export {
   type Author,
   createRuleSets,
