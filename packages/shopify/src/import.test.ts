@@ -18,6 +18,8 @@ let database: TestDatabase;
 let shopify: FalseShopify;
 let pool: Pool;
 let log = "";
+/** The shops for which Shopify gives an error when the server reads the settings. */
+const withoutSettings = new Set<string>();
 const stops: (() => Promise<void>)[] = [];
 
 /** Each server process has its own connections. */
@@ -47,6 +49,9 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     const { hostname, pathname } = new URL(url);
     if (!hostname.endsWith(".myshopify.com")) return realFetch(url, init);
+    if (withoutSettings.has(hostname) && String(init.body).includes("shopLocales")) {
+      return Promise.resolve(new Response("", { status: 500 }));
+    }
     const headers = new Headers(init.headers);
     headers.set("x-test-shop", hostname);
     return realFetch(shopify.url + pathname, { ...init, headers });
@@ -273,6 +278,27 @@ it("finds new settings directly after an import, also when they changed during t
   await vi.waitUntil(async () => (await readPrice()) === 10, { timeout: 10_000, interval: 20 });
   await vi.waitUntil(async () => (await readPrice()) === 30, { timeout: 20_000 });
 }, 40_000);
+
+it("starts no second import directly after a usual one", async () => {
+  const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
+  await openApp(domain);
+  expect(await waitForEnd(domain)).toMatchObject({ state: "done" });
+  // The first comparison of the prices always starts an import, so it must not come immediately.
+  await sleep(3000);
+  expect(shop.operations).toHaveLength(2);
+}, 30_000);
+
+it("completes an import when Shopify does not give the settings at its end", async () => {
+  const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
+  shop.isHeld = true;
+  await openApp(domain);
+  await operationsAfter(shop, 0);
+  // The import already read the settings of its start.
+  withoutSettings.add(domain);
+  shop.isHeld = false;
+  expect(await waitForEnd(domain)).toMatchObject({ state: "done", products: { imported: 1 } });
+  expect(await (await catalogOf(domain)).listProductIds()).toEqual([gid("Product", 1)]);
+}, 30_000);
 
 it("starts no import when Shopify gives the same settings in a different order", async () => {
   const definition = { type: "single_line_text_field", isPublic: true };
