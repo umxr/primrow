@@ -42,8 +42,8 @@ const MAX_DELETED = 10_000;
 
 /** A telephone number has 7 digits or more, of each script, with some signs between them. */
 const LONG_NUMBER = /\p{Nd}(?:[\s\p{P}\p{S}]*\p{Nd}){6}/u;
-/** A copied text can contain characters that nobody sees. */
-const INVISIBLE = /\p{Cf}/gu;
+/** Characters that nobody sees, and signs on top of a digit. */
+const INVISIBLE = /[\p{Cf}\p{M}]/gu;
 /**
  * Tells if a text can contain personal data. A long number that a product has is a barcode. In a
  * partial answer, the products can have only the other words.

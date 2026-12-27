@@ -41,7 +41,7 @@ const Event = z.discriminatedUnion("type", [
   z.strictObject({
     id,
     type: z.literal("click"),
-    search: z.uuid().openapi({ description: "The `id` of the event of this search" }),
+    search: z.uuidv4().openapi({ description: "The `id` of the event of this search" }),
     product: product(),
     position: z.number().int().min(1).max(MAX_COUNT).openapi({
       description: "The place in the list, on all pages. The first product has 1",
