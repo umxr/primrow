@@ -78,14 +78,16 @@ function makeField(properties) {
  * Shows the filters and their selected values.
  *
  * @param {HTMLElement} element The part "filters", with the texts in its attributes.
- * @param {Filter[]} filters
+ * @param {Filter[]} all
  * @param {URL} address
  */
-export function renderFilters(element, filters, { searchParams }) {
+export function renderFilters(element, all, { searchParams }) {
   const form = element.querySelector("form");
   if (!form) return;
   const texts = element.dataset;
   const { selected, names } = readFilters(searchParams);
+  // No product of this list has a value. A price has no values, but the shopper can change it.
+  const filters = all.filter(({ values }) => values?.length !== 0);
 
   const groups = keepChildren(
     form,
