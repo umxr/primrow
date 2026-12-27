@@ -10,14 +10,19 @@ export const bearerTokenOf = (c: Context) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 
 /** The messages of zod name the field and the rule, and do not repeat the input. */
-export const refuseInput: Hook<unknown, Env, string, unknown> = (result, c) => {
-  if (result.success) return undefined;
-  const problems = result.error.issues.map(({ path, message }) =>
-    // A rule about the full body has no field.
-    path.length ? `${path.join(".")}: ${message}` : message,
-  );
-  return c.json({ error: problems.join("; ") }, 400);
-};
+export const problemsOf = ({ issues }: Pick<z.ZodError, "issues">) =>
+  issues
+    .map(({ path, message }) =>
+      // A rule about the full body has no field.
+      path.length ? `${path.join(".")}: ${message}` : message,
+    )
+    .join("; ");
+
+export const refuseInput: Hook<unknown, Env, string, unknown> = (result, c) =>
+  result.success ? undefined : c.json({ error: problemsOf(result.error) }, 400);
+
+/** Gives undefined for a body that is not JSON. The content type has no function here. */
+export const readJson = (c: Context): Promise<unknown> => c.req.json().catch(() => undefined);
 
 export const isUnique = (texts: string[]) => new Set(texts).size === texts.length;
 /** Half of a character cannot be in an address, and the engine cannot find it. */

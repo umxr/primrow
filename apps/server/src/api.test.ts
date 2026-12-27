@@ -1,16 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import type {
-  KeyOwner,
-  Keys,
-  Markets,
-  People,
-  RuleSets,
-  StoreCatalog,
-  StoreFilters,
-  StoreId,
+import {
+  type Events,
+  type KeyOwner,
+  type Keys,
+  type Markets,
+  type People,
+  type RuleSets,
+  type StoreCatalog,
+  type StoreFilters,
+  type StoreId,
+  UnknownStoreError,
 } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { createTurns, limitsFor } from "./turns.ts";
 
@@ -35,6 +38,7 @@ function start({
   listMarkets = async () => [],
   markRules = async () => new Map(),
   listFilters = async () => ({ filters: [] }),
+  saveEvents = async () => {},
   store = {},
   ...changes
 }: Partial<Keys> &
@@ -46,6 +50,7 @@ function start({
     readRules?: RuleSets["readNewer"];
     readMarkets?: Markets["read"];
     listMarkets?: Markets["list"];
+    saveEvents?: Events["save"];
   } = {}) {
   const log = vi.fn();
   const onError = vi.fn();
@@ -64,7 +69,8 @@ function start({
   const markets = { read: readMarkets, list: listMarkets };
   // Without a platform, the server has no people.
   const people = {} as People;
-  const api = { keys, people, storeFilters, markets, catalog, ruleSets, engine, turns };
+  const events = { save: saveEvents, forgetOld: async () => {} };
+  const api = { keys, people, storeFilters, markets, catalog, ruleSets, events, engine, turns };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
@@ -684,4 +690,78 @@ it("finds the market of a country, also while the database is down", async () =>
   const down = start({ readMarkets });
   expect((await down.read()).status).toBe(200);
   expect((await inCountry(down, "FR")).status).toBe(503);
+});
+
+describe("the events of a shopper", () => {
+  const readMarkets = async () => ({ byCountry: new Map([["GB", "uk"]]) });
+  const id = "5f0b3c1e-8a52-4c3e-9d63-0c1b7a9e4d21";
+  const sent = {
+    consent: true,
+    session: id,
+    country: "gb",
+    events: [{ id, type: "search", text: "secret", locale: "en", total: 1 }],
+  };
+  const tell = ({ app }: ReturnType<typeof start>, body: string) =>
+    app.request(`/v1/events?key=${publicKey}`, { method: "POST", body });
+
+  it("asks the browser to try again later when the database is not available", async () => {
+    const saveEvents = async () => {
+      throw Object.assign(new Error("secret"), { code: "57P01" });
+    };
+    const server = start({ readMarkets, saveEvents });
+    const response = await tell(server, JSON.stringify(sent));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("5");
+    expect(server.log.mock.calls).toEqual([["The database gave no answer: 57P01"]]);
+  });
+
+  it("has its own limits, also when it does not know the address of the shopper", async () => {
+    const server = start({ readMarkets });
+    const send = async (count: number) => {
+      const events = Array.from({ length: count }, () => ({ ...sent.events[0], id: randomUUID() }));
+      return (await tell(server, JSON.stringify({ ...sent, events }))).status;
+    };
+    const statuses = await Promise.all(Array.from({ length: 150 }, () => send(20)));
+    // 2000 events at once, and some more for the time of the test.
+    const accepted = statuses.filter((status) => status === 204).length;
+    expect(accepted).toBeGreaterThanOrEqual(100);
+    expect(accepted).toBeLessThan(120);
+    // The requests have a limit too.
+    const more = await Promise.all(Array.from({ length: 300 }, () => tell(server, "")));
+    expect(more.some(({ status }) => status === 429)).toBe(true);
+    const searches = await Promise.all(Array.from({ length: 150 }, () => server.read()));
+    expect(new Set(searches.map(({ status }) => status))).toEqual(new Set([200]));
+  });
+
+  it("refuses the key of a store that does not exist now", async () => {
+    const saveEvents = async () => {
+      throw new UnknownStoreError("The store does not exist");
+    };
+    const response = await tell(start({ readMarkets, saveEvents }), JSON.stringify(sent));
+    expect(response.status).toBe(401);
+  });
+
+  it("tells what is wrong, and does not repeat a value", async () => {
+    const save = vi.fn(async () => {});
+    const server = start({ readMarkets, saveEvents: save });
+    const refused = { ...sent, consent: false, session: "secret" };
+    for (const [body, reason] of [
+      [JSON.stringify(refused), /consent: .*session: /],
+      ["secret {", /./],
+      ["", /./],
+    ] as const) {
+      const response = await tell(server, body);
+      expect(response.status, body).toBe(400);
+      const { error } = (await response.json()) as { error: string };
+      expect(error).toMatch(reason);
+      expect(error).not.toContain("secret");
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect((await tell(server, JSON.stringify(sent))).status).toBe(204);
+    expect(save).toHaveBeenCalledWith(
+      expect.anything(),
+      { session: id, market: "uk" },
+      sent.events,
+    );
+  });
 });

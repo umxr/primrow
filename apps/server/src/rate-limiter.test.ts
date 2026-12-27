@@ -43,3 +43,10 @@ it("forgets a name after a quiet time", () => {
   limit("new");
   expect(limit.countNames()).toBe(1);
 });
+
+it("takes more from a request that costs more", () => {
+  const limit = createRateLimiter({ perSecond: 1, burst: 10 });
+  expect([limit("a", 8), limit("a", 2)]).toEqual([0, 0]);
+  expect(Math.ceil(limit("a", 5))).toBe(5);
+  expect(limit("b", 10)).toBe(0);
+});
