@@ -336,16 +336,20 @@ it("limits the requests of one visitor, and not those of the others", async () =
   const rule = { giftsFirst: true, choices: {} };
   const rules = await Promise.all(Array.from({ length: 60 }, () => sendRule("10.2.2.4", rule)));
   expect(rules.filter(({ status }) => status === 429).length).toBeGreaterThan(20);
-  const pictures = await Promise.all(
-    Array.from({ length: 400 }, () => from("10.2.2.5", "/pictures/linen-shirt.svg")),
-  );
+  // The system does not accept 400 new connections at the same time.
+  const pictures: Response[] = [];
+  for (let count = 0; count < 400; count += 50) {
+    const some = Array.from({ length: 50 }, () => from("10.2.2.5", "/pictures/linen-shirt.svg"));
+    pictures.push(...(await Promise.all(some)));
+  }
   expect(pictures.filter(({ status }) => status === 429).length).toBeGreaterThan(50);
   // All visitors share the 100 requests each second of the one secret key, so a visitor who does
   // not stop must get only a small part of them.
+  await Promise.all(Array.from({ length: 80 }, () => from("10.2.2.6")));
   let accepted = 0;
   const end = performance.now() + 2000;
   while (performance.now() < end) {
-    if ((await from("10.2.2.2")).status === 200) accepted++;
+    if ((await from("10.2.2.6")).status === 200) accepted++;
     await sleep(25);
   }
   expect(accepted).toBeGreaterThan(0);
@@ -362,6 +366,7 @@ it("does not start with wrong settings", async () => {
     ["TRUSTED_PROXIES", "-1"],
     ["TRUSTED_PROXIES", "1.5"],
     ["VITE_PRIMROW_URL", "primrow"],
+    ["VITE_PRIMROW_URL", "search.example.com:443"],
     ["VITE_PRIMROW_KEY", ""],
     ["PRIMROW_SECRET_KEY", ""],
   ] as const) {
