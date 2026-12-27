@@ -1,8 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomInt } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, request } from "node:http";
-import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +44,26 @@ export interface PrimrowServer {
   url: string;
 }
 
+/**
+ * The system and Docker give the ports above 32767 to each program that asks for a free one. A
+ * different program can thus take such a port before the server listens. Nobody gives out a lower one.
+ */
+async function findPort(): Promise<number> {
+  for (let tries = 0; tries < 20; tries++) {
+    const port = randomInt(20_000, 32_000);
+    const probe = createServer().listen(port);
+    const isFree = await once(probe, "listening").then(
+      () => true,
+      () => false,
+    );
+    if (!isFree) continue;
+    probe.close();
+    await once(probe, "close");
+    return port;
+  }
+  throw new Error("The test found no free port.");
+}
+
 export async function createPrimrowServer(
   databaseUrl: string,
   shopifyUrl: string,
@@ -53,12 +72,7 @@ export async function createPrimrowServer(
   /** Some settings contain the address of the server. */
   settings: Record<string, string> | ((url: string) => Record<string, string>) = {},
 ): Promise<PrimrowServer> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address() as AddressInfo;
-  probe.close();
-  await once(probe, "close");
-
+  const port = await findPort();
   const url = `http://127.0.0.1:${port}`;
   const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
   const env = {
