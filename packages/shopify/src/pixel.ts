@@ -1,0 +1,92 @@
+import { type Graphql, ShopifyError } from "./api.ts";
+import { type ConnectionOptions, readConnection } from "./theme-connection.ts";
+
+/** The merchant gives them together. Without one of them, Shopify refuses the pixel. */
+const SCOPES = ["write_pixels", "read_customer_events"];
+
+/**
+ * `off`: the merchant did not give the permission. `waiting`: the pixel does not have the address and
+ * the key of the theme yet, and the next comparison with Shopify corrects this.
+ */
+export const PIXEL_STATES = ["on", "waiting", "off"] as const;
+export type PixelState = (typeof PIXEL_STATES)[number];
+
+interface Pixel {
+  id: string;
+  settings: string | { url?: string; key?: string };
+}
+type Changed = Record<string, { userErrors: { code: string | null }[] }>;
+
+const READ_SCOPES = "{ currentAppInstallation { accessScopes { handle } } }";
+const READ = "{ webPixel { id settings } }";
+const CREATE = `mutation ($webPixel: WebPixelInput!) {
+  webPixelCreate(webPixel: $webPixel) { userErrors { code } }
+}`;
+const UPDATE = `mutation ($id: ID!, $webPixel: WebPixelInput!) {
+  webPixelUpdate(id: $id, webPixel: $webPixel) { userErrors { code } }
+}`;
+const DELETE = "mutation ($id: ID!) { webPixelDelete(id: $id) { userErrors { code } } }";
+const REVOKE = `mutation ($scopes: [String!]!) {
+  appRevokeAccessScopes(scopes: $scopes) { userErrors { code } }
+}`;
+
+async function change(graphql: Graphql, query: string, variables: Record<string, unknown>) {
+  const answer = await graphql<Changed>(query, variables);
+  const [refusal] = Object.values(answer).flatMap(({ userErrors }) => userErrors);
+  if (refusal) throw new ShopifyError(`Shopify refused the pixel: ${refusal.code}`);
+}
+
+async function isPermitted(graphql: Graphql) {
+  type Answer = { currentAppInstallation: { accessScopes: { handle: string }[] } };
+  const { currentAppInstallation } = await graphql<Answer>(READ_SCOPES);
+  const given = currentAppInstallation.accessScopes.map(({ handle }) => handle);
+  return SCOPES.every((scope) => given.includes(scope));
+}
+
+/** Shopify answers with an error when the app has no pixel. */
+async function readPixel(graphql: Graphql): Promise<Pixel | undefined> {
+  try {
+    return (await graphql<{ webPixel: Pixel | null }>(READ)).webPixel ?? undefined;
+  } catch (error) {
+    if (error instanceof ShopifyError && error.codes.includes("RESOURCE_NOT_FOUND")) return;
+    throw error;
+  }
+}
+
+async function compare(graphql: Graphql, options: ConnectionOptions) {
+  if (!(await isPermitted(graphql))) return { state: "off" as const };
+  const { present, isCorrect } = await readConnection(graphql, options);
+  if (!present || !isCorrect) return { state: "waiting" as const };
+  const wanted = { url: options.url, key: present.key };
+  const pixel = await readPixel(graphql);
+  const { settings } = pixel ?? {};
+  const known = typeof settings === "string" ? JSON.parse(settings) : settings;
+  const isOn = known?.url === wanted.url && known.key === wanted.key;
+  return { state: isOn ? ("on" as const) : ("waiting" as const), pixel, wanted };
+}
+
+/** Changes nothing. */
+export const readPixelState = async (graphql: Graphql, options: ConnectionOptions) =>
+  (await compare(graphql, options)).state;
+
+/**
+ * The permission of the merchant is the wish for the pixel, so no table keeps it. With it, this gives
+ * the pixel the address and the key of the theme.
+ */
+export async function keepPixel(graphql: Graphql, options: ConnectionOptions): Promise<PixelState> {
+  const { state, pixel, wanted } = await compare(graphql, options);
+  if (state !== "waiting" || !wanted) return state;
+  const webPixel = { settings: JSON.stringify(wanted) };
+  await (pixel
+    ? change(graphql, UPDATE, { id: pixel.id, webPixel })
+    : change(graphql, CREATE, { webPixel }));
+  return "on";
+}
+
+/** Gives the permission back, so that no later comparison makes the pixel again. */
+export async function removePixel(graphql: Graphql) {
+  if (!(await isPermitted(graphql))) return;
+  const pixel = await readPixel(graphql);
+  if (pixel) await change(graphql, DELETE, { id: pixel.id });
+  await change(graphql, REVOKE, { scopes: SCOPES });
+}

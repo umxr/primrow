@@ -24,6 +24,7 @@ import { runComparisons } from "./compare.ts";
 import { createImports, type ImportStatus } from "./import.ts";
 import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
+import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
@@ -104,6 +105,8 @@ export interface Shopify extends CollectionOrders {
   /** Gives the domains of the shops. A store without a shop is absent. */
   nameStores(ids: StoreId[]): Promise<Map<StoreId, string>>;
   collectionOrders: KeptOrders;
+  /** Absent when the server does not know its public address, because the pixel needs it. */
+  orderTracking: OrderTracking | undefined;
   /** Gives undefined when the shop never had an import. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
@@ -116,6 +119,18 @@ export interface Shopify extends CollectionOrders {
    * runs it one time.
    */
   runJobs(options: RunOptions): Promise<void>;
+}
+
+/**
+ * The pixel that tells the cart and the orders of the shoppers. Each function throws a ShopifyError
+ * when Shopify does not answer.
+ */
+export interface OrderTracking {
+  read(storeId: StoreId): Promise<PixelState>;
+  /** Gives "off" when the merchant did not give the permission. */
+  start(storeId: StoreId): Promise<PixelState>;
+  /** Also gives the permission back. */
+  stop(storeId: StoreId): Promise<void>;
 }
 
 /** Gives the API for the background work of one shop. The signal stops its requests. */
@@ -436,17 +451,52 @@ export function createShopify({
     return requestGraphql<T>(shop, next.accessToken, query, variables, signal);
   }
 
-  /** The webhook about a new permission can come late. Without an answer, nothing changes. */
-  async function readScopes(storeId: StoreId) {
+  /** The app that a merchant opened last is first. */
+  async function findInstallations(storeId: StoreId) {
     const { rows } = await pool.query<Installation>(
       `select shop, client_id as "clientId" from shopify_installation
        join shopify_shop on domain = shop
-       where store_id = $1 and tokens is not null`,
+       where store_id = $1 and tokens is not null
+       order by confirmed_at desc`,
       [storeId],
     );
+    return rows;
+  }
+
+  /** Gives undefined for a store without an installed app. */
+  async function askFor(storeId: StoreId): Promise<Graphql | undefined> {
+    const [installation] = await findInstallations(storeId);
+    if (!installation) return undefined;
+    return async (query, variables) => {
+      try {
+        return await graphql(installation, query, variables);
+      } catch (error) {
+        // For this function, it is also a missing answer of Shopify.
+        throw error instanceof NoAccessError ? new ShopifyError(error.message) : error;
+      }
+    };
+  }
+
+  const createOrderTracking = (url: string): OrderTracking => ({
+    async read(storeId) {
+      const ask = await askFor(storeId);
+      return ask ? readPixelState(ask, { keys, storeId, url }) : "off";
+    },
+    async start(storeId) {
+      const ask = await askFor(storeId);
+      return ask ? keepPixel(ask, { keys, storeId, url }) : "off";
+    },
+    async stop(storeId) {
+      const ask = await askFor(storeId);
+      if (ask) await removePixel(ask);
+    },
+  });
+
+  /** The webhook about a new permission can come late. Without an answer, nothing changes. */
+  async function readScopes(storeId: StoreId) {
     type Answer = { currentAppInstallation: { accessScopes: { handle: string }[] } };
     const query = "{ currentAppInstallation { accessScopes { handle } } }";
-    for (const { shop, clientId } of rows) {
+    for (const { shop, clientId } of await findInstallations(storeId)) {
       const askedAt = new Date();
       try {
         const answer = await graphql<Answer>({ shop, clientId }, query);
@@ -569,6 +619,7 @@ export function createShopify({
     },
     ...orders,
     collectionOrders: createKeptOrders(webhookPool, readScopes),
+    orderTracking: publicUrl ? createOrderTracking(publicUrl) : undefined,
     readImport: ({ shop }) => imports.readStatus(shop),
     async readThemeState(installation) {
       const { rows } = await pool.query<{ storeId: StoreId }>(

@@ -7,6 +7,7 @@ import { type FoundItem, markFound, SECONDS_BETWEEN_COMPARISONS } from "./change
 import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
+import { keepPixel } from "./pixel.ts";
 import { type Plan, readAll, readPlan } from "./plan.ts";
 import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
@@ -95,7 +96,7 @@ async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] |
  * Compares each shop with Shopify every 5 minutes, until the signal stops it. This finds the changes
  * of the settings and of the fixed prices, for which we get no webhook, and the items whose webhook
  * got lost. It cannot find a deleted item, but the import of each day can. With `publicUrl`, it also
- * keeps the connection of the theme correct.
+ * keeps the connection of the theme and of the pixel correct.
  */
 export async function runComparisons(
   { signal, log }: RunOptions,
@@ -110,10 +111,13 @@ export async function runComparisons(
     const present = await readPlan(graphql, () => {});
     if (publicUrl) {
       // The comparison must also operate without the theme.
-      await connectTheme(graphql, { keys, storeId, url: publicUrl }).catch((error) => {
+      const connection = { keys, storeId, url: publicUrl };
+      const failed = (part: string) => (error: unknown) => {
         if (signal.aborted) return;
-        log(`The theme of store ${storeId} has no new connection: ${describeError(error)}`);
-      });
+        log(`The ${part} of store ${storeId} has no new connection: ${describeError(error)}`);
+      };
+      await connectTheme(graphql, connection).catch(failed("theme"));
+      await keepPixel(graphql, connection).catch(failed("pixel"));
     }
     const hasSamePlan = isDeepStrictEqual(present, plan);
     const found = hasSamePlan ? await findChanged(graphql, since) : undefined;

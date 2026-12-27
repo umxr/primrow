@@ -30,6 +30,7 @@ export interface AppDependencies {
     | "engine"
     | "turns"
     | "collectionOrders"
+    | "orderTracking"
     | "webhooks"
     | "webhooksToPrivate"
     | "trustedProxies"

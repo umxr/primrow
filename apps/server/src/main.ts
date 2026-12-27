@@ -117,6 +117,7 @@ const app = createApp({
     turns,
     webhooks,
     collectionOrders: shopify?.collectionOrders,
+    orderTracking: shopify?.orderTracking,
     webhooksToPrivate: config.WEBHOOKS_TO_PRIVATE_ADDRESSES === "true",
     trustedProxies: config.TRUSTED_PROXIES,
   },

@@ -1,0 +1,27 @@
+name = "Primrow cart and orders"
+handle = "primrow-pixel"
+type = "web_pixel_extension"
+runtime_context = "strict"
+
+# Shopify runs the pixel only when the shopper permits the analytics.
+[customer_privacy]
+analytics = true
+marketing = false
+preferences = false
+sale_of_data = "disabled"
+
+# The server writes them, and the merchant does not see them.
+[settings]
+type = "object"
+
+[settings.fields.url]
+name = "Address"
+description = "The public address of the Primrow server"
+type = "single_line_text_field"
+validations = [ { name = "min", value = "1" } ]
+
+[settings.fields.key]
+name = "Key"
+description = "The public key of the theme"
+type = "single_line_text_field"
+validations = [ { name = "min", value = "1" } ]

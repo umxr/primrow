@@ -102,7 +102,11 @@ export async function tell(data, search, click) {
   // This fails when the browser keeps no data. Each page would then be a new visit.
   localStorage.setItem(
     VISIT,
-    JSON.stringify({ id: visit.id, time: Date.now(), searches: Object.fromEntries(searches) }),
+    JSON.stringify({
+      ...{ id: visit.id, time: Date.now(), searches: Object.fromEntries(searches) },
+      // The pixel tells the cart and the orders of this visit, and it does not know the market.
+      country: data.country,
+    }),
   );
   if (events.length > 0) await new Connection(data).tell({ session: visit.id, events });
 }
