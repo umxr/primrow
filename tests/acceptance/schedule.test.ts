@@ -56,14 +56,15 @@ const firstOf = async (path: string, query?: Record<string, string>) =>
   (await shop.get(path, query)).products[0]?.id;
 interface Preview {
   products: { id: string; rule?: string }[];
-  draft: { version: number; rules: number[] };
+  draft: { version: number; rules: number[]; otherTimes: number[] };
 }
 async function preview(path: string, query: Record<string, string>) {
   const all = new URLSearchParams({ locale: "en", country: "GB", ...query });
   const response = await shop.send("GET", `preview/${path}?${all}`);
   const body = (await response.json()) as Preview & { error?: string };
   const [first] = body.products ?? [];
-  return { status: response.status, first, rules: body.draft?.rules, error: body.error };
+  const { rules, otherTimes } = body.draft ?? {};
+  return { status: response.status, first, rules, otherTimes, error: body.error };
 }
 
 it("gives a rule to the shoppers from its start until its end, without a request of the merchant", async () => {
@@ -125,6 +126,21 @@ it("shows in the preview what shoppers get at a different time", async () => {
   // Shoppers cannot look at the plans of the merchant.
   const now = await shop.get("search", { q: "shirt" });
   expect(await shop.get("search", { q: "shirt", at: fromNow(36 * HOUR) })).toEqual(now);
+});
+
+it("tells in the preview which rules of the list operate only at a different time", async () => {
+  await save(
+    { ...SHIRT, startsAt: fromNow(DAY), pin: [product(3)] },
+    { queries: ["hat"], startsAt: fromNow(DAY), pin: [product(3)] },
+    { ...SHIRT, pin: [product(2)] },
+    { ...SHIRT, endsAt: fromNow(-DAY), pin: [product(1)] },
+  );
+  for (const [path, query] of [["search", { q: "Shirts" }] as const, [LIST, {}] as const]) {
+    expect(await preview(path, query)).toMatchObject({ rules: [2], otherTimes: [0, 3] });
+    const tomorrow = await preview(path, { ...query, at: fromNow(2 * DAY) });
+    expect(tomorrow).toMatchObject({ rules: [0, 2], otherTimes: [3] });
+  }
+  expect(await preview("search", {})).toMatchObject({ rules: [], otherTimes: [] });
 });
 
 it("starts at the exact time and ends before it", async () => {

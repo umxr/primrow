@@ -188,6 +188,27 @@ it("tells what each version changed", async () => {
   ]);
 });
 
+it("tells the times of a plan, and that a plan has new times", async () => {
+  const shop = await newShop();
+  const plan = { queries: ["shirt"], startsAt: "2030-05-01T09:00:00Z", pin: products(1) };
+  await shop.publish([{ queries: ["shirt"], pin: products(2) }, plan]);
+  await shop.publish([
+    { queries: ["shirt"], pin: products(2) },
+    { ...plan, startsAt: "2030-05-02T09:00:00Z" },
+  ]);
+  await open(shop);
+  await waitForVersions(2, 1);
+  const from = (day: number) => new RegExp(`^“shirt” \\(from ${day} May 2030, \\d\\d:00\\): `);
+  expect(await changesOf(1)).toEqual([
+    "“shirt”: Pin has 1 more product.",
+    expect.stringMatching(from(1)),
+  ]);
+  expect(await changesOf(2)).toEqual([
+    expect.stringMatching(from(2)),
+    expect.stringMatching(/^“shirt” \(from 1 May.*the rule is gone\.$/),
+  ]);
+});
+
 it("tells the titles of more collections than one answer of the server has", async () => {
   const ids = Array.from({ length: 101 }, (_, place) => place + 1);
   const shop = await newShop(
