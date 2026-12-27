@@ -357,12 +357,14 @@ it.concurrent("does not write an order that the merchant turned off", async () =
   }
   expect([1, 2].map(merchant.shown)).toEqual(before);
   expect(await merchant.countSaved()).toBe(2);
+  // The old order is back, so this move is a new order of the merchant.
+  merchant.change(2, { productIds: [3, 1, 2] });
   for (const id of [1, 2]) {
-    expect(await merchant.write(id, ours)).toBe(true);
-    expect(merchant.shown(id)).toEqual(ours);
+    expect(await merchant.write(id, toIds([2, 1, 3]))).toBe(true);
+    expect(merchant.shown(id)).toEqual(toIds([2, 1, 3]));
     await merchant.restore(id);
   }
-  expect([1, 2].map(merchant.shown)).toEqual(before);
+  expect([1, 2].map(merchant.shown)).toEqual([before[0], toIds([3, 1, 2])]);
   expect([1, 2].map(merchant.sortOrderOf)).toEqual(["PRICE_DESC", "MANUAL"]);
 }, 60_000);
 
