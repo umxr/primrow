@@ -22,11 +22,11 @@ chmod 600 .env
 
 Write your own domain into `PUBLIC_URL`.
 
-| Setting             | Function                                                                                                 |
-| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| Setting             | Function                                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `POSTGRES_PASSWORD` | The password of the database. PostgreSQL reads it only at the first start, so a later change has no effect there |
-| `PUBLIC_URL`        | The address that shoppers, merchants and Shopify use                                                     |
-| `TRUSTED_PROXIES`   | The number of proxies in front of Primrow. The proxy of step 4 is one                                    |
+| `PUBLIC_URL`        | The address that shoppers, merchants and Shopify use                                                             |
+| `TRUSTED_PROXIES`   | The number of proxies in front of Primrow. The proxy of step 4 is one                                            |
 
 `.env.example` has the other settings.
 
