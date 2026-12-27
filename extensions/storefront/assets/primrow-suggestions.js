@@ -18,6 +18,8 @@ export class PrimrowSuggestions extends HTMLElement {
   #field;
   /** The place of the active suggestion, or -1. */
   #active = -1;
+  /** The shopper closed the list with the key "Escape", and still holds it. */
+  #escaped = false;
 
   connectedCallback() {
     const list = this.#list;
@@ -26,7 +28,9 @@ export class PrimrowSuggestions extends HTMLElement {
     this.#listeners = new AbortController();
     const { signal } = this.#listeners;
     document.addEventListener("input", this.#write, { signal });
-    document.addEventListener("keydown", this.#press, { signal });
+    // The list gets a key before the theme, which can close its menu with it.
+    document.addEventListener("keydown", this.#press, { signal, capture: true });
+    document.addEventListener("keyup", this.#release, { signal, capture: true });
     document.addEventListener("focusout", this.#leave, { signal });
     // A click must not move the focus away from the field, because the list then closes too early.
     list.addEventListener("mousedown", (event) => event.preventDefault(), { signal });
@@ -141,6 +145,8 @@ export class PrimrowSuggestions extends HTMLElement {
     if (!(target instanceof HTMLInputElement) || !target.matches(FIELD)) return;
     if (this.#field !== target) this.close();
     this.#field = target;
+    // The key "Enter" must search for the new text, and not open an old suggestion.
+    this.#select(-1);
     this.#ask();
   };
 
@@ -163,14 +169,22 @@ export class PrimrowSuggestions extends HTMLElement {
       const step = key === "ArrowDown" ? 1 : -1;
       this.#select(((this.#active + 1 + step + count) % count) - 1);
     } else if (key === "Escape" && options.length > 0) {
-      // The browser also removes the text, and a theme closes its menu.
+      // The browser also removes the text.
       event.preventDefault();
       event.stopPropagation();
+      this.#escaped = true;
       this.close();
     } else if (key === "Enter" && this.#active >= 0) {
       event.preventDefault();
       this.#open(options[this.#active]);
     }
+  };
+
+  /** @param {KeyboardEvent} event */
+  #release = (event) => {
+    if (event.key !== "Escape" || !this.#escaped) return;
+    event.stopPropagation();
+    this.#escaped = false;
   };
 
   /** @param {number} at */
