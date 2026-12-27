@@ -16,6 +16,9 @@ const LEAVE_MS = 5000;
 /** The address without the part after "#", because that part does not change the products. */
 const here = () => location.pathname + location.search;
 
+/** The card of a theme can also have other links. */
+const PRODUCT_LINK = "a[data-field=link]";
+
 /** The searches that had a redirect in the last seconds. */
 const TRAIL = "primrow:redirects";
 const TRAIL_MS = 10_000;
@@ -249,7 +252,8 @@ export class PrimrowResults extends HTMLElement {
   #tellClick = (event) => {
     const { target, button, detail } = /** @type {MouseEvent} */ (event);
     // The right button opens a menu. The second click of two is not a new action.
-    if (button > 1 || detail > 1 || !(target instanceof Element) || !target.closest("a")) return;
+    if (button > 1 || detail > 1 || !(target instanceof Element) || !target.closest(PRODUCT_LINK))
+      return;
     const card = target.closest('[data-part="products"] > *');
     const click = card && this.#clicks.get(card);
     if (click && this.#search) tell(this.dataset, this.#search, click);
