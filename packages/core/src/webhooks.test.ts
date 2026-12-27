@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -10,6 +11,7 @@ import {
   migrate,
   type StoreId,
   UnknownStoreError,
+  WebhookLimitError,
   type Webhooks,
 } from "./index.ts";
 
@@ -138,4 +140,69 @@ it("publishes nothing when it cannot write the message", async () => {
   await expect(publish()).rejects.toThrow("broken");
   await pool.query("alter table webhook_message drop constraint broken");
   expect(await createRuleSets(pool).readDraft(store)).toMatchObject({ published: false });
+});
+
+it("publishes when the store removes a webhook at the same time", async () => {
+  const { id } = await webhooks.create(store, URL);
+  await webhooks.create(store, URL);
+  const client = await pool.connect();
+  await client.query("begin");
+  await client.query("delete from webhook where id = $1", [id]);
+  const publication = publish();
+  // The publication waits for the end of the deletion.
+  await sleep(300);
+  await client.query("commit");
+  client.release();
+  expect(await publication).toBe(1);
+  expect((await webhooks.take(20)).map(versionOf)).toEqual([1]);
+});
+
+it("sends the messages that waited too long when the receiver comes back", async () => {
+  await webhooks.create(store, URL);
+  for (let count = 0; count < 3; count++) await publish();
+  await pool.query("update webhook_message set created_at = now() - interval '73 hours'");
+  for (const version of [1, 2, 3]) {
+    const message = await take();
+    expect(versionOf(message)).toBe(version);
+    await webhooks.finish(message, { status: 200 });
+  }
+  expect(await webhooks.list(store)).toMatchObject([{ waiting: 0 }]);
+});
+
+it("removes the old messages of only the webhook that failed", async () => {
+  await webhooks.create(store, URL);
+  await webhooks.create(store, URL);
+  await publish();
+  await pool.query("update webhook_message set created_at = now() - interval '73 hours'");
+  const message = await take();
+  await webhooks.finish(message, { status: 500 });
+  const waiting = (await webhooks.list(store)).map((webhook) => [webhook.id, webhook.waiting]);
+  expect(waiting).toContainEqual([message.webhookId, 0]);
+  expect(waiting.filter(([, count]) => count === 1)).toHaveLength(1);
+});
+
+it("starts with the webhook that waits for the longest time", async () => {
+  const made: { id: string }[] = [];
+  for (let count = 0; count < 3; count++) made.push(await webhooks.create(store, URL));
+  await publish();
+  const order = [2, 0, 1].map((index) => made[index]?.id);
+  for (const [index, id] of order.entries()) {
+    await pool.query(
+      "update webhook set next_attempt_at = now() - make_interval(mins => $2) where id = $1",
+      [id, 10 - index],
+    );
+  }
+  const taken = [];
+  for (let count = 0; count < 3; count++) taken.push((await take()).webhookId);
+  expect(taken).toEqual(order);
+});
+
+it("makes 10 webhooks at most, also with many requests at the same time", async () => {
+  const results = await Promise.allSettled(
+    Array.from({ length: 25 }, () => webhooks.create(store, URL)),
+  );
+  const refused = results.filter((result) => result.status === "rejected");
+  expect(refused).toHaveLength(15);
+  for (const { reason } of refused) expect(reason).toBeInstanceOf(WebhookLimitError);
+  expect(await webhooks.list(store)).toHaveLength(10);
 });
