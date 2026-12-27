@@ -45,6 +45,11 @@ export interface FalseShop {
   pricePages: number[];
   /** The ID of the collection for each page of its products that the app asked for. */
   collectionPages: number[];
+  /** The metafields of the installation of the app, such as "primrow.connection". */
+  appMetafields: Record<string, string>;
+  /** The number of the requests that read or changed them. */
+  metafieldReads: number;
+  metafieldWrites: number;
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -131,7 +136,27 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       const operation = shop.operations.find((candidate) => candidate.id === id);
       return operation ? toOperation(operation) : null;
     };
+    const INSTALLATION = gid("AppInstallation", 1);
     return {
+      currentAppInstallation: () => ({
+        id: INSTALLATION,
+        metafield: ({ namespace, key }: Record<string, unknown>) => {
+          shop.metafieldReads++;
+          const value = shop.appMetafields[`${namespace}.${key}`];
+          return value === undefined ? null : { value };
+        },
+      }),
+      metafieldsSet: ({ metafields }: Record<string, unknown>) => {
+        shop.metafieldWrites++;
+        for (const { ownerId, namespace, key, type, value } of metafields as Entity[]) {
+          if (ownerId !== INSTALLATION || type !== "json") {
+            return { userErrors: [{ code: "INVALID", message: "Wrong metafield" }] };
+          }
+          // Shopify writes the JSON again.
+          shop.appMetafields[`${namespace}.${key}`] = JSON.stringify(JSON.parse(`${value}`));
+        }
+        return { userErrors: [] };
+      },
       bulkOperation: find,
       node: find,
       bulkOperationRunQuery: ({ query, groupObjects }: Record<string, unknown>) => {
@@ -292,6 +317,9 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         collectionPages: [],
         operations: [],
         downloads: [],
+        appMetafields: {},
+        metafieldReads: 0,
+        metafieldWrites: 0,
       };
       shops.set(domain, shop);
       return shop;

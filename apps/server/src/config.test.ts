@@ -53,12 +53,17 @@ describe("loadConfig", () => {
       expect(load(empty).PUBLIC_URL).toBeUndefined();
     });
 
+    it("needs the address of the server, but this address does not need the sign-in", () => {
+      expect(() => load({ PUBLIC_URL: "" })).toThrow("PUBLIC_URL");
+      const alone = load({ SMTP_URL: "", EMAIL_FROM: "" });
+      expect([alone.PUBLIC_URL, alone.SMTP_URL]).toEqual(["https://search.example.com", undefined]);
+    });
+
     it.each([
       ["PUBLIC_URL", "http://search.example.com"],
       ["PUBLIC_URL", "http://localhost.example.com"],
       ["PUBLIC_URL", "https://search.example.com/admin"],
       ["PUBLIC_URL", "https://user:hidden@search.example.com"],
-      ["PUBLIC_URL", ""],
       ["SMTP_URL", "https://hidden.example.com"],
       ["SMTP_URL", "smtp://"],
       ["SMTP_URL", "smtp:hidden"],
