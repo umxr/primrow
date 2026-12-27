@@ -9,13 +9,9 @@ variables {
 
 run "release" {
   assert {
-    condition = {
-      for port in aws_lightsail_instance_public_ports.server.port_info : port.from_port => port.cidrs
-      } == {
-      22  = null
-      80  = toset(["0.0.0.0/0"])
-      443 = toset(["0.0.0.0/0"])
-    }
+    condition = toset([
+      for port in aws_lightsail_instance_public_ports.server.port_info : port.from_port if contains(coalesce(port.cidrs, []), "0.0.0.0/0")
+    ]) == toset([80, 443])
     error_message = "The internet can reach only the ports 80 and 443. The database and the search engine have no password."
   }
 

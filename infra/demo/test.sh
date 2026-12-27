@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 copy="$(mktemp -d)"
-export COMPOSE_PROJECT_NAME="primrow-demo-test-$$" DEMO_DOMAIN=demo.internal HTTP_PORT=0 HTTPS_PORT=0
+export COMPOSE_PROJECT_NAME="primrow-demo-test-$$" DEMO_DOMAIN=demo.internal HTTP_PORT=0 HTTPS_PORT=0 PRIMROW_PORT=0
 cleanup() {
   code=$?
   cd "$copy"
@@ -32,7 +32,13 @@ services:
 YAML
 export COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml:infra/demo/compose.test.yaml
 
+(unset DEMO_DOMAIN && infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
+expect "a start without a domain stops" yes "$refused"
+expect "a start that stops leaves no settings" no "$([ -e .env ] && echo yes || echo no)"
+
 infra/demo/start.sh
+# The demo reads the certificate of Caddy only at its start.
+docker compose restart --timeout 5 demo
 port="$(docker compose port caddy 443)" port="${port##*:}"
 get() { curl -sk --max-time 10 --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" "${@:3}"; }
 status() { get "$@" -o /dev/null -w '%{http_code}'; }
