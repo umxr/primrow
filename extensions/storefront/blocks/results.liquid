@@ -1,6 +1,7 @@
 {%- comment -%}
   The products of a search or a collection. The page always contains the products of Shopify. The
-  shopper sees them when Primrow does not answer in time, and without JavaScript.
+  shopper sees them when Primrow does not answer in time, and without JavaScript. The page
+  "/collections/all" has no number, and Primrow then gives all products.
 {%- endcomment -%}
 {%- liquid
   assign connection = app.metafields.primrow.connection.value
@@ -18,7 +19,7 @@
   data-root="{{ routes.root_url }}"
   data-limit="{{ limit }}"
   data-timeout="2000"
-  {% unless is_search %}data-collection="gid://shopify/Collection/{{ collection.id }}"{% endunless %}
+  {% if collection.id > 0 %}data-collection="gid://shopify/Collection/{{ collection.id }}"{% endif %}
   {{ block.shopify_attributes }}
 >
   {%- if connection.url != blank -%}
