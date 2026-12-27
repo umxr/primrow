@@ -92,6 +92,18 @@ async function newShop() {
     (await shop.get("search", { q })).products.map(({ id }) => Number(id.split("/").pop()));
   return { ...shop, draft, save, find };
 }
+/** Holds the requests of the page until the test releases them. */
+async function hold(address: string, method: string) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(address, async (route) => {
+    if (route.request().method() === method) await released;
+    await route.continue();
+  });
+  return release;
+}
 async function open({ domain }: Shop, user?: string) {
   await openInShopify(page, server, domain, user);
   await button("Synonyms and redirects").click();
@@ -303,6 +315,171 @@ it("saves and publishes nothing over the change of a different person", async ()
   await told("alert", "different person");
   await waitForRows("Synonyms", "shoe = boot");
   expect((await shop.draft()).published).toBe(false);
+});
+
+it("removes one entry with a double click, and not the entry that takes its place", async () => {
+  const shop = await newShop();
+  const synonyms = ["sofa couch", "hat cap", "coat jacket"].map((one) => ({
+    words: one.split(" "),
+  }));
+  await shop.save({ synonyms });
+  await open(shop);
+  const box = await button("Remove: hat = cap").boundingBox();
+  if (!box) throw new Error("The button is not on the page");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.click(x, y);
+  // The server can answer between the two clicks.
+  await waitForRows("Synonyms", "sofa = couch", "coat = jacket");
+  // "click" would send the first click of the pair again.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await sleep(500);
+  expect((await shop.draft()).synonyms).toEqual([synonyms[0], synonyms[2]]);
+});
+
+it("removes the correct one of two entries with the same text on the page", async () => {
+  const shop = await newShop();
+  const [first, second] = [{ words: ["a = b", "c"] }, { words: ["a", "b = c"] }];
+  await shop.save({ synonyms: [first, second] });
+  await open(shop);
+  await button("Remove: a = b = c").nth(1).click();
+  await waitForRows("Synonyms", "a = b = c");
+  expect((await shop.draft()).synonyms).toEqual([first]);
+});
+
+it("adds one entry when the person selects “Add” two times", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  release();
+  await waitForRows("Synonyms", "sofa = couch");
+  await sleep(300);
+  expect((await shop.draft()).synonyms).toHaveLength(1);
+});
+
+it("keeps a comma in a number, and tells the limits in clear words", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  const words = field("Synonyms", "Texts that mean the same");
+  await words.fill("1,5 Liter,Magnum");
+  await page.keyboard.press("Enter");
+  await waitForRows("Synonyms", "1,5 Liter = Magnum");
+  expect((await shop.draft()).synonyms).toEqual([{ words: ["1,5 Liter", "Magnum"] }]);
+  await words.fill(`sofa, ${"a".repeat(101)}`);
+  await page.keyboard.press("Enter");
+  await told("alert", "100 characters at most");
+  await words.fill("a, b, c, d, e, f, g, h, i, j, k, l");
+  await page.keyboard.press("Enter");
+  await told("alert", "11 texts at most");
+  // A redirect can have more.
+  const queries = Array.from({ length: 50 }, (_, place) => `text ${place}`);
+  await field("Redirects", "Search texts").fill([...queries, "one more"].join(", "));
+  await field("Redirects", "Page").fill("/pages/delivery");
+  await page.keyboard.press("Enter");
+  await told("alert", "50 texts at most");
+  await field("Redirects", "Search texts").fill(queries.join(", "));
+  await page.keyboard.press("Enter");
+  await vi.waitFor(async () => expect(await rowsOf("Redirects")).toHaveLength(1), WAIT);
+});
+
+it.each([409, 500])(
+  "publishes nothing while the page reads the draft after a %i",
+  async (status) => {
+    const shop = await newShop();
+    await shop.save({});
+    await open(shop);
+    const words = field("Synonyms", "Texts that mean the same");
+    await words.waitFor();
+    const theirs = [{ words: ["hat", "cap"] }];
+    if (status === 409) await shop.save({ synonyms: theirs });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let isReading = false;
+    let hasFailed = false;
+    await page.route("**/v1/rules/draft", async (route) => {
+      const isSave = route.request().method() === "PUT";
+      if (isSave && status === 500 && !hasFailed) {
+        hasFailed = true;
+        return route.fulfill({ status, json: { error: "A fault" } });
+      }
+      if (!isSave) {
+        isReading = true;
+        await held;
+      }
+      return route.continue();
+    });
+    await words.fill("sofa, couch");
+    await page.keyboard.press("Enter");
+    await vi.waitFor(() => expect(isReading).toBe(true), WAIT);
+    // The page does not show yet that the save failed.
+    await words.fill("coat, jacket");
+    await page.keyboard.press("Enter");
+    await button("Publish").click();
+    release();
+    await told("alert", status === 409 ? "different person" : "A fault");
+    await sleep(300);
+    const { published, synonyms = [] } = await shop.draft();
+    expect({ published, synonyms }).toEqual({
+      published: false,
+      synonyms: status === 409 ? theirs : [],
+    });
+    expect(await words.inputValue()).toBe("coat, jacket");
+
+    // Nothing waits now, so the browser does not ask.
+    const questions: string[] = [];
+    page.on("dialog", async (dialog) => {
+      questions.push(dialog.type());
+      await dialog.accept();
+    });
+    await page.reload();
+    await section("Synonyms").waitFor();
+    expect(questions).toEqual([]);
+  },
+);
+
+it("tells that a change failed when the person already sees a different view", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  await field("Synonyms", "Texts that mean the same").waitFor();
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await shop.save({ synonyms: [{ words: ["hat", "cap"] }] });
+  await button("People and keys").click();
+  await page.getByRole("region", { name: "Synonyms" }).waitFor({ state: "detached" });
+  release();
+  await told("alert", /“Synonyms and redirects”.*different person/);
+  await button("Synonyms and redirects").click();
+  await waitForRows("Synonyms", "hat = cap");
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
+it("waits for the own save of a different view, and does not call it a different person", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  await field("Synonyms", "Texts that mean the same").waitFor();
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await button("People and keys").click();
+  await button("Synonyms and redirects").click();
+  // Time for an answer with the old draft.
+  await sleep(500);
+  release();
+  await waitForRows("Synonyms", "sofa = couch");
+  await field("Synonyms", "Texts that mean the same").fill("hat, cap");
+  await page.keyboard.press("Enter");
+  await waitForRows("Synonyms", "sofa = couch", "hat = cap");
+  expect(await page.getByRole("alert").count()).toBe(0);
 });
 
 it("lets a viewer see all and change nothing", async () => {

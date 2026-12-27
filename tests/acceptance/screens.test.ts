@@ -656,6 +656,49 @@ describe("the draft", () => {
     }, WAIT);
   });
 
+  it("publishes nothing when a save failed, also while the page reads the list again", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await openSummer(shop);
+    await waitForOrder(BELT, LINEN, COTTON, HAT, COAT);
+    await page.route("**/v1/rules/draft", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({ status: 500, json: { error: "A fault" } })
+        : route.continue(),
+    );
+    const release = await hold("**/v1/preview/**");
+    const failed = page.waitForResponse("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await failed;
+    await button("Publish").click();
+    release();
+    await told("alert", "A fault");
+    // Time for the request that must not occur.
+    await setTimeout(300);
+    expect((await shop.draft()).published).toBe(false);
+    // Nothing waits now, so the browser does not ask.
+    const questions: string[] = [];
+    page.on("dialog", async (dialog) => {
+      questions.push(dialog.type());
+      await dialog.accept();
+    });
+    await page.reload();
+    await button(/^Summer/).waitFor();
+    expect(questions).toEqual([]);
+  });
+
+  it("tells that a change failed when the person already sees a different view", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    const release = await hold("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await button("People and keys").click();
+    await cards().first().waitFor({ state: "detached" });
+    release();
+    await told("alert", /“Merchandising”.*different person/);
+  });
+
   it("shows the old state when the server does not answer", async () => {
     const shop = await newShop();
     await openSummer(shop);

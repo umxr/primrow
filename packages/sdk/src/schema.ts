@@ -1443,7 +1443,7 @@ export interface paths {
         put?: never;
         /**
          * Give the draft to the shoppers
-         * @description The change is visible after 10 seconds at most. To bring an old version back, save its rules as the draft and publish it.
+         * @description The change is visible after 10 seconds at most.
          */
         post: {
             parameters: {
@@ -1707,6 +1707,132 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rules/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring an old version of the rules back
+         * @description The shoppers get the rules of this version after 10 seconds at most. They become a new version, and the history stays.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    version: number | null;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RulesToRestore"];
+                };
+            };
+            responses: {
+                /** @description The new version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PublishedRules"];
+                    };
+                };
+                /** @description The request is not valid. The old rules stay */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The store has no published version with this number */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The draft has changes that nobody published, or it now has a different version than `basedOn` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2108,8 +2234,13 @@ export interface components {
             vendor?: string;
         };
         PublishedRules: {
+            /** @description All who changed the draft after the version before this one. Empty for a restored version, and for a version from before the server recorded this */
+            changedBy: (components["schemas"]["RuleAuthor"] & unknown)[];
             /** Format: date-time */
             publishedAt: string;
+            publishedBy?: components["schemas"]["RuleAuthor"];
+            /** @description The older version that has the same rules */
+            restoredFrom?: number;
             version: number;
         };
         PublishedRulesWithContent: components["schemas"]["PublishedRules"] & {
@@ -2166,6 +2297,12 @@ export interface components {
              */
             queries?: string[];
         };
+        /** @description Absent for a version from before the server recorded this */
+        RuleAuthor: {
+            id: string;
+            /** @enum {string} */
+            type: "person" | "key";
+        };
         RuleDraft: {
             /** @description True when the shoppers have this version */
             published: boolean;
@@ -2196,6 +2333,10 @@ export interface components {
         RulesToPublish: {
             /** @description The version of the draft */
             version: number;
+        };
+        RulesToRestore: {
+            /** @description The version of the draft that you saw. It is necessary when the draft has changes that nobody published, because this request removes them */
+            basedOn?: number;
         };
         SearchResults: {
             /** @description Only when the request has `count`, and in the same order */
