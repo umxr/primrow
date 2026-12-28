@@ -15,7 +15,7 @@ const WAIT = { timeout: 30_000, interval: 500 };
 const [OWNER, EDITOR, VIEWER] = ["1", "2", "3"];
 const CATALOG = "Your catalog is in Primrow";
 const THEME = "Primrow in your Shopify theme";
-const LIVE = "Primrow answers your shoppers";
+const LIVE = "Show Primrow to your shoppers";
 const RULE = "Publish your first rule";
 const ORDERS = "Count the orders";
 /** What Shopify tells each page of the shop that the shoppers see. */

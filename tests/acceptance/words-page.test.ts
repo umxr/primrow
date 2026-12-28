@@ -632,6 +632,8 @@ it("lets a viewer see all and change nothing", async () => {
   const init = { method: "PUT", body: JSON.stringify({ role: "viewer" }) };
   const changed = await server.asMerchant(shop.domain, `/v1/people/${viewer?.id}`, init);
   expect(changed.status).toBe(200);
+  // The list of the first steps has its own test.
+  await server.asMerchant(shop.domain, "/shopify/first-steps", { method: "DELETE" }, VIEWER);
   await open(shop, VIEWER);
   await waitForRows("Synonyms", "sofa = couch");
   await section("Redirects").getByText("no redirects").waitFor();
