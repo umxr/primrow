@@ -39,9 +39,11 @@ const FORMS = `
   Messer Messers Messern
   messen
   Drucker Druckern Druckers
-  Druck drucken drücken
+  Druck Drucke
+  drucken drücken
   Kocher Kochern
-  Spiel Spiele spielen
+  Spiel Spiele
+  spielen
   Spieler Spielern
   kochen
   Wolle
@@ -101,6 +103,39 @@ const FORMS = `
   Kohle Kohlen
   spät späte später
   Spaten
+  Bügel Bügels
+  bügeln
+  Löffel Löffeln
+  Schüssel Schüsseln
+  Grill Grills
+  grillen
+  Wand Wände Wänden
+  wandern
+  Zelt Zelte
+  zelten
+  Föhn
+  föhnen
+  Schleuder
+  schleudern
+  Trage
+  Wachs
+  wachsen
+  Klett
+  klettern
+  Seide Seiden
+  seid
+  Fall
+  Schmuck
+  schmücken
+  Kamm Kämme
+  kämmen
+  Bad Bäder Bädern
+  baden
+  Falle Fallen
+  Hafer
+  Hafen
+  Spitze Spitzen
+  Spitzer
 `
   .trim()
   .split("\n")
