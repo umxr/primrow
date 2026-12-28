@@ -219,7 +219,7 @@ it("does not find a product only because a usual word ends with the same letters
     ["behälter", [25]],
     ["sup", [26]],
     ["cape", [28]],
-    ["cap", [29]],
+    ["caps", [29]],
     ["modern", [27, 24]],
     ["spiel", []],
   ] as const) {
