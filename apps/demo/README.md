@@ -1,6 +1,6 @@
 # The demo of Primrow
 
-A store with 110 invented products, where a visitor searches, changes a rule and sees the result. It needs no Shopify.
+A store with 300 invented products, where a visitor searches, changes a rule and sees the result. It needs no Shopify.
 
 - `seed.ts` makes the store in the database of a Primrow server.
 - `app` has the pages. They search with the public key of the store.

@@ -13,7 +13,7 @@ export default function Home() {
       <title>Primrow demo: search and merchandising for shops</title>
       <h1>Be a shopper, then be the merchant</h1>
       <p>
-        Primrow is open source search and merchandising for online shops. This shop has 110 invented
+        Primrow is open source search and merchandising for online shops. This shop has 300 invented
         products. Try it in one minute, without an account.
       </p>
       <ol className="steps">
