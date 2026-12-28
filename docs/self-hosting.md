@@ -117,7 +117,7 @@ scripts/server.sh restore ~/primrow-copies/2027-01-31-030000.dump
 It replaces the present database, and saves it as a new copy first. If it cannot save it, the present database stays in PostgreSQL with the name `primrow_replaced`. The next `restore` and `update` then stop until you delete this database. Save it first:
 
 ```sh
-docker compose exec -T postgres pg_dump -U primrow --format=custom primrow_replaced > ~/replaced.dump
+(umask 077 && docker compose exec -T postgres pg_dump -U primrow --format=custom primrow_replaced > ~/replaced.dump)
 docker compose exec postgres dropdb -U primrow primrow_replaced
 ```
 
@@ -135,9 +135,9 @@ Does your clone not have this file? Then run `git pull` first.
 
 This command gets the newest version, saves your data and starts the new version. The old version answers while the new one is built. Then the search does not answer until the copy is complete and the server has started. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time.
 
-When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. Changes that people made while the new version started are then only in the newest copy. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
+When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. Changes that people made while the new version started are then only in the newest copy, or in `primrow_replaced` if the script cannot save them. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
 
-The disk needs space for the database two more times: one for the copy, and one for the way back.
+The disk needs space for the database three more times: one for the copy, one for the way back, and one for the changes from the time of the start.
 
 - **Did the update change `shopify.app.toml` or `extensions`?** Then also do [the steps for an older app](shopify.md#use-your-own-app).
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:

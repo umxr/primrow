@@ -183,6 +183,8 @@ real="$(command -v docker)"
 printf '#!/bin/sh\ncase "$*" in *pg_dump*) %s compose ps --services --status running >"%s" </dev/null ;; esac\nexec %s "$@"\n' \
   "$real" "$place/running" "$real" >"$place/bin/docker"
 chmod +x "$place/bin/docker"
+# The tools of Shopify write into files of the clone.
+echo "own change" >>README.md
 PATH="$place/bin:$PATH" scripts/server.sh update
 expect "an update gets the newest version" "$second" "$(version)"
 expect "no merchant can change data after the copy" "postgres" "$(grep -E 'postgres|server' "$place/running")"
@@ -214,6 +216,16 @@ publish "no script" >/dev/null
 refuses "a version without this script" "is too old for this command" other
 refuses "an unknown version" "The version 1234567 does not exist" 1234567
 origin checkout --quiet main
+files() { git diff HEAD --stat | cat && git status --short; }
+files_before="$(files)"
+expect "the change of the owner stays" " M README.md" "$(git status --short)"
+# The disk is full, so Git stops after the first files.
+git_real="$(command -v git)"
+printf '#!/bin/sh\ncase "$*" in "checkout --quiet --detach "*) echo half >compose.yaml; exit 1 ;; *) exec %s "$@" ;; esac\n' "$git_real" >"$place/bin/git"
+chmod +x "$place/bin/git"
+PATH="$place/bin:$PATH" refuses "Git cannot write all files" "This server keeps its version" "$second"
+rm "$place/bin/git"
+expect "all files are as before" "$files_before" "$(files)"
 
 # The new version changes the data, gives the port of the server to a different service, and then does
 # not start.
@@ -243,9 +255,11 @@ case "\$*" in
 esac
 exec $real "\$@"
 SH
+for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
 expect "an update that does not start fails" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh update)"
 expect "a change from the time of the start is in a copy" yes \
   "$(docker compose exec -T postgres pg_restore --list <"$(copies | tail -n 1)" | grep -q made_while_starting && echo yes || echo no)"
+expect "a failed update deletes no older copy" 20 "$(copies | grep -c /2020)"
 back() {
   expect "the server has its old version again" "$second" "$(version)"
   expect "the server has its old data again" "$data_second primrow" "$(data) $(databases)"
@@ -279,13 +293,19 @@ shown="$(PATH="$place/bin:$PATH" PRIMROW_WAIT=5 scripts/server.sh update 2>&1)" 
 expect "the next update does not select the data itself" "yes yes $before" \
   "$failed $(yes_if grep -q 'scripts/server.sh back' <<<"$shown") $(data)"
 expect "a version that does not start cannot stay" no "$(PRIMROW_WAIT=5 yes_if scripts/server.sh keep)"
+# The first way back stopped in the middle of the files, and a person deleted the images to get space.
+git show "$second:apps/server/src/main.ts" >apps/server/src/main.ts
+docker rmi "$project-server:before" >/dev/null
 PRIMROW_COPIES=/dev/null/none scripts/server.sh back
+expect "all files are as before" "$files_before" "$(files)"
 expect "the server has its old version again" "$second" "$(version)"
 expect "the server has its old data again" "$data_second" "$(data)"
 expect "the data from after the update is not lost" "primrow primrow_replaced" "$(databases)"
 sql "drop database primrow_replaced"
 scripts/server.sh update
 expect "then it gets the good version" "$fourth" "$(version)"
+expect "the change of the owner stays" " M README.md" "$(git status --short)"
+expect "after a good update, the newest 14 copies stay" 14 "$(copies | count)"
 expect "the data of the merchant is complete" 2 "$(sql "select count(*) from api_key")"
 expect "the good version finds the same products" "$products_before" "$(products)"
 expect "no second database stays" primrow "$(databases)"

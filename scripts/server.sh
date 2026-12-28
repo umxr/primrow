@@ -57,14 +57,14 @@ replace_database() {
 # No command deletes this database, because no copy has its data.
 refuse_replaced() {
   if exists primrow_replaced; then
-    stop "PostgreSQL has a database primrow_replaced, which is in no copy. This server did not change. Save or delete it first, as docs/self-hosting.md tells."
+    stop "PostgreSQL has a database primrow_replaced, which is in no copy. Save or delete it first, as docs/self-hosting.md tells. This command changed nothing. If the server does not answer, start it with: docker compose up --detach"
   fi
 }
 
 # Writes the name of the new copy into $copy. The other commands ask for its result, and Bash then does
 # not stop at an error in here, so each command tells its own.
 save() {
-  local new old
+  local new
   new="$copies/$(date +%F-%H%M%S).dump"
   # Only a complete copy gets its last name.
   if ! (umask 077 && mkdir -p "$copies" && database pg_dump -U primrow --format=custom primrow >"$new.part") ||
@@ -75,6 +75,10 @@ save() {
   fi
   copy="$new"
   echo "Saved $copy"
+}
+# Only after a success, because many tries of a command would replace the older copies.
+remove_old_copies() {
+  local old
   # The names have the date, so their order is the order of the time.
   printf '%s\n' "$copies"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump |
     sort -r | tail -n "+$((KEPT + 1))" |
@@ -84,7 +88,7 @@ save() {
 restore() {
   if [ -e "$state" ]; then stop "First end the update"; fi
   start_database
-  is_good "$1" || stop "The copy $1 is damaged. This server did not change."
+  is_good "$1" || stop "The copy $1 is damaged. This command changed nothing."
   refuse_replaced
   remove primrow_new
   database createdb -U primrow primrow_new
@@ -96,7 +100,7 @@ restore() {
   fi
   if [ -n "$reason" ]; then
     remove primrow_new
-    stop "The copy $1 is not used. $reason This server did not change."
+    stop "The copy $1 is not used. $reason This command changed nothing."
   fi
   docker compose stop server
   copy=""
@@ -106,6 +110,7 @@ restore() {
     stop "The copy $1 is not used. The cause is above."
   fi
   start || stop "This server has the data of $1, but it does not start."
+  remove_old_copies
   echo "This server has the data of $1"
 }
 
@@ -114,8 +119,18 @@ restore() {
 # from before. A later command never selects between the two databases itself, because merchants
 # possibly used the server in the meantime.
 old_code() {
-  git checkout --quiet --detach "$old"
-  for image in $(built); do docker tag "$image:before" "$image"; done
+  local image
+  old_files
+  for image in $(built); do
+    # A person can delete the old images to get space.
+    docker tag "$image:before" "$image" || { docker compose build; return; }
+  done
+}
+# A checkout that stops, for example because the disk is full, leaves half of the files. $state.patch has
+# the changes that a person made in the files of Primrow before the update.
+old_files() {
+  git checkout --quiet --force --detach "$old"
+  if [ -s "$state.patch" ]; then git apply "$state.patch"; fi
 }
 # The images that a version builds. The others have a version after a colon.
 built() { docker compose config --images | grep -v :; }
@@ -126,9 +141,12 @@ go_back() {
   docker compose rm --stop --force || true
   old_code
   start_database
-  if exists primrow_before; then replace_database primrow_before; fi
+  if exists primrow_before; then
+    replace_database primrow_before
+    echo "This server has its data from before the update"
+  fi
   rm "$state"
-  echo "This server has the version $old and its data from before the update"
+  echo "This server has the version $old"
   start --no-build || stop "But it does not start."
 }
 
@@ -185,10 +203,12 @@ update() {
   for image in $(built); do docker tag "$image" "$image:before"; done
 
   echo "Update from $old to $new"
+  git diff-index --binary --patch HEAD >"$state.patch"
   # In two steps, because an empty file does not tell the old version.
   echo "$old" >"$state.new"
   mv "$state.new" "$state"
   if ! git checkout --quiet --detach "$new"; then
+    old_files
     rm "$state"
     stop "This server keeps its version"
   fi
@@ -212,6 +232,7 @@ update() {
   if save && disconnect && database createdb -U primrow --template=primrow primrow_before; then
     if start; then
       complete
+      remove_old_copies
       return
     fi
     docker compose logs --tail 40 server >&2 || true
@@ -259,7 +280,11 @@ main() {
   state="$(git rev-parse --git-path primrow-update)"
   old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
-    copy) save; exit ;;
+    copy)
+      save
+      remove_old_copies
+      exit
+      ;;
     back | keep) [ -n "$old" ] || stop "No update is open" ;;
   esac
   trap explain EXIT
