@@ -86,8 +86,13 @@ expect "a browser asks for a new home page after a release" no-cache "$(header /
 for page in /demo /docs/rules.html; do
   expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"
 done
-# Each file and each link of the page, but not the addresses of other sites.
-for link in $(grep -oE '(href|src)="[^":#]+["#]' site/index.html | sed -E 's|.*="/?|/|; s|.$||' | sort -u); do
+# Each file and each link of the page, its fonts, and the picture of a shared link. Not the addresses of
+# other sites.
+addresses() {
+  grep -oE '(href|src)="[^":#]+["#]|content="https://primrow.com/[^"]+"' site/index.html
+  grep -oE 'url\("[^":]+"' site/style.css
+}
+for link in $(addresses | sed -E 's|.$||; s|.*"(https://primrow.com)?/?|/|' | sort -u); do
   case "$link" in
     /docs) ;; # The next checks examine it.
     /docs/*) expect "the home page links to a page of the documentation: $link" yes \
