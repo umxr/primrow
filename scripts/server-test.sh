@@ -108,6 +108,14 @@ if [ "$part" = data ]; then
   expect "it leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
   docker compose up --detach --wait 2>/dev/null
 
+  # The index of one store is damaged. The engine finds no place for this index, so it is also red.
+  docker compose exec -T opensearch curl -s -XPUT 'http://127.0.0.1:9200/damaged?wait_for_active_shards=0&timeout=1s' \
+    -H 'content-type: application/json' -d '{"settings":{"index.routing.allocation.require._name":"none"}}' >/dev/null
+  docker compose stop --timeout 5 opensearch 2>/dev/null
+  docker compose up --detach --wait --wait-timeout 60 2>/dev/null || true
+  expect "one damaged index does not stop the search engine" healthy "$(docker compose ps opensearch --format '{{.Health}}')"
+  expect "the other stores have their products" "$products_before" "$(products)"
+
   # Go back to the copy on the same server. The index also loses the products, because a server that is
   # lost for some days has an index that does not agree with the copy.
   sql "insert into product_change select store_id, id, nextval('product_revision') from product;
