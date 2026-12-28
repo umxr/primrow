@@ -136,9 +136,15 @@ const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 /** The next rules remove the endings that the light stemmer of the engine does not know. */
 export const PLURAL_S =
   "^(?!(?:.*glas|.*gras|.{3,}(?<!rol|cel)los|pumps)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee|.*(?:akku|eau|iglu|kanguru|kanu|menu))s$";
-/** "Bügeln" is almost always the verb, as in "nicht bügeln". */
-export const DATIVE_N = "(?<!^bug)(el)n$";
-const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DATIVE_N, "u")];
+/**
+ * The stemmer keeps the end of "Mänteln". From "Weihnachtsstern" it cuts "ern", but from the plural only
+ * "e". Without the ending, it cuts both in the same way. "Bügeln" is almost always the verb, as in "nicht
+ * bügeln".
+ */
+export const LONG_ENDING =
+  "((?<!^bug)el(?=n$)|(?:^.{3,}(?:st|k)|ext|int|mod)ern(?=e)|gewachs(?=e)|" +
+  "(?:bequ|diad|embl|extr|probl|syst|tand|tot)em(?=[es]))(?:e[mnrs]?|n|s)$";
+const [PLURAL_S_WORD, LONG_ENDING_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(LONG_ENDING, "u")];
 
 /**
  * The stemmer removes "-er", as in "roter", and then a "Halter" is equal to "halten", and a "Roller" to
@@ -175,6 +181,7 @@ const MATERIALS = Object.entries({
   glas: "gläsern",
   gusseisen: "gusseisern",
   holz: "hölzern",
+  kiefer: "kiefern",
   kupfer: "kupfern",
   leder: "ledern",
   seide: "seiden",
@@ -217,10 +224,6 @@ const IRREGULAR = [
   "modern => modern",
   "extern => extern",
   "intern => intern",
-  "bequem => bequem",
-  "extrem => extrem",
-  "system => system",
-  "tandem => tandem",
   `einzel, ${withEndings("einzeln")} => einzel`,
   `bitter, ${withEndings("bitter")} => bitter`,
   `sauer, ${withEndings("saur")} => sauer`,
@@ -237,6 +240,8 @@ const IRREGULAR = [
   "feen => fee",
   "eier, eiern => ei",
   "kakteen, kaktusse, kaktussen => kaktus",
+  "kurbi, kurbisse, kurbissen => kurbis",
+  "anana, ananasse, ananassen => ananas",
   "statun => statu",
   // "SUP", "Cap", "Kit", "Mat", "Mode" and "Pumpe" are different words. "Super" is in many texts.
   "super => super",
@@ -278,7 +283,7 @@ function lightStemOf(word: string): string {
 }
 
 function stemOf(word: string): string {
-  const own = normalOf(word).replace(PLURAL_S_WORD, "$1").replace(DATIVE_N_WORD, "$1");
+  const own = normalOf(word).replace(PLURAL_S_WORD, "$1").replace(LONG_ENDING_WORD, "$1");
   return IRREGULAR_WORDS.get(own) ?? lightStemOf(own);
 }
 
