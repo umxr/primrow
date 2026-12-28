@@ -85,6 +85,30 @@ expect "Primrow knows its address" https://search.primrow.internal "$(in_server 
 expect "Primrow knows that Caddy is in front of it" 1 "$(in_server TRUSTED_PROXIES)"
 expect "the server does not know the key of the copies" no "$(yes_if in_server COPIES_KEY)"
 
+# Primrow accepts 30 requests for a sign-in from one address. A person must not get a new limit with each
+# address that they invent, so each of these ones asks only 10 times.
+limited() {
+  port="$(docker compose port caddy 443)" port="${port##*:}"
+  codes="$(for person in $(seq 6); do
+    curl -sk --max-time 20 --resolve "search.primrow.internal:$port:127.0.0.1" -H "X-Forwarded-For: 192.0.2.$person" \
+      -H "Origin: https://search.primrow.internal" -X POST -o /dev/null -w '%{http_code}\n' \
+      "https://search.primrow.internal:$port/auth/link?n=[1-10]" &
+  done; wait)"
+  grep -q 429 <<<"$codes" && echo yes || echo no
+}
+# The sign-in needs a mail server, but these requests have no email address and send nothing.
+SMTP_URL=smtp://127.0.0.1:1 EMAIL_FROM=test@example.com docker compose up --detach --wait server 2>/dev/null
+expect "a false address does not remove the limit" yes "$(limited)"
+
+errors() { docker compose logs caddy | grep -c '"status":502' || true; }
+docker compose stop --timeout 5 server 2>/dev/null
+expect "a shopper gets an error when Primrow does not answer" 502 "$(status '/v1/search?q=private-words')"
+for _ in $(seq 10); do [ "$(errors)" -gt 0 ] && break; sleep 1; done
+expect "Caddy writes the error into its log" yes "$(yes_if [ "$(errors)" -gt 0 ])"
+log="$(docker compose logs caddy)"
+expect "the log has no address and no words of a shopper" no "$(yes_if grep -E 'private-words|remote_ip|client_ip' <<<"$log")"
+docker compose up --detach --wait 2>/dev/null
+
 # Each user of a computer can read the words of a command.
 mkdir "$place/bin"
 printf '#!/bin/sh\necho "$@" >>"%s/words"\nexec %s "$@"\n' "$place" "$(command -v curl)" >"$place/bin/curl"
@@ -118,6 +142,10 @@ version() {
 }
 for _ in $(seq 30); do [ -n "$(version)" ] && break; sleep 1; done
 expect "an update also changes the settings of Caddy" second "$(version)"
+cp infra/store/Caddyfile "$place/good"
+printf 'other.example.com {\n\tno_such_setting\n}\n' >>infra/store/Caddyfile
+expect "a Caddyfile with an error stops the build" no "$(yes_if docker compose build caddy)"
+mv "$place/good" infra/store/Caddyfile
 
 before="$(cat .env)"
 PRIMROW_DOMAIN=other.internal infra/store/start.sh >/dev/null 2>&1

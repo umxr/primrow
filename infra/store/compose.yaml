@@ -2,11 +2,13 @@
 services:
   caddy:
     # A mounted Caddyfile stays at the old version after an update, but a new image makes a new container.
+    # With an error in the file, the build fails, and the old version continues to answer.
     build:
       context: ./infra/store
       dockerfile_inline: |
         FROM caddy:2
         COPY Caddyfile /etc/caddy/Caddyfile
+        RUN PRIMROW_DOMAIN=example.com caddy validate --config /etc/caddy/Caddyfile
     restart: unless-stopped
     environment:
       PRIMROW_DOMAIN: ${PRIMROW_DOMAIN}
