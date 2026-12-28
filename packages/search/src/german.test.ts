@@ -92,7 +92,6 @@ const FORMS = `
   weitere weiteren weiteres
   warm warme warmer Wärme
   Eis
-  Eisen
   Tablett Tabletts
   Tablette Tabletten
   Watt
@@ -122,7 +121,6 @@ const FORMS = `
   wachsen wächst
   Klett
   klettern
-  Seide Seiden
   seid
   Fall
   Schmuck
@@ -188,6 +186,34 @@ const FORMS = `
   Spinner Spinnern
   Rutsche Rutschen
   Rutscher Rutschern
+  Kabellos kabellose kabelloser kabelloses kabellosen
+  nahtlos nahtlose
+  luxuriös luxuriöse
+  Silo Silos
+  Dunkel dunkle dunkler dunkles dunklen dunklem
+  flexibel flexible flexibles
+  edel edle edles
+  sauer saure saures
+  teuer teure teures
+  bequem bequeme bequemer bequemes bequemen
+  extrem extreme
+  Silber silbern silberne silberner silbernes silbernen
+  Kupfer kupfern kupferne
+  Holz Hölzer hölzern hölzerne
+  steinern steinerne Stein Steine
+  Seide seiden seidene seidenes
+  Eisen eisern eiserne
+  Akku Akkus
+  Menü Menüs
+  Plateau Plateaus
+  Keks Kekse Keksen
+  Lachs Lachse
+  Schnaps Schnäpse
+  System Systeme Systems
+  Öse Ösen
+  Fee Feen
+  Statue Statuen
+  Mate
 `
   .trim()
   .split("\n")
@@ -235,6 +261,7 @@ describe("a compound word", () => {
     ["Salatteller", "salat", "teller"],
     ["Regencapes", "regen", "capes"],
     ["Basecaps", "base", "caps"],
+    ["Regalsysteme", "regal", "systeme"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });
