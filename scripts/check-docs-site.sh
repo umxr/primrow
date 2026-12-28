@@ -26,6 +26,7 @@ for page in *.md; do
   html="${page%.md}.html" address="/docs/${page%.md}.html"
   if [ "$page" = README.md ]; then html=index.html address=/docs/; fi
   if [ ! -f "$site/$html" ]; then fail "no page for docs/$page"; continue; fi
+  grep -qF "\"$address\"" "$site/assets/js/search-data.json" || fail "the search does not know docs/$page"
   grep -q 'id="search-input"' "$site/$html" || fail "no search on $html"
   grep -qE '<img src="/docs/logo.svg" alt="Primrow"' "$site/$html" || fail "no logo on $html"
   grep -qE "href=\"$address\" class=\"nav-list-link" "$site/index.html" ||
@@ -44,6 +45,29 @@ for html in "$site"/*.html; do
   if grep -oE '(href|src)="/[^"]*"' "$html" | grep -v '="/docs/'; then
     fail "an address outside /docs/ on $(basename "$html")"
   fi
+  # The canonical address is the only link of the head that a browser does not load.
+  if grep -oE "<(script|img|iframe|link)[^>]* (href|src)=\"(https?:)?//[^\"]*\"|(from|import) *[(]?['\"](https?:)?//[^'\"]*" "$html" |
+    grep -v '^<link rel="canonical"'; then
+    fail "a file of a different site on $(basename "$html")"
+  fi
+done
+
+# The links, the styles, the scripts and the pictures of all pages. All pages are in one folder, so a
+# relative address starts there too.
+for address in $(cat "$site"/*.html | grep -oE ' (href|src)="[^"#?]+' | sed 's|.*="||' | grep -vE '^([a-z]+:|//)' | sort -u); do
+  file="${address#/docs/}"
+  [ -f "$site/${file:-index.html}" ] || fail "no file for $address"
+done
+for css in "$site"/assets/css/*.css; do
+  if grep -oE "(url[(]|@import) *[\"']?(https?:)?//[^\"')]*" "$css"; then
+    fail "a file of a different site in $(basename "$css")"
+  fi
+  for address in $(grep -oE "url[(][\"']?[^\"':)?#]+[\"')?#]" "$css" | sed -E "s/^url[(][\"']?//; s/.$//" | sort -u); do
+    case "$address" in
+      /*) fail "$(basename "$css") has the address $address, and not one that starts at its folder" ;;
+      *) [ -f "$site/assets/css/$address" ] || fail "no file for $address of $(basename "$css")" ;;
+    esac
+  done
 done
 
 if [ "$failed" -eq 0 ]; then echo "The site is complete"; fi
