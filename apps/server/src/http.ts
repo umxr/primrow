@@ -29,8 +29,8 @@ export const isUnique = (texts: string[]) => new Set(texts).size === texts.lengt
 export const wellFormed = (max: number) =>
   z
     .string()
-    .min(1)
-    .max(max)
+    .min(1, "The text is empty")
+    .max(max, `The text can have ${max} characters at most`)
     .refine((text) => text.isWellFormed(), "The text has a broken character");
 /** PostgreSQL cannot use a text with the character 0. */
 export const storable = (max: number) =>

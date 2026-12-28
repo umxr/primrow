@@ -79,9 +79,13 @@ import {
   type ActiveRules,
   activate,
   dateTime,
+  judgeRedirects,
+  judgeSynonyms,
+  NewEntries,
   newRuleSetShape,
   RULES_DESCRIPTION,
   ruleSetShape,
+  Verdict,
 } from "./rules.ts";
 import { shareReads } from "./shared-reads.ts";
 import { createTurns, NoTurnError, type Turns } from "./turns.ts";
@@ -1060,6 +1064,7 @@ export function addApi(
     ["/v1/keys", MAX_SMALL_REQUEST_BYTES],
     ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
     ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
+    ["/v1/rules/draft/check", MAX_RULES_REQUEST_BYTES],
     ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
     ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
     ["/v1/webhooks", MAX_SMALL_REQUEST_BYTES],
@@ -1070,18 +1075,20 @@ export function addApi(
   }
 
   /** Must be behind `allow`, which reads the body. */
-  const takeTurnWhenLarge = createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
-    // The handler tells the client about a broken body.
-    const body = await c.req.arrayBuffer().catch(() => undefined);
-    if (!body || body.byteLength <= MAX_SMALL_REQUEST_BYTES) return next();
-    const { storeId, id: client } = c.var.caller;
-    try {
-      return await largeTurns.take({ storeId, client }, next);
-    } catch (error) {
-      if (error instanceof NoTurnError) return refuseTurn(c, error, "large requests");
-      throw error;
-    }
-  });
+  const takeTurnAbove = (bytes: number) =>
+    createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
+      // The handler tells the client about a broken body.
+      const body = await c.req.arrayBuffer().catch(() => undefined);
+      if (!body || body.byteLength <= bytes) return next();
+      const { storeId, id: client } = c.var.caller;
+      try {
+        return await largeTurns.take({ storeId, client }, next);
+      } catch (error) {
+        if (error instanceof NoTurnError) return refuseTurn(c, error, "large requests");
+        throw error;
+      }
+    });
+  const takeTurnWhenLarge = takeTurnAbove(MAX_SMALL_REQUEST_BYTES);
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
@@ -1494,6 +1501,52 @@ export function addApi(
         return c.json(await ruleSets.saveDraft(caller.storeId, rules, options), 200);
       } catch (error) {
         return saveFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/rules/draft/check",
+      summary: "Examine new synonyms and redirects",
+      description:
+        "Tells for each entry if you can add it to the lists of the draft. The server does not keep the entries, and the draft stays. The answer has the order of the request.",
+      security: merchantSecurity,
+      // Also one entry needs the full draft in memory. Many of them together stopped the server.
+      middleware: [allowMerchants, takeTurnAbove(0)] as const,
+      request: { body: { content: content(NewEntries), required: true } },
+      responses: {
+        200: {
+          description: "What the draft does with each entry",
+          content: content(
+            z
+              .object({
+                version: versionNumber.openapi({ description: "The version of the draft" }),
+                synonyms: z.array(Verdict),
+                redirects: z.array(Verdict),
+              })
+              .openapi("EntryVerdicts"),
+          ),
+        },
+        400: failure("The request is not valid"),
+        413: bodyRefusals[413],
+        415: bodyRefusals[415],
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      const { synonyms = [], redirects = [] } = c.req.valid("json");
+      try {
+        const draft = await ruleSets.readDraft(c.var.caller.storeId);
+        const answer = {
+          version: draft.version,
+          synonyms: await judgeSynonyms(draft.synonyms ?? [], synonyms),
+          redirects: await judgeRedirects(draft.redirects ?? [], redirects),
+        };
+        return c.json(answer, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
       }
     },
   );
