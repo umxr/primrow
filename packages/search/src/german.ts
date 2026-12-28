@@ -3,6 +3,7 @@ import type { Language } from "./languages.ts";
 /** Shoppers write "ü" also as "ue" or "u". The filter `german_normalization` of the engine does the same. */
 function normalOf(word: string): string {
   const plain = word.replaceAll("ß", "ss").normalize("NFD").replace(/\p{M}/gu, "");
+  if (!/[aou]e/.test(plain)) return plain;
   let result = "";
   let canHaveE = false;
   let isAfterConsonant = true;

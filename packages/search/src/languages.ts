@@ -21,7 +21,7 @@ export interface Language {
    * Gives one form for the singular and the plural of a word in small letters without accents. The
    * form is not always a word. It is only equal for the words that the engine also makes equal.
    */
-  keyOf(word: string): string;
+  keyOf: (word: string) => string;
   /**
    * Only for a language that writes "leather jacket" as one word. Gives the two parts of such a word
    * in small letters without accents. The head tells what the product is.

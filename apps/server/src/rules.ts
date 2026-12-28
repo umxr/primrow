@@ -4,12 +4,12 @@ import {
   countTextParts,
   createSynonyms,
   hasWord,
-  LANGUAGES,
   type ListRules,
   languageOf,
   type RuleTarget,
   type Synonyms,
   textKey,
+  textKeys,
 } from "@primrow/search";
 import { toCountable } from "./filters.ts";
 import { isUnique, wellFormed } from "./http.ts";
@@ -159,16 +159,21 @@ const ofCollection = (id: string) => `collection ${id}`;
 /** One rule can have two texts that are equal for a shopper. */
 const listsOf = ({ queries = [], collections = [] }: Pick<Rule, "queries" | "collections">) =>
   new Set([
-    ...queries.flatMap((text) => LANGUAGES.map(({ code }) => ofText(text, code))),
+    ...queries.flatMap((text) => textKeys(text).map(([code, key]) => `${code} ${key}`)),
     ...collections.map(ofCollection),
   ]);
 
-/** Finds a text with two pages. */
+/**
+ * Finds a text with two pages. "Print" and "printer" are equal in German, but most stores do not use
+ * German. So only the exact text and an English plural count here, and the exact text comes first in
+ * a search.
+ */
 async function hasOnePage(redirects: Redirect[]) {
   const known = new Set<string>();
-  for (const redirect of redirects) {
+  for (const { queries } of redirects) {
     await pause();
-    for (const list of listsOf(redirect)) {
+    const own = new Set(queries.flatMap((text) => [ofText(text, ""), ofText(text, "en")]));
+    for (const list of own) {
       if (known.has(list)) return false;
       known.add(list);
     }
@@ -442,7 +447,7 @@ export async function activate(
   const pages = new Map<string, string>();
   for (const redirect of redirects) {
     await pause();
-    for (const list of listsOf(redirect)) pages.set(list, redirect.url);
+    for (const list of listsOf(redirect)) if (!pages.has(list)) pages.set(list, redirect.url);
   }
   // The lists of a rule share its content, because a rule can have many lists and many products.
   const lists = new Map<string, (ActiveListRules & { start: number; end: number })[]>();
@@ -482,7 +487,7 @@ export async function activate(
     forCollection: (id, at) => find(ofCollection(id), at),
     placesForText: (text, locale) => placesOf(ofText(text, locale)),
     placesForCollection: (id) => placesOf(ofCollection(id)),
-    redirectFor: (text, locale) => pages.get(ofText(text, locale)),
+    redirectFor: (text, locale) => pages.get(ofText(text, "")) ?? pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && {
       synonyms: await createSynonyms(synonyms.map(toDirections), pause),
     }),

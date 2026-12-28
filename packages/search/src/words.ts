@@ -101,8 +101,21 @@ export const joinCompound = (first: string, second: string, locale: Locale): str
  * spaces, signs and hyphens make no difference, and in a language with rules also a plural.
  */
 export function textKey(text: string, locale: Locale): string {
+  const words = plainWordsOf(text);
+  return words.map(languageOf(locale).keyOf).join(" ");
+}
+
+/** Gives the key of the text for each language, by the code of the language. */
+export function textKeys(text: string): [code: Locale, key: string][] {
+  const words = plainWordsOf(text);
+  return LANGUAGES.map(({ code, keyOf }) => [code, words.map(keyOf).join(" ")]);
+}
+
+function plainWordsOf(text: string): string[] {
   const cleaned = clean(text);
-  return keysOf(splitWords(cleaned) ?? [cleaned.trim()], locale).join(" ");
+  return (splitWords(cleaned) ?? [cleaned.trim()]).map((word) =>
+    plainLetters(withoutHyphens(word)),
+  );
 }
 
 const MAX_TYPE_WORDS = 5;

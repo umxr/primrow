@@ -82,12 +82,9 @@ export async function createSynonyms(
 ): Promise<Synonyms> {
   const tables = new Map<string, Table>();
   for (const { code } of LANGUAGES) tables.set(code, await toTable(all, code, pause));
-  const longest = Math.max(
-    0,
-    ...[...tables.values()].flatMap((table) =>
-      [...table.keys()].map((key) => key.split(" ").length),
-    ),
-  );
+  let longest = 0;
+  for (const table of tables.values())
+    for (const key of table.keys()) longest = Math.max(longest, key.split(" ").length);
 
   return {
     split(words, locale) {
