@@ -23,6 +23,27 @@ const PRODUCTS: TestProduct[] = [
   { title: "Schuhputzmittel", productType: "Pflege" },
 ].map((product, index) => ({ id: index + 1, ...product }));
 
+/** Usual sentences of a German store. Their words end with the letters of a product. */
+const SENTENCES: TestProduct[] = [
+  { title: "Kopfhörer", description: "Vom Hersteller geprüft. Zum Ausprobieren." },
+  { title: "Wandregal", description: "Leicht anzubringen. Verringert den Lärm beim Berühren." },
+  { title: "Kissenbezug", description: "Kann bei 30 Grad gewaschen werden." },
+  { title: "Steckdose", description: "Mit perfektem Zusammenspiel und Zufuhr von Strom." },
+  { title: "Dessertteller", description: "" },
+  { title: "Goldring", description: "" },
+  { title: "Teekanne", description: "" },
+  { title: "Armbanduhr", description: "" },
+  { title: "Brotdose", description: "" },
+  { title: "Weizenbier", description: "" },
+].map((product, index) => ({ id: index + 1, ...product }));
+/** In English, these types are different words. In German, they have the same form. */
+const ENGLISH: TestProduct[] = [
+  { title: "Evening Dress in Black Satin with Long Sleeves", productType: "Dresses" },
+  { title: "Oak Dress Dresser", productType: "Dressers" },
+  { title: "Monstera Plant with Large Green Leaves", productType: "Plants" },
+  { title: "Self-Watering Plant Pot", productType: "Planters" },
+].map((product, index) => ({ id: index + 1, ...product }));
+
 let database: TestDatabase;
 let engine: { url: string };
 let shopify: FalseShopify;
@@ -30,6 +51,8 @@ let server: PrimrowServer;
 /** The first store has German as its primary language, and the second one has it as a translation. */
 let german: Shop;
 let translated: Shop;
+let sentences: Shop;
+let english: Shop;
 
 async function install(domain: string, locales: string[], products: TestProduct[]) {
   const shop = await installShop(server, shopify, domain, {
@@ -58,16 +81,18 @@ beforeAll(async () => {
     TRUSTED_PROXIES: "1",
   });
   await server.start();
-  const english = PRODUCTS.map(
+  const translations = PRODUCTS.map(
     ({ id, title }): TestProduct => ({
       id,
       title: `Product ${id}`,
       translations: { de: { title } },
     }),
   );
-  [german, translated] = await Promise.all([
+  [german, translated, sentences, english] = await Promise.all([
     install("german.myshopify.com", ["de"], PRODUCTS),
-    install("translated.myshopify.com", ["en", "de"], english),
+    install("translated.myshopify.com", ["en", "de"], translations),
+    install("sentences.myshopify.com", ["de"], SENTENCES),
+    install("english.myshopify.com", ["en", "de", "fr"], ENGLISH),
   ]);
 }, 180_000);
 afterAll(async () => {
@@ -135,11 +160,43 @@ describe("a compound word", () => {
 
   it("has its last word in the suggestions too", async () => {
     const complete = async (q: string) => sorted(await idsOf(german, "autocomplete", q));
-    expect(await complete("jack")).toEqual([1, 2]);
+    // "Jack" is the full form of "Jacke", so it also finds a product without the starts of its words.
+    for (const q of ["jac", "jack"]) expect(await complete(q), q).toEqual([1, 2]);
     expect(await complete("lederj")).toEqual([1]);
     expect(await complete("stüh")).toEqual([6]);
     expect(await complete("schuhe")).toEqual([4]);
   });
+});
+
+it("does not find a product only because a usual word ends with the same letters", async () => {
+  for (const [q, expected] of [
+    ["teller", [5]],
+    ["ring", [6]],
+    ["ringe", [6]],
+    ["kanne", [7]],
+    ["uhren", [8]],
+    ["dose", [9]],
+    ["bier", [10]],
+    ["spiel", []],
+  ] as const) {
+    const { products, partial } = await sentences.get("search", { q, locale: "de" });
+    const ids = products.map(({ id }) => Number(id.split("/").at(-1)));
+    // Without a product, the answer can have products with similar words.
+    if (expected.length > 0) expect(partial, q).toBeUndefined();
+    expect(expected.length > 0 ? ids : ids.filter((id) => id === 4), q).toEqual(expected);
+  }
+});
+
+it("changes nothing for a shopper who writes a different language", async () => {
+  for (const locale of ["en", "fr"]) {
+    for (const [q, first] of [
+      ["dress", 1],
+      ["plant", 3],
+    ] as const) {
+      expect((await idsOf(english, "search", q, { locale }))[0], `${q} ${locale}`).toBe(first);
+    }
+  }
+  expect((await idsOf(english, "autocomplete", "dress", { locale: "en" }))[0]).toBe(1);
 });
 
 it("has the same rules for a translation", async () => {

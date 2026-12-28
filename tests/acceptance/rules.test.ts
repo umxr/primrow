@@ -476,6 +476,20 @@ describe("the draft and the versions", () => {
   });
 });
 
+it("accepts many rules for two texts that are the same word only in German", async () => {
+  const rule = (text: string, id: number): Rule => ({ queries: [text], pin: [product(id)] });
+  await saveDraft([
+    ...["shirt", "shirt", "shirt"].map((text) => rule(text, 4)),
+    ...["shirter", "shirter", "shirter", "shirter"].map((text) => rule(text, 6)),
+  ]);
+  for (const locale of ["en", "de"]) {
+    // The rules of the exact text come first. A search cannot use all 7.
+    const results = await withDraft("search", { q: "shirt", locale });
+    expect(idsOf(results)[0], locale).toBe(4);
+    expect(idsOf(await withDraft("search", { q: "shirter", locale }))[0], locale).toBe(6);
+  }
+});
+
 describe("a refusal", () => {
   it("lets only a merchant or a secret key read and change the rules", async () => {
     const before = await readDraft();
