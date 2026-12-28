@@ -253,6 +253,33 @@ const FORMS = `
   malen
   Geländer Geländern
   Gelände
+  Rüde Rüden
+  Skater Skatern
+  Skat
+  Barbier Barbiere
+  Barbie
+  Meter Metern
+  Met
+  Fischer Fischern
+  Fisch Fische Fischen
+  Halfter Halftern
+  Hälfte Hälften
+  Rocker Rockern
+  Rock Röcke Röcken
+  Puffer Puffern
+  Puff
+  Ringer Ringern
+  Ring Ringe Ringen
+  Bowler Bowlern
+  Bowle Bowlen
+  Trucker Truckern
+  Truck Trucks
+  Collier Colliers
+  Collie Collies
+  Topas Topase Topasen
+  Moos Moose
+  Fels Felsen
+  Wels Welse
   Banner Bannern
   Schokostern Schokosterne
   Klebestern Klebesterne

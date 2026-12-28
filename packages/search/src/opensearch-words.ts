@@ -2,7 +2,7 @@ import type { API } from "@opensearch-project/opensearch";
 import type { Locale } from "@primrow/core";
 import { TEXT_FIELDS, type TextField } from "./document.ts";
 import { ENGLISH } from "./english.ts";
-import { COMPOUND, GERMAN, LONG_ENDING, PLURAL_S, STAR } from "./german.ts";
+import { COMPOUND, CUT, CUT_AGAIN, CUT_WORD, GERMAN, LONG_ENDING, PLURAL_S } from "./german.ts";
 import { LANGUAGES_WITH_RULES, languageOf, localesOfLanguage } from "./languages.ts";
 import type { Synonyms } from "./synonyms.ts";
 import {
@@ -41,10 +41,10 @@ const ALL_LANGUAGES = ["lowercase_all", "asciifolding"];
 const GERMAN_LETTERS = [...ALL_LANGUAGES, "german_letters"];
 const GERMAN_FORMS = [
   "german_plural_s",
-  "german_star",
   "german_ending",
   "german_irregular",
-  "german_light",
+  "german_cut",
+  "german_cut_again",
 ];
 /** The start of a number and its unit, such as "16k" for "16 kg". */
 const PAIR_STARTS = ["pairs", "joined_number", "not_empty", "starts"];
@@ -76,11 +76,10 @@ export const ANALYSIS: Analysis = {
     // does not want each "Jacke".
     german_heads: { type: "multiplexer", filters: ["german_head"] },
     german_plural_s: { type: "pattern_replace", pattern: PLURAL_S, replacement: "$1" },
-    german_star: { type: "pattern_replace", pattern: STAR, replacement: "$1e" },
     german_ending: { type: "pattern_replace", pattern: LONG_ENDING, replacement: "$1" },
     german_irregular: { type: "stemmer_override", rules: GERMAN.irregularWords },
-    // The other German stemmers make different words of "Jacke" and "Jacken", or of "rot" and "roter".
-    german_light: { type: "stemmer", language: "light_german" },
+    german_cut: { type: "pattern_replace", pattern: CUT, replacement: CUT_WORD },
+    german_cut_again: { type: "pattern_replace", pattern: CUT_AGAIN, replacement: "$1" },
   },
   analyzer: {
     words: { type: "custom", tokenizer: "standard", filter: ALL_LANGUAGES },

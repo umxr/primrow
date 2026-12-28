@@ -133,40 +133,34 @@ const ANY_HEAD = `(?:${anyOf([...HEADS, ...HEADS_AFTER, ...OWN_WORDS])})${ENDING
 export const COMPOUND = `^(?!(?:${anyOf(OWN_WORDS)})${ENDING}$|${NO_FIRST_PART}${ANY_HEAD}$)(.{3,30}?)(${ANY_HEAD})$`;
 const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 
-/** The next rules remove the endings that the light stemmer of the engine does not know. */
+/** The next rules remove the endings that `CUT` does not know. */
 export const PLURAL_S =
   "^(?!(?:.*glas|.*gras|.{3,}(?<!rol|cel)los|pumps)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee|.*(?:akku|eau|iglu|kanguru|kanu|menu))s$";
 /**
- * The stemmer keeps the end of "Mänteln". From "Kürbiskern" it cuts "ern", but from the plural only "e".
+ * `CUT` keeps the end of "Mänteln". From "Weihnachtsstern" it cuts "ern", but from the plural only "e".
  * Without the ending, it cuts both in the same way. "Bügeln" is almost always the verb, as in "nicht bügeln".
  */
 export const LONG_ENDING =
-  "((?<!^bug)el(?=n$)|(?:^.{3,}k|ext|int|mod)ern(?=e)|gewachs(?=e)|" +
+  "((?<!^bug)el(?=n$)|(?:^.{3,}(?:st|k)|ext|int|mod)ern(?=e)|gewachs(?=e)|" +
   "(?:bequ|diad|embl|extr|probl|syst|tand|tot)em(?=[es]))(?:e[mnrs]?|n|s)$";
-/**
- * The stemmer cuts "Zimtstern" to "zimt", but it cuts only the last letter of "Zimtsterne". So each star
- * gets an "e". "Fenstern" and "Mustern" are not stars.
- */
-export const STAR =
-  "^(.{3,}stern(?=e)|.*(?:(?<!fen|fin|for|gang|gin|ham|hip|hol|mon|mun|pen|pol)(?<=..[bdfghklmnprstz])|see|schnee|deko)" +
-  "stern)(?:e[ns]?|s)?$";
-const STAR_WORD = new RegExp(STAR, "u");
 const [PLURAL_S_WORD, LONG_ENDING_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(LONG_ENDING, "u")];
 
 /**
- * The stemmer removes "-er", as in "roter", and then a "Halter" is equal to "halten", and a "Roller" to
+ * `CUT` removes "-er", as in "roter", and then a "Halter" is equal to "halten", and a "Roller" to
  * a "Rolle". A noun that has the letters of an adjective is not in this list: a shopper writes
  * "Wärmer" as "warmer" too, and a "Locher" as "Löcher".
  */
 const NOUNS_WITH_ER = normalWords(`
-  anhänger behälter binder blender bohrer boxer brenner bronzer burger camper dämpfer drucker dünger
-  entsafter füller hafer halter hänger heber heizer highlighter holster jogger keller kicker kleber
-  kocher kopierer kühler lader lager läufer leber leiter lenker leuchter löscher lüfter lüster marker
-  meister messer mischer mixer öffner ordner planer polster primer printer rasierer raster rechner
-  reiniger roller röster router rührer rutscher sauger scanner schäler schalter schieber schiefer
-  schläger schleifer schneider schreiber schwester sender speicher spender spieler spinner spitzer ständer stecker
-  sticker strahler taucher toaster toner träger trailer trimmer trockner verdampfer verteiler wecker
-  wischer zähler zerkleinerer zerstäuber
+  anhänger banner barbier behälter binder blender bohrer bomber bowler boxer brenner bronzer burger
+  camper collier dämpfer drucker dünger entsafter fischer fleischer füller geländer hafer halfter
+  halter hänger heber heizer highlighter hocker holster jogger kammer keller kicker kleber kocher
+  kopierer kühler lader lager läufer leber leiter lenker leuchter löscher lüfter lüster maler marker
+  meister messer meter mischer mixer öffner ordner planer polster primer printer puffer rasierer
+  raster rechner reiniger ringer rocker roller röster router rührer rutscher sauger scanner schäler
+  schalter schieber schiefer schläger schleifer schneider schreiber schwester sender skater speicher
+  spender spieler spinner spitzer ständer stecker sticker strahler streuer tanker taucher toaster
+  toner träger trailer trimmer trockner trucker verdampfer verteiler wanderer weber wecker wischer
+  wunder zähler zerkleinerer zerstäuber
 `);
 /**
  * Usual verbs of a description. A search for a "Bügel" or a "Grill" must not find "nicht bügeln" or "zum
@@ -201,7 +195,7 @@ const MATERIALS = Object.entries({
 const ADJECTIVE_ENDINGS = ["e", "em", "en", "er", "es"];
 const withEndings = (word: string) => ADJECTIVE_ENDINGS.map((ending) => word + ending).join(", ");
 
-/** Words for which the stemmer has a wrong rule. They have the form that the rules above give. */
+/** Words for which `CUT` is wrong. They have the form that the rules above give. */
 const IRREGULAR = [
   ...NOUNS_WITH_ER.map((noun) => `${noun}, ${noun}n => ${noun}`),
   ...VERBS.map((verb) => `${verb} => ${verb}`),
@@ -220,6 +214,9 @@ const IRREGULAR = [
   "buche, buchen => buche",
   "leinen => leinen",
   "poster => poster",
+  // "Mag" is also the verb, as in "wer es süß mag". A "Rüde" is a dog.
+  "magen => magen",
+  "ruder => ruder",
   // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
   // "Küchen" stays equal to "Kuchen", because shoppers also write "ü" as "u".
@@ -228,7 +225,7 @@ const IRREGULAR = [
   "tablette, tabletten => tablette",
   "watte => watte",
   "wachst => wachsen",
-  // The stemmer removes the end of these words, but not of "moderne" and "bittere".
+  // `CUT` removes the end of these words, but not of "moderne" and "bittere".
   "modern => modern",
   "extern => extern",
   "intern => intern",
@@ -237,14 +234,16 @@ const IRREGULAR = [
   `locker, ${withEndings("locker")} => locker`,
   `sauer, ${withEndings("saur")} => sauer`,
   `teuer, ${withEndings("teur")} => teuer`,
-  // The plural rule removed the "s" of "luxuriös" and "Schnaps", and the stemmer that of "Keks".
+  // The plural rule removed the "s" of "luxuriös" and "Schnaps", and `CUT` removes that of "Keks".
   "luxurio => luxurios",
   "schnap => schnaps",
-  ...["dachs", "fuchs", "keks", "krebs", "lachs", "luchs", "vlies", "wachs"].map(
+  ...["dachs", "fels", "fuchs", "keks", "krebs", "lachs", "luchs", "vlies", "wachs", "wels"].map(
     (s) => `${s} => ${s}`,
   ),
   "turki => turkis",
-  // These are too short for the stemmer. "Statuen" is "statun", because "ue" is "ü".
+  "topa => topas",
+  "moo => moos",
+  // These are too short for `CUT`. "Statuen" is "statun", because "ue" is "ü".
   "ose, osen => ose",
   "feen => fee",
   "eier, eiern => ei",
@@ -278,25 +277,22 @@ const IRREGULAR_WORDS = new Map(
   }),
 );
 
-/** The same rules as the stemmer `light_german` of the engine. */
-function lightStemOf(word: string): string {
-  const { length } = word;
-  let stem = word;
-  if (length > 5 && word.endsWith("ern")) stem = word.slice(0, -3);
-  else if (length > 4 && /e[mnrs]$/.test(word)) stem = word.slice(0, -2);
-  else if (length > 3 && word.endsWith("e")) stem = word.slice(0, -1);
-  else if (length > 3 && /[bdfghklmnt]s$/.test(word)) stem = word.slice(0, -1);
-  if (stem.length > 5 && stem.endsWith("est")) return stem.slice(0, -3);
-  if (stem.length > 4 && /(e[nr]|[bdfghklmnt]st)$/.test(stem)) return stem.slice(0, -2);
-  return stem;
-}
+const KEPT = anyOf([...new Set(IRREGULAR_WORDS.values())]);
+/**
+ * Removes the ending of a plural, a case or an adjective. The stemmer `light_german` of the engine also
+ * removes "-st" and "-est", and then "Herbst" is "herb", "Zimtstern" is "zimt", and "Silvester" is
+ * "Silver".
+ */
+export const CUT = `^(?!(?:${KEPT})$)(?:(.{3,})ern|(.{3,})e[mnrs]|(.{3,})e|(.{2,}[bdfghklmnt])s)$`;
+export const CUT_WORD = "$1$2$3$4";
+/** "Trockene" is "trocken" after the first cut, and "trocken" is "trock". */
+export const CUT_AGAIN = `^(?!(?:${KEPT})$)(.{3,})e[nr]$`;
+const [CUT_RULE, CUT_AGAIN_RULE] = [new RegExp(CUT, "u"), new RegExp(CUT_AGAIN, "u")];
 
 function stemOf(word: string): string {
-  const own = normalOf(word)
-    .replace(PLURAL_S_WORD, "$1")
-    .replace(STAR_WORD, "$1e")
-    .replace(LONG_ENDING_WORD, "$1");
-  return IRREGULAR_WORDS.get(own) ?? lightStemOf(own);
+  const own = normalOf(word).replace(PLURAL_S_WORD, "$1").replace(LONG_ENDING_WORD, "$1");
+  const known = IRREGULAR_WORDS.get(own) ?? own;
+  return known.replace(CUT_RULE, CUT_WORD).replace(CUT_AGAIN_RULE, "$1");
 }
 
 /** A search for "ohne Kapuze" or "kein Zucker" needs these words, so they are not in this list. */
