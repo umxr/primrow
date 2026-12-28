@@ -87,7 +87,10 @@ async function installGoodShop() {
   return store;
 }
 
-/** Makes each time in the database older, as if the server did nothing in these minutes. */
+/**
+ * Makes each time in the database older, as if the server did nothing in these minutes. The server runs
+ * at the same time and can lock the tables in a different order, so this locks only one at a time.
+ */
 const passTime = (minutes: number) =>
   database.run(`do $$ declare each record; begin
     for each in
@@ -97,7 +100,7 @@ const passTime = (minutes: number) =>
       from information_schema.columns
       where table_schema = 'public' and data_type = 'timestamp with time zone'
       group by table_name
-    loop execute format('update %I set %s', each.table_name, each.changes); end loop;
+    loop execute format('update %I set %s', each.table_name, each.changes); commit; end loop;
   end $$`);
 
 /** The one line of the store. It starts with "good" or "problem". */
