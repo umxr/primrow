@@ -57,6 +57,26 @@ jobs:
       - run: terraform -chdir=infra/modules/server init -lockfile=readonly
       - run: terraform -chdir=infra/modules/server test
 
+  # Builds the documentation site with the program of GitHub Pages, which publishes it from `main`.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # The build reads the address of the site from the settings of GitHub Pages.
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: docs
+      - run: ./scripts/check-docs-site.sh _site
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs
+          path: _site
+          retention-days: 7
+
   # Not in scripts/ci.sh: it needs some minutes, and other work on the computer changes its result.
   speed:
     runs-on: ubuntu-latest
