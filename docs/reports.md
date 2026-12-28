@@ -1,0 +1,43 @@
+# Count what the shoppers do
+
+Primrow counts the searches, the clicks, the cart and the orders. A theme of Shopify [does this itself](theme.md#what-the-theme-tells-primrow), and your own storefront sends its events.
+
+## Tell Primrow what the shoppers do
+
+Primrow can count the searches, the clicks, the products in the cart and the orders, for [a report](#see-what-the-shoppers-search). The blocks for a Shopify theme [tell the searches and the clicks](theme.md#what-the-theme-tells-primrow), and a pixel [tells the cart and the orders](theme.md#count-the-cart-and-the-orders-of-your-theme). Your own storefront sends its events itself:
+
+```sh
+curl "http://localhost:3000/v1/events?key=pk_..." -d '{
+  "consent": true,
+  "session": "0b7a5c0e-5d0b-4a57-9b1c-6f1f0f5b9a11",
+  "country": "GB",
+  "events": [
+    { "id": "5f0b3c1e-8a52-4c3e-9d63-0c1b7a9e4d21", "type": "search", "text": "linen shirt", "locale": "en", "total": 12 }
+  ]
+}'
+```
+
+- **Consent:** send events only when the shopper permits the analytics. Without `"consent": true`, the server refuses the request and keeps nothing.
+- **`session`** is a random UUID that ends with the visit. Make a new one after 30 minutes without an action. Do not use an ID that tells who the shopper is.
+- **`id`** is a new random UUID for each event. Send the same `id` again after a failure, and the event counts only one time.
+- **Types:** `search` has `text`, `locale`, `total` and `partial` of the answer. For a suggestion that the shopper opened, send it without `total`. `click` has `product`, its `position`, and in `search` the `id` of the search event. `cart` has `product` and `quantity`. `order` has `currency` and `products`, each with `product`, `quantity` and `amount` for all its pieces.
+- **Personal data:** Primrow does not keep the address, the browser or the number of the order. It does not keep a search text with "@". It also does not keep a text that finds nothing and has 7 digits or more with only spaces and signs between them. Such texts can be an address or a telephone number. Primrow counts the search without its text, also when the number is a barcode. With letters between the digits, such as `205/55 r16 91v`, the text stays.
+- **Deletion:** the server deletes each event after 90 days, and all events together with the store.
+- **Limits:** a request has 20 events at most, and an order 100 products. Each product of an order counts as one event. One shopper can send 5 events each second, and 300 at once. Requests with events have a separate limit of the same size as the one of the searches, 100 each second and 200 at once. This needs [the setting for your proxy](self-hosting.md#tell-the-server-about-your-proxy). Without it, and with a secret key, all shoppers of the key together can send 100 events each second, and 2000 at once. After status 429, a page can ignore the events.
+
+## See what the shoppers search
+
+In the app, **Reports** shows the numbers of all searches, of each day and of the 100 most frequent texts. A program can read them with a secret key:
+
+```sh
+curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."
+```
+
+- **One search** is one text in one visit. When the shopper searches the same text again, it does not count again on the same day in UTC and in the same market. `clicked`, `carted` and `ordered` are the numbers of searches that led to a click, to the cart and to an order, and not the numbers of clicks and orders. The rates divide them by `searches`.
+- **An order** goes to the last click on the same product before it, in the same visit. `revenue` has only these products, and not the full order. It counts for the day of the search, also when the order comes after midnight.
+- **A suggestion** that a shopper opens is in `suggestions` and in `revenue`, but not in `searches`, because a suggestion without a click is not known.
+- **`only=withoutResults`** gives only the texts that found no product. `partial` counts the searches whose products have only some of the words.
+- **Parameters:** `from` and `to` are days in UTC, 800 at most. Without them, the report has the last 30 days. `market` is the ID of a market, and `limit` the number of texts, 1000 at most.
+- **Time:** the server counts the new events each 10 minutes. It keeps the totals for 25 months, without the visits.
+- **Rare texts:** a text with fewer than 5 uses can tell about one person, such as a name. After 90 days, the server removes such a text from the totals and adds its numbers to the searches without a text. A use is a search or an opened suggestion, in all markets and on all days that the totals have.
+- **Missing shoppers:** the numbers have only the shoppers who permit the analytics. Compare the days with each other, and not with the orders of Shopify.

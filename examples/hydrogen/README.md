@@ -6,7 +6,7 @@ It has a home page, a search page, a page for each collection and a page for eac
 
 ## Start
 
-You need a Primrow server with a connected Shopify store. The [README of Primrow](../../README.md) explains how to get one.
+You need a Primrow server with a connected Shopify store. The [documentation of Primrow](../../docs/README.md) explains how to get one.
 
 1. In the Primrow app, make a public key and a secret key.
 2. In this folder, copy `.env.example` to `.env` and write your values in it.

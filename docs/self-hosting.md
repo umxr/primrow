@@ -55,7 +55,7 @@ Then load it with `sudo systemctl reload caddy`, and open `https://search.exampl
 
 With a different proxy, do these two things:
 
-- Add the address of the client at the end of the header `X-Forwarded-For`. Primrow uses it to limit each shopper. See [Tell the server about your proxy](../README.md#tell-the-server-about-your-proxy).
+- Add the address of the client at the end of the header `X-Forwarded-For`. Primrow uses it to limit each shopper. See [Tell the server about your proxy](#tell-the-server-about-your-proxy).
 - Send all paths to Primrow, and do not keep the answers in a cache.
 
 Is there a CDN in front of your proxy? Then do these three things:
@@ -76,15 +76,15 @@ Then load the `Caddyfile` again with `sudo systemctl reload caddy`. We did not t
 
 ## 5. Connect your store
 
-- **With Shopify:** make your own app, as in [Use your own app](../README.md#use-your-own-app). Then add the client ID and the secret of the app to the settings, together with a new key:
+- **With Shopify:** make your own app, as in [Use your own app](shopify.md#use-your-own-app). Then add the client ID and the secret of the app to the settings, together with a new key:
 
   ```sh
   printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' clientId:secret "$(openssl rand -base64 32)" >> .env
   docker compose up --detach --wait
   ```
 
-  Do this one time only, because it makes a new key each time. To correct a value later, edit `.env`. The key encrypts the tokens of the shops and the secrets of the webhooks. **Keep a copy of it in a different place,** and do not change it. After the installation of the app, the page in the Shopify admin shows the import of the catalog. Then [show the products in your theme](../README.md#show-the-products-in-your-theme), or use [the API](../README.md#search-with-the-api) in your own storefront.
-- **Without Shopify:** there is no import for a different platform yet. To try Primrow, fill it with the [demo store](../apps/demo/README.md).
+  Do this one time only, because it makes a new key each time. To correct a value later, edit `.env`. The key encrypts the tokens of the shops and the secrets of the webhooks. **Keep a copy of it in a different place,** and do not change it. After the installation of the app, the page in the Shopify admin shows the import of the catalog. Then [show the products in your theme](theme.md#show-the-products-in-your-theme), or use [the API](api.md) in your own storefront.
+- **Without Shopify:** there is no import for a different platform yet. To try Primrow, fill it with the [demo store](https://github.com/umxr/primrow/blob/main/apps/demo/README.md).
 
 ## 6. Save your data
 
@@ -121,7 +121,7 @@ docker compose exec opensearch curl -X DELETE 'http://127.0.0.1:9200/primrow-*'
 docker compose up --detach --wait
 ```
 
-The second line deletes the present database. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
+The second line deletes the present database. The fifth line deletes the search indexes, because they can have products that are newer than the copy. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
 Try this one time before you need it.
 
@@ -134,7 +134,7 @@ git pull
 docker compose up --build --detach --wait
 ```
 
-The search does not answer for some seconds while the server starts. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time. Did the update change `shopify.app.toml` or `extensions`? Then also do [the steps for an older app](../README.md#use-your-own-app).
+The search does not answer for some seconds while the server starts. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time. Did the update change `shopify.app.toml` or `extensions`? Then also do [the steps for an older app](shopify.md#use-your-own-app).
 
 To go back to the older version, use `git checkout` with the version that you wrote down. Then go back to the copy of your data as in step 6, but use `docker compose up --build --detach --wait` as the last command. Before the next update, write down your version first, and then run `git switch main`.
 
@@ -144,6 +144,16 @@ To go back to the older version, use `git checkout` with the version that you wr
 - `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
 - `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
 - Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before the first start. It applies only to new containers.
+
+## Tell the server about your proxy
+
+All shoppers of a storefront use the same public key. Only their addresses tell the server who sends many searches. A proxy, such as a load balancer or a CDN, hides these addresses, so set `TRUSTED_PROXIES` to the number of proxies in front of the server:
+
+- `0`: shoppers connect directly to the server.
+- `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
+- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
+
+A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](reports.md#tell-primrow-what-the-shoppers-do) of the last minute. The next request of the same type removes the older addresses. The server does not write them to its log.
 
 ## What this guide does not give you
 

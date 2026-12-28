@@ -1,5 +1,5 @@
 # The development app. Shopify CLI uses this file for `shopify app dev`.
-# Another app needs a different client_id. See "Connect a Shopify store" in README.md.
+# Another app needs a different client_id. See docs/shopify.md.
 
 client_id = "ad2886bc93b055c0c0016709bed303f2"
 name = "primrow"

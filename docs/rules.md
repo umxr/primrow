@@ -1,0 +1,133 @@
+# Pin, boost, bury and hide products
+
+A rule changes the products for some search texts and some collections. Save your rules as a draft with a secret key:
+
+```sh
+curl -X PUT http://localhost:3000/v1/rules/draft \
+  -H "Authorization: Bearer sk_..." -H "Content-Type: application/json" \
+  -d '{ "rules": [
+    {
+      "name": "Summer",
+      "queries": ["shirt", "shirts"],
+      "collections": ["gid://shopify/Collection/1"],
+      "pin": ["gid://shopify/Product/7"],
+      "boost": [{ "filter": "tag", "values": ["new"] }],
+      "bury": [{ "filter": "available", "values": ["false"] }],
+      "hide": [{ "products": ["gid://shopify/Product/9"] }]
+    }
+  ] }'
+```
+
+- **Order:** pinned products are first, then boosted, then normal, then buried. In each of these groups, the products keep their usual order.
+- **Conflict:** for a product with more than one action, the first of these wins: hide, pin, bury, boost. The order of the rules is only important for pinned products: those of the first rule are first.
+- **Pin:** in a search, a pinned product does not need the words of the shopper. It always needs the market and the filters of the shopper. In a collection, it must be a product of the collection.
+- **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
+- **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. In English, "shirt" and "shirts" are the same text. "T-shirt" is equal to "tshirt", and not to "t shirt".
+- **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
+- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. A search text or a collection can be in 5 rules at the same time.
+
+## Plan a rule for a sale
+
+A rule can have a start and an end:
+
+```json
+{
+  "queries": ["shirt"],
+  "pin": ["gid://shopify/Product/7"],
+  "startsAt": "2027-11-26T09:00:00Z",
+  "endsAt": "2027-11-30T09:00:00Z"
+}
+```
+
+- Save and publish the rule before its start. Shoppers then get it at the start, and lose it at the end. You do not need a request at these times.
+- Write each time with a time zone, such as `Z` or `+01:00`. One of the two can be absent.
+- A plan changes only its own rule. You can publish other changes before the start.
+- To see the list of a different time, add `at=2027-11-26T09:00:00Z` to a preview. In an address, write `+` as `%2B`. The products, the prices and the stock are those of now.
+- Synonyms and redirects have no start and no end.
+
+## Synonyms
+
+The same draft can have `synonyms`, for words that mean the same:
+
+```json
+{
+  "rules": [],
+  "synonyms": [
+    { "words": ["sofa", "couch"] },
+    { "from": ["laptop"], "to": ["notebook", "portable computer"] }
+  ]
+}
+```
+
+- With `words`, a search for each text also finds the products of the others. With `from` and `to`, only a search for `from` finds more.
+- A title with the word of the shopper usually comes first, then a title with a synonym, then a description with the word of the shopper. A rare word is worth more than a frequent one. If many of your titles have the word and few have its synonym, the products of the synonym can come first.
+- The other words of the search stay necessary: "velvet sofa" finds "Velvet couch", but not "Leather couch".
+- Synonyms operate in all languages. A synonym of a synonym does not count.
+- A text can have 5 words and 10 synonyms. A search uses synonyms with 40 words in total. The first ones of each word count. Here, a word such as "t-shirt" or "No.5" counts as two, and a text can have 10 of these parts.
+- A word with a typing error has no synonyms, but the other words of the search keep theirs.
+
+## Redirects
+
+For some search texts, a page is better than a list of products. The same draft can have `redirects`:
+
+```json
+{
+  "rules": [],
+  "redirects": [{ "queries": ["delivery", "shipping costs"], "url": "/pages/delivery" }]
+}
+```
+
+- The answer of `/v1/search` then has `redirect` with this address, and also the products. Your storefront goes to the address.
+- Only the texts in `queries` count. A synonym of such a text does not give the address.
+- The texts operate as those of a rule. A text can have only one page.
+- An address starts with `/` for a page of the storefront, or with `https://` for a different site. Primrow refuses all other addresses, because some of them can start a script.
+
+## Publish the draft
+
+Shoppers do not see a draft. Do these steps to give it to them:
+
+1. Search with `/v1/preview/search` or `/v1/preview/collections/{id}/products` and your secret key to examine the draft.
+2. Send `{ "version": 3 }` to `POST /v1/rules/publish`, with the `version` that the answer to the draft gave you. The change is visible in less than 10 seconds and needs no new index.
+
+- When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
+- `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. Each version has the IDs of those who changed and published it.
+- `POST /v1/rules/versions/{version}/restore` with the body `{}` gives an old version to the shoppers again. When the draft has changes that nobody published, also send its version as `basedOn`, because the request removes them. Send the version that shoppers have now as `replaces`, and the server refuses the request with status 409 if a different person published after that.
+- A save replaces the full set, so it removes the parts that you do not send.
+
+## Get a message for each publication
+
+Your server can get a message when the rules change for the shoppers, for example to clear a cache. An owner or a secret key adds the address:
+
+```sh
+curl -X POST https://search.example.com/v1/webhooks \
+  -H 'Authorization: Bearer sk_...' -H 'Content-Type: application/json' \
+  -d '{ "url": "https://shop.example.com/primrow" }'
+```
+
+The answer has a `secret`. Save it immediately, because the server does not show it again. Each publication, and each old version that comes back, then sends this:
+
+```json
+{ "type": "rules.published", "timestamp": "2027-11-20T09:00:00.000Z", "data": { "version": 12 } }
+```
+
+- **Examine the signature.** All people can send a request to your address. The messages have the format of [Standard Webhooks](https://www.standardwebhooks.com), which has libraries for many languages. Give the library your secret and the full body as text.
+- Answer with a status from 200 to 299 in less than 10 seconds. After all other answers, the server tries again: after 2 seconds, 10 seconds, 1, 5 and 15 minutes, and then each hour. After an attempt without success, the server deletes the messages that are older than 3 days.
+- The messages come in the order of the publications. The next one waits until your server accepts the one before it.
+- One message can come two times, for example after a network fault. The header `webhook-id` is then the same.
+- Shoppers can get the old rules for 10 seconds after the message.
+- A rule with a start or an end sends no message at these times, because nobody publishes something then. The published version has the times.
+- `GET /v1/webhooks` tells the last attempt and the number of messages that wait. `DELETE /v1/webhooks/{id}` removes a webhook. A store can have 10.
+
+The address must start with `https://` and be on the public internet. Thus a merchant cannot use your server to reach your private network. When you know all merchants of your server, you can set `WEBHOOKS_TO_PRIVATE_ADDRESSES=true` to permit private addresses and `http://`.
+
+## Build your own screen for the rules
+
+These endpoints give a screen what it needs. They accept a secret key, and each person who can open the page of the app. A public key gets status 403, and a page of a different site gets no access.
+
+- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. `draft` tells the version of the draft, and which of its rules operate in the list. `otherTimes` are the rules of the list that operate only at a different time.
+- `POST /v1/preview/search` tries rules that nobody saved. It has the same parameters, and the body has `rules`, and also `synonyms` and `redirects` if you want them. The answer uses only these rules and not the draft or the published ones. The server does not keep them, so many people can try different rules at the same time. The body can have 200 kB.
+- `/v1/store` gives the default language and the markets. When there is a market for all other countries, it is the first one.
+- `/v1/collections` finds collections by a part of the title in `q`. It has `page` and `limit`, as a search.
+- `/v1/products?id=...&id=...` gives the titles of 100 products at most, also of drafts, because a rule contains only their IDs.
+
+`/openapi.json` describes all endpoints, also those for the keys.
