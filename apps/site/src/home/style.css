@@ -1,15 +1,3 @@
-@font-face {
-  font-display: optional;
-  font-family: "Funnel Display";
-  font-weight: 300 800;
-  src: url("fonts/funnel-display.woff2") format("woff2");
-}
-@font-face {
-  font-display: optional;
-  font-family: "Funnel Sans";
-  font-weight: 300 800;
-  src: url("fonts/funnel-sans.woff2") format("woff2");
-}
 :root {
   --plum: #3b1836;
   --primrose: #f6e58b;

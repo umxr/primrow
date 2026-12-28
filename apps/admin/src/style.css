@@ -245,6 +245,18 @@ p.note[role="status"]:not(:empty) {
 .rows button {
   flex: none;
 }
+/* Hundreds of entries must not push the rest of the page out of reach. */
+.long {
+  max-height: 24rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.example {
+  width: auto;
+}
+.example :is(th, td) {
+  padding-right: 1.5rem;
+}
 /* The button to publish stays in view in a long list. */
 .draft {
   position: sticky;

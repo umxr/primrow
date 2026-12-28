@@ -1,3 +1,9 @@
+---
+import Fonts from "../Fonts.astro";
+import noScript from "../home/no-script.css?url";
+import "../home/style.css";
+---
+
 <!doctype html>
 <html lang="en">
   <head>
@@ -13,17 +19,15 @@
     <meta property="og:image:alt" content="Primrow: a search for coffee, with a table that the merchant pinned to the top">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="canonical" href="https://primrow.com/">
-    <link rel="icon" type="image/svg+xml" href="icon.svg">
-    <link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="style.css">
-    <script type="module" src="row.js"></script>
-    <noscript><link rel="stylesheet" href="no-script.css"></noscript>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <Fonts />
+    <script src="../home/row.js"></script>
+    <noscript><link rel="stylesheet" href={noScript}></noscript>
   </head>
   <body>
     <div class="plum">
       <header>
-        <a class="name" href="/"><img src="icon.svg" alt="" width="48" height="48">Primrow</a>
+        <a class="name" href="/"><img src="/icon.svg" alt="" width="48" height="48">Primrow</a>
         <nav aria-label="Main">
           <a href="/docs">Documentation</a>
           <a href="https://github.com/umxr/primrow">Code</a>
@@ -104,7 +108,7 @@
             <tr><td>couch</td><td>Corner Sofa Bed</td><td>You said that a couch is a sofa.</td></tr>
           </tbody>
         </table>
-        <p>And when a search finds nothing, <a href="/docs/reports.html">the report</a> shows its text, so that you can correct it.</p>
+        <p>And when a search finds nothing, <a href="/docs/reports/">the report</a> shows its text, so that you can correct it.</p>
       </section>
 
       <section>
@@ -122,7 +126,7 @@
             <h2>Open source, on your own server</h2>
             <p>Read it, change it and host it yourself. Your theme gets the products with two blocks. Your own storefront uses the API, or the SDK, which has no dependencies.</p>
             <p><strong>Primrow is in early development.</strong> There are no releases yet. Try it with a development store before you use it in a real one.</p>
-            <p class="actions"><a class="button" href="/docs/self-hosting.html">Host it yourself</a> <a href="/docs/api.html">Search with the API</a></p>
+            <p class="actions"><a class="button" href="/docs/self-hosting/">Host it yourself</a> <a href="/docs/api/">Search with the API</a></p>
           </div>
           <pre><code>git clone https://github.com/umxr/primrow
 cd primrow

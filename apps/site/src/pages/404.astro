@@ -1,0 +1,14 @@
+---
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+---
+
+<StarlightPage
+  frontmatter={{ title: "This page does not exist", editUrl: false, pagefind: false, prev: false, next: false }}
+>
+  <p>The address can have an error, or the page has a new name.</p>
+  <ul>
+    <li>Search in the documentation at the top of this page.</li>
+    <li>Go to <a href="/docs/">the start of the documentation</a>.</li>
+    <li>Go to <a href="/">the home page</a>.</li>
+  </ul>
+</StarlightPage>

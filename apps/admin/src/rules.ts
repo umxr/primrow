@@ -220,6 +220,17 @@ export function describe({ filter, values }: Condition) {
 
 export const nameOf = (list: List) => ("text" in list ? `“${list.text}”` : list.title);
 
+/** A comma is between two texts, but not when it is a part of a number, such as in "1,5 Liter". */
+export const BETWEEN_TEXTS = /(?<!\d),|,(?!\d)/;
+export const toTexts = (value: string) => [
+  ...new Set(
+    value
+      .split(BETWEEN_TEXTS)
+      .map((text) => text.trim())
+      .filter(Boolean),
+  ),
+];
+
 export const describeSynonym = (one: Synonym) =>
   "words" in one ? one.words.join(" = ") : `${one.from.join(", ")} → ${one.to.join(", ")}`;
 export const describeRedirect = ({ queries, url }: Redirect) => `${queries.join(", ")} → ${url}`;

@@ -61,6 +61,8 @@ To fill a database with that store, set `DATABASE_URL` and run `pnpm --filter @p
 
 `apps/demo` also has pages where a visitor changes a rule and sees the result. Only that visitor sees the rule, and no server saves it. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `pnpm --filter @primrow/demo build` and `pnpm --filter @primrow/demo start`. To put them on a public address, see [the guide](apps/demo/README.md).
 
+`apps/site` makes the home page and the documentation with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). To see them while you write, run `pnpm --filter @primrow/site develop`. The search needs a build: run `pnpm --filter @primrow/site build`, and then `pnpm --filter @primrow/site exec astro preview`. The texts are in `docs/`. They stay plain Markdown without settings, because people also read them on GitHub. Add a new page to the menu in `apps/site/astro.config.ts`.
+
 Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the repository also contains a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `.claude/`.
 
 ## Structure
@@ -70,6 +72,7 @@ Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the 
 | `apps/server`       | REST API and background jobs                     |
 | `apps/admin`        | Admin portal                                     |
 | `apps/demo`         | Demo with an invented store and its pages        |
+| `apps/site`         | Home page, and the site of the documentation     |
 | `packages/core`     | Product data model and database migrations       |
 | `packages/search`   | Search engine interface, adapter and indexer     |
 | `packages/shopify`  | Shopify connector: installation, import, changes |
@@ -77,7 +80,6 @@ Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the 
 | `extensions`        | Blocks for a Shopify theme                       |
 | `examples/hydrogen` | Example storefront that uses the SDK             |
 | `docs`              | Documentation. `docs/README.md` lists its pages  |
-| `site`              | Home page. Static files, without a build step    |
 | `assets`            | Logo, fonts and colours, with their rules        |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.

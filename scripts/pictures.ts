@@ -17,7 +17,7 @@ try {
     if (title) title.textContent = "You decide the first row";
     if (text) text.textContent = "Open source search and merchandising for Shopify.";
   });
-  await page.screenshot({ path: at("site/share.png") });
+  await page.screenshot({ path: at("apps/site/public/share.png") });
 
   // Shopify and Product Hunt make the corners round themselves, so this square has sharp corners.
   await page.setViewportSize({ width: 1200, height: 1200 });

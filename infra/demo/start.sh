@@ -39,6 +39,8 @@ fi
 # A person who set their own files, such as the test, keeps them.
 export COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml:infra/demo/compose.yaml}"
 
+# Before the containers start, because this build needs 1 GB and the server has only 2 GB.
+docker compose build caddy
 docker compose up --build --detach --wait server
 
 # The pages contain the key of the store, so the store comes before the build of the pages.

@@ -34,6 +34,7 @@ function start({
   listCollection = noProducts,
   readStoreFilters = async () => ({ version: 0, filters: [] }),
   readRules = async () => ({ version: 0, content: { rules: [] } }),
+  readDraft = async () => ({ version: 0, published: true, rules: [] }),
   readMarkets = async () => ({ byCountry: new Map() }),
   listMarkets = async () => [],
   markRules = async () => new Map(),
@@ -48,6 +49,7 @@ function start({
     store?: Partial<StoreCatalog>;
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
+    readDraft?: RuleSets["readDraft"];
     readMarkets?: Markets["read"];
     listMarkets?: Markets["list"];
     saveEvents?: Events["save"];
@@ -66,7 +68,7 @@ function start({
   const catalog = { forStore: () => store as StoreCatalog };
   const turns = createTurns(limitsFor(4), 50);
   const storeFilters = { read: readStoreFilters, save: async () => ({ version: 1, filters: [] }) };
-  const ruleSets = { readNewer: readRules } as Partial<RuleSets> as RuleSets;
+  const ruleSets = { readNewer: readRules, readDraft } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets, list: listMarkets };
   // Without a platform, the server has no people.
   const people = {} as People;
@@ -172,6 +174,28 @@ it("gives each search of the engine its own turn, also when one request needs ma
   const { read } = start({ search });
   expect((await read()).status).toBe(200);
   expect(most).toBe(limitsFor(4).perStore);
+});
+
+it("examines new entries one time after the other, because each check needs the full draft", async () => {
+  let running = 0;
+  let most = 0;
+  const { app } = start({
+    readDraft: async () => {
+      most = Math.max(most, ++running);
+      await setTimeout(1);
+      running--;
+      return { version: 1, published: false, rules: [] };
+    },
+  });
+  const check = () =>
+    app.request("/v1/rules/draft/check", {
+      method: "POST",
+      headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ redirects: [{ queries: ["delivery"], url: "/pages/delivery" }] }),
+    });
+  const answers = await Promise.all(Array.from({ length: 20 }, check));
+  expect(answers.map(({ status }) => status)).toEqual(Array(20).fill(200));
+  expect(most).toBe(1);
 });
 
 it("gives the list of the possible filters its turns, and refuses too many of them", async () => {

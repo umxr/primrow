@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <title>Primrow</title>
-  <rect width="64" height="64" rx="14" fill="#3b1836"/>
-  <path d="M8 55V33a24 24 0 0 1 48 0v2H43v-2a11 11 0 0 0-22 0v22z" fill="#f6e58b"/>
-  <path d="M28.5 39h7a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3V42a3 3 0 0 1 3-3zM46 39h7a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3V42a3 3 0 0 1 3-3z" fill="#c9a9c6"/>
-</svg>

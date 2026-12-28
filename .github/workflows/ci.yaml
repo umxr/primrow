@@ -63,20 +63,6 @@ jobs:
       - run: terraform -chdir=infra/modules/store init -lockfile=readonly
       - run: terraform -chdir=infra/modules/store test
 
-  # Builds the documentation site in the same way as the server of the demo.
-  docs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - run: docker build -f infra/demo/caddy.Dockerfile --target site --output _site docs
-      - run: ./scripts/check-docs-site.sh _site
-      - uses: actions/upload-artifact@v7
-        with:
-          name: docs
-          path: _site
-          retention-days: 7
-
   # Not in scripts/ci.sh: it needs some minutes, and other work on the computer changes its result.
   speed:
     runs-on: ubuntu-latest

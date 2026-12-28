@@ -21,8 +21,8 @@ services:
 
   caddy:
     build:
-      context: docs
-      dockerfile: ../infra/demo/caddy.Dockerfile
+      context: .
+      dockerfile: infra/demo/caddy.Dockerfile
     restart: unless-stopped
     environment:
       PRIMROW_DOMAIN: ${PRIMROW_DOMAIN}
@@ -34,8 +34,6 @@ services:
         # The demo also searches at the public address. This way stays inside the server.
         aliases: ["api.${PRIMROW_DOMAIN}"]
     volumes:
-      - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./site:/srv/site:ro
       - caddy:/data
 
 volumes:
