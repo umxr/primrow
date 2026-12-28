@@ -6,7 +6,7 @@ All parts are below one domain:
 
 | Address            | Content                                                                                                   |
 | ------------------ | --------------------------------------------------------------------------------------------------------- |
-| `example.com`      | The home page, from the folder `site/`                                                                    |
+| `example.com`      | The home page. The server builds it from the folder `apps/site`                                           |
 | `example.com/demo` | The demo                                                                                                  |
 | `example.com/docs` | The documentation of Primrow. The server builds it from the folder `docs/`, so a new text needs a release |
 | `api.example.com`  | Primrow: the API and the admin portal                                                                     |

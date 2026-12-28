@@ -12,3 +12,4 @@ assets/*
 .claude
 **/build
 **/.react-router
+**/.astro

@@ -21,8 +21,8 @@ services:
 
   caddy:
     build:
-      context: docs
-      dockerfile: ../infra/demo/caddy.Dockerfile
+      context: .
+      dockerfile: infra/demo/caddy.Dockerfile
     restart: unless-stopped
     environment:
       PRIMROW_DOMAIN: ${PRIMROW_DOMAIN}
@@ -35,7 +35,6 @@ services:
         aliases: ["api.${PRIMROW_DOMAIN}"]
     volumes:
       - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./site:/srv/site:ro
       - caddy:/data
 
 volumes:

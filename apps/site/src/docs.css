@@ -1,0 +1,20 @@
+:root {
+  --sl-font: "Funnel Sans";
+  --sl-color-accent-low: #3b1836;
+  --sl-color-accent: #8a4a82;
+  --sl-color-accent-high: #e6d5e4;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #f4edf3;
+  --sl-color-accent: #7a3a72;
+  --sl-color-accent-high: #3b1836;
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.site-title {
+  font-family: "Funnel Display", system-ui, sans-serif;
+}

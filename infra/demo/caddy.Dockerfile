@@ -1,17 +1,15 @@
-# Caddy with the documentation site. Build it from the folder docs:
-# docker build -f infra/demo/caddy.Dockerfile docs
-# This image has Jekyll and all its plugins at fixed versions. It exists only for amd64.
-FROM --platform=linux/amd64 ghcr.io/actions/jekyll-build-pages:v1.0.13@sha256:6791ebfd912185ed59bfb5fb102664fa872496b79f87ff8b9cfba292a7345041 AS build
-ENV JEKYLL_ENV=production
-COPY . /docs
-# The build gets the theme from GitHub. One fault of the network must not stop a release.
-RUN cd "$BUNDLE_APP_CONFIG" && for wait in 5 15 0; do \
-    bin/github-pages build --source /docs --destination /site && exit; sleep "$wait"; \
-  done; exit 1
-
-# Only the files, so that CI can examine them: add --target site --output _site
-FROM scratch AS site
-COPY --from=build /site /
+# Caddy with the home page and the documentation. Build it from the root folder:
+# docker build -f infra/demo/caddy.Dockerfile .
+FROM node:24-slim AS build
+RUN npm install --global pnpm@11.29.1
+WORKDIR /app
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY apps/site/package.json apps/site/
+RUN pnpm install --frozen-lockfile --filter @primrow/site
+COPY assets assets
+COPY docs docs
+COPY apps/site apps/site
+RUN pnpm --filter @primrow/site build
 
 FROM caddy:2
-COPY --from=site / /srv/docs
+COPY --from=build /app/apps/site/dist /srv/site

@@ -28,5 +28,4 @@ The portal does not use these fonts, because it keeps the style of the Shopify a
 
 ## After a change
 
-1. Run `node scripts/pictures.ts`. It makes `icon-1200.png` and the pictures for shared links of the demo and of the home page again.
-2. Copy `icon.svg`, `logo.svg` and `fonts/` to `docs/`, and `icon.svg` and `fonts/` to `site/`. Each of these folders is a full website, so it needs its own copies. A test compares them.
+Run `node scripts/pictures.ts`. It makes `icon-1200.png` and the pictures for shared links of the demo and of the home page again. Do not copy the other files: the demo, the home page and the documentation read them from here.
