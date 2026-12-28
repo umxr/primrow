@@ -19,6 +19,8 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | [Check of the address](https://aws.amazon.com/route53/pricing/) | 1 to 2.75          |
 | Copies in S3                                                    | Less than 1        |
 
+The alerts cost nothing. [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) gives 10 metrics, 10 alarms and 1,000,000 requests each month without a cost, and [SNS](https://aws.amazon.com/sns/faqs/) gives 1,000 emails. This server uses 2 metrics, 3 alarms and approximately 9,000 requests, with 1 store and with 50 stores.
+
 You get an email when the full AWS account costs more than 50 dollars in a month. The alert of the demo counts all Lightsail servers, so set `alert_dollars = 45` in `demo/terragrunt.hcl` too.
 
 ## Release it
@@ -83,15 +85,29 @@ sudo /opt/primrow/scripts/server.sh update
 
 [The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes the DNS record that it made, and the search stops.
 
+**Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
+
+1. Update the server as above, and use `terragrunt apply`. It shows the `alerts_topic`. The alert `does-not-check-stores` can come one time, until you complete step 2.
+2. On the server, write the settings and the regular check:
+
+   ```sh
+   printf 'ALERTS_URL=%s\nALERTS_TOPIC=%s\n' https://sns.us-east-1.amazonaws.com/ YOUR-ALERTS-TOPIC | sudo tee -a /opt/primrow/.env
+   echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' | sudo tee -a /etc/cron.d/primrow
+   ```
+
 ## When you get an alert
 
-| Alert             | Cause                                                      | First step                                                                                                         |
-| ----------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `does-not-answer` | Primrow did not answer for 5 minutes                       | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
-| `has-no-new-copy` | No copy for 26 hours, or less than 20% of the disk is free | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
-| The cost          | The account costs too much in this month                   | The page **Billing and Cost Management** in the AWS console                                                        |
+| Alert                    | Cause                                                      | First step                                                                                                         |
+| ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `news about your stores` | A store has a problem, or is good again                    | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
+| `does-not-check-stores`  | Nobody examined the stores for 15 minutes                  | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                       |
+| `does-not-answer`        | Primrow did not answer for 5 minutes                       | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
+| `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
+| The cost                 | The account costs too much in this month                   | The page **Billing and Cost Management** in the AWS console                                                        |
 
-Primrow sends an email again when the first two are correct.
+You get an email again when a problem ends. Only the cost has none.
+
+The server examines the stores every 5 minutes. It sends the email about a store at the second check with the same problem, so you get it 5 to 10 minutes after the problem starts. [The guide](../../docs/self-hosting.md#see-which-store-has-a-problem) tells what a problem is. One email can have many stores, and the same problem gives no second email. The email has the ID of the store and not its name, because it goes through AWS.
 
 ## Go back to a copy
 
@@ -141,5 +157,5 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 ## Limits
 
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
-- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies and send one number.
+- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you.
 - One server is one point of failure. Themes show the products of Shopify when it stops.
