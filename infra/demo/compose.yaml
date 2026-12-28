@@ -35,6 +35,7 @@ services:
         aliases: ["api.${PRIMROW_DOMAIN}"]
     volumes:
       - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro
       - caddy:/data
 
 volumes:

@@ -16,6 +16,12 @@ grep -q "'/docs/assets/js/search-data.json'" "$site/assets/js/just-the-docs.js" 
   fail "the search looks for its data in a wrong place"
 url="$(sed -n 's/^url: *//p' _config.yml)"
 
+# Without it, a visitor gets the page of GitHub.
+grep -q 'id="search-input"' "$site/404.html" || fail "no own page for an unknown address"
+if grep -q '/404.html' "$site/index.html" "$site/assets/js/search-data.json"; then
+  fail "the page for an unknown address is in the menu or in the search"
+fi
+
 for page in *.md; do
   html="${page%.md}.html" address="/docs/${page%.md}.html"
   if [ "$page" = README.md ]; then html=index.html address=/docs/; fi
@@ -27,11 +33,16 @@ for page in *.md; do
   # Google shows this address.
   grep -qF "<link rel=\"canonical\" href=\"$url$address\"" "$site/$html" ||
     fail "a wrong canonical address on $html"
+done
+
+for html in "$site"/*.html; do
   # A link must go to the page of the site, and not to the Markdown file.
-  if grep -oE 'href="[^":]*\.md[#"]' "$site/$html"; then fail "a link to a Markdown file on $html"; fi
+  if grep -oE 'href="[^":]*\.md[#"]' "$html"; then
+    fail "a link to a Markdown file on $(basename "$html")"
+  fi
   # Outside /docs/ is the home page of the domain, so a style or a link there does not operate.
-  if grep -oE '(href|src)="/[^"]*"' "$site/$html" | grep -v '="/docs/'; then
-    fail "an address outside /docs/ on $html"
+  if grep -oE '(href|src)="/[^"]*"' "$html" | grep -v '="/docs/'; then
+    fail "an address outside /docs/ on $(basename "$html")"
   fi
 done
 
