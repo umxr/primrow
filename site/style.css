@@ -1,0 +1,407 @@
+@font-face {
+  font-display: optional;
+  font-family: "Funnel Display";
+  font-weight: 300 800;
+  src: url("fonts/funnel-display.woff2") format("woff2");
+}
+@font-face {
+  font-display: optional;
+  font-family: "Funnel Sans";
+  font-weight: 300 800;
+  src: url("fonts/funnel-sans.woff2") format("woff2");
+}
+:root {
+  --plum: #3b1836;
+  --primrose: #f6e58b;
+  --mauve: #c9a9c6;
+  --lifted: #532f4e;
+  --quiet: light-dark(#6b5568, #bda8bb);
+  --line: light-dark(#e6dde4, #4a2845);
+  --edge: max(1.25rem, calc((100vw - 77.5rem) / 2));
+  background: light-dark(#fff, #1d0c1b);
+  color: light-dark(#1d0c1b, #fff);
+  color-scheme: light dark;
+  font:
+    1.125rem / 1.5 "Funnel Sans",
+    system-ui,
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+h1,
+h2,
+h3,
+.name {
+  font-family: "Funnel Display", system-ui, sans-serif;
+  letter-spacing: -0.015em;
+  line-height: 1.1;
+  margin: 0;
+}
+p {
+  margin: 0;
+  max-width: 40rem;
+}
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+:focus-visible {
+  outline: 3px solid light-dark(var(--plum), var(--primrose));
+  outline-offset: 3px;
+}
+ul,
+ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+section {
+  padding: clamp(3.25rem, 7vw, 6rem) var(--edge);
+}
+section > h2,
+.code h2 {
+  font-size: clamp(1.9rem, 4vw, 3rem);
+  max-width: 46rem;
+}
+h3 {
+  font-size: 1.5rem;
+}
+.hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.plum {
+  background: var(--plum);
+  color: #fff;
+}
+.plum :focus-visible {
+  outline-color: var(--primrose);
+}
+header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  justify-content: space-between;
+  padding: 1rem var(--edge);
+}
+.name {
+  align-items: center;
+  display: flex;
+  font-size: 1.6rem;
+  font-weight: 700;
+  gap: 0.35rem;
+  /* The square of the icon has the color of the ground, so its band must be on the edge. */
+  margin-left: -6px;
+  text-decoration: none;
+}
+nav,
+.actions,
+footer div {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+}
+nav a {
+  text-decoration: none;
+}
+nav a:hover {
+  text-decoration: underline;
+}
+.button {
+  background: #fff;
+  border-radius: 0.6rem;
+  color: var(--plum);
+  font-weight: 600;
+  padding: 0.75rem 1.25rem;
+  text-decoration: none;
+}
+.button:hover {
+  background: var(--mauve);
+}
+
+.four {
+  display: grid;
+  gap: 2rem 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  margin-top: 2.5rem;
+}
+.four svg {
+  background: var(--plum);
+  border-radius: 1rem;
+  display: block;
+  margin-bottom: 1.1rem;
+  padding: 1.5rem 1.25rem;
+  width: 100%;
+}
+.tile {
+  fill: var(--mauve);
+}
+.band {
+  fill: none;
+  stroke: var(--primrose);
+  stroke-width: 32;
+}
+.band.low {
+  stroke: #8a6c86;
+}
+.gap {
+  fill: none;
+  stroke: var(--mauve);
+  stroke-dasharray: 6 5;
+  stroke-width: 3;
+}
+.four p,
+.steps p {
+  color: var(--quiet);
+  margin-top: 0.35rem;
+}
+
+.words {
+  background: light-dark(#f4edf3, #2c1229);
+}
+table {
+  border-collapse: collapse;
+  margin: 2rem 0 1.75rem;
+  width: 100%;
+}
+th {
+  color: var(--quiet);
+  font-weight: 400;
+  padding-bottom: 0.5rem;
+  text-align: start;
+}
+td {
+  border-top: 1px solid light-dark(#d9c7d6, #5a3855);
+  padding: 1.1rem 1.5rem 1.1rem 0;
+}
+td:not(:last-child) {
+  font:
+    700 clamp(1.4rem, 3.2vw, 2.4rem) / 1.1 "Funnel Display",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.015em;
+}
+
+.steps {
+  counter-reset: step;
+  display: grid;
+  gap: 2rem 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  margin-top: 2.5rem;
+}
+.steps li {
+  border-top: 4px solid light-dark(var(--plum), var(--mauve));
+  counter-increment: step;
+  padding-top: 1rem;
+}
+.steps h3::before {
+  content: counter(step) ". ";
+}
+
+.code {
+  align-items: center;
+  display: grid;
+  gap: 2.5rem 4rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+.code p {
+  margin-top: 1.25rem;
+}
+pre {
+  background: #250e22;
+  border-radius: 1rem;
+  font-size: 1rem;
+  line-height: 1.8;
+  margin: 0;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 1.75rem;
+}
+footer {
+  border-top: 1px solid var(--lifted);
+  padding: 1.75rem var(--edge);
+}
+
+.hero {
+  overflow: hidden;
+  padding-block: clamp(2rem, 5vw, 4rem) clamp(3rem, 6vw, 5rem);
+}
+h1 {
+  font-size: clamp(3rem, 8.9vw, 7.2rem);
+  letter-spacing: -0.03em;
+  line-height: 0.98;
+  text-wrap: balance;
+}
+.intro {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem 3rem;
+  justify-content: space-between;
+  margin-top: 1.75rem;
+}
+.intro p:first-child {
+  color: #e6d5e4;
+  flex: 1 1 20rem;
+  font-size: 1.25rem;
+}
+.search {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin-top: clamp(2.5rem, 5vw, 4rem);
+}
+.search span {
+  border: 2px solid var(--mauve);
+  border-radius: 0.6rem;
+  min-width: min(100%, 20rem);
+  padding: 0.6rem 1rem;
+}
+.search small {
+  color: var(--mauve);
+  font-size: 1rem;
+}
+/* The row goes to the edge of the window. The space above it is for the jump of a product. */
+.row {
+  margin-inline: calc(-1 * var(--edge));
+  overflow-x: auto;
+  padding: 7.5rem var(--edge) 0.5rem;
+  margin-top: -6rem;
+  pointer-events: none;
+  position: relative;
+  scrollbar-width: none;
+}
+.row ul {
+  display: flex;
+  gap: 0.9rem;
+  pointer-events: auto;
+  position: relative;
+  width: max-content;
+}
+.row li {
+  background: var(--lifted);
+  border-radius: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.6rem;
+  position: relative;
+  transition:
+    background 0.3s,
+    color 0.3s;
+  width: clamp(10rem, 15.6vw, 12.1rem);
+}
+.row li:first-child {
+  background: var(--primrose);
+  color: var(--plum);
+}
+.row li svg {
+  background: var(--mauve);
+  border-radius: 0.6rem;
+  display: block;
+  fill: var(--plum);
+  padding: 12%;
+  width: 100%;
+}
+.row li:first-child svg {
+  background: #fff;
+}
+.light {
+  fill: #fff;
+}
+.row li:first-child .light {
+  fill: var(--mauve);
+}
+.line {
+  fill: none;
+  stroke: var(--plum);
+  stroke-width: 4;
+}
+.line.light {
+  stroke: #fff;
+}
+.row li:first-child .line.light {
+  stroke: var(--mauve);
+}
+.row h2 {
+  font:
+    600 1.05rem / 1.25 "Funnel Sans",
+    system-ui,
+    sans-serif;
+  letter-spacing: 0;
+  padding-inline: 0.3rem;
+}
+.row button {
+  background: none;
+  border: 1.5px solid currentColor;
+  border-radius: 0.5rem;
+  color: inherit;
+  cursor: pointer;
+  font:
+    600 1rem / 1 "Funnel Sans",
+    system-ui,
+    sans-serif;
+  margin-top: auto;
+  min-height: 2.75rem;
+}
+.row button:hover {
+  background: #fff;
+  color: var(--plum);
+}
+.row li:first-child button {
+  background: none;
+  border-color: transparent;
+  cursor: default;
+}
+.row li:first-child button:focus-visible {
+  outline-color: var(--plum);
+}
+/* The band of the logo, from the old place of a product to the first one. */
+.jump {
+  fill: none;
+  inset: 0 auto auto 0;
+  overflow: visible;
+  pointer-events: none;
+  position: absolute;
+  stroke: var(--primrose);
+  stroke-linejoin: round;
+  stroke-width: 34;
+}
+
+@media (max-width: 40rem) {
+  /* A screen reader still tells the names of the columns. */
+  thead {
+    clip-path: inset(50%);
+    position: absolute;
+  }
+  tr {
+    border-top: 1px solid light-dark(#d9c7d6, #5a3855);
+    display: grid;
+    gap: 0.25rem;
+    padding-block: 1.1rem;
+  }
+  td {
+    border: 0;
+    padding: 0;
+  }
+  td:first-child {
+    color: var(--quiet);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .row li {
+    transition: none;
+  }
+}

@@ -7,7 +7,7 @@ These files are the source of the logo, the colours and the fonts. Change them h
 | `icon.svg` | The icon of a browser tab, of the demo and of the READMEs |
 | `logo.svg` | The icon with the name, for a light ground |
 | `icon-1200.png` | The icon with sharp corners, for Shopify and Product Hunt |
-| `share.html` | The source of the picture that a shared link of the demo shows |
+| `share.html` | The source of the pictures that a shared link of the demo or of the home page shows |
 | `fonts/` | The two fonts and their licence |
 
 ## Colours
@@ -28,5 +28,5 @@ The portal does not use these fonts, because it keeps the style of the Shopify a
 
 ## After a change
 
-1. Run `node scripts/pictures.ts`. It makes `icon-1200.png` and the picture of the demo again.
-2. Copy `icon.svg`, `logo.svg` and `fonts/` to `docs/`. GitHub Pages builds the documentation only from that folder. A test compares the copies.
+1. Run `node scripts/pictures.ts`. It makes `icon-1200.png` and the pictures for shared links of the demo and of the home page again.
+2. Copy `icon.svg`, `logo.svg` and `fonts/` to `docs/`, and `icon.svg` and `fonts/` to `site/`. Each of these folders is a full website, so it needs its own copies. A test compares them.

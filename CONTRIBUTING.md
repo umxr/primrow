@@ -77,6 +77,8 @@ Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the 
 | `extensions`        | Blocks for a Shopify theme                       |
 | `examples/hydrogen` | Example storefront that uses the SDK             |
 | `docs`              | Documentation. `docs/README.md` lists its pages  |
+| `site`              | Home page. Static files, without a build step    |
+| `assets`            | Logo, fonts and colours, with their rules        |
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Primrow: open source search and merchandising for Shopify</title>
+    <meta name="description" content="Pin, boost, bury or hide products in your search and your collections, and see the result before you publish.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://primrow.com/">
+    <meta property="og:title" content="Primrow: you decide the first row">
+    <meta property="og:description" content="Open source search and merchandising for Shopify. Pin, boost, bury or hide products, and see the result before you publish.">
+    <meta property="og:image" content="https://primrow.com/share.png">
+    <meta property="og:image:alt" content="Primrow: a search for coffee, with a table that the merchant pinned to the top">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://primrow.com/">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="row.js"></script>
+    <noscript><link rel="stylesheet" href="no-script.css"></noscript>
+  </head>
+  <body>
+    <div class="plum">
+      <header>
+        <a class="name" href="/"><img src="icon.svg" alt="" width="48" height="48">Primrow</a>
+        <nav aria-label="Main">
+          <a href="/docs">Documentation</a>
+          <a href="https://github.com/umxr/primrow">Code</a>
+        </nav>
+      </header>
+    </div>
+    <main>
+      <section class="plum hero">
+        <h1>You decide the first row</h1>
+        <div class="intro">
+          <p>Open source search and merchandising for Shopify. Pin, boost, bury or hide products, and see the result before you publish.</p>
+          <p class="actions"><a class="button" href="/demo">Try the demo</a> <a href="https://github.com/umxr/primrow">Read the code</a></p>
+        </div>
+        <div class="search"><span>coffee</span><small>Put a different product first.</small></div>
+        <div class="row">
+          <ul aria-label="Products">
+            <li>
+              <svg viewBox="0 0 120 100" aria-hidden="true"><path d="M10 42h100v11H10zM19 53h9v35h-9zM92 53h9v35h-9z"/><path class="light" d="M28 70h64v6H28z"/></svg>
+              <h2>Oak Coffee Table</h2>
+            </li>
+            <li>
+              <svg viewBox="0 0 120 100" aria-hidden="true"><path class="light" d="M40 12h40l-7 28H47z"/><path d="M44 40h32v40H44zM36 80h48v8H36z"/><circle class="light" cx="60" cy="59" r="8"/></svg>
+              <h2>Burr Coffee Grinder</h2>
+            </li>
+            <li>
+              <svg viewBox="0 0 120 100" aria-hidden="true"><path class="light" d="M38 32h38v56H38z"/><path d="M38 54h38v34H38zM34 24h46v9H34zM55 10h4v14h-4z"/><circle cx="57" cy="10" r="5"/><path class="line" d="M78 42h10a5 5 0 0 1 5 5v20a5 5 0 0 1-5 5H78"/></svg>
+              <h2>French Press Coffee Maker</h2>
+            </li>
+            <li>
+              <svg viewBox="0 0 120 100" aria-hidden="true"><path d="M24 62h28v26H24zM68 34h28v26H68z"/><path class="light" d="M68 62h28v26H68zM24 34h28v26H24z"/><path class="line" d="M52 68h5v13h-5M96 40h5v13h-5"/><path class="line light" d="M96 68h5v13h-5M52 40h5v13h-5"/></svg>
+              <h2>Stoneware Mug Set of 4</h2>
+            </li>
+            <li>
+              <svg viewBox="0 0 120 100" aria-hidden="true"><path d="M36 24h48l5 64H31zM36 12h48v9H36z"/><path class="light" d="M45 42h30v30H45z"/><path d="M60 47c8 4 8 16 0 20-8-4-8-16 0-20z"/></svg>
+              <h2>Coffee Beans Dark Roast 1 kg</h2>
+            </li>
+            <li>
+              <svg viewBox="0 0 120 100" aria-hidden="true"><path d="M20 18h80v20H44v40h56v10H20zM62 38h20v8H62z"/><path class="light" d="M62 60h20v16H62z"/><circle class="light" cx="86" cy="28" r="4"/></svg>
+              <h2>Espresso Machine</h2>
+            </li>
+          </ul>
+        </div>
+        <p class="hidden" role="status"></p>
+      </section>
+
+      <section>
+        <h2>Four actions for each search and each collection</h2>
+        <ul class="four">
+          <li>
+            <svg viewBox="0 0 208 104" aria-hidden="true"><path class="tile" d="M52 62h32v30H52zM92 62h32v30H92zM132 62h32v30h-32zM172 62h32v30h-32z"/><path class="band" d="M20 92V58a42 42 0 0 1 42-42h84a42 42 0 0 1 42 42"/></svg>
+            <h3>Pin</h3>
+            <p>The product goes to the first place.</p>
+          </li>
+          <li>
+            <svg viewBox="0 0 208 104" aria-hidden="true"><path class="tile" d="M4 62h32v30H4zM92 62h32v30H92zM132 62h32v30h-32zM172 62h32v30h-32z"/><path class="band" d="M68 92V54a30 30 0 0 1 30-30h20a30 30 0 0 1 30 30v2"/></svg>
+            <h3>Boost</h3>
+            <p>Products with a tag, a type or a vendor go before the others.</p>
+          </li>
+          <li>
+            <svg viewBox="0 0 208 104" aria-hidden="true"><path class="tile" d="M4 62h32v30H4zM44 62h32v30H44zM84 62h32v30H84zM124 62h32v30h-32z"/><path class="band low" d="M60 56a40 40 0 0 1 40-40h48a40 40 0 0 1 40 40v36"/></svg>
+            <h3>Bury</h3>
+            <p>For example, products that are sold out go to the end.</p>
+          </li>
+          <li>
+            <svg viewBox="0 0 208 104" aria-hidden="true"><path class="tile" d="M4 62h32v30H4zM84 62h32v30H84zM124 62h32v30h-32zM164 62h32v30h-32z"/><path class="gap" d="M45.5 63.5h29v27h-29z"/></svg>
+            <h3>Hide</h3>
+            <p>The product is not in the list, but it stays in your shop.</p>
+          </li>
+        </ul>
+      </section>
+
+      <section class="words">
+        <h2>Shoppers do not write as your catalog does</h2>
+        <table>
+          <thead><tr><th scope="col">The shopper writes</th><th scope="col">Primrow finds</th><th scope="col">Why</th></tr></thead>
+          <tbody>
+            <tr><td>snowbord</td><td>All Mountain Snowboard</td><td>It accepts typing errors.</td></tr>
+            <tr><td>couch</td><td>Corner Sofa Bed</td><td>You said that a couch is a sofa.</td></tr>
+          </tbody>
+        </table>
+        <p>And when a search finds nothing, <a href="/docs/reports.html">the report</a> shows its text, so that you can correct it.</p>
+      </section>
+
+      <section>
+        <h2>Shoppers see your rules only after you publish them</h2>
+        <ol class="steps">
+          <li><h3>Change</h3><p>Your rules go into a draft. The shop stays as it is.</p></li>
+          <li><h3>Look</h3><p>See the list with your draft, for a market or for the date of a sale.</p></li>
+          <li><h3>Publish</h3><p>All rules go live together. The history keeps the last 100 versions.</p></li>
+        </ol>
+      </section>
+
+      <section class="plum">
+        <div class="code">
+          <div>
+            <h2>Open source, on your own server</h2>
+            <p>Read it, change it and host it yourself. Your theme gets the products with two blocks. Your own storefront uses the API, or the SDK, which has no dependencies.</p>
+            <p><strong>Primrow is in early development.</strong> There are no releases yet. Try it with a development store before you use it in a real one.</p>
+            <p class="actions"><a class="button" href="/docs/self-hosting.html">Host it yourself</a> <a href="/docs/api.html">Search with the API</a></p>
+          </div>
+          <pre><code>git clone https://github.com/umxr/primrow
+cd primrow
+docker compose up --build</code></pre>
+        </div>
+      </section>
+    </main>
+    <footer class="plum">
+      <div>
+        <a href="/demo">Demo</a> <a href="/docs">Documentation</a>
+        <a href="https://github.com/umxr/primrow">Code</a>
+        <a href="https://github.com/umxr/primrow/blob/main/LICENSE">Licence: AGPL-3.0</a>
+      </div>
+    </footer>
+  </body>
+</html>
