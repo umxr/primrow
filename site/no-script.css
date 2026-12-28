@@ -1,0 +1,4 @@
+/* Without the script, the row has no buttons. */
+.search small {
+  display: none;
+}

@@ -225,9 +225,8 @@ pre {
   line-height: 1.8;
   margin: 0;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-x: auto;
   padding: 1.75rem;
-  white-space: pre-wrap;
 }
 footer {
   border-top: 1px solid var(--lifted);
@@ -382,8 +381,10 @@ h1 {
 }
 
 @media (max-width: 40rem) {
+  /* A screen reader still tells the names of the columns. */
   thead {
-    display: none;
+    clip-path: inset(50%);
+    position: absolute;
   }
   tr {
     border-top: 1px solid light-dark(#d9c7d6, #5a3855);
