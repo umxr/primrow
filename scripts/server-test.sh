@@ -123,9 +123,15 @@ if [ "$part" = data ]; then
   expect "a missing copy is refused" no "$(yes_if scripts/server.sh restore "$place/none.dump")"
   expect "a copy of a different program is refused" no "$(yes_if scripts/server.sh restore "$place/other.dump")"
   expect "a refused copy changes nothing" "$before $lost primrow" "$(started) $(data) $(databases)"
-  # In an emergency, the database can be stopped too.
+  # In an emergency, the database can be stopped too, and other things are not in order: a container of
+  # a person, half of an earlier restore, and an update that did not end.
+  docker compose run --no-deps --entrypoint true server 2>/dev/null
+  sql "create database primrow_new" && sql "create database primrow_before"
+  state="$(git rev-parse --git-path primrow-update)"
+  version >"$state"
   docker compose stop --timeout 5 postgres 2>/dev/null
   scripts/server.sh restore "$copy"
+  expect "a restore ends an update that did not end" no "$(yes_if [ -e "$state" ])"
   expect "the store has its data again" "$data_before" "$(data)"
   expect "the store finds the same products" "$products_before" "$(products)"
   expect "no second database stays" primrow "$(databases)"
@@ -133,8 +139,15 @@ if [ "$part" = data ]; then
   # Each restore also saves the data that it replaces.
   replaced="$(copies | tail -n 1)"
   expect "the replaced data is in a new copy" yes "$(yes_if [ "$replaced" != "$copy" ])"
-  scripts/server.sh restore "$replaced"
+  # A person looks at the database at the same time, and the folder for the copies is not usable.
+  docker compose exec -T postgres psql -U primrow -c 'select pg_sleep(600)' >/dev/null 2>&1 &
+  shown="$(PRIMROW_COPIES=/dev/null/none scripts/server.sh restore "$replaced" 2>&1)"
   expect "the replaced data can come back" "$lost" "$(data)"
+  expect "data that is in no copy stays in PostgreSQL" "yes primrow primrow_replaced" \
+    "$(yes_if grep -q "stays in PostgreSQL with the name primrow_replaced" <<<"$shown") $(databases)"
+  before="$(started)"
+  expect "the next restore does not delete it" no "$(yes_if scripts/server.sh restore "$copy")"
+  expect "the next restore changes nothing" "$before primrow primrow_replaced" "$(started) $(databases)"
 
   # Go back to the copy on an empty server. The name of the copy is relative, as a person writes it.
   docker compose down --volumes --timeout 5 2>/dev/null
@@ -244,10 +257,19 @@ echo "create table new_in_fourth (id int);" >"$migrations/9003_fourth.sql"
 fourth="$(publish fourth)"
 # Docker Compose 5.5 sometimes reports a success when the time to wait ends. This one always does.
 printf '#!/bin/sh\ncase "$*" in *"compose up"*) %s "$@" || true ;; *) exec %s "$@" ;; esac\n' "$real" "$real" >"$place/bin/docker"
-shown="$(PATH="$place/bin:$PATH" PRIMROW_WAIT=15 scripts/server.sh update 2>&1)"
-expect "the next update first goes back" yes "$(yes_if grep -q "This server has the version $second and its data from before" <<<"$shown")"
+before="$(data)"
+shown="$(PATH="$place/bin:$PATH" PRIMROW_WAIT=5 scripts/server.sh update 2>&1)" && failed=no || failed=yes
+expect "the next update does not select the data itself" "yes yes $before" \
+  "$failed $(yes_if grep -q 'scripts/server.sh back' <<<"$shown") $(data)"
+expect "a version that does not start cannot stay" no "$(PRIMROW_WAIT=5 yes_if scripts/server.sh keep)"
+PRIMROW_COPIES=/dev/null/none scripts/server.sh back
+expect "the server has its old version again" "$second" "$(version)"
+expect "the server has its old data again" "$data_second" "$(data)"
+expect "the data from after the update is not lost" "primrow primrow_replaced" "$(databases)"
+sql "drop database primrow_replaced"
+scripts/server.sh update
 expect "then it gets the good version" "$fourth" "$(version)"
-expect "the data of the merchant is complete" yes "$(yes_if [ "$(sql "select count(*) from api_key")" = 2 ])"
+expect "the data of the merchant is complete" 2 "$(sql "select count(*) from api_key")"
 expect "the good version finds the same products" "$products_before" "$(products)"
 expect "no second database stays" primrow "$(databases)"
 
@@ -259,3 +281,11 @@ data_now="$(data)"
 scripts/server.sh update main
 expect "the version that started stays" "$fourth" "$(version)"
 expect "the changes of the merchants stay" "$data_now primrow" "$(data) $(databases)"
+
+# The way back stopped, and a person started the server by hand.
+printf '%s\nback\n' "$second" >"$(git rev-parse --git-path primrow-update)"
+sql "create database primrow_before"
+expect "an update asks which data is correct" no "$(yes_if scripts/server.sh update)"
+scripts/server.sh keep
+expect "the present data stays" "$fourth $data_now primrow" "$(version) $(data) $(databases)"
+expect "the way back is not possible without an update" no "$(yes_if scripts/server.sh back)"
