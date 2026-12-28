@@ -26,6 +26,7 @@ for page in *.md; do
   html="${page%.md}.html" address="/docs/${page%.md}.html"
   if [ "$page" = README.md ]; then html=index.html address=/docs/; fi
   if [ ! -f "$site/$html" ]; then fail "no page for docs/$page"; continue; fi
+  grep -qF "\"$address\"" "$site/assets/js/search-data.json" || fail "the search does not know docs/$page"
   grep -q 'id="search-input"' "$site/$html" || fail "no search on $html"
   grep -qE '<img src="/docs/logo.svg" alt="Primrow"' "$site/$html" || fail "no logo on $html"
   grep -qE "href=\"$address\" class=\"nav-list-link" "$site/index.html" ||
@@ -44,6 +45,22 @@ for html in "$site"/*.html; do
   if grep -oE '(href|src)="/[^"]*"' "$html" | grep -v '="/docs/'; then
     fail "an address outside /docs/ on $(basename "$html")"
   fi
+  if grep -oE '<(script|img|link rel="(stylesheet|icon|preload)")[^>]* (href|src)="(https?:)?//[^"]*"' "$html"; then
+    fail "a file of a different site on $(basename "$html")"
+  fi
+done
+
+# The links, the styles, the scripts and the pictures of all pages, and the fonts of the styles.
+for address in $(cat "$site"/*.html | grep -oE '(href|src)="/docs/[^"#]*' | sed 's|.*="/docs/||' | sort -u); do
+  [ -f "$site/$address" ] || fail "no file for /docs/$address"
+done
+for css in "$site"/assets/css/*.css; do
+  for address in $(grep -oE 'url\("[^":]+"' "$css" | sed 's|url("||; s|"||' | sort -u); do
+    case "$address" in
+      /*) fail "$(basename "$css") has the address $address, and not one that starts at its folder" ;;
+      *) [ -f "$site/assets/css/$address" ] || fail "no file for $address of $(basename "$css")" ;;
+    esac
+  done
 done
 
 if [ "$failed" -eq 0 ]; then echo "The site is complete"; fi
