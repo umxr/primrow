@@ -89,6 +89,18 @@ const FORMS = `
   weit weite weiter weiten
   weitere weiteren weiteres
   warm warme warmer Wärme
+  Eis
+  Eisen
+  Tablett Tabletts
+  Tablette Tabletten
+  Watt
+  Watte
+  Kelle Kellen
+  Keller Kellern
+  Kohl
+  Kohle Kohlen
+  spät späte später
+  Spaten
 `
   .trim()
   .split("\n")
