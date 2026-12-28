@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import logo from "../../../assets/logo.svg";
 import { InShopify } from "./in-shopify.tsx";
 import { OutsideShopify } from "./outside.tsx";
 import type { AppBridge } from "./server.ts";
@@ -18,7 +19,7 @@ if (!root) throw new Error("The page has no #root element");
 createRoot(root).render(
   <StrictMode>
     <main>
-      <h1>Primrow</h1>
+      <h1>{window.shopify ? "Primrow" : <img src={logo} alt="Primrow" />}</h1>
       {window.shopify ? <InShopify shopify={window.shopify} /> : <OutsideShopify />}
       <SystemStatus />
     </main>
