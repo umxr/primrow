@@ -31,14 +31,17 @@ services:
     volumes: ["caddy:/caddy:ro"]
   caddy:
     environment: { DOCS_SERVER: "http://pages" }
-  # In place of GitHub Pages. It answers with what it got.
+  # In place of GitHub Pages. It answers with what it got, and a folder goes to its own domain.
   pages:
     image: caddy:2
-    command:
-      - caddy
-      - respond
-      - --listen=:80
-      - --body=[{http.request.host} {http.request.uri} {http.request.header.X-Forwarded-For}]
+    configs: [{ source: pages, target: /etc/caddy/Caddyfile }]
+configs:
+  pages:
+    content: |
+      :80 {
+        redir /primrow/assets https://pages/primrow/assets/ permanent
+        respond "[{host} {uri} {header.X-Forwarded-For}{header.Cookie}{header.Referer}]"
+      }
 YAML
 export COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml:infra/demo/compose.test.yaml
 
@@ -47,6 +50,10 @@ expect "a start without a domain stops" yes "$refused"
 (PRIMROW_DOMAIN=https://primrow.internal infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
 expect "a start with an address and not a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$([ -e .env ] && echo yes || echo no)"
+echo "PUBLIC_URL=https://search.demo.primrow.internal" >.env
+infra/demo/start.sh 2>/dev/null && refused=no || refused=yes
+expect "a start with the settings of an older version stops" yes "$refused"
+rm .env
 
 infra/demo/start.sh
 # The demo reads the certificate of Caddy only at its start.
@@ -73,8 +80,12 @@ expect "an old link still finds its page" "301 https://primrow.internal/demo/sea
 expect "the address with www goes to the domain" "301 https://primrow.internal/docs/rules.html" \
   "$(goes_to www.primrow.internal /docs/rules.html)"
 expect "an unknown page is not a page of the demo" 404 "$(status primrow.internal /search)"
-expect "the documentation comes from its site, which does not get the address of the visitor" \
-  "[pages /primrow/rules.html?a=b ]" "$(get primrow.internal '/docs/rules.html?a=b')"
+expect "an unknown page is not empty" "This page does not exist." "$(get primrow.internal /search)"
+expect "the documentation comes from its site, without the address, the cookies or the last page of the visitor" \
+  "[pages /primrow/rules.html?a=b ]" "$(get primrow.internal '/docs/rules.html?a=b' \
+    -b 'visitor=1' -e 'https://primrow.internal/demo/search?q=private')"
+expect "a folder of the documentation stays below the domain" "301 https://primrow.internal/docs/assets/" \
+  "$(goes_to primrow.internal /docs/assets)"
 expect "the short address of the documentation operates" "301 https://primrow.internal/docs/" \
   "$(goes_to primrow.internal /docs)"
 expect "Primrow is ready" 200 "$(status api.primrow.internal /readyz)"
