@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts Primrow, the demo and Caddy on one server, for example: DEMO_DOMAIN=demo.example.com
+# Starts Primrow, the demo and Caddy on one server, for example: PRIMROW_DOMAIN=example.com
 # infra/demo/start.sh. A second start keeps the store and its keys. See infra/README.md.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -10,23 +10,23 @@ stop() {
 }
 
 # Docker Compose uses an empty domain of this shell, and not the domain in the file.
-[ -n "${DEMO_DOMAIN:-}" ] || unset DEMO_DOMAIN
+[ -n "${PRIMROW_DOMAIN:-}" ] || unset PRIMROW_DOMAIN
 known=""
-if [ -e .env ]; then known="$(sed -n 's/^DEMO_DOMAIN=//p' .env | tail -n 1 | tr -d "\"'")"; fi
-if [ -n "$known" ] && [ "${DEMO_DOMAIN:-$known}" != "$known" ]; then
-  stop "This server has the domain $known. To change it, change DEMO_DOMAIN and PUBLIC_URL in .env, and the DNS records."
+if [ -e .env ]; then known="$(sed -n 's/^PRIMROW_DOMAIN=//p' .env | tail -n 1 | tr -d "\"'")"; fi
+if [ -n "$known" ] && [ "${PRIMROW_DOMAIN:-$known}" != "$known" ]; then
+  stop "This server has the domain $known. To change it, change PRIMROW_DOMAIN and PUBLIC_URL in .env, and the DNS records."
 fi
 # The same domains as infra/modules/server/variables.tf.
-[[ "${DEMO_DOMAIN:-$known}" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] ||
-  stop "Set DEMO_DOMAIN to a domain in small letters, such as demo.example.com"
+[[ "${PRIMROW_DOMAIN:-$known}" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] ||
+  stop "Set PRIMROW_DOMAIN to a domain in small letters, such as example.com"
 
 # Docker Compose reads this file. Only the user of the server may read the keys.
 if [ ! -e .env ]; then
   password="$(openssl rand -hex 24)"
   # The next start accepts each file with the name .env, so only a complete one gets this name.
   (umask 077 && cat >.env.new <<EOF
-DEMO_DOMAIN=$DEMO_DOMAIN
-PUBLIC_URL=https://search.$DEMO_DOMAIN
+PRIMROW_DOMAIN=$PRIMROW_DOMAIN
+PUBLIC_URL=https://api.$PRIMROW_DOMAIN
 TRUSTED_PROXIES=1
 POSTGRES_PASSWORD=$password
 EOF

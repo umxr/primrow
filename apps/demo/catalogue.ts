@@ -1,4 +1,5 @@
 import type { Market, Product, RuleSet, StoreFilter } from "@primrow/core";
+import { BASE } from "./address.ts";
 import { PRODUCTS, type Row } from "./products.ts";
 
 /** One market for all countries, so that each visitor sees the products. `seed.ts` needs its ID. */
@@ -113,7 +114,7 @@ function toProduct([title, type, vendor, tags, description, options]: Row, index
     vendor,
     productType: text(type),
     tags: tags.split(","),
-    images: [{ url: `/pictures/${handle}.svg`, alt: text("") }],
+    images: [{ url: `${BASE}/pictures/${handle}.svg`, alt: text("") }],
     publishedIn: [MARKET.id],
     variants,
     metafields: {},

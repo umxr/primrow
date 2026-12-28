@@ -57,7 +57,9 @@ function limitWith(limit: typeof limitRequests): MiddlewareHandler {
   };
 }
 
-const app = new Hono();
+/** Such as `/demo`. The build has it in each address, so the server must use the same one. */
+const base = build.basename === "/" ? "" : build.basename;
+const app = new Hono().basePath(build.basename);
 app.use(compress());
 app.use(async (c, next) => {
   try {
@@ -72,6 +74,7 @@ app.use(
   "/assets/*",
   serveStatic({
     root: new URL("./build/client", import.meta.url).pathname,
+    rewriteRequestPath: (path) => path.slice(base.length),
     onFound: (_, c) => c.header("Cache-Control", "public, max-age=31536000, immutable"),
   }),
 );

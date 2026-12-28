@@ -62,6 +62,8 @@ wait_for_coffee() { for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return
 
 wait_for_coffee
 expect "the demo searches" yes "$(finds_coffee)"
+expect "the pictures of the products are below the demo" yes \
+  "$([[ "$(get primrow.internal '/demo/search?q=coffee')" == *'src="/demo/pictures/oak-coffee-table.svg"'* ]] && echo yes || echo no)"
 expect "a shared link has a picture with the full address" yes \
   "$([[ "$(get primrow.internal /demo)" == *'content="https://primrow.internal/demo/assets/'* ]] && echo yes || echo no)"
 expect "the domain goes to the demo until it has a home page" "302 https://primrow.internal/demo" \

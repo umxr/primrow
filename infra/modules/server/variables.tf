@@ -13,12 +13,12 @@ variable "commit" {
 }
 
 variable "domain" {
-  description = "The domain of the demo, such as demo.example.com. Primrow gets search.demo.example.com."
+  description = "The domain, such as example.com. Primrow gets api.example.com. The names demo and www go to the domain."
   type        = string
   validation {
     # The start script writes it into a command.
     condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.domain))
-    error_message = "Give a domain in small letters, such as demo.example.com."
+    error_message = "Give a domain in small letters, such as example.com."
   }
 }
 

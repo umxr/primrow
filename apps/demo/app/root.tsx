@@ -10,6 +10,7 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useHref,
   useLocation,
   useNavigation,
 } from "react-router";
@@ -29,7 +30,7 @@ export const links: Route.LinksFunction = () => [
 
 export function Layout({ children }: { children: ReactNode }) {
   const { state } = useNavigation();
-  const { pathname, search } = useLocation();
+  const path = useHref(useLocation());
   return (
     <html lang={LOCALE}>
       <head>
@@ -44,7 +45,7 @@ export function Layout({ children }: { children: ReactNode }) {
         {/* X, Slack and LinkedIn need the full addresses. */}
         {address && (
           <>
-            <meta property="og:url" content={new URL(address).origin + pathname + search} />
+            <meta property="og:url" content={new URL(address).origin + path} />
             <meta property="og:image" content={new URL(share, address).href} />
             <meta
               property="og:image:alt"

@@ -10,9 +10,9 @@ services:
       context: .
       dockerfile: apps/demo/Dockerfile
       args:
-        VITE_PRIMROW_URL: https://search.${DEMO_DOMAIN}
+        VITE_PRIMROW_URL: https://api.${PRIMROW_DOMAIN}
         VITE_PRIMROW_KEY: ${VITE_PRIMROW_KEY:-}
-        VITE_DEMO_URL: https://${DEMO_DOMAIN}
+        VITE_DEMO_URL: https://${PRIMROW_DOMAIN}/demo
     restart: unless-stopped
     environment:
       PRIMROW_SECRET_KEY: ${PRIMROW_SECRET_KEY:-}
@@ -23,14 +23,16 @@ services:
     image: caddy:2
     restart: unless-stopped
     environment:
-      DEMO_DOMAIN: ${DEMO_DOMAIN}
+      PRIMROW_DOMAIN: ${PRIMROW_DOMAIN}
+      # GitHub Pages. A merge to `main` thus changes the documentation, without a release of this server.
+      DOCS_SERVER: https://umxr.github.io
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
     networks:
       default:
         # The demo also searches at the public address. This way stays inside the server.
-        aliases: ["search.${DEMO_DOMAIN}"]
+        aliases: ["api.${PRIMROW_DOMAIN}"]
     volumes:
       - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data

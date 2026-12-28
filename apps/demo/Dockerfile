@@ -18,10 +18,10 @@ RUN pnpm --filter @primrow/demo build
 FROM base
 ENV NODE_ENV=production PORT=3001
 RUN pnpm install --frozen-lockfile --prod --filter @primrow/demo...
-# The server examines them at its start. They come after the installation, so that a new key does not
+# The server examines them at its start, and `seed.ts` writes the address into the store. They come after the installation, so that a new key does not
 # install all packages again.
-ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
-ENV VITE_PRIMROW_URL=$VITE_PRIMROW_URL VITE_PRIMROW_KEY=$VITE_PRIMROW_KEY
+ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY VITE_DEMO_URL
+ENV VITE_PRIMROW_URL=$VITE_PRIMROW_URL VITE_PRIMROW_KEY=$VITE_PRIMROW_KEY VITE_DEMO_URL=$VITE_DEMO_URL
 COPY --from=pages /app/apps/demo/build apps/demo/build
 USER node
 EXPOSE 3001

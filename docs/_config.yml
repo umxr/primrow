@@ -1,6 +1,9 @@
 # The documentation site. GitHub Pages builds it from this folder, so the pages stay plain Markdown.
 title: Primrow
 description: Open source search and merchandising for e-commerce
+# Our server shows the site of GitHub Pages at this address. See infra/demo/Caddyfile.
+url: https://primrow.com
+baseurl: /docs
 # v0.12.0. A commit cannot change, but a tag can.
 remote_theme: just-the-docs/just-the-docs@2ed4c0af735e95af5c0dcf7a605b07d903005b4e
 plugins:

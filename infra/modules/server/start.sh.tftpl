@@ -32,4 +32,4 @@ retry add_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin do
 retry git clone --quiet https://github.com/umxr/primrow.git /opt/primrow
 cd /opt/primrow
 git checkout --quiet --detach ${commit}
-DEMO_DOMAIN=${domain} ./infra/demo/start.sh
+PRIMROW_DOMAIN=${domain} ./infra/demo/start.sh

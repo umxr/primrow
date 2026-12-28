@@ -24,7 +24,7 @@ You need a running Primrow server with a public `https://` address. The browser 
 
    The PostgreSQL of `compose.yaml` has no public port. For it, add `--network primrow_default`, and use the host name `postgres` in the address.
 
-3. Build the image again with the public address of Primrow and the public key. The build writes both into the pages. With `--build-arg VITE_DEMO_URL=https://…`, the public address of the demo, a link that a person shares also shows a picture.
+3. Build the image again with the public address of Primrow and the public key. The build writes both into the pages. With `--build-arg VITE_DEMO_URL=https://…`, the public address of the demo, a link that a person shares also shows a picture. The address can have a path, such as `https://example.com/demo`. The demo then answers only below this path. For an address with a path, also use this setting in step 1, because the store has the addresses of the pictures.
 
    ```sh
    docker build -f apps/demo/Dockerfile -t primrow-demo \
