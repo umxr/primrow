@@ -185,11 +185,13 @@ function collectPages() {
       queries.every((text) => pages.get(ofText(text, "")) === url),
     /** Gives a text that has a page already, and then adds nothing. */
     add(redirect: Redirect): string | undefined {
-      const isTaken = (text: string) =>
-        [...countedListsOf({ queries: [text] })].some((list) => pages.has(list));
-      const taken = redirect.queries.find(isTaken);
-      if (taken !== undefined) return taken;
-      for (const list of countedListsOf(redirect)) pages.set(list, redirect.url);
+      const all: string[] = [];
+      for (const text of redirect.queries) {
+        const lists = [...countedListsOf({ queries: [text] })];
+        if (lists.some((list) => pages.has(list))) return text;
+        all.push(...lists);
+      }
+      for (const list of all) pages.set(list, redirect.url);
       return undefined;
     },
   };
@@ -509,7 +511,8 @@ export function judgeSynonyms(present: SynonymTexts[], entries: unknown[]) {
   // A plural is equal only in some languages. So it counts for the limit, but it is not a copy.
   const [exact, counted] = [collectSynonyms(""), collectSynonyms("en")];
   return judge(OneSynonym, present, entries, {
-    has: exact.has,
+    // Texts without a word are equal to all others, but a save refuses them.
+    has: (one) => exact.has(one) && !Object.values(one).flat().some(errorIn),
     add(one) {
       for (const text of Object.values(one).flat()) {
         const message = errorIn(text);

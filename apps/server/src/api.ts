@@ -1075,18 +1075,20 @@ export function addApi(
   }
 
   /** Must be behind `allow`, which reads the body. */
-  const takeTurnWhenLarge = createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
-    // The handler tells the client about a broken body.
-    const body = await c.req.arrayBuffer().catch(() => undefined);
-    if (!body || body.byteLength <= MAX_SMALL_REQUEST_BYTES) return next();
-    const { storeId, id: client } = c.var.caller;
-    try {
-      return await largeTurns.take({ storeId, client }, next);
-    } catch (error) {
-      if (error instanceof NoTurnError) return refuseTurn(c, error, "large requests");
-      throw error;
-    }
-  });
+  const takeTurnAbove = (bytes: number) =>
+    createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
+      // The handler tells the client about a broken body.
+      const body = await c.req.arrayBuffer().catch(() => undefined);
+      if (!body || body.byteLength <= bytes) return next();
+      const { storeId, id: client } = c.var.caller;
+      try {
+        return await largeTurns.take({ storeId, client }, next);
+      } catch (error) {
+        if (error instanceof NoTurnError) return refuseTurn(c, error, "large requests");
+        throw error;
+      }
+    });
+  const takeTurnWhenLarge = takeTurnAbove(MAX_SMALL_REQUEST_BYTES);
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
@@ -1511,7 +1513,8 @@ export function addApi(
       description:
         "Tells for each entry if you can add it to the lists of the draft. The server does not keep the entries, and the draft stays. The answer has the order of the request.",
       security: merchantSecurity,
-      middleware: [allowMerchants, takeTurnWhenLarge] as const,
+      // Also one entry needs the full draft in memory. Many of them together stopped the server.
+      middleware: [allowMerchants, takeTurnAbove(0)] as const,
       request: { body: { content: content(NewEntries), required: true } },
       responses: {
         200: {

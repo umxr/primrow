@@ -56,6 +56,7 @@ export function FileImport<T>(props: FileImportProps<T>) {
   const [file, setFile] = useState<{ name: string; rows: FileRow<T>[] }>();
   const [result, setResult] = useState<Result<T>>();
   const [error, setError] = useState<string>();
+  const [tries, setTries] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const isAdding = useRef(false);
   const address = useMemo(
@@ -63,7 +64,7 @@ export function FileImport<T>(props: FileImportProps<T>) {
     [all, format],
   );
 
-  // Again after each change of the draft, because an entry can come or go.
+  // Again after each change of the draft, because an entry can come or go, and when the person asks.
   useEffect(() => {
     if (!file) return;
     let isNewest = true;
@@ -76,13 +77,16 @@ export function FileImport<T>(props: FileImportProps<T>) {
         setError(undefined);
       },
       (error: Error) => {
-        if (isNewest) setError(withoutPlace(error.message));
+        if (!isNewest) return;
+        // The numbers are from before the last change.
+        setResult(undefined);
+        setError(withoutPlace(error.message));
       },
     );
     return () => {
       isNewest = false;
     };
-  }, [callServer, file, list, version]);
+  }, [callServer, file, list, version, tries]);
 
   function show(next: typeof file, nextError?: string) {
     setFile(next);
@@ -122,6 +126,13 @@ export function FileImport<T>(props: FileImportProps<T>) {
     if (isAdded && (activeElement === button || activeElement === document.body)) {
       heading.current?.focus({ preventScroll: true });
     }
+  }
+
+  function tryAgain() {
+    setError(undefined);
+    setTries(tries + 1);
+    // The button goes away.
+    heading.current?.focus({ preventScroll: true });
   }
 
   const { added = [], known = 0, faults = [] } = result ?? {};
@@ -175,6 +186,13 @@ export function FileImport<T>(props: FileImportProps<T>) {
         <h3 ref={heading} tabIndex={-1}>
           {file.name}
         </h3>
+      )}
+      {file && error && (
+        <p>
+          <button type="button" onClick={tryAgain}>
+            Examine the file again
+          </button>
+        </p>
       )}
       <p role="status" className={faults.length > 0 ? "note" : ""}>
         {result
