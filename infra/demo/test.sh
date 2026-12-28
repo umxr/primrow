@@ -50,6 +50,8 @@ wait_for_coffee() { for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return
 
 wait_for_coffee
 expect "the demo searches" yes "$(finds_coffee)"
+expect "a shared link has a picture with the full address" yes \
+  "$([[ "$(get demo.internal /)" == *'content="https://demo.internal/assets/'* ]] && echo yes || echo no)"
 expect "Primrow is ready" 200 "$(status search.demo.internal /readyz)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
 expect "a browser searches in Primrow" 200 \
