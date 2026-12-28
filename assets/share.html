@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- The picture of a shared link of the demo. scripts/pictures.ts makes the PNG file from it. -->
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Funnel Display"; font-weight: 300 800; src: url(fonts/funnel-display.woff2); }
+  @font-face { font-family: "Funnel Sans"; font-weight: 300 800; src: url(fonts/funnel-sans.woff2); }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1200px; height: 630px; padding: 0 64px; background: #3b1836; color: #fff;
+    display: grid; grid-template-columns: 1fr 500px; gap: 56px; align-items: center;
+    font: 600 28px/1.25 "Funnel Sans"; }
+  .name { display: flex; align-items: center; gap: 14px; margin-left: -10px; font: 700 42px/1 "Funnel Display"; letter-spacing: -.01em; }
+  h1 { margin: 44px 0 28px; font: 700 72px/1.02 "Funnel Display"; letter-spacing: -.02em; }
+  p { color: #c9a9c6; font-weight: 400; line-height: 1.4; }
+  li, .search { display: flex; align-items: center; gap: 22px; margin-top: 16px; padding: 16px 22px; border-radius: 18px; list-style: none; background: #532f4e; }
+  ul { padding: 0; }
+  .search { margin: 0; padding: 18px 22px; background: none; border: 2px solid #c9a9c6; font-weight: 400; }
+  li i { width: 84px; height: 84px; flex: none; display: grid; place-items: center; border-radius: 12px; background: #c9a9c6; font: normal 48px/1 system-ui; }
+  li:first-child { background: #f6e58b; color: #3b1836; }
+  li:first-child i { background: #fff; }
+  b { margin-left: auto; font-size: 22px; }
+</style>
+<div>
+  <div class="name"><img src="icon.svg" width="76" height="76" alt="">Primrow</div>
+  <h1>Be a shopper, then be the merchant</h1>
+  <p>Open source search and merchandising. Try it in one minute, without an account.</p>
+</div>
+<div>
+  <div class="search">coffee</div>
+  <ul>
+    <li><i>🪵</i>Oak Coffee Table<b>Pinned</b></li>
+    <li><i>⚙️</i>Burr Coffee Grinder</li>
+    <li><i>🫖</i>French Press Coffee Maker</li>
+  </ul>
+</div>
+</html>
