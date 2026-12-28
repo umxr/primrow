@@ -26,6 +26,7 @@ function anchors(page: string) {
   const names = new Map<string, number>();
   for (const [, title = ""] of page.matchAll(/^#+ (.+)$/gm)) {
     const name = title
+      .replaceAll(/\]\([^)]*\)/g, "")
       .toLowerCase()
       .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
       .replaceAll(" ", "-");
@@ -37,9 +38,13 @@ function anchors(page: string) {
 }
 
 const links = [...pages].flatMap(([page, text]) =>
-  [...text.replaceAll(/`[^`\n]*`/g, "").matchAll(/\]\(([^)\s]+)\)/g)].map(([, link = ""]) => ({
+  [
+    ...text
+      .replaceAll(/`[^`\n]*`/g, "")
+      .matchAll(/\]\(([^)\s]+)[^)]*\)|<(?:img|a) [^>]*?(?:src|href)="([^"]+)"/g),
+  ].map(([, link = "", inHtml]) => ({
     page,
-    link,
+    link: inHtml ?? link,
   })),
 );
 
@@ -60,6 +65,8 @@ it("has only links to files and titles that exist", () => {
   const broken = targets.filter(({ target }) => {
     if (!target) return false;
     if (!isThere(target.file)) return true;
+    // A link to a file of code can have the number of a line.
+    if (!target.file.endsWith(".md")) return false;
     return !!target.anchor && !anchors(pages.get(target.file) ?? "").includes(target.anchor);
   });
   expect(broken.map(({ page, link }) => `${page}: ${link}`)).toEqual([]);
