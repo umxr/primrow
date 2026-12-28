@@ -45,7 +45,10 @@ it.each(sources)("shows docs/%s with its title, its menu and its source", async 
   const address = addressOf(source);
   const [, title = ""] = /^# (.+)$/m.exec(await readFile(new URL(source, DOCS), "utf8")) ?? [];
   expect(title).not.toBe("");
+  const files: string[] = [];
+  page.on("requestfinished", (one) => files.push(new URL(one.url()).pathname));
   await open(address);
+  expect(files.filter((file) => file.endsWith(".woff2")).length).toBeGreaterThan(0);
   expect(await page.getByRole("heading", { level: 1 }).allTextContents()).toEqual([title]);
   expect(await page.title()).toContain(title);
   const menu = page.getByRole("navigation", { name: "Main" });
@@ -90,19 +93,22 @@ it("has only links that operate", async () => {
       const target = pages.get(pathname) ?? pages.get(`${pathname}/`);
       if (!target && !files.includes(pathname.slice(1))) broken.push(`${from}: ${link}`);
       if (!target || !hash) continue;
-      anchors++;
+      // The links of the menu "On this page" are not from the source.
+      if (pathname !== from) anchors++;
       if (!target.includes(` id="${decodeURIComponent(hash.slice(1))}"`)) {
         broken.push(`${from}: ${link}`);
       }
     }
   }
   expect(broken).toEqual([]);
-  expect(anchors).toBeGreaterThan(20);
+  expect(anchors).toBeGreaterThan(10);
 });
 
 it("tells a visitor of an unknown address where to go", async () => {
-  expect((await open("/docs/unknown"))?.status()).toBe(404);
-  faults = [];
+  const answer = await open("/docs/unknown");
+  expect(answer?.status()).toBe(404);
+  // Only this fault is correct. The files of the page must load.
+  faults = faults.filter((address) => address !== answer?.url());
   await page.getByRole("heading", { level: 1, name: "This page does not exist" }).waitFor();
   await page.getByRole("link", { name: "the start of the documentation" }).click();
   await page.getByRole("heading", { level: 1, name: "Documentation of Primrow" }).waitFor();
