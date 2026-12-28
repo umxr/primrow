@@ -85,6 +85,17 @@ remove_old_copies() {
     while read -r old; do [ "$old" = "$copy" ] || rm -f "$old" || true; done
 }
 
+# An older version would start with a newer database, and write wrong data without an error. The table
+# migration has the names of the files that changed the database $1. This prints each name that the image
+# of the server does not know. The files of the clone can be newer than the image.
+unknown_changes() {
+  local names known
+  names="$(database psql -U primrow -d "$1" -qAtc 'select name from migration')" &&
+    known="$(docker compose run --rm --no-deps -T --entrypoint sh server -c 'cd packages && ls */migrations/*.sql' </dev/null |
+      sed 's|/migrations/|/|; s|^core/||')" &&
+    { grep -vxF "$known" <<<"$names" || true; }
+}
+
 restore() {
   if [ -e "$state" ]; then stop "First end the update"; fi
   start_database
@@ -92,11 +103,15 @@ restore() {
   refuse_replaced
   remove primrow_new
   database createdb -U primrow primrow_new
-  local reason=""
+  local reason="" unknown
   if ! database pg_restore -U primrow --dbname=primrow_new --exit-on-error <"$1"; then
     reason="PostgreSQL cannot read it into a new database. The cause is above."
   elif ! database psql -U primrow -d primrow_new -qc 'select from migration limit 0'; then
     reason="It is not a copy of Primrow."
+  elif ! unknown="$(unknown_changes primrow_new)"; then
+    reason="Its version is not clear. The cause is above."
+  elif [ -n "$unknown" ]; then
+    reason="It is from a newer version of Primrow. Use scripts/server.sh update first."
   fi
   if [ -n "$reason" ]; then
     remove primrow_new
