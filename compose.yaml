@@ -72,8 +72,9 @@ services:
       OPENSEARCH_JAVA_OPTS: -Xms${OPENSEARCH_HEAP:-512m} -Xmx${OPENSEARCH_HEAP:-512m} -XX:G1HeapRegionSize=4m
     volumes:
       - opensearch:/usr/share/opensearch/data
-    # The engine opened each index that it can open. Not "yellow", because one damaged index of one store
-    # would then stop the server for all stores.
+    # The engine does not open an index now. Not "yellow", because one damaged index of one store would
+    # then stop the server for all stores. A very early check can pass before the engine opens the first
+    # index. The server accepts this, and its searches fail for some seconds.
     healthcheck:
       test:
         [
