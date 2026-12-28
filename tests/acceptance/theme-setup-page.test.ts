@@ -94,14 +94,18 @@ it("tells when the theme has its connection", async () => {
   await part().getByText(`${SUMMARY}: connected`).waitFor({ timeout: 20_000 });
   expect(await part().getByText("approximately 5 minutes").count()).toBe(0);
 
-  // Without its key, the block cannot search.
-  const { keys } = (await (await shop.send("GET", "keys")).json()) as {
-    keys: { id: string; name: string }[];
-  };
-  const key = keys.find(({ name }) => name === "Theme");
-  expect((await shop.send("DELETE", `keys/${key?.id}`)).status).toBe(204);
-  await page.reload();
-  await part().getByText(`${SUMMARY}: not connected yet`).waitFor();
+  // Without its key, the block cannot search. A comparison that `connect` asked for can still run now,
+  // and it correctly makes a new key.
+  await vi.waitFor(async () => {
+    const { keys } = (await (await shop.send("GET", "keys")).json()) as {
+      keys: { id: string; name: string }[];
+    };
+    for (const { id } of keys.filter(({ name }) => name === "Theme")) {
+      expect((await shop.send("DELETE", `keys/${id}`)).status).toBe(204);
+    }
+    await page.reload();
+    await part().getByText(`${SUMMARY}: not connected yet`).waitFor();
+  }, WAIT);
 });
 
 it("opens the theme editor with each block", async () => {
