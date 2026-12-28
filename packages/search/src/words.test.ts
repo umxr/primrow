@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { languageOf } from "./languages.ts";
 import {
   canHaveError,
-  isEnglish,
   joinNumber,
   splitNumber,
   textKey,
@@ -78,7 +78,11 @@ it("gives a word with a hyphen also as one word", () => {
 
 it("knows the locales of English", () => {
   const locales = ["en", "en-GB", "EN_us", "fr", "eng", "den", "default"];
-  expect(locales.filter(isEnglish)).toEqual(["en", "en-GB", "EN_us"]);
+  expect(locales.filter((locale) => languageOf(locale).name === "english")).toEqual([
+    "en",
+    "en-GB",
+    "EN_us",
+  ]);
 });
 
 it("accepts no error in a number, a code, or a short or very long word", () => {
@@ -175,8 +179,8 @@ describe("the type of a product in a search", () => {
     const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type)[0]);
     expect(keys).toEqual(["tshirt", "tshirt", "tshirt"]);
     // A shopper with a different language has no rules for the English plural.
-    expect(typeKeysOf("Snowboards")).toEqual(["snowboard", "snowboards"]);
-    expect(typeKeysOf("Röcke")).toEqual(["rocke"]);
+    expect(typeKeysOf("Snowboards")).toEqual(["snowboard", "de:snowboard", "snowboards"]);
+    expect(typeKeysOf("Röcke")).toEqual(["rocke", "de:rock"]);
   });
 
   it.each([

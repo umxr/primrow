@@ -4,11 +4,12 @@ import {
   countTextParts,
   createSynonyms,
   hasWord,
-  isEnglish,
   type ListRules,
+  languageOf,
   type RuleTarget,
   type Synonyms,
   textKey,
+  textKeys,
 } from "@primrow/search";
 import { toCountable } from "./filters.ts";
 import { isUnique, wellFormed } from "./http.ts";
@@ -91,7 +92,7 @@ const OneRule = z
     name: wellFormed(200).optional().openapi({ description: "Only for you", example: "Summer" }),
     queries: queriesSchema.optional().openapi({
       description:
-        "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does",
+        "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and a plural in English or German make no difference. A different word does",
       example: ["shirt", "linen shirt"],
     }),
     collections: z
@@ -151,16 +152,27 @@ const OneRule = z
   )
   .openapi("Rule");
 
-/** Only English has a plural here, and all other languages have the same key. */
-const LANGUAGES = ["en", ""];
-const ofText = (text: string, language: string) =>
-  `${isEnglish(language) ? "en" : ""} ${textKey(text, language)}`;
+const ofText = (text: string, locale: string) =>
+  `${languageOf(locale).code} ${textKey(text, locale)}`;
 const ofCollection = (id: string) => `collection ${id}`;
 
 /** One rule can have two texts that are equal for a shopper. */
 const listsOf = ({ queries = [], collections = [] }: Pick<Rule, "queries" | "collections">) =>
   new Set([
-    ...queries.flatMap((text) => LANGUAGES.map((language) => ofText(text, language))),
+    ...queries.flatMap((text) => textKeys(text).map(([code, key]) => `${code} ${key}`)),
+    ...collections.map(ofCollection),
+  ]);
+
+/**
+ * The lists that the check of a request counts. "Print" and "printer" are equal in German, but most
+ * stores do not use German. So only the exact text and an English plural count here.
+ */
+const countedListsOf = ({
+  queries = [],
+  collections = [],
+}: Pick<Rule, "queries" | "collections">) =>
+  new Set([
+    ...queries.flatMap((text) => [ofText(text, ""), ofText(text, "en")]),
     ...collections.map(ofCollection),
   ]);
 
@@ -169,7 +181,7 @@ async function hasOnePage(redirects: Redirect[]) {
   const known = new Set<string>();
   for (const redirect of redirects) {
     await pause();
-    for (const list of listsOf(redirect)) {
+    for (const list of countedListsOf(redirect)) {
       if (known.has(list)) return false;
       known.add(list);
     }
@@ -182,7 +194,7 @@ async function hasFewRulesAtOnce(rules: Rule[]) {
   const changes = new Map<string, [time: number, change: 1 | -1][]>();
   for (const rule of rules) {
     await pause();
-    for (const list of listsOf(rule)) {
+    for (const list of countedListsOf(rule)) {
       const all = changes.get(list) ?? [];
       changes.set(list, all);
       all.push([startOf(rule), 1], [endOf(rule), -1]);
@@ -443,7 +455,7 @@ export async function activate(
   const pages = new Map<string, string>();
   for (const redirect of redirects) {
     await pause();
-    for (const list of listsOf(redirect)) pages.set(list, redirect.url);
+    for (const list of listsOf(redirect)) if (!pages.has(list)) pages.set(list, redirect.url);
   }
   // The lists of a rule share its content, because a rule can have many lists and many products.
   const lists = new Map<string, (ActiveListRules & { start: number; end: number })[]>();
@@ -465,8 +477,14 @@ export async function activate(
     }
   }
   const placesOf = (list: string) => (lists.get(list) ?? []).flatMap(({ places }) => places);
-  const find = (list: string, at: number): ActiveListRules | undefined => {
-    const all = lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
+  const activeIn = (list: string, at: number) =>
+    lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
+  const find = (list: string, at: number, exactList = list): ActiveListRules | undefined => {
+    let all = activeIn(list, at);
+    // Only texts that are equal in German can have so many. The rules of the exact text come first.
+    if (all.length > MAX_RULES_OF_LIST) {
+      all = [...new Set([...activeIn(exactList, at), ...all])].slice(0, MAX_RULES_OF_LIST);
+    }
     return all.length === 0
       ? undefined
       : {
@@ -479,11 +497,11 @@ export async function activate(
   };
   return {
     version,
-    forText: (text, locale, at) => find(ofText(text, locale), at),
+    forText: (text, locale, at) => find(ofText(text, locale), at, ofText(text, "")),
     forCollection: (id, at) => find(ofCollection(id), at),
     placesForText: (text, locale) => placesOf(ofText(text, locale)),
     placesForCollection: (id) => placesOf(ofCollection(id)),
-    redirectFor: (text, locale) => pages.get(ofText(text, locale)),
+    redirectFor: (text, locale) => pages.get(ofText(text, "")) ?? pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && {
       synonyms: await createSynonyms(synonyms.map(toDirections), pause),
     }),

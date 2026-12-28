@@ -23,7 +23,8 @@ export {
   SORT_ORDERS,
 } from "./engine.ts";
 export { type IndexerOptions, runIndexer } from "./indexer.ts";
+export { languageOf } from "./languages.ts";
 export { createOpenSearchEngine, type OpenSearchOptions } from "./opensearch.ts";
 export { expandGroups } from "./opensearch-filters.ts";
 export { countTextParts, createSynonyms, type Synonym, type Synonyms } from "./synonyms.ts";
-export { hasWord, isEnglish, textKey } from "./words.ts";
+export { hasWord, textKey, textKeys } from "./words.ts";

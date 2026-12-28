@@ -3533,7 +3533,7 @@ export interface components {
             /** @description The first products, in this order. In a search, they do not need the words of the shopper. They always need the market and the filters of the shopper, and the collection */
             pin?: string[];
             /**
-             * @description The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does
+             * @description The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and a plural in English or German make no difference. A different word does
              * @example [
              *       "shirt",
              *       "linen shirt"

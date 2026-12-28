@@ -1,5 +1,6 @@
 import type { Locale } from "@primrow/core";
-import { countParts, isEnglish, keysOf, type SearchWord, wordsOf } from "./words.ts";
+import { LANGUAGES, languageOf } from "./languages.ts";
+import { countParts, keysOf, type SearchWord, wordsOf } from "./words.ts";
 
 /** A search for one of the texts in `from` also finds what a search for each text in `to` finds. */
 export interface Synonym {
@@ -79,16 +80,15 @@ export async function createSynonyms(
   all: readonly Synonym[],
   pause: Pause = async () => {},
 ): Promise<Synonyms> {
-  // English has rules for its plural and its small words. All other languages have no rules.
-  const [english, others] = [await toTable(all, "en", pause), await toTable(all, "", pause)];
-  const longest = Math.max(
-    0,
-    ...[english, others].flatMap((table) => [...table.keys()].map((key) => key.split(" ").length)),
-  );
+  const tables = new Map<string, Table>();
+  for (const { code } of LANGUAGES) tables.set(code, await toTable(all, code, pause));
+  let longest = 0;
+  for (const table of tables.values())
+    for (const key of table.keys()) longest = Math.max(longest, key.split(" ").length);
 
   return {
     split(words, locale) {
-      const table = isEnglish(locale) ? english : others;
+      const table: Table = tables.get(languageOf(locale).code) ?? new Map();
       const phrases: Phrase[] = [];
       for (let start = 0; start < words.length; ) {
         let length = Math.min(longest, words.length - start);

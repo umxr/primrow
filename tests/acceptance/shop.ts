@@ -47,7 +47,9 @@ export async function installShop(
   store: TestStore,
 ): Promise<Shop> {
   const source = shopify.addShop(domain, store);
-  expect((await server.openApp(domain)).status).toBe(200);
+  const { status } = await server.openApp(domain);
+  // Only the log tells why the server refused.
+  expect(status, server.log.slice(-2000)).toBe(200);
   const makeKey = async (type: string) => {
     const body = JSON.stringify({ type, name: "Test" });
     const made = await server.asMerchant(domain, "/v1/keys", { method: "POST", body });

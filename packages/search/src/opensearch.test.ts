@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Price, Product, StoreId } from "@primrow/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/opensearch.ts";
+import { GERMAN_PRODUCTS } from "../../../tests/acceptance/quality-german.ts";
 import { DOCUMENT_VERSION, MAX_CHOICES, toDocument } from "./document.ts";
 import type {
   CollectionQuery,
@@ -20,6 +21,7 @@ import type {
 } from "./engine.ts";
 import { createOpenSearchEngine } from "./opensearch.ts";
 import { createSynonyms, type Synonyms } from "./synonyms.ts";
+import { keysOf, splitCompound } from "./words.ts";
 
 describe("with a false engine", () => {
   let server: Server | undefined;
@@ -571,16 +573,18 @@ describe("with the real engine", () => {
       "a b c d e f ".repeat(16).trim(),
       longWords.join(" "),
       "jacket ".repeat(28),
+      "lederjacke ".repeat(18),
     ]) {
-      expect(await find(text, "en", { rules }), text).toEqual(
-        text === "hat" ? ["Coat", "Hat"] : ["Coat"],
-      );
+      for (const locale of ["en", "de"])
+        expect(await find(text, locale, { rules }), `${text} ${locale}`).toEqual(
+          text === "hat" ? ["Coat", "Hat"] : ["Coat"],
+        );
     }
     const page = [...many(99), "Hat"];
     expect(await mark(rulesWith({ boost: targets, bury: targets }), page)).toEqual({});
     // Without a product, the engine also looks for typing errors.
     const missing = rulesWith({ ...rules, pin: many(250) });
-    for (const locale of ["en", "fr"]) {
+    for (const locale of ["en", "fr", "de"]) {
       expect(await find("jackett trouserr sweaterr", locale, { rules: missing })).toEqual([]);
       expect(await find("coatt", locale, { rules: missing })).toEqual(["Coat"]);
     }
@@ -596,7 +600,7 @@ describe("with the real engine", () => {
     const many = Array.from({ length: 250 }, (_, index) => `Product ${index}`);
     const targets = many.map((name) => ({ by: "metafield" as const, name, values: many }));
     const rules = rulesWith({ pin: many, boost: targets });
-    for (const locale of ["en", "fr"]) {
+    for (const locale of ["en", "fr", "de"]) {
       const more = { synonyms, rules };
       expect(await find("jacket", locale, more)).toEqual(["Jacket", "Parka"]);
       expect(await find("coat", locale, more)).toEqual(["Parka"]);
@@ -1421,6 +1425,14 @@ describe("with the real engine", () => {
     }
   });
 
+  it("does not prefer a German type that has two different letters", async () => {
+    const typed = (title: string, type: string) =>
+      product(title, {}, { title: { de: title }, productType: { de: type } });
+    const cakes = [typed("Torte mit Obst", "Kuchen"), typed("Torte mit Obst und Sahne", "Torf")];
+    const { find } = await newStore(cakes);
+    expect(await find("tortte", "de")).toEqual(cakes.map(({ id }) => id));
+  });
+
   it("needs the exact parts of a code in their order", async () => {
     const variant = (sku: string) => ({
       ...{ id: sku, sku, available: true, options: [], prices: {} },
@@ -1463,6 +1475,40 @@ describe("with the real engine", () => {
     expect(await find("nightgown", "en-GB")).toEqual(["1"]);
     // The small words count when a shopper writes in a different language.
     expect(await find("dress for", "fr")).toEqual([]);
+  });
+
+  it("has the same form for each word in German as the rules of the merchant", async () => {
+    const { index } = await newStore([]);
+    const analyze = async (analyzer: string, text: string[]) => {
+      const response = await fetch(`${openSearch.url}/${index}/_analyze`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ analyzer, text }),
+      });
+      const { tokens } = (await response.json()) as {
+        tokens: { token: string; position: number }[];
+      };
+      return tokens;
+    };
+    // The last ones have the letters of a head at their end, or a form that the stemmer does not know.
+    const text = `${GERMAN_PRODUCTS.flat().join(" ")} Hersteller Dessertteller Zufuhr Taucheruhr
+      verriegeln abzudecken einzubetten Schlüsselring anbringen Plattenspieler Übertopf überdecken
+      Kaffeegenuss Haselnuss Kanne Messer Drucker Wolle Matte Weste Buche Kocher
+      Maschinenwäsche einrühren waschen Wäsche Halter halten Reiniger reinigen Leiter Roller Sieb
+      sieben Wanne weitere Werkbank Allzweckmesser`;
+    const endings = ["", "e", "en", "ern", "es", "s", "est", "innen"];
+    const words = [...new Set(text.match(/\p{L}+/gu))].flatMap((word) =>
+      endings.map((ending) => word + ending),
+    );
+    const forms = await analyze("german_search", words);
+    expect(forms.map(({ token }) => token)).toEqual(keysOf(words, "de"));
+
+    const heads = words.flatMap((word) => splitCompound(word, "de")?.head ?? []);
+    expect(heads.length).toBeGreaterThan(400);
+    const inIndex = Map.groupBy(await analyze("german", words), ({ position }) => position);
+    expect([...inIndex.values()].flatMap(([, head]) => head?.token ?? [])).toEqual(
+      keysOf(heads, "de"),
+    );
   });
 
   it("ignores accents and case, and finds words of languages without spaces", async () => {

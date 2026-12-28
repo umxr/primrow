@@ -65,7 +65,7 @@ it("keeps the words of each language apart, and the exact values in the default 
     ...["cold", "dry", "X1"],
   ]);
   expect(document).toMatchObject({
-    types: { default: ["coat", "coats"], de: ["mantel"] },
+    types: { default: ["coat", "de:coat", "coats"], de: ["mantel", "de:mantel"] },
     text: {
       title: { default: ["Jacket"], de: ["Jacke"] },
       attributes: {
