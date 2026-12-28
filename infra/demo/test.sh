@@ -96,7 +96,7 @@ expect "an unknown page is not a page of the demo" 404 "$(status primrow.interna
 expect "an unknown page is not empty" "This page does not exist." "$(get primrow.internal /search)"
 has() { [[ "$(get primrow.internal "$1")" == *"$2"* ]] && echo yes || echo no; }
 expect "the domain has the documentation" yes "$(has /docs/ '<title>Start | Primrow</title>')"
-expect "a page of the documentation operates without .html" yes "$(has /docs/rules 'id="search-input"')"
+expect "a page of the documentation operates without .html" yes "$(has /docs/rules '<title>Pin, boost, bury and hide products | Primrow</title>')"
 expect "the search of the documentation has its data" "200 application/json" \
   "$(type_of /docs/assets/js/search-data.json)"
 expect "a browser asks for new documentation after a release" no-cache "$(header /docs/rules.html cache-control)"
@@ -106,6 +106,9 @@ for page in /docs/unknown.html /docs/assets /docs/assets/; do
   expect "$page is not a page of the documentation" 404 "$(status primrow.internal "$page")"
   expect "the documentation has its own page for $page" yes "$(has "$page" 'the start of the documentation')"
 done
+known="$(header /docs/unknown.html etag)"
+expect "Safari, which asks with the known version, also gets the page for an unknown address" yes \
+  "$([[ -n "$known" && "$(get primrow.internal /docs/unknown.html -H "If-None-Match: $known")" == *'the start of the documentation'* ]] && echo yes || echo no)"
 expect "the short address of the documentation operates" "301 https://primrow.internal/docs/" \
   "$(goes_to primrow.internal /docs)"
 expect "Primrow is ready" 200 "$(status api.primrow.internal /readyz)"
