@@ -444,6 +444,7 @@ it("does not start with wrong settings", async () => {
   const correct = {
     ...{ PATH: process.env.PATH, PORT: "1", TRUSTED_PROXIES: "1" },
     ...{ VITE_PRIMROW_URL: primrow.url, VITE_PRIMROW_KEY: "pk_1", PRIMROW_SECRET_KEY: "sk_1" },
+    VITE_DEMO_URL: PUBLIC,
   };
   for (const [name, value] of [
     ["TRUSTED_PROXIES", "yes"],
@@ -456,6 +457,9 @@ it("does not start with wrong settings", async () => {
     // The pages show the public key to all people, so the two keys must not be in the wrong place.
     ["VITE_PRIMROW_KEY", "sk_1"],
     ["PRIMROW_SECRET_KEY", "pk_1"],
+    // The pages have the path of the build, so a different path gives pages without pictures.
+    ["VITE_DEMO_URL", ""],
+    ["VITE_DEMO_URL", "https://example.com/shop"],
   ] as const) {
     const env = { ...correct, [name]: value };
     const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
