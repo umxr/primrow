@@ -149,6 +149,9 @@ it("gives a shared link a title, a text and a large picture", async () => {
     expect(tag("og:title"), path).toContain("Primrow");
     expect(tag("og:description"), path).toContain("open source");
     expect(tag("twitter:card"), path).toBe("summary_large_image");
+    // LinkedIn needs the address of the page itself.
+    expect(tag("og:url"), path).toBe(`https://demo.example.com${path}`);
+    expect(tag("og:image:alt"), path).toContain("Primrow");
     const picture = new URL(tag("og:image") ?? "");
     expect(picture.origin, path).toBe("https://demo.example.com");
 
@@ -439,6 +442,12 @@ it("does not start with wrong settings", async () => {
     const wrong = { ...correct, HOME: process.env.HOME, VITE_PRIMROW_KEY };
     const build = run("pnpm", ["build"], { cwd: DEMO, env: wrong });
     await expect(build, VITE_PRIMROW_KEY).rejects.toThrow("VITE_PRIMROW_KEY");
+  }
+  // Each page uses this address, so a wrong one gives only error pages.
+  for (const VITE_DEMO_URL of ["demo.example.com", "localhost:3001"]) {
+    const wrong = { PATH: process.env.PATH, HOME: process.env.HOME, VITE_DEMO_URL };
+    const build = run("pnpm", ["build"], { cwd: DEMO, env: wrong });
+    await expect(build, VITE_DEMO_URL).rejects.toThrow("VITE_DEMO_URL");
   }
 });
 
