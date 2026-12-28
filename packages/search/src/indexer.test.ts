@@ -144,28 +144,28 @@ it("gives the words of a store the rules of its default language", async () => {
 
 it("makes a new index only when the rules for the default language change", async () => {
   const store = await newStore(
-    [product("1", "", { title: { de: "Berries" }, description: { de: "" } })],
+    [product("1", "", { title: { nl: "Berries" }, description: { nl: "" } })],
     "eu",
-    "de",
+    "nl",
   );
   startIndexer();
   await soon(() => find(store.id, "berries"), ["1"]);
   // "berry" is not the start of "berries", so only the English rules find it.
   expect(await find(store.id, "berry")).toEqual([]);
-  const german = await liveIndex(store.id);
+  const dutch = await liveIndex(store.id);
 
   await store.changeDefaultLocale("fr");
   await stopIndexers();
   startIndexer(); // The first comparison is immediate.
   await store.saveProducts([product("2", "", { title: { fr: "Gants" }, description: { fr: "" } })]);
   await soon(() => find(store.id, "gants"), ["2"]);
-  expect(await liveIndex(store.id)).toEqual(german);
+  expect(await liveIndex(store.id)).toEqual(dutch);
 
   await store.changeDefaultLocale("en");
   await stopIndexers();
   startIndexer();
   await soon(() => find(store.id, "berry"), ["1"]);
-  expect((await liveIndex(store.id))?.name).not.toBe(german?.name);
+  expect((await liveIndex(store.id))?.name).not.toBe(dutch?.name);
   // The searches use the new index a short time before the server deletes the old one.
   await soon(async () => (await engine.readIndexes(store.id)).get(store.id)?.others, []);
 });
