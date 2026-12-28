@@ -241,6 +241,10 @@ const FORMS = `
   Lage Lagen
   Schiefer
   schief schiefe
+  Schwester Schwestern
+  schwer schwere
+  Locke Locken
+  locker lockere lockerer lockeres
   Regalsystem Regalsysteme Regalsystems
   Gewächs Gewächse
   Zimmergewächs Zimmergewächse
