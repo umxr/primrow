@@ -143,11 +143,12 @@ const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DA
  * "Wärmer" as "warmer" too, and a "Locher" as "Löcher".
  */
 const NOUNS_WITH_ER = normalWords(`
-  anhänger binder blender bohrer boxer brenner dämpfer drucker entsafter füller hafer halter hänger heber
-  heizer keller kicker kleber kocher kopierer kühler läufer leiter leuchter löscher lüfter messer mischer mixer
-  öffner ordner rasierer rechner reiniger roller röster rührer sauger schäler schalter scanner schieber
-  schläger schleifer schneider schreiber sender speicher spender spieler spitzer ständer stecker sticker
-  strahler taucher toaster träger trockner verdampfer verteiler wecker wischer zähler zerkleinerer
+  anhänger behälter binder blender bohrer boxer brenner dämpfer drucker dünger entsafter füller hafer
+  halter hänger heber heizer holster keller kicker kleber kocher kopierer kühler läufer leber
+  leiter lenker leuchter löscher lüfter marker messer mischer mixer öffner ordner rasierer rechner
+  reiniger roller röster rührer sauger scanner schäler schalter schieber schläger schleifer
+  schneider schreiber sender speicher spender spieler spitzer ständer stecker sticker strahler
+  taucher toaster träger trockner verdampfer verteiler wecker wischer zähler zerkleinerer
   zerstäuber
 `);
 /**
@@ -156,7 +157,7 @@ const NOUNS_WITH_ER = normalWords(`
  * search for "Liegen" must find a "Liege".
  */
 const VERBS = normalWords(`
-  baden bügeln drucken fassen föhnen grillen kämmen kleiden klettern rahmen reifen rösten schleudern
+  baden bügeln cremen drucken fassen föhnen grillen kämmen kleiden klettern rahmen reifen rösten rudern schleudern
   schmücken sieben sitzen spielen spülen sticken tanken tragen wachsen wandern waschen weben zelten
 `);
 
@@ -177,9 +178,13 @@ const IRREGULAR = [
   "poster => poster",
   // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
+  // "Küchen" stays equal to "Kuchen", because shoppers also write "ü" as "u".
+  "kuchen, kuchens => kuchen",
+  "kuche => kuche",
   "eisen => eisen",
   "tablette, tabletten => tablette",
   "watte => watte",
+  "wachst => wachsen",
   "seide, seiden => seide",
   "falle, fallen => falle",
   "kohle, kohlen => kohle",
