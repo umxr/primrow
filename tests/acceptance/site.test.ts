@@ -60,7 +60,8 @@ afterEach(async () => {
 
 const products = () =>
   page.getByRole("list", { name: "Products" }).getByRole("heading").allTextContents();
-const first = (title: string) => page.getByRole("button", { name: `Put ${title} first` });
+const first = (title: string) =>
+  page.getByRole("button", { name: `Put first: ${title}`, exact: true });
 
 it("tells what Primrow is, and leads to the demo, the documentation and the code", async () => {
   const title = page.getByRole("heading", { level: 1 });
@@ -105,6 +106,105 @@ it("operates by keyboard, and tells the change to a screen reader", async () => 
   expect((await products())[0]).toBe(second);
   const focused = await page.evaluate(() => document.activeElement?.closest("li")?.textContent);
   expect(focused).toContain(second);
+});
+
+/** Clicks two times in the same place, as a person who expects a double click. */
+async function clickTwice(title: string, delay: number) {
+  await first(title).scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await first(title).boundingBox()) ?? expect.fail("no button");
+  for (let clicks = 1; clicks <= 2; clicks++) {
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down({ clickCount: clicks });
+    await page.mouse.up({ clickCount: clicks });
+    if (clicks === 1) await page.waitForTimeout(delay);
+  }
+}
+
+it.each([
+  ["no-preference", 60],
+  ["no-preference", 250],
+  ["no-preference", 400],
+  ["reduce", 60],
+  ["reduce", 400],
+] as const)("takes a double click as one, with the motion %s and %i ms", async (motion, delay) => {
+  await open({ reducedMotion: motion });
+  const before = await products();
+  const title = before[3] ?? "";
+  await clickTwice(title, delay);
+  expect(await products()).toEqual([title, ...before.filter((one) => one !== title)]);
+  const focused = await page.evaluate(() => document.activeElement?.closest("li")?.textContent);
+  expect(focused).toContain(title);
+});
+
+it("moves each product from the place where the visitor sees it, also during a movement", async () => {
+  const [, , , , fifth = "", sixth = ""] = await products();
+  const tops = () =>
+    page
+      .getByRole("list", { name: "Products" })
+      .getByRole("listitem")
+      .evaluateAll((items) => items.map((one) => one.getBoundingClientRect().y));
+  await first(sixth).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(250);
+  const { seen, next } = await page.evaluate((title) => {
+    const items = [...document.querySelectorAll(".row li")];
+    const read = () => items.map((one) => one.getBoundingClientRect()).map(({ x, y }) => [x, y]);
+    // All in one frame, so that the time between the two does not count.
+    const seen = read();
+    items
+      .find((one) => one.querySelector("h2")?.textContent === title)
+      ?.querySelector("button")
+      ?.click();
+    return { seen: seen.flat(), next: read().flat() };
+  }, fifth);
+  const jumps = seen.map((place, index) => Math.abs(place - (next[index] ?? 0)));
+  expect(Math.max(...jumps)).toBeLessThan(2);
+  await vi.waitFor(async () => expect((await products())[0]).toBe(fifth), WAIT);
+  // The row is then calm: no band and no movement stays.
+  await vi.waitFor(async () => {
+    expect(new Set(await tops()).size).toBe(1);
+    expect(await page.locator(".jump").count()).toBe(0);
+  }, WAIT);
+});
+
+it("does not move anything for a visitor who wants less motion", async () => {
+  await open({ reducedMotion: "reduce" });
+  const [, second = ""] = await products();
+  await first(second).click();
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  expect(await page.locator(".jump").count()).toBe(0);
+});
+
+it("gives each button the name of what it does after a change", async () => {
+  const [old = "", second = ""] = await products();
+  await first(second).click();
+  await page.getByRole("button", { name: `Is first: ${second}`, exact: true }).waitFor();
+  await first(old).waitFor();
+});
+
+it("shows the start of the row again after a choice at its end, on a phone", async () => {
+  await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  const last = (await products()).at(-1) ?? "";
+  await first(last).tap();
+  await vi.waitFor(
+    async () => expect(await page.locator(".row").evaluate((row) => row.scrollLeft)).toBe(0),
+    WAIT,
+  );
+});
+
+it("lets the visitor select the text above the row", async () => {
+  const hint = page.getByText("Put a different product first.");
+  const isOnTop = await hint.evaluate((one) => {
+    const { x, y, width, height } = one.getBoundingClientRect();
+    return document.elementFromPoint(x + width / 2, y + height / 2) === one;
+  });
+  expect(isOnTop).toBe(true);
+});
+
+it("gives no instruction that needs JavaScript when there is none", async () => {
+  await open({ javaScriptEnabled: false });
+  expect(await page.getByText("Put a different product first.").isVisible()).toBe(false);
+  expect(await page.getByRole("button").count()).toBe(0);
 });
 
 it("asks no other company for files, and is small", async () => {
