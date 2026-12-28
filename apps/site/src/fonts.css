@@ -1,0 +1,12 @@
+@font-face {
+  font-display: optional;
+  font-family: "Funnel Display";
+  font-weight: 300 800;
+  src: url("../../../assets/fonts/funnel-display.woff2") format("woff2");
+}
+@font-face {
+  font-display: optional;
+  font-family: "Funnel Sans";
+  font-weight: 300 800;
+  src: url("../../../assets/fonts/funnel-sans.woff2") format("woff2");
+}

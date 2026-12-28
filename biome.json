@@ -6,7 +6,6 @@
       "**",
       "!pnpm-lock.yaml",
       "!assets",
-      "!docs/404.html",
       "!.claude/skills/pstack",
       "!packages/sdk/src/schema.ts"
     ]
@@ -32,6 +31,14 @@
     }
   },
   "overrides": [
+    {
+      "includes": ["**/*.astro"],
+      "linter": {
+        "rules": {
+          "correctness": { "noUnusedImports": "off", "noUnusedVariables": "off" }
+        }
+      }
+    },
     {
       "includes": ["packages/search/**"],
       "linter": {

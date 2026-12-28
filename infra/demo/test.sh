@@ -64,23 +64,26 @@ expect "the pictures of the products are below the demo" yes \
 expect "a shared link has a picture with the full address" yes \
   "$([[ "$(get primrow.internal /demo)" == *'content="https://primrow.internal/demo/assets/'* ]] && echo yes || echo no)"
 expect "the domain has the home page" yes \
-  "$([[ "$(get primrow.internal /)" == *'<script type="module" src="row.js">'* ]] && echo yes || echo no)"
-type_of() { get primrow.internal "$1" -o /dev/null -w '%{http_code} %{content_type}'; }
-expect "the script of the home page loads" "200 text/javascript; charset=utf-8" "$(type_of /row.js)"
-expect "the fonts of the home page load" "200 font/woff2" "$(type_of /fonts/funnel-sans.woff2)"
+  "$([[ "$(get primrow.internal /)" == *'You decide the first row'* ]] && echo yes || echo no)"
+has() { [[ "$(get primrow.internal "$1")" == *"$2"* ]] && echo yes || echo no; }
 header() { get primrow.internal "$1" -o /dev/null -w "%header{$2}"; }
-expect "the home page loads no file of a different company" \
-  "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
-  "$(header / content-security-policy)"
+for page in / /index.html; do
+  expect "the home page at $page loads no file of a different company" \
+    "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
+    "$(header "$page" content-security-policy)"
+done
 expect "a browser asks for a new home page after a release" no-cache "$(header / cache-control)"
-for page in /demo /docs/rules.html; do
+for page in /demo /docs/rules/; do
   expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"
 done
 # Each file and each link of the page, its fonts, and the picture of a shared link. Not the addresses of
 # other sites.
 addresses() {
-  grep -oE '(href|src)="[^":#]+["#]|content="https://primrow.com/[^"]+"' site/index.html
-  grep -oE 'url\("[^":]+"' site/style.css
+  page="$(get primrow.internal /)"
+  grep -oE '(href|src)="[^":#]+["#]|content="https://primrow.com/[^"]+"' <<<"$page"
+  for style in $(grep -oE '/_astro/[^"]+\.css' <<<"$page"); do
+    get primrow.internal "$style" | grep -oE 'url\("?/[^")]+[")]' | sed 's|url("*|"|'
+  done
 }
 for link in $(addresses | sed -E 's|.$||; s|.*"(https://primrow.com)?/?|/|' | sort -u); do
   case "$link" in
@@ -90,26 +93,27 @@ for link in $(addresses | sed -E 's|.$||; s|.*"(https://primrow.com)?/?|/|' | so
 done
 expect "an old link still finds its page" "301 https://primrow.internal/demo/search?q=red%20mug" \
   "$(goes_to demo.primrow.internal '/search?q=red%20mug')"
-expect "the address with www goes to the domain" "301 https://primrow.internal/docs/rules.html" \
-  "$(goes_to www.primrow.internal /docs/rules.html)"
+expect "the address with www goes to the domain" "301 https://primrow.internal/docs/rules/" \
+  "$(goes_to www.primrow.internal /docs/rules/)"
 expect "an unknown page is not a page of the demo" 404 "$(status primrow.internal /search)"
-expect "an unknown page is not empty" "This page does not exist." "$(get primrow.internal /search)"
-has() { [[ "$(get primrow.internal "$1")" == *"$2"* ]] && echo yes || echo no; }
-expect "the domain has the documentation" yes "$(has /docs/ '<title>Start | Primrow</title>')"
-expect "a page of the documentation operates without .html" yes "$(has /docs/rules '<title>Pin, boost, bury and hide products | Primrow</title>')"
-expect "the search of the documentation has its data" "200 application/json" \
-  "$(type_of /docs/assets/js/search-data.json)"
-expect "a browser asks for new documentation after a release" no-cache "$(header /docs/rules.html cache-control)"
+expect "an unknown page is not empty" yes "$(has /search 'This page does not exist')"
+expect "the domain has the documentation" yes "$(has /docs/ '<title>Documentation of Primrow | Primrow</title>')"
+expect "an old link to the documentation still finds its page" "301 https://primrow.internal/docs/rules/" \
+  "$(goes_to primrow.internal /docs/rules.html)"
+expect "the documentation has the page of the old link" yes \
+  "$(has /docs/rules/ '<title>Pin, boost, bury and hide products | Primrow</title>')"
+expect "the search of the documentation has its data" 200 "$(status primrow.internal /pagefind/pagefind-entry.json)"
+expect "a browser asks for new documentation after a release" no-cache "$(header /docs/rules/ cache-control)"
 expect "the documentation is compressed" gzip \
-  "$(get primrow.internal /docs/api.html -H 'Accept-Encoding: gzip' -o /dev/null -w '%header{content-encoding}')"
-for page in /docs/unknown.html /docs/assets /docs/assets/; do
+  "$(get primrow.internal /docs/api/ -H 'Accept-Encoding: gzip' -o /dev/null -w '%header{content-encoding}')"
+for page in /docs/unknown /docs/unknown/ /_astro/; do
   expect "$page is not a page of the documentation" 404 "$(status primrow.internal "$page")"
   expect "the documentation has its own page for $page" yes "$(has "$page" 'the start of the documentation')"
 done
-known="$(header /docs/unknown.html etag)"
+known="$(header /docs/unknown etag)"
 expect "Safari, which asks with the known version, also gets the page for an unknown address" yes \
-  "$([[ -n "$known" && "$(get primrow.internal /docs/unknown.html -H "If-None-Match: $known")" == *'the start of the documentation'* ]] && echo yes || echo no)"
-expect "the short address of the documentation operates" "301 https://primrow.internal/docs/" \
+  "$([[ -n "$known" && "$(get primrow.internal /docs/unknown -H "If-None-Match: $known")" == *'the start of the documentation'* ]] && echo yes || echo no)"
+expect "the short address of the documentation operates" "308 https://primrow.internal/docs/" \
   "$(goes_to primrow.internal /docs)"
 expect "Primrow is ready" 200 "$(status api.primrow.internal /readyz)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
@@ -154,9 +158,13 @@ before="$(cat .env)"
 expect "a second start with a different domain stops before it changes something" \
   "This server has the domain primrow.internal. To change it, change PRIMROW_DOMAIN and PUBLIC_URL in .env, and the DNS records." \
   "$( (PRIMROW_DOMAIN=other.internal infra/demo/start.sh) 2>&1 || true)"
+# An update writes a new Caddyfile.
+sed 's/^\treverse_proxy/\theader X-Version second\n&/' infra/demo/Caddyfile >Caddyfile.new && mv Caddyfile.new infra/demo/Caddyfile
 PRIMROW_DOMAIN="" infra/demo/start.sh
 expect "a second start keeps the store and its keys" "$before" "$(cat .env)"
 wait_for_coffee
+expect "a second start uses the new rules of Caddy" second \
+  "$(get api.primrow.internal /readyz -o /dev/null -w '%header{x-version}')"
 expect "the demo searches after a second start" yes "$(finds_coffee)"
 
 secret_of_demo() { docker compose exec -T demo printenv PRIMROW_SECRET_KEY; }

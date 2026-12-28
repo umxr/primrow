@@ -19,14 +19,23 @@
 		reverse_proxy demo:3001
 	}
 
-	redir /docs /docs/ permanent
-	handle_path /docs/* {
-		root /srv/docs
+	# The addresses of the documentation had this end before, and people shared them.
+	@old {
+		path_regexp page ^/docs/([a-z-]+)\.html$
+		not path /docs/index.html
+	}
+	redir @old /docs/{re.page.1}/ permanent
+
+	handle {
+		root /srv/site
 		encode
+		# The documentation has scripts inside its HTML, so these rules are only for the home page.
+		@home path / /index.html
+		header @home Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 		header Cache-Control no-cache
-		# In this order, because Caddy sorts the directives in a different way.
+		# In this order, because Caddy sorts the directives in a different way. With handle_errors, the log
+		# loses the errors of the demo.
 		route {
-			try_files {path} {path}.html
 			file_server {
 				pass_thru
 			}
@@ -39,20 +48,6 @@
 				status 404
 			}
 		}
-	}
-
-	root /srv/site
-	@page file {path}index.html {path}
-	handle @page {
-		header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
-		# The names of the files stay the same after a change.
-		header Cache-Control no-cache
-		file_server
-	}
-	# Without it, Caddy gives an empty page with the status 200. With handle_errors, the log loses the
-	# errors of the demo.
-	handle {
-		respond "This page does not exist." 404
 	}
 }
 

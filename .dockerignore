@@ -12,3 +12,5 @@ assets/*
 .claude
 **/build
 **/.react-router
+**/.astro
+**/.DS_Store
