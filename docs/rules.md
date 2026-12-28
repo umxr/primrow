@@ -1,6 +1,8 @@
 # Pin, boost, bury and hide products
 
-A rule changes the products for some search texts and some collections. Save your rules as a draft with a secret key:
+A rule changes the products for some search texts and some collections. In the app, a merchant makes the rules on the page **Merchandising**. The page **Synonyms and redirects** has these two for the searches. The page **History** has the published versions.
+
+The rest of this page explains how the rules operate, with the API as the example. Save your rules as a draft with a [secret key](api.md):
 
 ```sh
 curl -X PUT http://localhost:3000/v1/rules/draft \

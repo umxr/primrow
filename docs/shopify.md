@@ -25,7 +25,7 @@ After the import, the catalog follows each change on Shopify:
 
 Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli).
 
-1. Run `shopify app config link` in this folder and make a new app. This writes a file with the name `shopify.app.<name>.toml`.
+1. Run `shopify app config link` in the root folder of your clone of Primrow, and make a new app. This writes a file with the name `shopify.app.<name>.toml`.
 2. In that file, set `application_url` to the address of your server, and set `embedded = true`.
 3. Copy the sections `[access_scopes]` and `[webhooks]` from `shopify.app.toml` to that file. Without the webhooks, the server does not know when a merchant removes the app or deletes a product, and it finds other changes only after some minutes.
 4. Run `shopify app deploy --config <name>`.
