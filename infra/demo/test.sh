@@ -73,8 +73,24 @@ expect "the pictures of the products are below the demo" yes \
   "$([[ "$(get primrow.internal '/demo/search?q=coffee')" == *'src="/demo/pictures/oak-coffee-table.svg"'* ]] && echo yes || echo no)"
 expect "a shared link has a picture with the full address" yes \
   "$([[ "$(get primrow.internal /demo)" == *'content="https://primrow.internal/demo/assets/'* ]] && echo yes || echo no)"
-expect "the domain goes to the demo until it has a home page" "302 https://primrow.internal/demo" \
-  "$(goes_to primrow.internal /)"
+expect "the domain has the home page" yes \
+  "$([[ "$(get primrow.internal /)" == *'<script type="module" src="row.js">'* ]] && echo yes || echo no)"
+type_of() { get primrow.internal "$1" -o /dev/null -w '%{http_code} %{content_type}'; }
+expect "the script of the home page loads" "200 text/javascript; charset=utf-8" "$(type_of /row.js)"
+expect "the fonts of the home page load" "200 font/woff2" "$(type_of /fonts/funnel-sans.woff2)"
+header() { get primrow.internal "$1" -o /dev/null -w "%header{$2}"; }
+expect "the home page loads no file of a different company" yes \
+  "$([[ "$(header / content-security-policy)" == "default-src 'self';"* ]] && echo yes || echo no)"
+expect "a browser asks for a new home page after a release" no-cache "$(header / cache-control)"
+expect "the rules of the home page do not change the demo" "" "$(header /demo content-security-policy)"
+for link in $(grep -o 'href="/[^"#]*' site/index.html | cut -c7- | sort -u); do
+  case "$link" in
+    /docs) ;; # The next checks examine it.
+    /docs/*) expect "the home page links to a page of the documentation: $link" yes \
+      "$([ -f "docs/$(basename "$link" .html).md" ] && echo yes || echo no)" ;;
+    *) expect "the link of the home page operates: $link" 200 "$(status primrow.internal "$link")" ;;
+  esac
+done
 expect "an old link still finds its page" "301 https://primrow.internal/demo/search?q=red%20mug" \
   "$(goes_to demo.primrow.internal '/search?q=red%20mug')"
 expect "the address with www goes to the domain" "301 https://primrow.internal/docs/rules.html" \

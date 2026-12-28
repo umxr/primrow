@@ -16,6 +16,9 @@ grep -q "'/docs/assets/js/search-data.json'" "$site/assets/js/just-the-docs.js" 
   fail "the search looks for its data in a wrong place"
 url="$(sed -n 's/^url: *//p' _config.yml)"
 
+# Without it, a visitor gets the page of GitHub.
+grep -q 'id="search-input"' "$site/404.html" || fail "no own page for an unknown address"
+
 for page in *.md; do
   html="${page%.md}.html" address="/docs/${page%.md}.html"
   if [ "$page" = README.md ]; then html=index.html address=/docs/; fi
