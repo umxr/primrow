@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import { GERMAN } from "./german.ts";
+import { splitCompound, textKey, typeKeysIn, typeKeysOf, wordsOf } from "./words.ts";
+
+/** Each line has the forms of one word. */
+const FORMS = `
+  Hemd Hemden Hemdes
+  Jacke Jacken
+  Kleid Kleider Kleidern
+  Mantel Mäntel Mänteln Maentel
+  Schuh Schuhe Schuhen
+  Stuhl Stühle Stühlen Stuehle
+  Stiefel Stiefeln
+  Hut Hüte Hüten
+  Glas Gläser Gläsern Glaeser
+  Tuch Tücher Tüchern
+  Rad Räder
+  Fuß Füße Fuss
+  Sofa Sofas
+  Pulli Pullis
+  Party Partys Parties
+  Baby Babys Babies
+  Sneaker Sneakers
+  Tee Tees
+  Top Tops
+  Reise Reisen
+  Schale Schalen
+  Schal Schals
+  Bus Busse
+  Öl Öle Oel
+  Größe Größen Groesse
+  Rot rote roter rotes roten rotem
+  Weiß weiße weisse weiss
+  Blau blaue blauer blaues
+  Leder
+  LED
+  Reis
+  Post
+  Poster
+  Leine
+  Leinen
+  Boot
+  Boots
+`
+  .trim()
+  .split("\n")
+  .map((line) => line.trim().split(" "));
+
+it("has one key for the forms of a word, and different keys for different words", () => {
+  const keys = FORMS.map((forms) => new Set(forms.map((form) => textKey(form, "de"))));
+  for (const [index, own] of keys.entries()) expect(own.size, FORMS[index]?.join(" ")).toBe(1);
+  expect(new Set(keys.flatMap((own) => [...own])).size).toBe(FORMS.length);
+});
+
+it("has the rules only for German", () => {
+  for (const locale of ["de", "de-AT", "de_CH", "DE"])
+    expect(textKey("Jacken", locale), locale).toBe("jack");
+  for (const locale of ["en", "fr", "den", ""])
+    expect(textKey("Jacken", locale), locale).toBe("jacken");
+});
+
+describe("a compound word", () => {
+  it.each([
+    ["Lederjacken", "leder", "jacken"],
+    ["Leder-Jacke", "leder", "jacke"],
+    ["Kleiderschränke", "kleider", "schranke"],
+    // The longest last part counts.
+    ["Winterhandschuhe", "winter", "handschuhe"],
+    ["Esstisch", "ess", "tisch"],
+    ["Olivenöl", "oliven", "ol"],
+    ["dunkelroter", "dunkel", "roter"],
+    ["Unterwäsche", "unter", "wasche"],
+    ["Leinenbettwäsche", "leinen", "bettwasche"],
+  ])("%s has a first part and a head", (word, first, head) => {
+    expect(splitCompound(word, "de")).toEqual({ first, head });
+  });
+
+  it.each([
+    ...["Jacke", "Handschuhe", "Armband", "Baumwolle", "Strumpfhosen", "Durchmesser"],
+    ...["praktisch", "elastische", "Schweiß", "Beispiele", "Gebühren", "Etiketten", "Laptop"],
+    ...["Brot", "Barock", "trocken", "schlichte", "Preis", "Flasche"],
+  ])("%s has no head", (word) => {
+    expect(splitCompound(word, "de")).toBeUndefined();
+  });
+
+  it("has no head in a different language", () => {
+    expect(splitCompound("Lederjacke", "en")).toBeUndefined();
+    expect(splitCompound("Lederjacke", "nl")).toBeUndefined();
+  });
+
+  it("does not need much time, also when it is very long", () => {
+    const start = performance.now();
+    for (const part of ["a", "jacke", "handschuh", "ae"])
+      splitCompound(part.repeat(200_000 / part.length), "de");
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
+it("leaves out the small words, but not a word that changes the meaning", () => {
+  const read = (text: string) => wordsOf(text, "de").needed.map(({ word }) => word);
+  expect(read("eine Jacke für den Winter")).toEqual(["Jacke", "Winter"]);
+  expect(read("Jacke ohne Kapuze")).toEqual(["Jacke", "ohne", "Kapuze"]);
+  for (const word of GERMAN.smallWords) expect(word).toBe(word.toLowerCase());
+});
+
+it("finds the type of a product in a longer word", () => {
+  const typesIn = (text: string) => [...typeKeysIn(wordsOf(text, "de").needed, "de").keys()];
+  for (const text of ["jacke", "regenjacke", "blaue Regenjacken für Damen"])
+    expect(typesIn(text), text).toContainEqual(expect.toBeOneOf(typeKeysOf("Jacken")));
+  expect(typesIn("jacke")).not.toContainEqual(expect.toBeOneOf(typeKeysOf("Regenjacken")));
+  expect(typesIn("handschuhe")).not.toContainEqual(expect.toBeOneOf(typeKeysOf("Schuhe")));
+});

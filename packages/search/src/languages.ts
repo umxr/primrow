@@ -1,5 +1,6 @@
 import type { Locale } from "@primrow/core";
 import { ENGLISH } from "./english.ts";
+import { GERMAN } from "./german.ts";
 
 /** The rules for the words of a language. */
 export interface Language {
@@ -21,6 +22,11 @@ export interface Language {
    * form is not always a word. It is only equal for the words that the engine also makes equal.
    */
   keyOf(word: string): string;
+  /**
+   * Only for a language that writes "leather jacket" as one word. Gives the two parts of such a word
+   * in small letters without accents. The head tells what the product is.
+   */
+  splitCompound?(word: string): { first: string; head: string } | undefined;
 }
 
 /** For each language without own rules. */
@@ -33,7 +39,7 @@ const OTHER: Language = {
   keyOf: (word) => word,
 };
 
-export const LANGUAGES_WITH_RULES: Language[] = [ENGLISH];
+export const LANGUAGES_WITH_RULES: Language[] = [ENGLISH, GERMAN];
 /** Each text has one form for each of these. */
 export const LANGUAGES: Language[] = [...LANGUAGES_WITH_RULES, OTHER];
 

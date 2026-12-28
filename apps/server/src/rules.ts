@@ -92,7 +92,7 @@ const OneRule = z
     name: wellFormed(200).optional().openapi({ description: "Only for you", example: "Summer" }),
     queries: queriesSchema.optional().openapi({
       description:
-        "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and an English plural make no difference. A different word does",
+        "The rule operates when a shopper searches for one of these texts. Capital letters, accents, spaces, signs, hyphens and a plural in English or German make no difference. A different word does",
       example: ["shirt", "linen shirt"],
     }),
     collections: z

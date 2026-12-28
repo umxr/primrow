@@ -86,6 +86,16 @@ const plainLetters = (word: string) =>
 export const keysOf = (words: string[], locale: Locale): string[] =>
   words.map((word) => languageOf(locale).keyOf(plainLetters(withoutHyphens(word))));
 
+/** Gives "leder" and "jacke" for "Lederjacke" in German. */
+export const splitCompound = (word: string, locale: Locale) =>
+  languageOf(locale).splitCompound?.(plainLetters(withoutHyphens(word)));
+
+/** Gives "lederjacke" for the words "leder" and "jacke" in a language that writes them as one word. */
+export const joinCompound = (first: string, second: string, locale: Locale): string | undefined =>
+  languageOf(locale).splitCompound && LETTERS_ONLY.test(first) && LETTERS_ONLY.test(second)
+    ? first + second
+    : undefined;
+
 /**
  * Two texts with the same key are the same text for a rule of the merchant. Capital letters, accents,
  * spaces, signs and hyphens make no difference, and in a language with rules also a plural.
@@ -148,7 +158,10 @@ export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, num
     .filter((group) =>
       main && languageOf(locale).hasMainWord ? group.includes(main) : group.length === words.length,
     );
-  return new Map(groups.map((group) => [typeKey(group, locale), countWords(group)]));
+  const keys = groups.map((group) => [typeKey(group, locale), countWords(group)] as const);
+  // A "Regenjacke" is also a product of the type "Jacken".
+  const head = main && splitCompound(main.word, locale)?.head;
+  return new Map([...(head ? [[keysOf([head], locale).join(""), 1] as const] : []), ...keys]);
 }
 
 /** False for a text of signs only. */

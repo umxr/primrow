@@ -2,15 +2,18 @@ import type { API } from "@opensearch-project/opensearch";
 import type { Locale } from "@primrow/core";
 import { TEXT_FIELDS, type TextField } from "./document.ts";
 import { ENGLISH } from "./english.ts";
+import { COMPOUND, DATIVE_N, GERMAN, PLURAL_S } from "./german.ts";
 import { LANGUAGES_WITH_RULES, languageOf, localesOfLanguage } from "./languages.ts";
 import type { Synonyms } from "./synonyms.ts";
 import {
   canHaveError,
   isNumberThenWord,
+  joinCompound,
   joinNumber,
   type NeededWord,
   numberThenWord,
   type SearchWord,
+  splitCompound,
   splitNumber,
   typeKeysIn,
   withoutHyphens,
@@ -34,6 +37,10 @@ const START_OF_WORD = EXACT_WORD / 2;
 /** The longest start of a word in the index. A longer one finds the words with the same start. */
 const MAX_START = 20;
 const ALL_LANGUAGES = ["lowercase_all", "asciifolding"];
+const GERMAN_LETTERS = [...ALL_LANGUAGES, "german_letters"];
+const GERMAN_FORMS = ["german_plural_s", "german_dative", "german_irregular", "german_light"];
+/** The start of a number and its unit, such as "16k" for "16 kg". */
+const PAIR_STARTS = ["pairs", "joined_number", "not_empty", "starts"];
 
 export const ANALYSIS: Analysis = {
   filter: {
@@ -55,6 +62,17 @@ export const ANALYSIS: Analysis = {
     },
     not_empty: { type: "length", min: 1 },
     longest_start: { type: "truncate", length: MAX_START },
+    // "gurtel" for "gürtel" and "guertel". The types of the client do not have this filter.
+    german_letters: { type: "german_normalization" as "lowercase" },
+    german_head: { type: "pattern_replace", pattern: COMPOUND, replacement: "$2" },
+    // "lederjacke" and also "jacke". Only the index has both, because a shopper with the full word
+    // does not want each "Jacke".
+    german_heads: { type: "multiplexer", filters: ["german_head"] },
+    german_plural_s: { type: "pattern_replace", pattern: PLURAL_S, replacement: "$1" },
+    german_dative: { type: "pattern_replace", pattern: DATIVE_N, replacement: "$1" },
+    german_irregular: { type: "stemmer_override", rules: GERMAN.irregularWords },
+    // The other German stemmers make different words of "Jacke" and "Jacken", or of "rot" and "roter".
+    german_light: { type: "stemmer", language: "light_german" },
   },
   analyzer: {
     words: { type: "custom", tokenizer: "standard", filter: ALL_LANGUAGES },
@@ -67,23 +85,53 @@ export const ANALYSIS: Analysis = {
     number_starts: {
       type: "custom",
       tokenizer: "standard",
-      filter: [...ALL_LANGUAGES, "pairs", "joined_number", "not_empty", "starts"],
+      filter: [...ALL_LANGUAGES, ...PAIR_STARTS],
     },
     start: { type: "custom", tokenizer: "standard", filter: [...ALL_LANGUAGES, "longest_start"] },
+    german: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: [...GERMAN_LETTERS, "german_heads", ...GERMAN_FORMS],
+    },
+    german_search: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: [...GERMAN_LETTERS, ...GERMAN_FORMS],
+    },
+    german_starts: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: [...GERMAN_LETTERS, "german_heads", "starts"],
+    },
+    german_number_starts: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: [...GERMAN_LETTERS, ...PAIR_STARTS],
+    },
+    german_start: {
+      type: "custom",
+      tokenizer: "standard",
+      filter: [...GERMAN_LETTERS, "longest_start"],
+    },
   },
 };
 
 /** A description has almost each start of a word, and would make its index much larger. */
 const START_FIELDS: TextField[] = TEXT_FIELDS.filter((field) => field !== "description");
-const STARTS = {
-  type: "text",
-  analyzer: "starts",
-  search_analyzer: "start",
-  index_options: "docs",
-  norms: false,
-} as const;
-/** The autocomplete finds "16 kg" here for "16k". */
-const NUMBER_STARTS = { ...STARTS, analyzer: "number_starts" } as const;
+const toStarts = (prefix: string) => {
+  const settings = {
+    type: "text",
+    search_analyzer: `${prefix}start`,
+    index_options: "docs",
+    norms: false,
+  } as const;
+  return {
+    starts: { ...settings, analyzer: `${prefix}starts` },
+    /** The autocomplete finds "16 kg" here for "16k". */
+    number_starts: { ...settings, analyzer: `${prefix}number_starts` },
+  };
+};
+const [STARTS, GERMAN_STARTS] = [toStarts(""), toStarts("german_")];
 /**
  * The part of the weight that such a word gets. It is almost nothing, so that the word itself is
  * worth more. The other words of the text have their usual value.
@@ -106,8 +154,9 @@ export function textTemplates(defaultLocale: Locale): Templates {
         mapping: {
           type: "text",
           analyzer,
+          ...(analyzer === GERMAN.name && { search_analyzer: "german_search" }),
           ...(START_FIELDS.includes(field) && {
-            fields: { starts: STARTS, number_starts: NUMBER_STARTS },
+            fields: analyzer === GERMAN.name ? GERMAN_STARTS : STARTS,
           }),
         },
       },
@@ -149,7 +198,10 @@ const SIMILAR_FIELDS = TEXT_FIELDS.filter((field) => field !== "skus");
  */
 const MAX_SIMILAR_BYTES = 60;
 const MAX_PHRASE_BYTES = 40;
-/** The first pairs of a text can also be one word, such as "16kg" for "16 kg". */
+/**
+ * The first pairs of a text can also be one word, such as "16kg" for "16 kg". The limit is the same
+ * for the compound words that can also be two words.
+ */
 const MAX_JOINED_PAIRS = 5;
 /**
  * The engine refuses a search with more than 1024 parts. Each similar word is one part for each
@@ -204,11 +256,12 @@ const weaken = (queries: Query[]): Query => ({ bool: { must: [anyOf(queries)], b
 export type StartOrder = "mixed" | "after" | "weak";
 
 /** Gives the joined words that a product can have in the place of each word. */
-function joinedWords(words: SearchWord[]): SearchWord[][] {
+function joinedWords(words: SearchWord[], locale: Locale): SearchWord[][] {
   const joined = words.map((): SearchWord[] => []);
   let left = MAX_JOINED_PAIRS;
   for (const [index, { word, isLast }] of words.entries()) {
-    const both = left > 0 && index > 0 && joinNumber(words[index - 1]?.word ?? "", word);
+    const before = (left > 0 && words[index - 1]?.word) || undefined;
+    const both = before && (joinNumber(before, word) ?? joinCompound(before, word, locale));
     if (!both) continue;
     left--;
     for (const place of [index - 1, index]) joined[place]?.push({ word: both, isLast });
@@ -216,9 +269,13 @@ function joinedWords(words: SearchWord[]): SearchWord[][] {
   return joined;
 }
 
+/** Less than the compound word itself, which has only one word. */
+const TWO_WORDS = 1 / 4;
+
 /**
  * Gives one query for each word. A product must have each word in one or more fields. With
- * `starts`, the start of the last word is sufficient.
+ * `starts`, the start of the last word is sufficient. With the locale of the shopper, a product can
+ * also have a different spelling, such as "16 kg" for "16kg".
  */
 export function wordQueries(
   words: SearchWord[],
@@ -226,8 +283,8 @@ export function wordQueries(
   {
     starts: order,
     withErrors = false,
-    withBothSpellings = false,
-  }: { starts?: StartOrder; withErrors?: boolean; withBothSpellings?: boolean } = {},
+    spellingsOf,
+  }: { starts?: StartOrder; withErrors?: boolean; spellingsOf?: Locale } = {},
 ): Query[] {
   const inFields = (fields: readonly TextField[], part = "") =>
     fields.flatMap((field) =>
@@ -243,18 +300,26 @@ export function wordQueries(
   const phrases = limitBytes(
     words.map(({ word }) => {
       if (withoutHyphens(word) !== word) return [{ query: word }];
-      const parts = withBothSpellings ? splitNumber(word) : undefined;
+      const parts = spellingsOf === undefined ? undefined : splitNumber(word);
       return parts ? [{ query: parts }] : [];
     }),
     MAX_PHRASE_BYTES,
   );
-  const joinedOf = withBothSpellings ? joinedWords(words) : [];
+  const joinedOf = spellingsOf === undefined ? [] : joinedWords(words, spellingsOf);
+  /** Finds "Jacke aus Wolle" for "Wolljacke". */
+  const findTwoWords = ({ word }: SearchWord, index: number): Query[] => {
+    const isInLimit = spellingsOf !== undefined && index < MAX_JOINED_PAIRS;
+    const parts = isInLimit ? splitCompound(word, spellingsOf) : undefined;
+    if (!parts) return [];
+    return [{ bool: { must: [find(parts.first, all), find(parts.head, all)], boost: TWO_WORDS } }];
+  };
   const exactQueries = words.map((own, index): { full: Query[]; starts: Query[] } => {
     const forms = [own, ...(joinedOf[index] ?? [])];
     const parts = phrases[index] ?? [];
     const full: Query[] = [
       ...forms.map(({ word }) => find(withoutHyphens(word), all)),
       ...parts.map(({ query }): Query => ({ multi_match: { query, type: "phrase", fields: all } })),
+      ...findTwoWords(own, index),
     ];
     const incomplete = forms.filter(({ isLast }) => isLast);
     if (!order || incomplete.length === 0) return { full, starts: [] };
@@ -362,7 +427,7 @@ export function phraseQueries(
   options: { starts: StartOrder; withErrors: boolean },
 ): Query[] {
   // With both spellings of the synonyms, the engine refuses a long search.
-  const own = wordQueries(words, locales, { ...options, withBothSpellings: true });
+  const own = wordQueries(words, locales, { ...options, spellingsOf: locale });
   if (!synonyms) return own;
   let start = 0;
   return synonyms.split(words, locale).flatMap((phrase): Query[] => {
