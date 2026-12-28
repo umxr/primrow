@@ -101,7 +101,7 @@ expect "the documentation is compressed" gzip \
   "$(get primrow.internal /docs/api.html -H 'Accept-Encoding: gzip' -o /dev/null -w '%header{content-encoding}')"
 for page in /docs/unknown.html /docs/assets /docs/assets/; do
   expect "$page is not a page of the documentation" 404 "$(status primrow.internal "$page")"
-  expect "the documentation has its own page for $page" yes "$(has "$page" '<h1>This page does not exist</h1>')"
+  expect "the documentation has its own page for $page" yes "$(has "$page" 'the start of the documentation')"
 done
 expect "the short address of the documentation operates" "301 https://primrow.internal/docs/" \
   "$(goes_to primrow.internal /docs)"
