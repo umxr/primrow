@@ -87,7 +87,7 @@ const MAX_GROUPS = 500;
 /** Each line of a variant gives one more row for each market. A search must not wait for a batch. */
 const MAX_ROWS = 20_000;
 /** An error that we do not know can be a fault of ours, so we do not try again without an end. */
-const MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR = 10;
+export const MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR = 10;
 
 /**
  * One item that changed to something that Primrow cannot save must go, because its old data is wrong.
@@ -394,6 +394,7 @@ async function finish(run: Run, { products, collections }: State): Promise<undef
       run.client,
       run,
       `state = $3, next_attempt_at = null, compare_since = started_at,
+       compared_at = clock_timestamp(),
        next_comparison_at = clock_timestamp()
          + case when plan <> $4 then interval '0' else interval '5 minutes' end`,
       done,

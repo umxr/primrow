@@ -7,7 +7,7 @@ import { startOpenSearch, type TestEngine } from "../../../tests/acceptance/open
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { DOCUMENT_VERSION, toDocument } from "./document.ts";
 import { type SearchEngine, SearchEngineError } from "./engine.ts";
-import { createOpenSearchEngine, runIndexer } from "./index.ts";
+import { createOpenSearchEngine, readIndexStates, runIndexer } from "./index.ts";
 
 let database: TestDatabase;
 let openSearch: TestEngine;
@@ -186,6 +186,33 @@ it("makes a new index when the old one does not tell its default language", asyn
   startIndexer();
   await soon(async () => (await liveIndex(store.id))?.defaultLocale, "en");
   expect((await liveIndex(store.id))?.name).not.toBe(old?.name);
+});
+
+it("tells which index lost its data, and makes a new one after its deletion", async () => {
+  const store = await newStore([product("1", "Hats")]);
+  const good = await newStore([product("1", "Hats")]);
+  const damaged = `primrow-${store.id}-1`;
+  // The engine finds no place for this index, so its state is the same as after a damaged disk.
+  const url = `${openSearch.url}/${damaged}?wait_for_active_shards=0`;
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      settings: { "index.routing.allocation.require._name": "none" },
+      mappings: { _meta: { version: DOCUMENT_VERSION, defaultLocale: "en" } },
+      aliases: { [`primrow-${store.id}`]: {} },
+    }),
+  });
+  expect(response.ok).toBe(true);
+  startIndexer();
+  await soon(() => find(good.id, "hat"), ["1"]);
+  const { states } = await readIndexStates(engine, [store.id, good.id]);
+  expect([...states.values()]).toEqual(["damaged", "ready"]);
+
+  // docs/self-hosting.md tells the operator to do this.
+  await openSearch.request("DELETE", `/primrow-${store.id}-*`);
+  await soon(() => find(store.id, "hat"), ["1"]);
+  expect(await engine.listDamagedIndexes()).not.toContain(damaged);
 });
 
 it("skips only the product that the engine refuses, and logs no text", async () => {

@@ -24,7 +24,7 @@ const MAX_READS_OF_SHOP = 5;
 const CLAIM = "interval '5 seconds'";
 const RENEW_CLAIMS_MS = 1500;
 /** With the longer wait after each failure, this is about 25 minutes. */
-const MAX_ATTEMPTS = 12;
+export const MAX_ATTEMPTS = 12;
 
 /**
  * A page of 250 products of a collection costs 14 points, and the smallest plan of Shopify gives 100

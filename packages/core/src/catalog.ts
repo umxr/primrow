@@ -36,6 +36,11 @@ export interface Catalog {
   /** The stores that have changed products. The store that waits for the longest time is first. */
   listChangedStores(): Promise<StoreId[]>;
   /**
+   * For the operator. Gives each store with the number of seconds that its oldest change waits for the
+   * search index, or null without a change.
+   */
+  readIndexDelays(): Promise<Map<StoreId, number | null>>;
+  /**
    * The only access to the data of a store, so that no operation can omit the store. With a client,
    * all operations use its connection, and the caller must open a transaction for a save or a removal.
    */
@@ -499,6 +504,15 @@ export function createCatalog(pool: Pool): Catalog {
          order by revision`,
       );
       return rows.map(({ id }) => id);
+    },
+    async readIndexDelays() {
+      const { rows } = await pool.query<{ id: StoreId; seconds: number | null }>(
+        `select id, (
+           select extract(epoch from clock_timestamp() - min(first_marked_at))::float
+           from product_change where store_id = store.id
+         ) as seconds from store`,
+      );
+      return new Map(rows.map(({ id, seconds }) => [id, seconds]));
     },
     forStore: (storeId, client) => storeCatalog(pool, storeId, client),
   };

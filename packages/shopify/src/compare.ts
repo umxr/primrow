@@ -8,7 +8,7 @@ import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { keepPixel } from "./pixel.ts";
-import { type Plan, readAll, readPlan } from "./plan.ts";
+import { ImportError, type Plan, readAll, readPlan } from "./plan.ts";
 import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
@@ -53,7 +53,13 @@ const CLAIM_NEXT = `
 /** The search of Shopify can find a change some time later, so the next comparison looks back. */
 const COMPLETE = `
   update shopify_import
-  set compare_since = greatest(started_at, $3::timestamptz - interval '5 minutes')
+  set compare_since = greatest(started_at, $3::timestamptz - interval '5 minutes'),
+    compared_at = clock_timestamp()
+  where shop = $1 and run_id = $2 and next_attempt_at is null`;
+
+/** Shopify answered, but the shop has settings with which Primrow cannot read more. */
+const END_WITHOUT_RESULT = `
+  update shopify_import set compared_at = clock_timestamp()
   where shop = $1 and run_id = $2 and next_attempt_at is null`;
 
 /** An import that is active uses the reads of the last day, and no import is active here. */
@@ -108,7 +114,10 @@ export async function runComparisons(
   async function compare({ since, startedAt, ...comparison }: Comparison) {
     const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
-    const present = await readPlan(graphql, () => {});
+    const present = await readPlan(graphql, () => {}).catch(async (error) => {
+      if (error instanceof ImportError) await pool.query(END_WITHOUT_RESULT, [shop, runId]);
+      throw error;
+    });
     if (publicUrl) {
       // The comparison must also operate without the theme.
       const connection = { keys, storeId, url: publicUrl };

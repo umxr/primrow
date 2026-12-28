@@ -809,6 +809,12 @@ export function createOpenSearchEngine({
       return stores;
     },
 
+    async listDamagedIndexes() {
+      const query = { index: "primrow-*", h: ["index", "health"], format: "json" as const };
+      const rows = await send(client.cat.indices(query, TRANSFER));
+      return rows.flatMap(({ index, health }) => (index && health === "red" ? [index] : []));
+    },
+
     async createIndex(storeId, defaultLocale) {
       const index = `${aliasOf(storeId)}-${Date.now()}`;
       const body = { ...newIndex(defaultLocale), aliases: { [writeAliasOf(index)]: {} } };
