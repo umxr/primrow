@@ -45,7 +45,7 @@ variable "size" {
 }
 
 variable "alert_email" {
-  description = "Gets an email when Primrow does not answer, when a night has no copy, when the disk is almost full, and when the account costs too much."
+  description = "Gets an email when Primrow does not answer, when a store has a problem, when a night has no copy, when the disk is almost full, and when the account costs too much."
   type        = string
   validation {
     condition     = can(regex("^[^@ ]+@[^@ ]+$", var.alert_email))

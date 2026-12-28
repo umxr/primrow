@@ -53,9 +53,16 @@ run "first_start" {
   }
 
   assert {
+    condition     = can(regex("(?s)[*]/5 \\* \\* \\* \\* root /opt/primrow/scripts/server.sh watch .*>>/etc/cron.d/primrow.*infra/store/start.sh", aws_lightsail_instance.server.user_data))
+    error_message = "The server must examine the stores every 5 minutes, and must keep the line of the copies."
+  }
+
+  assert {
     condition = (
       strcontains(aws_lightsail_instance.server.user_data, "COPIES_URL=https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/\n") &&
-      strcontains(aws_lightsail_instance.server.user_data, "METRICS_URL=https://monitoring.us-east-1.amazonaws.com/\n")
+      strcontains(aws_lightsail_instance.server.user_data, "METRICS_URL=https://monitoring.us-east-1.amazonaws.com/\n") &&
+      strcontains(aws_lightsail_instance.server.user_data, "ALERTS_URL=https://sns.us-east-1.amazonaws.com/\n") &&
+      strcontains(aws_lightsail_instance.server.user_data, "ALERTS_TOPIC=${aws_sns_topic.alerts.arn}\n")
     )
     error_message = "Each region of AWS has its own addresses."
   }
@@ -76,8 +83,9 @@ run "copies" {
     condition = jsondecode(aws_iam_user_policy.server.policy).Statement == [
       { Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::copies/*" },
       { Effect = "Allow", Action = "cloudwatch:PutMetricData", Resource = "*", Condition = { StringEquals = { "cloudwatch:namespace" = "Primrow" } } },
+      { Effect = "Allow", Action = "sns:Publish", Resource = "arn:aws:sns:us-east-1:123456789012:primrow-store" },
     ]
-    error_message = "A person who takes the server can add copies, but cannot read or delete them."
+    error_message = "A person who takes the server can add copies and send you emails, but cannot read or delete a copy."
   }
 
   assert {
@@ -117,7 +125,7 @@ run "alerts" {
 
   assert {
     condition = alltrue([
-      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy] :
+      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores] :
       alarm.treat_missing_data == "breaching" && alarm.alarm_actions == toset([aws_sns_topic.alerts.arn]) && alarm.region == "us-east-1"
     ])
     error_message = "A server that is silent is a problem, and the numbers of Route 53 are only in us-east-1."
@@ -163,9 +171,25 @@ run "alerts" {
 
   assert {
     condition = alltrue([
-      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy] : alarm.ok_actions == toset([aws_sns_topic.alerts.arn])
+      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores] : alarm.ok_actions == toset([aws_sns_topic.alerts.arn])
     ])
     error_message = "The owner must also know when the problem ends."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.stores.comparison_operator == "LessThanThreshold" &&
+      aws_cloudwatch_metric_alarm.stores.threshold == 1 &&
+      { for query in aws_cloudwatch_metric_alarm.stores.metric_query : query.id => query.expression if query.return_data == true } == { checks = "FILL(sent, 0)" } &&
+      # The same names as in scripts/server.sh.
+      [
+        for query in aws_cloudwatch_metric_alarm.stores.metric_query : join(" ", [
+          one(query.metric).namespace, one(query.metric).metric_name, one(query.metric).dimensions["Server"],
+          one(query.metric).stat, one(query.metric).period * aws_cloudwatch_metric_alarm.stores.evaluation_periods,
+        ]) if query.id == "sent"
+      ] == ["Primrow StoresChecked search.example.com Maximum 900"]
+    )
+    error_message = "The owner gets an email when nobody examined the stores for 15 minutes."
   }
 
   assert {

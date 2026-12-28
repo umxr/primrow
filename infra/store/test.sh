@@ -41,9 +41,10 @@ const server = createServer(async (request, response) => {
   const checksum = createHash("sha256").update(body).digest("hex");
   const { authorization = "", "x-amz-content-sha256": signed } = request.headers;
   const isCopy = request.method === "PUT";
+  const name = isCopy ? "copy" : body.includes("Action=Publish") ? "alert" : "signal";
   const bad = existsSync(`${folder}/broken`) || (isCopy && signed !== checksum);
-  writeFileSync(`${folder}/${isCopy ? "copy" : "signal"}.body`, body);
-  writeFileSync(`${folder}/${isCopy ? "copy" : "signal"}.head`, `${request.url}\n${authorization}\n`);
+  writeFileSync(`${folder}/${name}.body`, body);
+  writeFileSync(`${folder}/${name}.head`, `${request.url}\n${authorization}\n`);
   response.writeHead(bad ? 403 : 200).end("answer of AWS");
 });
 server.listen(0, "127.0.0.1", () => writeFileSync(`${folder}/port`, String(server.address().port)));
@@ -66,10 +67,11 @@ expect "the DNS zone has no default" 1 "$(grep -c 'get_env("PRIMROW_DNS_ZONE")$'
 expect "a start without a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$(yes_if [ -e .env ])"
 
-export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/"
+export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/" \
+  ALERTS_URL="$aws/" ALERTS_TOPIC=arn:aws:sns:us-east-1:123456789012:primrow-store
 infra/store/start.sh
 # The next commands of a person know only the file.
-unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL
+unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL ALERTS_URL ALERTS_TOPIC
 status() {
   port="$(docker compose port caddy 443)" port="${port##*:}"
   curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w '%{http_code}' "https://search.primrow.internal:$port$1"
@@ -132,6 +134,63 @@ expect "a copy that AWS refuses is an error" no "$(yes_if scripts/server.sh copy
 expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
 expect "the copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' ')"
 rm "$place/received/broken"
+
+# One store with a failed import. The server has no app, so nothing changes this state.
+sql() { docker compose exec -T postgres psql -U primrow -qAt -v ON_ERROR_STOP=1 -c "$1"; }
+store=11111111-2222-4333-8444-555555555555
+sql "insert into store values ('$store', 'en');
+  insert into shopify_shop values ('private-name.myshopify.com', '$store');
+  insert into shopify_installation values ('private-name.myshopify.com', 'app', '', now(), '{}', now(), now(), now());
+  insert into shopify_import (shop, client_id, run_id, started_at, attempts, state, next_import_at)
+    values ('private-name.myshopify.com', 'app', gen_random_uuid(), now(), 0,
+      '{\"step\": \"failed\", \"reason\": \"bulk_access_denied\"}', now() + interval '1 day')"
+for _ in $(seq 30); do shown="$(scripts/server.sh stores || true)"; grep -q 'ready$' <<<"$shown" && break; sleep 1; done
+expect "the operator sees the store and its shop" yes \
+  "$(yes_if grep -E "^problem +$store +private-name.myshopify.com +failed \(bulk_access_denied\)" <<<"$shown")"
+expect "the command shows its result to a monitor" no "$(yes_if scripts/server.sh stores)"
+
+received() { [ -e "$place/received/$1.body" ] && node -e '
+  console.log(new URLSearchParams(require("node:fs").readFileSync(process.argv[1], "utf8")).get(process.argv[2]))' \
+  "$place/received/$1.body" "$2"; }
+# Each number with 13 digits in the memory of the check is a time in milliseconds.
+pass_time() {
+  node -e 'const fs = require("node:fs"); const [file, minutes] = process.argv.slice(1);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\b\d{13}\b/g, (time) => time - minutes * 60000));' \
+    .git/primrow-stores "$1"
+}
+check() { rm -f "$place/received/alert.body" "$place/received/signal.body"; scripts/server.sh watch 2>&1; }
+expect "a new problem gives no message for some minutes" "" "$(check)"
+expect "AWS learns that the server examined the stores" "StoresChecked 1 search.primrow.internal" \
+  "$(received signal MetricData.member.1.MetricName) $(received signal MetricData.member.1.Value) $(received signal MetricData.member.1.Dimensions.member.1.Value)"
+expect "it sends no email" no "$(yes_if [ -e "$place/received/alert.body" ])"
+
+pass_time 5
+touch "$place/received/broken"
+expect "an email that AWS refuses is an error" no "$(yes_if check)"
+expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
+rm "$place/received/broken"
+shown="$(check)"
+expect "the next check sends the email again" "arn:aws:sns:us-east-1:123456789012:primrow-store" "$(received alert TopicArn)"
+expect "the email tells which store has which problem" yes \
+  "$(yes_if grep -E "^Store $store has a problem. The import failed \(bulk_access_denied\)" <<<"$(received alert Message)")"
+expect "the request has a signature" yes "$(yes_if grep -q '^AWS4-HMAC-SHA256 Credential=AKIATEST/' "$place/received/alert.head")"
+expect "no name of a shop goes to AWS or into the log" no \
+  "$(yes_if grep -i private-name "$place/received/alert.body" "$place/received/signal.body" .git/primrow-stores - <<<"$shown")"
+pass_time 5
+expect "the same problem gives no second message" "" "$(check)"
+expect "and no second email" no "$(yes_if [ -e "$place/received/alert.body" ])"
+
+sql "update shopify_import set state = '{\"step\": \"done\"}', compared_at = now()"
+expect "the end of a problem gives no message for some minutes" "" "$(check)"
+pass_time 10
+check >/dev/null
+expect "then the owner knows that the store is good again" "Store $store is good again." "$(received alert Message | head -n 1)"
+expect "the command then has no problem" yes "$(yes_if scripts/server.sh stores)"
+
+docker compose stop --timeout 5 server 2>/dev/null
+expect "a check without the server is an error" no "$(yes_if check)"
+expect "it sends no signal, so the owner gets an alert" no "$(yes_if [ -e "$place/received/signal.body" ])"
+docker compose up --detach --wait 2>/dev/null
 
 # An update writes a new Caddyfile.
 sed 's/^\treverse_proxy/\theader X-Version second\n&/' infra/store/Caddyfile >"$place/Caddyfile" && mv "$place/Caddyfile" infra/store/Caddyfile

@@ -7,3 +7,8 @@ output "copies" {
   description = "The bucket with the copies of the database."
   value       = aws_s3_bucket.copies.bucket
 }
+
+output "alerts_topic" {
+  description = "The place that the server sends its news about the stores to."
+  value       = aws_sns_topic.alerts.arn
+}
