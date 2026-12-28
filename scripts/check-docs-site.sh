@@ -33,12 +33,14 @@ for page in *.md; do
   # Google shows this address.
   grep -qF "<link rel=\"canonical\" href=\"$url$address\"" "$site/$html" ||
     fail "a wrong canonical address on $html"
-  # A link must go to the page of the site, and not to the Markdown file.
-  if grep -oE 'href="[^":]*\.md[#"]' "$site/$html"; then fail "a link to a Markdown file on $html"; fi
 done
 
-# Outside /docs/ is the home page of the domain, so a style or a link there does not operate.
 for html in "$site"/*.html; do
+  # A link must go to the page of the site, and not to the Markdown file.
+  if grep -oE 'href="[^":]*\.md[#"]' "$html"; then
+    fail "a link to a Markdown file on $(basename "$html")"
+  fi
+  # Outside /docs/ is the home page of the domain, so a style or a link there does not operate.
   if grep -oE '(href|src)="/[^"]*"' "$html" | grep -v '="/docs/'; then
     fail "an address outside /docs/ on $(basename "$html")"
   fi

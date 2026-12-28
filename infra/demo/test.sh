@@ -79,16 +79,20 @@ type_of() { get primrow.internal "$1" -o /dev/null -w '%{http_code} %{content_ty
 expect "the script of the home page loads" "200 text/javascript; charset=utf-8" "$(type_of /row.js)"
 expect "the fonts of the home page load" "200 font/woff2" "$(type_of /fonts/funnel-sans.woff2)"
 header() { get primrow.internal "$1" -o /dev/null -w "%header{$2}"; }
-expect "the home page loads no file of a different company" yes \
-  "$([[ "$(header / content-security-policy)" == "default-src 'self';"* ]] && echo yes || echo no)"
+expect "the home page loads no file of a different company" \
+  "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
+  "$(header / content-security-policy)"
 expect "a browser asks for a new home page after a release" no-cache "$(header / cache-control)"
-expect "the rules of the home page do not change the demo" "" "$(header /demo content-security-policy)"
-for link in $(grep -o 'href="/[^"#]*' site/index.html | cut -c7- | sort -u); do
+for page in /demo /docs/rules.html; do
+  expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"
+done
+# Each file and each link of the page, but not the addresses of other sites.
+for link in $(grep -oE '(href|src)="[^":#]+["#]' site/index.html | sed -E 's|.*="/?|/|; s|.$||' | sort -u); do
   case "$link" in
     /docs) ;; # The next checks examine it.
     /docs/*) expect "the home page links to a page of the documentation: $link" yes \
       "$([ -f "docs/$(basename "$link" .html).md" ] && echo yes || echo no)" ;;
-    *) expect "the link of the home page operates: $link" 200 "$(status primrow.internal "$link")" ;;
+    *) expect "the home page finds $link" 200 "$(status primrow.internal "$link")" ;;
   esac
 done
 expect "an old link still finds its page" "301 https://primrow.internal/demo/search?q=red%20mug" \
