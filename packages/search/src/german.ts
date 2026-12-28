@@ -159,8 +159,8 @@ const NOUNS_WITH_ER = normalWords(`
   raster rechner reiniger ringer rocker roller röster router rührer rutscher sauger scanner schäler
   schalter schieber schiefer schläger schleifer schneider schreiber schwester sender skater speicher
   spender spieler spinner spitzer ständer stecker sticker strahler streuer tanker taucher toaster
-  toner träger trailer trimmer trockner trucker verdampfer verteiler wanderer weber wecker wischer
-  wunder zähler zerkleinerer zerstäuber
+  toner träger trailer trauer trimmer trockner trucker verdampfer verteiler wanderer weber wecker
+  wischer wunder zähler zerkleinerer zerstäuber
 `);
 /**
  * Usual verbs of a description. A search for a "Bügel" or a "Grill" must not find "nicht bügeln" or "zum
@@ -168,9 +168,10 @@ const NOUNS_WITH_ER = normalWords(`
  * search for "Liegen" must find a "Liege".
  */
 const VERBS = normalWords(`
-  baden bügeln cremen drucken fassen föhnen grillen kämmen kleiden klettern rahmen reifen rösten rudern
-  schleudern schmücken sieben sitzen spielen spülen sticken tanken tragen wachsen wählen wandern waschen
-  weben zelten
+  baden betonen bügeln cremen drucken fassen fasten föhnen grillen kämmen kleiden klettern malen
+  nähen putzen rahmen räuchern reifen rösten rudern schleudern schmücken schweißen sieben sitzen
+  spielen spülen sticken stillen tanken töpfern tragen umhängen wachsen wählen wandern waschen weben
+  zelten
 `);
 
 /** The other forms lose the "e" before the "l", as in "dunkle". */
@@ -217,6 +218,7 @@ const IRREGULAR = [
   // "Mag" is also the verb, as in "wer es süß mag". A "Rüde" is a dog.
   "magen => magen",
   "ruder => ruder",
+  "gluten => gluten",
   // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
   // "Küchen" stays equal to "Kuchen", because shoppers also write "ü" as "u".
