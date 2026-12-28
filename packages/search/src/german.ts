@@ -52,6 +52,8 @@ const HEADS_AFTER = Object.entries({
   buch:
     "back bilder foto gäste hör kinder koch lehr lese mal märchen notiz rezept sach schul skizzen " +
     "sticker tage taschen vorlese wörter",
+  cap: "base baseball snapback",
+  cape: "fleece kinder poncho regen strick winter woll",
   dose:
     "aufbewahrungs blech brot brotzeit butter frischhalte getränke gewürz glas kaffee keks " +
     "konserven lunch metall pillen schmuck snack spar tee vorrats zucker",
@@ -132,7 +134,7 @@ export const COMPOUND = `^(?!(?:${anyOf(OWN_WORDS)})${ENDING}$|${NO_FIRST_PART}$
 const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 
 /** The next rules remove the endings that the light stemmer of the engine does not know. */
-export const PLURAL_S = "^(?!.*(?:glas|gras)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee)s$";
+export const PLURAL_S = "^(?!(?:.*glas|.*gras|pumps)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee)s$";
 /** "Bügeln" is almost always the verb, as in "nicht bügeln". */
 export const DATIVE_N = "(?<!^bug)(el)n$";
 const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DATIVE_N, "u")];
@@ -143,13 +145,13 @@ const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DA
  * "Wärmer" as "warmer" too, and a "Locher" as "Löcher".
  */
 const NOUNS_WITH_ER = normalWords(`
-  anhänger behälter binder blender bohrer boxer brenner dämpfer drucker dünger entsafter füller hafer
-  halter hänger heber heizer holster keller kicker kleber kocher kopierer kühler läufer leber
-  leiter lenker leuchter löscher lüfter marker messer mischer mixer öffner ordner rasierer rechner
-  reiniger roller röster rührer sauger scanner schäler schalter schieber schläger schleifer
-  schneider schreiber sender speicher spender spieler spitzer ständer stecker sticker strahler
-  taucher toaster träger trockner verdampfer verteiler wecker wischer zähler zerkleinerer
-  zerstäuber
+  anhänger behälter binder blender bohrer boxer brenner bronzer burger camper dämpfer drucker dünger
+  entsafter füller hafer halter hänger heber heizer highlighter holster jogger keller kicker kleber
+  kocher kopierer kühler lader läufer leber leiter lenker leuchter löscher lüfter marker messer mischer
+  mixer öffner ordner planer primer printer rasierer rechner reiniger roller röster router rührer
+  rutscher sauger scanner schäler schalter schieber schläger schleifer schneider schreiber sender
+  speicher spender spieler spinner spitzer ständer stecker sticker strahler taucher toaster toner träger
+  trailer trimmer trockner verdampfer verteiler wecker wischer zähler zerkleinerer zerstäuber
 `);
 /**
  * Usual verbs of a description. A search for a "Bügel" or a "Grill" must not find "nicht bügeln" or "zum
@@ -157,8 +159,9 @@ const NOUNS_WITH_ER = normalWords(`
  * search for "Liegen" must find a "Liege".
  */
 const VERBS = normalWords(`
-  baden bügeln cremen drucken fassen föhnen grillen kämmen kleiden klettern rahmen reifen rösten rudern schleudern
-  schmücken sieben sitzen spielen spülen sticken tanken tragen wachsen wandern waschen weben zelten
+  baden bügeln cremen drucken fassen föhnen grillen kämmen kleiden klettern rahmen reifen rösten rudern
+  schleudern schmücken sieben sitzen spielen spülen sticken tanken tragen wachsen wählen wandern waschen
+  weben zelten
 `);
 
 /** Words for which the stemmer has a wrong rule. They have the form that the rules above give. */
@@ -185,6 +188,18 @@ const IRREGULAR = [
   "tablette, tabletten => tablette",
   "watte => watte",
   "wachst => wachsen",
+  // The stemmer removes the end of these words, but not of "moderne" and "bittere".
+  "modern => modern",
+  "extern => extern",
+  "intern => intern",
+  "bitter, bittere, bitteren, bitterem, bitterer, bitteres => bitter",
+  // "SUP", "Cap", "Kit", "Mat", "Mode" and "Pumpe" are different words. "Super" is in many texts.
+  "super => super",
+  "cape, capes => cape",
+  "kite, kites => kite",
+  "mate => mate",
+  "modem, modems => modem",
+  "pumps => pumps",
   "seide, seiden => seide",
   "falle, fallen => falle",
   "kohle, kohlen => kohle",
