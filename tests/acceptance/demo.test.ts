@@ -470,6 +470,50 @@ it("is usable on a phone and without a mouse", async () => {
   expect(await ruleSwitch().evaluate((one) => one === document.activeElement)).toBe(true);
 });
 
+it("has the fonts of Primrow, and asks no other company for them", async () => {
+  const hosts = new Set<string>();
+  page.on("request", (request) => hosts.add(new URL(request.url()).origin));
+  await go("/search?q=coffee");
+  const fonts = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts]
+      .filter(({ status }) => status === "loaded")
+      .map(({ family }) => family.replaceAll('"', ""));
+  });
+  expect(fonts.toSorted()).toEqual(["Funnel Display", "Funnel Sans"]);
+  expect([...hosts]).toEqual([url]);
+});
+
+it("has text that is easy to read on each colour, in the light and in the dark", async () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    const { page, context } = await open({ colorScheme });
+    await go("/search?q=coffee", page);
+    await page.getByRole("switch", { name: "Use the rule" }).click();
+    const marks = page.getByRole("list", { name: "Products" }).getByText("Pinned", { exact: true });
+    await marks.first().waitFor();
+    const pressed = page.locator(".actions [aria-pressed=true]").first();
+    const search = page.getByRole("button", { name: "Search" });
+    for (const [name, one] of Object.entries({ mark: marks.first(), pressed, search })) {
+      const contrast = await one.evaluate((element) => {
+        const light = (color: string) => {
+          const [r = 0, g = 0, b = 0] = (color.match(/[\d.]+/g) ?? []).map((part) => {
+            const value = Number(part) / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+        };
+        const { color, backgroundColor } = getComputedStyle(element);
+        const [low = 1, high = 0] = [light(color), light(backgroundColor)].toSorted(
+          (a, b) => a - b,
+        );
+        return high / low;
+      });
+      expect(contrast, `${name}, ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
+    }
+    await context.close();
+  }
+});
+
 it("keeps the secret key and the searches of visitors to itself", async () => {
   await go("/search?q=coffee-of-jane");
   const files = (await readdir(join(DEMO, "build/client"), { recursive: true })).filter((name) =>

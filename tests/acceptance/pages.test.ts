@@ -161,6 +161,23 @@ async function signIn(email: string) {
   await button("Sign out").waitFor();
 }
 
+/** The logo in the title of the page. */
+const logo = () => page.getByRole("heading", { level: 1, name: "Primrow" }).locator("img");
+
+it("shows the logo outside of Shopify, but only the name in the Shopify admin", async () => {
+  await page.goto(server.url);
+  await button("Send the link").waitFor();
+  expect(await logo().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  const icon = await page.locator("link[rel=icon]").getAttribute("href");
+  const answer = await fetch(new URL(icon ?? "", page.url()));
+  expect(answer.headers.get("content-type")).toContain("image/svg+xml");
+
+  const { domain } = await newShop();
+  await openInShopify(domain, OLIVE);
+  await page.getByRole("heading", { level: 1, name: "Primrow" }).waitFor();
+  expect(await logo().count()).toBe(0);
+});
+
 describe("the sign-in page", () => {
   it("signs a person in with the link of the email, and out again", async () => {
     const { domain, address, change } = await newShop();
