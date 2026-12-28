@@ -6,7 +6,7 @@ const read = (path: string) => readFile(new URL(`../../${path}`, import.meta.url
 
 const FONTS = ["fonts/funnel-display.woff2", "fonts/funnel-sans.woff2", "fonts/OFL.txt"];
 
-// GitHub Pages builds the documentation only from `docs`, and `site` is the full home page. So each
+// The build of the documentation sees only `docs`, and `site` is the full home page. So each
 // folder needs its own copies.
 it.each([
   ...["icon.svg", "logo.svg", ...FONTS].map((file) => ["docs", file]),
