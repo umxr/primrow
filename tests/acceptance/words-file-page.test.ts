@@ -353,6 +353,8 @@ it("adds nothing when a person adds the same file again", async () => {
   expect(await shop.draft()).toEqual(before);
 });
 
+/** One store for all of these files, because none of them changes it. */
+let unchanged: ReturnType<typeof newShop> | undefined;
 it.each<[string, string | Buffer, RegExp]>([
   [
     "is not in UTF-8",
@@ -376,7 +378,8 @@ it.each<[string, string | Buffer, RegExp]>([
   ],
   ["is very large", `Search texts,Also finds\n${"x".repeat(1_100_000)}`, /too large/],
 ])("explains why it cannot use a file that %s", async (_, content, reason) => {
-  const shop = await newShop();
+  unchanged ??= newShop();
+  const shop = await unchanged;
   await shop.save({ synonyms: [{ words: ["hat", "cap"] }] });
   const before = await shop.draft();
   await open(shop);
@@ -502,6 +505,35 @@ it("gives no cell that a table program calculates", async () => {
   await waitForResult("Synonyms", { new: 0, known: 4, faults: 0 });
   const [first] = (await shop.draft()).synonyms as { from: string[] }[];
   expect(first?.from).toEqual([dangerous[0]]);
+});
+
+it("offers no download in a frame, because the site around it can block a download", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  const app = `${server.url}/?id_token=${server.idToken(shop.domain, "1")}`;
+  await page.route("https://admin.shopify.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<iframe src="${app}" width="1000"></iframe>`,
+    }),
+  );
+  await openInShopify(page, server, shop.domain);
+  // Chrome asks a person before a public site opens a page of this computer.
+  await context.grantPermissions(["local-network-access"]);
+  await page.goto("https://admin.shopify.com/");
+  const frame = page.frameLocator("iframe");
+  await frame.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await frame.getByText("Add many synonyms from a file").click();
+  await frame
+    .getByRole("region", { name: "Synonyms" })
+    .getByLabel("CSV file")
+    .setInputFiles({
+      name: "words.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Search texts,Also finds\nsofa,couch\n"),
+    });
+  await frame.getByRole("button", { name: "Add 1 row to the draft" }).waitFor();
+  expect(await frame.getByText("Download your").count()).toBe(0);
 });
 
 it("lets a viewer add no file", async () => {
