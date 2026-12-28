@@ -11,6 +11,14 @@ try {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: at("apps/demo/app/share.png") });
 
+  // The home page has the same picture with its own text.
+  await page.evaluate(() => {
+    const [title, text] = [document.querySelector("h1"), document.querySelector("p")];
+    if (title) title.textContent = "You decide the first row";
+    if (text) text.textContent = "Open source search and merchandising for Shopify.";
+  });
+  await page.screenshot({ path: at("site/share.png") });
+
   // Shopify and Product Hunt make the corners round themselves, so this square has sharp corners.
   await page.setViewportSize({ width: 1200, height: 1200 });
   await page.goto(`file://${at("assets/icon.svg")}`);
