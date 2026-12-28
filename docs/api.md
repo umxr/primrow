@@ -46,7 +46,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 - In English and German, the last word of `q` names the type, alone or with the words before it, because a "phone case" is a case. In "bag for the gym", it is the word before the small words. In other languages, the full text of `q` must be the type.
 - A number and its letters can have a space or not: "16kg" also finds "16 kg", and "16 kg" also finds "16kg". In a long text, this is only for the first ones, and it is not for synonyms.
 - Accents and case do not count. In English and German, the plural does not count, and small words such as "for" are not necessary: "shirts for men" finds "Man shirt". A product with the small word comes first: "vitamin a" gives Vitamin A before Vitamin C.
-- In German, all forms of a word are equal: "rotes Kleid" finds "Rote Kleider". "Stühle", "Stuehle" and "stuhle" are the same word.
+- In German, the usual forms of a word are equal: "rotes Kleid" finds "Rote Kleider". "Stühle", "Stuehle" and "stuhle" are the same word.
 - In German, "jacke" also finds a "Lederjacke", because the last part of a long word tells what the product is. "leder jacke" finds it too, and "wolljacke" finds a "Jacke aus Wolle". "schuhe" does not find "Handschuhe", because they are a different product. Primrow knows about 180 such last parts, and only for usual products. If a word of your store is not one of them, add a [synonym](rules.md).
 - [Filters](filters.md) select products in a search and in a collection.
 - `/v1/autocomplete` gives the best products while a shopper writes. It needs `q`, `locale`, and `country` or `market`. `limit` is 20 at most, and 5 without it. The answer has only `products`.

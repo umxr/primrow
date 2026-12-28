@@ -17,6 +17,8 @@ export interface Language {
    * case. Without this, only the full text can name a type.
    */
   hasMainWord: boolean;
+  /** Keeps the type keys of this language apart from those of the others. */
+  typeMark?: string;
   /**
    * Gives one form for the singular and the plural of a word in small letters without accents. The
    * form is not always a word. It is only equal for the words that the engine also makes equal.

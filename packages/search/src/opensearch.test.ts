@@ -1482,7 +1482,10 @@ describe("with the real engine", () => {
       };
       return tokens;
     };
-    const text = GERMAN_PRODUCTS.flat().join(" ");
+    // The last ones have the letters of a head at their end, or a form that the stemmer does not know.
+    const text = `${GERMAN_PRODUCTS.flat().join(" ")} Hersteller Dessertteller Zufuhr Taucheruhr
+      verriegeln abzudecken einzubetten Schlüsselring anbringen Plattenspieler Übertopf überdecken
+      Kaffeegenuss Haselnuss Kanne Messer Drucker Wolle Matte Weste Buche Kocher`;
     const endings = ["", "e", "en", "ern", "es", "s", "est", "innen"];
     const words = [...new Set(text.match(/\p{L}+/gu))].flatMap((word) =>
       endings.map((ending) => word + ending),
@@ -1491,7 +1494,7 @@ describe("with the real engine", () => {
     expect(forms.map(({ token }) => token)).toEqual(keysOf(words, "de"));
 
     const heads = words.flatMap((word) => splitCompound(word, "de")?.head ?? []);
-    expect(heads.length).toBeGreaterThan(500);
+    expect(heads.length).toBeGreaterThan(400);
     const inIndex = Map.groupBy(await analyze("german", words), ({ position }) => position);
     expect([...inIndex.values()].flatMap(([, head]) => head?.token ?? [])).toEqual(
       keysOf(heads, "de"),

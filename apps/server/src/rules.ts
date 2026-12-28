@@ -164,16 +164,24 @@ const listsOf = ({ queries = [], collections = [] }: Pick<Rule, "queries" | "col
   ]);
 
 /**
- * Finds a text with two pages. "Print" and "printer" are equal in German, but most stores do not use
- * German. So only the exact text and an English plural count here, and the exact text comes first in
- * a search.
+ * The lists that the check of a request counts. "Print" and "printer" are equal in German, but most
+ * stores do not use German. So only the exact text and an English plural count here.
  */
+const countedListsOf = ({
+  queries = [],
+  collections = [],
+}: Pick<Rule, "queries" | "collections">) =>
+  new Set([
+    ...queries.flatMap((text) => [ofText(text, ""), ofText(text, "en")]),
+    ...collections.map(ofCollection),
+  ]);
+
+/** Finds a text with two pages. */
 async function hasOnePage(redirects: Redirect[]) {
   const known = new Set<string>();
-  for (const { queries } of redirects) {
+  for (const redirect of redirects) {
     await pause();
-    const own = new Set(queries.flatMap((text) => [ofText(text, ""), ofText(text, "en")]));
-    for (const list of own) {
+    for (const list of countedListsOf(redirect)) {
       if (known.has(list)) return false;
       known.add(list);
     }
@@ -186,7 +194,7 @@ async function hasFewRulesAtOnce(rules: Rule[]) {
   const changes = new Map<string, [time: number, change: 1 | -1][]>();
   for (const rule of rules) {
     await pause();
-    for (const list of listsOf(rule)) {
+    for (const list of countedListsOf(rule)) {
       const all = changes.get(list) ?? [];
       changes.set(list, all);
       all.push([startOf(rule), 1], [endOf(rule), -1]);
@@ -469,8 +477,14 @@ export async function activate(
     }
   }
   const placesOf = (list: string) => (lists.get(list) ?? []).flatMap(({ places }) => places);
-  const find = (list: string, at: number): ActiveListRules | undefined => {
-    const all = lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
+  const activeIn = (list: string, at: number) =>
+    lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
+  const find = (list: string, at: number, exactList = list): ActiveListRules | undefined => {
+    let all = activeIn(list, at);
+    // Only texts that are equal in German can have so many. The rules of the exact text come first.
+    if (all.length > MAX_RULES_OF_LIST) {
+      all = [...new Set([...activeIn(exactList, at), ...all])].slice(0, MAX_RULES_OF_LIST);
+    }
     return all.length === 0
       ? undefined
       : {
@@ -483,7 +497,7 @@ export async function activate(
   };
   return {
     version,
-    forText: (text, locale, at) => find(ofText(text, locale), at),
+    forText: (text, locale, at) => find(ofText(text, locale), at, ofText(text, "")),
     forCollection: (id, at) => find(ofCollection(id), at),
     placesForText: (text, locale) => placesOf(ofText(text, locale)),
     placesForCollection: (id) => placesOf(ofCollection(id)),

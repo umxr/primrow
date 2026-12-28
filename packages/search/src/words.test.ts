@@ -179,8 +179,8 @@ describe("the type of a product in a search", () => {
     const keys = ["T-Shirts", "t shirt", "Tshirt"].map((type) => typeKeysOf(type)[0]);
     expect(keys).toEqual(["tshirt", "tshirt", "tshirt"]);
     // A shopper with a different language has no rules for the English plural.
-    expect(typeKeysOf("Snowboards")).toEqual(["snowboard", "snowboards"]);
-    expect(typeKeysOf("Röcke")).toEqual(["rocke", "rock"]);
+    expect(typeKeysOf("Snowboards")).toEqual(["snowboard", "de:snowboard", "snowboards"]);
+    expect(typeKeysOf("Röcke")).toEqual(["rocke", "de:rock"]);
   });
 
   it.each([

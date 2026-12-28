@@ -121,12 +121,18 @@ function plainWordsOf(text: string): string[] {
 const MAX_TYPE_WORDS = 5;
 /** The engine refuses a long text when it also has the parts for the types. */
 const MAX_WORDS_WITH_TYPE = 8;
+/**
+ * The start of each type key in a language that has a mark. In German, a "Dresser" has the form
+ * "dress", and a shopper who writes a different language must not get it for "dress".
+ */
+export const typeMarkOf = (locale: Locale) => {
+  const { typeMark = "" } = languageOf(locale);
+  return typeMark;
+};
 /** One key for "T-Shirts", "t shirt" and "tshirt". */
-const typeKey = (words: SearchWord[], locale: Locale) =>
-  keysOf(
-    words.map(({ word }) => word),
-    locale,
-  ).join("");
+const typeKey = (words: string[], locale: Locale) =>
+  typeMarkOf(locale) + keysOf(words, locale).join("");
+const textsOf = (words: SearchWord[]) => words.map(({ word }) => word);
 
 /**
  * The keys of a product type. Each shopper can use its name, so they do not depend on the language of
@@ -136,7 +142,7 @@ export function typeKeysOf(type: string): string[] {
   const keys = LANGUAGES.flatMap(({ code, hasMainWord }) => {
     // "Slip-On Shoes" is also "slip on shoes", and a search in English does not need the "on".
     const texts = hasMainWord ? [type, type.replace(HYPHEN, " ")] : [type];
-    return texts.map((text) => typeKey(wordsOf(text, code).needed, code));
+    return texts.map((text) => typeKey(textsOf(wordsOf(text, code).needed), code));
   });
   return [...new Set(keys)];
 }
@@ -171,10 +177,10 @@ export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, num
     .filter((group) =>
       main && languageOf(locale).hasMainWord ? group.includes(main) : group.length === words.length,
     );
-  const keys = groups.map((group) => [typeKey(group, locale), countWords(group)] as const);
+  const keys = groups.map((group) => [typeKey(textsOf(group), locale), countWords(group)] as const);
   // A "Regenjacke" is also a product of the type "Jacken".
   const head = main && splitCompound(main.word, locale)?.head;
-  return new Map([...(head ? [[keysOf([head], locale).join(""), 1] as const] : []), ...keys]);
+  return new Map([...(head ? [[typeKey([head], locale), 1] as const] : []), ...keys]);
 }
 
 /** False for a text of signs only. */

@@ -34,6 +34,24 @@ const FORMS = `
   Blau blaue blauer blaues
   Leder
   LED
+  Kanne Kannen
+  Kann
+  Messer Messers Messern
+  messen
+  Drucker Druckern Druckers
+  Druck drucken drücken
+  Kocher Kochern
+  Spiel Spiele spielen
+  Spieler Spielern
+  kochen
+  Wolle
+  wollen
+  Matte Matten
+  matt
+  Weste Westen
+  West
+  Buch Bücher
+  Buche
   Reis
   Post
   Poster
@@ -71,6 +89,17 @@ describe("a compound word", () => {
     ["dunkelroter", "dunkel", "roter"],
     ["Unterwäsche", "unter", "wasche"],
     ["Leinenbettwäsche", "leinen", "bettwasche"],
+    ["Schlüsselring", "schlussel", "ring"],
+    ["Taucheruhren", "taucher", "uhren"],
+    ["Frühstücksteller", "fruhstucks", "teller"],
+    ["Haselnüsse", "hasel", "nusse"],
+    ["Kräutertee", "krauter", "tee"],
+    ["Edelstahl", "edel", "stahl"],
+    ["Übertopf", "uber", "topf"],
+    ["Rotweingläser", "rotwein", "glaser"],
+    ["Hundeleine", "hunde", "leine"],
+    // Not a "Spiel".
+    ["Plattenspieler", "platten", "spieler"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });
@@ -79,6 +108,13 @@ describe("a compound word", () => {
     ...["Jacke", "Handschuhe", "Armband", "Baumwolle", "Strumpfhosen", "Durchmesser"],
     ...["praktisch", "elastische", "Schweiß", "Beispiele", "Gebühren", "Etiketten", "Laptop"],
     ...["Brot", "Barock", "trocken", "schlichte", "Preis", "Flasche"],
+    ...["Hersteller", "Softwarehersteller", "Aussteller", "anbringen", "verringern", "Boxspring"],
+    ...["Layering", "berühren", "Zufuhr", "Reiseführer", "ausprobieren", "Kaffeegenuss"],
+    ...["einschränken", "aufleuchten", "verriegeln", "abzudecken", "verstopfen", "überdecken"],
+    ...["Zusammenspiel", "Schauspiel", "Erscheinungsbild", "ausbilden"],
+    ...["Diskette", "Sorbett", "Kakerlaken", "Südwesten", "gerunzelter", "Diebstahl", "Wilhelm"],
+    ...["Black", "Komitee", "Kakteen", "Mangold", "Metamorphosen", "Geschwindigkeitsmesser"],
+    ...["Powerbank", "Datenbank", "Steckdose", "Fernglas", "Zahnseide", "Kernbuche", "Madeleine"],
   ])("%s has no head", (word) => {
     expect(splitCompound(word, "de")).toBeUndefined();
   });
@@ -107,6 +143,11 @@ it("finds the type of a product in a longer word", () => {
   const typesIn = (text: string) => [...typeKeysIn(wordsOf(text, "de").needed, "de").keys()];
   for (const text of ["jacke", "regenjacke", "blaue Regenjacken für Damen"])
     expect(typesIn(text), text).toContainEqual(expect.toBeOneOf(typeKeysOf("Jacken")));
+  // "Dresser" and "dress" have the same form in German, but they are different products.
+  for (const locale of ["en", "fr"])
+    expect([...typeKeysIn(wordsOf("dress", locale).needed, locale).keys()]).not.toContainEqual(
+      expect.toBeOneOf(typeKeysOf("Dressers")),
+    );
   expect(typesIn("jacke")).not.toContainEqual(expect.toBeOneOf(typeKeysOf("Regenjacken")));
   expect(typesIn("handschuhe")).not.toContainEqual(expect.toBeOneOf(typeKeysOf("Schuhe")));
 });

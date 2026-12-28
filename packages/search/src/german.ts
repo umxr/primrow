@@ -30,41 +30,85 @@ const HEADS = normalWords(`
   anzug bikini blazer bluse boots cardigan hemd hoodie hose jacke jeans kleid kostüm leggings loafer
   mantel overall pantoffel parka poncho pulli pullover rock sakko sandale sandalette schuh shirt shorts
   slip slipper sneaker socke stiefel stiefelette strumpf tunika weste
-  anhänger beutel börse brille gürtel hut kappe kette koffer krawatte mütze ring rucksack schal schmuck
-  tasche tuch uhr
-  bank bett bettwäsche bezug bild decke gardine hocker kerze kissen kommode korb laken lampe leuchte matratze möbel
+  anhänger beutel börse brille gürtel hut kappe kette koffer krawatte mütze rucksack schal schmuck
+  tasche tuch
+  bett bettwäsche bezug bild decke gardine hocker kerze kissen kommode korb laken lampe leuchte matratze möbel
   rahmen regal schrank sessel sofa spiegel stuhl teppich vase vorhang wäsche
-  becher besteck brett dose flasche gabel geschirr glas kanne kocher löffel maschine messer mühle pfanne
-  schüssel tasse teller topf
-  bier brot honig kaffee käse kuchen nuss riegel saft salz schokolade tee wasser wein
-  balsam bürste creme lack lotion maske parfum pinsel puder seife serum shampoo spray
+  becher besteck brett flasche gabel geschirr kanne kocher löffel maschine mühle pfanne schüssel tasse topf
+  brot honig kaffee käse kuchen riegel saft salz schokolade wasser wein
+  balsam bürste creme lotion maske parfum pinsel puder seife serum shampoo spray
   adapter akku drucker hülle kabel kamera ladegerät lautsprecher maus monitor tastatur
-  ball buch futter geschenk hantel heft helm kalender karte leine matte napf pflanze puppe puzzle spiel
-  spielzeug wagen werkzeug zelt zubehör
-  gold holz leder leinen seide silber stahl wolle
+  ball futter geschenk hantel heft kalender karte matte napf pflanze puppe puzzle spiel
+  spielzeug wagen werkzeug zubehör
+  gold holz leder leinen silber wolle
   beige blau braun gelb grau grün rosa schwarz weiss
 `);
-/** The end of many other words, such as "praktisch" or "Brot". It counts only after these parts. */
+/** The end of many other words, such as "praktisch" or "Hersteller". It counts only after these parts. */
 const HEADS_AFTER = Object.entries({
+  bank: "bier eck ess fitness flach garten hantel holz küchen park schräg schuh sitz trainings truhen",
+  bier: "craft fass flaschen lager malz schwarz stark weiss weizen",
+  buch:
+    "bilder foto gäste hör kinder koch lese mal märchen notiz rezept sach sticker tage taschen " +
+    "vorlese wörter",
+  dose:
+    "aufbewahrungs blech brot brotzeit butter frischhalte getränke gewürz kaffee keks konserven " +
+    "lunch pillen schmuck snack tee vorrats zucker",
+  glas:
+    "bier champagner cocktail einmach gin honig latte likör longdrink marmeladen martini schnaps " +
+    "sekt tee trink vorrats wasser weck wein weiss whiskey whisky",
+  helm: "bau fahrrad jet kinder kletter motorrad reit roller schutz skater ski snowboard",
+  lack: "acryl auto bunt holz klar möbel nagel sprüh",
+  leine: "flexi führ hunde lauf schlepp wäsche zelt",
   licht: "fahrrad nacht rück stand tee",
+  messer:
+    "brot butter chef damast filet fleisch gemüse jagd käse klapp koch küchen outdoor rasier " +
+    "santoku schäl steak tafel taschen teppich tranchier",
+  nuss: "cashew erd hasel kokos macadamia muskat para pekan wal",
   öl: "argan baby bart duft haar kokos körper lein massage oliven pflege raps rosen sonnenblumen",
   rad: "drei fahr lauf motor renn",
+  ring:
+    "damen diamant dichtungs edelstahl ehe finger freundschafts gold herren memoire partner perlen " +
+    "schlüssel schwimm siegel silber solitär titan trau verlobungs zehen",
   rot: "blut dunkel feuer hell kirsch korallen rost rubin wein ziegel",
+  seide: "chiffon kunst maulbeer natur roh satin wild",
+  stahl: "carbon damast edel feder kohlenstoff werkzeug",
+  tee:
+    "eis fenchel früchte grün hagebutten ingwer kamillen kräuter matcha minz oolong pfefferminz " +
+    "rooibos schwarz weiss",
+  teller:
+    "brot dessert dinner ess frühstücks glas grill kinder kompott kuchen pasta pizza platz " +
+    "porzellan servier speise suppen unter",
   tisch:
     "arbeits beistell bistro buchen camping couch eck eichen ess garten glas holz kiefern klapp " +
     "konsolen küchen marmor metall nacht nussbaum schmink schreib steh teak wickel wohnzimmer",
   top: "bikini crop lauf sport tank yoga",
-}).map(([head, parts]) => `(?<=${normalWords(parts).join("|")})${normalOf(head)}`);
+  zelt:
+    "camping dach familien festival iglu kinder kuppel party pavillon spiel strand trekking tunnel " +
+    "wurf",
+})
+  // The head comes before the check of the first part, because the engine can then stop at one letter.
+  .map(([head, parts]) => [normalOf(head), normalWords(parts).join("|")])
+  .map(([head, parts]) => `${head}(?<=(?:${parts})${head})`)
+  // Almost each word is a watch, but not "Zufuhr" or "ausführen".
+  .concat("uhr(?<!fuhr)");
 /** These have a head at their end, but they are a different product, or no product at all. */
 const OWN_WORDS = normalWords(`
   armband badeanzug badehose bademantel badeshorts badetuch baumwolle boxershorts brieftasche
   fledermaus halsband handschuh handtuch keyboard kopfhörer kunstleder lippenstift nachthemd ohrring
   schlafanzug schlafsack snowboard stirnband strumpfhose sweatshirt taschentuch tischdecke tischtuch
   unterhemd unterhose
-  aufdecke barock beispiel brocken durchmesser entdecke etikett fiberglas frottee gebühr jackett
-  krokett parkett pauschal plakett plexiglas schlicht schmutz schwein schweiss trocken verdecke
-  vereinzelt
+  barock beispiel brocken etikett frottee gebühr jackett krokett parkett pauschal plakett schlicht
+  schmutz schwein schweiss trocken vereinzelt
+  anrühr aufruhr bankette berühr buttercreme diskette ebenbild eiscreme erscheinungsbild farbenspiel
+  farbspiel herrühr kakerlake leitbild mangold metamorphose nordweste nudelholz scherbett schauspiel
+  schriftbild sinnbild sorbett spieler stahlwolle streichholz südweste torhüter türdrücker überdecke
+  umrühr verrühr verstopf wechselspiel
 `);
+/** With one of these at its start, a word such as "verriegeln" or "abzudecken" tells what a person does. */
+const VERB_START =
+  "(?:auf|aus|durch|ein|ent|her|hin|los|mit|nach|ver|vor|weg|weiter|wider|wieder|zer|zurück|zusammen)";
+/** The same with "zu". Two letters such as "ab" are too short for the first part of a compound word. */
+const NO_FIRST_PART = `(?:${normalOf(VERB_START)}(?:zu)?|(?:ab|an|um)zu)`;
 
 /** A head can have the ending of a plural or of a case. */
 const ENDING = "(?:e|en|em|er|ern|es|n|s|ens)?";
@@ -76,12 +120,12 @@ function anyOf(words: string[]): string {
   );
   return parts.join("|");
 }
-const ANY_HEAD = `(?:${anyOf([...HEADS, ...OWN_WORDS])}|${HEADS_AFTER.join("|")})${ENDING}`;
+const ANY_HEAD = `(?:${anyOf([...HEADS, ...HEADS_AFTER, ...OWN_WORDS])})${ENDING}`;
 /**
  * The first group is the first part of a compound word, and the second group is the head. The first
  * part has the fewest letters, so that the longest head counts: "Winterhandschuh" has "Handschuh".
  */
-export const COMPOUND = `^(?!(?:${anyOf(OWN_WORDS)})${ENDING}$)(.{3,}?)(${ANY_HEAD})$`;
+export const COMPOUND = `^(?!(?:${anyOf(OWN_WORDS)})${ENDING}$|${NO_FIRST_PART}${ANY_HEAD}$)(.{3,30}?)(${ANY_HEAD})$`;
 const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 
 /** The next rules remove the endings that the light stemmer of the engine does not know. */
@@ -91,6 +135,16 @@ const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DA
 
 /** Words for which the stemmer has a wrong rule. They have the form that the rules above give. */
 const IRREGULAR = [
+  // These are not the same words as "kann", "kochen", "messen", "drucken", "spielen", "wollen", "matt" and "West".
+  "kanne, kannen => kanne",
+  "kocher, kochern => kocher",
+  "messer, messern => messer",
+  "drucker, druckern => drucker",
+  "spieler, spielern => spieler",
+  "woll, wolle => wolle",
+  "matte, matten => matte",
+  "weste, westen => weste",
+  "buche, buchen => buche",
   "leder => leder",
   "leinen => leinen",
   "poster => poster",
@@ -145,6 +199,7 @@ export const GERMAN: Language = {
   smallWords: SMALL_WORDS,
   irregularWords: IRREGULAR,
   hasMainWord: true,
+  typeMark: "de:",
   keyOf: stemOf,
   splitCompound(word) {
     const [, first, head] = COMPOUND_WORD.exec(normalOf(word)) ?? [];

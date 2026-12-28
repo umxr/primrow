@@ -16,6 +16,7 @@ import {
   splitCompound,
   splitNumber,
   typeKeysIn,
+  typeMarkOf,
   withoutHyphens,
 } from "./words.ts";
 
@@ -395,13 +396,17 @@ export function typeQueries(
   locales: Locale[],
   { withErrors }: { withErrors: boolean },
 ): Query[] {
+  const { length: mark } = typeMarkOf(locale);
   const canBeSimilar = withErrors && words.length <= MAX_WORDS_WITH_SIMILAR_TYPE;
   const queries = [...typeKeysIn(words, locale)].flatMap(([value, boost]) =>
     locales.map((name): Query => {
       const field = `types.${name}`;
-      if (!canBeSimilar || !canHaveError(value)) return { term: { [field]: { value, boost } } };
+      if (!canBeSimilar || !canHaveError(value.slice(mark)))
+        return { term: { [field]: { value, boost } } };
       const max_expansions = MAX_SIMILAR_TYPES;
-      const filter = { fuzzy: { [field]: { value, fuzziness: "AUTO:4,8", max_expansions } } };
+      // The engine also counts the letters of the mark, but the shopper did not write them.
+      const errors = { fuzziness: `AUTO:${4 + mark},${8 + mark}`, prefix_length: mark };
+      const filter = { fuzzy: { [field]: { value, ...errors, max_expansions } } };
       // Without this, the engine gives more to a rare type.
       return { constant_score: { filter, boost } };
     }),
