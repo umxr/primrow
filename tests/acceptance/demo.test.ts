@@ -508,7 +508,7 @@ it("has the fonts of Primrow, and asks no other company for them", async () => {
       .map(({ family }) => family.replaceAll('"', ""));
   });
   expect(fonts.toSorted()).toEqual(["Funnel Display", "Funnel Sans"]);
-  expect([...hosts]).toEqual([url]);
+  expect([...hosts]).toEqual([new URL(url).origin]);
 });
 
 it("has text that is easy to read on each colour, in the light and in the dark", async () => {
