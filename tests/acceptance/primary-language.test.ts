@@ -119,12 +119,12 @@ it("changes from English to German", { timeout: 90_000 }, async () => {
   expect(await titles(shop, "stiefel", "fr")).toEqual(["Stiefel"]);
 });
 
-it("changes from German to English, with the rules for English words", {
+it("changes from Dutch to English, with the rules for English words", {
   timeout: 90_000,
 }, async () => {
   const products = [{ id: 1, title: "Dried berries" }];
-  const shop = await install("to-english.myshopify.com", storeIn(["de"], products));
-  expect(await titles(shop, "berry", "en"), "German has no rules for a plural").toEqual([]);
+  const shop = await install("to-english.myshopify.com", storeIn(["nl"], products));
+  expect(await titles(shop, "berry", "en"), "Dutch has no rules for a plural").toEqual([]);
 
   shop.source.store = storeIn(["en"], products);
   await importAgain(shop);
