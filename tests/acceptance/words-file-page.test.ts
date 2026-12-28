@@ -437,6 +437,59 @@ it("adds nothing over the change of a different person, and examines the file ag
   expect(await page.getByRole("alert").count()).toBe(0);
 });
 
+it("examines the file again when the person asks for it after a failure", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  let isBroken = true;
+  await page.route("**/v1/rules/draft/check", (route) =>
+    isBroken
+      ? route.fulfill({ status: 503, json: { error: "The server has a pause." } })
+      : route.continue(),
+  );
+  const again = section("Synonyms").getByRole("button", { name: "Examine the file again" });
+  await select("Synonyms", "Search texts,Also finds\nsofa,couch\n");
+  await told("alert", "The server has a pause.");
+  await again.click();
+  await told("alert", "The server has a pause.");
+  isBroken = false;
+  await again.focus();
+  await page.keyboard.press("Enter");
+  await waitForResult("Synonyms", { new: 1, known: 0, faults: 0 });
+  expect(await page.getByRole("alert").count()).toBe(0);
+  expect(await again.count()).toBe(0);
+  const focused = page.locator(":focus");
+  expect(await focused.textContent(), "the focus stays at the file").toBe("words.csv");
+
+  // The server saves the rows, and only the check after that fails.
+  isBroken = true;
+  await addButton("Synonyms").click();
+  await told("alert", "The server has a pause.");
+  expect((await shop.draft()).synonyms).toHaveLength(1);
+  expect(await section("Synonyms").getByText("New: ").count(), "an old number").toBe(0);
+  expect(await addButton("Synonyms").count()).toBe(0);
+  isBroken = false;
+  await again.click();
+  await waitForResult("Synonyms", { new: 0, known: 1, faults: 0 });
+});
+
+it("tells the person that the draft is too large for the rows", async () => {
+  const shop = await newShop();
+  const long = (name: string) => `/pages/${name}?${"x".repeat(1900)}`;
+  const redirects = Array.from({ length: 450 }, (_, place) => ({
+    queries: [`old ${place}`],
+    url: long(`old-${place}`),
+  }));
+  await shop.save({ redirects });
+  await open(shop);
+  const rows = Array.from({ length: 100 }, (_, place) => `new ${place},${long(`new-${place}`)}`);
+  await select("Redirects", ["Search texts,Page", ...rows].join("\n"));
+  await waitForResult("Redirects", { new: 100, known: 0, faults: 0 });
+  await addButton("Redirects").click();
+  await told("alert", /not saved.*1 MB/);
+  expect((await shop.draft()).redirects).toHaveLength(450);
+});
+
 it("adds the entries one time with a double click", async () => {
   const shop = await newShop();
   await shop.save({});
@@ -577,6 +630,18 @@ it("examines entries for a program, and saves nothing", async () => {
       redirects: [{ state: "known" }, fault],
     },
   });
+  // A copy of a text that a save refuses is not good, and a plural is not a copy in each language.
+  expect(
+    (
+      await check({
+        synonyms: [
+          { from: ["&&&"], to: ["&&&"] },
+          { words: ["sofa", "couch"] },
+          { words: ["sofas", "couches"] },
+        ],
+      })
+    ).body,
+  ).toMatchObject({ synonyms: [fault, { state: "new" }, { state: "new" }] });
   // The store cannot have more, also when each entry is good.
   const many = Array.from({ length: 1000 }, (_, place) => ({
     queries: [`text ${place}`],
