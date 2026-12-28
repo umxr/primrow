@@ -106,7 +106,7 @@ sudo /opt/primrow/scripts/server.sh restore /root/primrow-copies/2027-01-31-0300
 
 1. If the broken server still exists, delete it in the Lightsail console. Terraform refuses to do it. The fixed address and the copies stay.
 
-2. Get the newest version in your clone. An older version cannot use the data of a newer one, and does not tell you.
+2. Get the newest version in your clone. An older version cannot use the data of a newer one, and `restore` then refuses it.
 
    ```sh
    git switch main
