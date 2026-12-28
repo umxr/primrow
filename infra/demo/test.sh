@@ -121,10 +121,11 @@ expect "only Caddy has a public port" caddy \
 
 # One visitor writes 10 false addresses. If the system used them, each address would have its own limit,
 # and none of them gets to it. Primrow refuses these requests quickly, because they have no language.
+# There is no `wait`: the brackets wait for each curl, and Bash 5.2 can repeat a `wait` without an end here.
 limited() {
   codes="$(for visitor in $(seq 10); do
     get "$1" "$2" -Z -H "X-Forwarded-For: 192.0.2.$visitor" -o /dev/null -w '%{http_code}\n' &
-  done; wait)"
+  done)"
   grep -q 429 <<<"$codes" && echo yes || echo no
 }
 expect "a false address does not remove the limit of Primrow" yes \

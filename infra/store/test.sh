@@ -87,13 +87,14 @@ expect "the server does not know the key of the copies" no "$(yes_if in_server C
 
 # Primrow accepts 30 requests for a sign-in from one address. A person must not get a new limit with each
 # address that they invent, so each of these ones asks only 10 times.
+# There is no `wait`: the brackets wait for each curl, and Bash 5.2 can repeat a `wait` without an end here.
 limited() {
   port="$(docker compose port caddy 443)" port="${port##*:}"
   codes="$(for person in $(seq 6); do
     curl -sk --max-time 20 --resolve "search.primrow.internal:$port:127.0.0.1" -H "X-Forwarded-For: 192.0.2.$person" \
       -H "Origin: https://search.primrow.internal" -X POST -o /dev/null -w '%{http_code}\n' \
       "https://search.primrow.internal:$port/auth/link?n=[1-10]" &
-  done; wait)"
+  done)"
   grep -q 429 <<<"$codes" && echo yes || echo no
 }
 # The sign-in needs a mail server, but these requests have no email address and send nothing.
