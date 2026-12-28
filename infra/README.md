@@ -13,7 +13,29 @@ Terraform makes one Lightsail server in London, and Terragrunt gives it the sett
 
 ## What it costs
 
-The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. We did not test a server with 2 GB yet. When this is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. The public demo runs on this server. When the memory is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+
+## How many visitors it can have
+
+Expect 100 visitors for a short time, and 35 to 50 for a long time. These are visitors who search at the same time.
+
+The processor is the limit. AWS gives this server [20% of its processors all the time](https://docs.aws.amazon.com/lightsail/latest/userguide/baseline-cpu-performance.html). For more, the server uses a reserve, which grows while few people search. The plan with 4 GB has the same 20%.
+
+We measured this for 18 seconds to 2 minutes, with 110 products and a search from each visitor every 2 to 3 seconds:
+
+| Server                                    | Visitors | 95% of the answers in | Searches that got an error |
+| ----------------------------------------- | -------- | --------------------- | -------------------------- |
+| Demo server, 8 minutes after its start    | 100      | 45 ms                 | 0%                         |
+| Demo server, 1 minute after its start     | 100      | 1,017 ms              | 7%                         |
+| Laptop, search engine with 0.4 processors | 50       | 420 ms                | 0%                         |
+| Laptop, search engine with 0.4 processors | 70       | 1,277 ms              | 1%                         |
+| Laptop, search engine with 0.4 processors | 100      | 2,105 ms              | 12%                        |
+
+- The laptop shows the order of size for a server without a reserve, and not exact limits. Only its search engine had less processor time.
+- On the demo server, all visitors of the test had one address, and Primrow limits each address. Real visitors have different addresses.
+- Primrow refuses a search that waits for more than 1 second, and stops one that the search engine does not answer in 2 seconds. These are the errors.
+
+A new search engine is slow in its first minutes, and the reserve needs hours to grow. So release some hours before you expect many visitors. We did not prove that a small reserve was a part of the errors after the start. In the Lightsail console, **Metrics** shows the reserve as **CPU burst capacity**.
 
 ## Release it
 
