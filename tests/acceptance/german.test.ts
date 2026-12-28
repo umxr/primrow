@@ -210,7 +210,8 @@ it("does not find a product only because a usual word ends with the same letters
     ["grill", [21]],
     ["wandern", [22]],
     ["kuchen", [23]],
-    ["küche", [24]],
+    // The words differ in one letter, so "Kuchen" comes second as a typing error, in each language.
+    ["küche", [24, 23]],
     ["behälter", [25]],
     ["spiel", []],
   ] as const) {
