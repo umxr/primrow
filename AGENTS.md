@@ -2,6 +2,8 @@
 
 Open source search and merchandising for e-commerce. The Linear project "Primrow" (team UMA) contains the tasks and the Decision log. Read the Decision log before a design change, because it gives the reason for each choice and the options that we rejected.
 
+Not Claude Code? Read the last section first.
+
 **Keep this file short.** It is only for what an agent cannot find in the code and no tool can enforce. When a rule needs no judgment, write a lint rule, a test, a Git hook or a permission rule, and remove the sentence here.
 
 ## Autonomy
@@ -42,7 +44,7 @@ pnpm smoke                           # the full system in Docker, after a change
 ```
 
 - **Before a push,** run the related tests yourself. The `pre-push` hook runs only lint and types, because no tool finds all tests that a change can break. GitHub runs everything on each pull request.
-- **Before a merge,** look at the last run of `main`. When it failed, correct `main` first, because a new failure hides behind the old one.
+- **Before a merge,** all jobs must pass for the last commit. Also look at the last run of `main`. When it failed, correct `main` first, because a new failure hides behind the old one.
 - **When a job fails,** correct the cause. Do not only run it again.
 - **The files in `tests/acceptance/` define what "done" means.** Write them before the code. After that, change one only when the test is wrong, not when the code fails it. Give the reason in the pull request, because the agent that verifies the work must examine it.
 
@@ -52,7 +54,7 @@ pnpm smoke                           # the full system in Docker, after a change
 - Keep Shopify code in the Shopify connector and engine code in `packages/search`, because we will add other platforms and must be able to replace the engine. Lint examines the imports. You must examine names and data shapes, such as a Shopify ID format in a core type.
 - Call the Shopify Admin API only from the server, because Shopify accepts only the IP addresses on our allowlist.
 - Put only IDs, counts and error messages in logs and analytics. They can go to other companies, and names, emails, addresses or secrets there are a data breach.
-- Speed is the reason that merchants change to Primrow. 95th percentile limits: 50 ms for a search on the server, 150 ms for the shopper, 10 seconds from a product change to the index. CI measures only the first one.
+- Speed is the reason that merchants change to Primrow. 95th percentile limits: 50 ms for a search on the server, 150 ms for the shopper, 10 seconds from a product change to the index. No test measures the second one.
 - We build in public. All people can read the code, commits, pull requests, comments and posts, and a deletion does not remove the copies. Keep out the names and details of merchants, and the content of the Linear project, which is private.
 - Only the owner releases to production, because a release changes the stores of merchants. A merge to `main` must not start a release.
 - Write documentation in short sentences with the active voice, because many readers are not native English speakers.
@@ -62,6 +64,6 @@ pnpm smoke                           # the full system in Docker, after a change
 This section is for a different agent, such as Gemini in Antigravity. When it and a different section disagree, this one wins.
 
 - **Do only your task.** The sections "Autonomy" and "pstack" are not for you. Unless the owner tells you to, do not change the code of the project, commit, push, merge, or write to Linear or X. A temporary test for a proof is permitted. If your task has a stricter rule, that rule wins.
-- **Obey the list `deny` in `.claude/settings.json`.** It blocks these commands only in Claude Code, so read it before you start.
+- **Obey the list `deny` in `.claude/settings.json`.** It blocks these commands only in Claude Code, so read it before you start. Obey the purpose of each line, not only its exact text, and do not find another way to do the same action.
 - **Leave the other things of the owner alone:** keys, sign-ins such as `~/.aws`, and each container that you did not start. The owner has other projects on this computer.
 - **When you review,** also read `REVIEW.md` and `SECURITY.md`, and work in your own worktree. Give a file, a line and a concrete case for each fault, and tell how you proved it. Say when you only read the code.
