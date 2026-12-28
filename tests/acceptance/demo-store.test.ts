@@ -3,13 +3,16 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { PRODUCTS as ROWS } from "../../apps/demo/products.ts";
 import { driver } from "../../packages/core/src/acceptance-driver.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 
 const SEED = fileURLToPath(new URL("../../apps/demo/seed.ts", import.meta.url));
-const PRODUCTS = 110;
+const PRODUCTS = 300;
+/** A visitor can compare this number of products. */
+const CHOICE = 4;
 const FILTERS = [
   "filter.type",
   "filter.vendor",
@@ -62,7 +65,9 @@ async function search(q: string, parameters: Record<string, string> = {}) {
 }
 /** All products, because one answer has 100 at most. */
 async function searchAll(parameters: Record<string, string> = {}) {
-  const pages = await Promise.all(["1", "2"].map((page) => search("", { ...parameters, page })));
+  const pages = await Promise.all(
+    ["1", "2", "3"].map((page) => search("", { ...parameters, page })),
+  );
   return pages.flatMap((page) => page?.products ?? []);
 }
 const filtersOf = (results?: Results) => results?.filters.map(({ filter }) => filter);
@@ -120,9 +125,41 @@ it("has products with a price and a picture, for shoppers from all countries", a
 
 it("has filters, synonyms and typing errors to try", async () => {
   expect(filtersOf(await search("", { count: "store" }))).toEqual(FILTERS);
-  const sofas = (await titlesOf("couch"))?.slice(0, 2);
-  expect(sofas?.toSorted()).toEqual(["Corner Sofa Bed", "Velvet Sofa 3 Seater"]);
+  const sofas = await titlesOf("couch");
+  expect(sofas).toEqual(expect.arrayContaining(["Corner Sofa Bed", "Velvet Sofa 3 Seater"]));
   expect(await titlesOf("snowbord")).toContain("All Mountain Snowboard");
+});
+
+// UMA-372: a list with one product shows no order, no filter and no rule.
+it("gives a choice of products for each type and for usual searches", async () => {
+  const types = Map.groupBy(ROWS, ([, type]) => type);
+  const small = [...types].filter(([, rows]) => rows.length < CHOICE);
+  expect(small.map(([type, rows]) => `${type}: ${rows.length}`)).toEqual([]);
+
+  const typeOf = new Map(ROWS.map(([title, type]) => [title, type]));
+  for (const [q, type] of Object.entries({
+    ...{ watch: "Watches", belt: "Belts", sunglasses: "Sunglasses", candle: "Candles" },
+    ...{ "yoga mat": "Yoga", "coffee table": "Tables", couch: "Sofas", sneakers: "Shoes" },
+    ...{ jeans: "Jeans", skirt: "Skirts", hoodie: "Hoodies", tent: "Tents", kettle: "Kettles" },
+    ...{ necklace: "Jewellery", lipstick: "Makeup", backpack: "Bags", suitcase: "Luggage" },
+    ...{ "desk chair": "Chairs", shampoo: "Haircare", "water bottle": "Bottles", tea: "Tea" },
+  })) {
+    const first = (await titlesOf(q))?.slice(0, 3).map((title) => typeOf.get(title));
+    expect(first, q).toEqual([type, type, type]);
+  }
+});
+
+it("gives a choice of products also after a filter for the color", async () => {
+  for (const [q, color] of [
+    ["dress", "Black"],
+    ["shirt", "Blue"],
+    ["jacket", "Black"],
+    ["bag", "Black"],
+    ["watch", "Silver"],
+    ["sofa", "Grey"],
+  ] as const) {
+    expect((await search(q, { "filter.option.Color": color }))?.total, q).toBeGreaterThan(2);
+  }
 });
 
 it("brings the same store back to the first state when it runs again", async () => {
@@ -159,7 +196,7 @@ it("brings the same store back to the first state when it runs again", async () 
   expect(await titlesOf("linen shirt")).toContain("Linen Shirt");
   await expect.poll(() => titlesOf("snowboard"), IN_TIME).toContain("All Mountain Snowboard");
   expect(filtersOf(await search("", { count: "store" }))).toEqual(FILTERS);
-  expect((await titlesOf("couch"))?.slice(0, 2)).toContain("Corner Sofa Bed");
+  expect(await titlesOf("couch")).toContain("Corner Sofa Bed");
   expect(await catalog.listProductIds(id)).toHaveLength(PRODUCTS);
   expect(await database.run("select count(*) from market where complete_at is null")).toBe("0");
   await catalog.close();

@@ -62,14 +62,16 @@ beforeAll(async () => {
   }
   const isReady = async () => {
     const answer = await fetch(`${url}/search`);
-    expect(await answer.text(), log).toContain("110 products");
+    expect(await answer.text(), log).toContain("300 products");
   };
   await vi.waitFor(isReady, { timeout: 60_000, interval: 500 });
   const query = { q: "coffee", country: "GB", locale: "en", key: settings.VITE_PRIMROW_KEY };
   const answer = await fetch(`${primrow.url}/v1/search?${new URLSearchParams(query)}`);
   const { products } = (await answer.json()) as { products: { title: string }[] };
   coffee = products.map(({ title }) => title);
-  expect(coffee).toHaveLength(6);
+  // All of them must be on the first page, because the tests compare the full list.
+  expect(coffee.length).toBeGreaterThan(6);
+  expect(coffee.length).toBeLessThan(20);
 }, 300_000);
 afterAll(async () => {
   if (demo?.exitCode === null) {
@@ -147,7 +149,10 @@ it("leads a new visitor from the first page to a search", async () => {
 
 it("finds only sofas for a couch, because the first page suggests this search", async () => {
   await go("/search?q=couch");
-  expect((await titlesOf(page)).toSorted()).toEqual(["Corner Sofa Bed", "Velvet Sofa 3 Seater"]);
+  const titles = await titlesOf(page);
+  expect(titles).toEqual(expect.arrayContaining(["Corner Sofa Bed", "Velvet Sofa 3 Seater"]));
+  expect(titles.length).toBeGreaterThan(3);
+  expect(titles.filter((title) => !/\bSofa\b/.test(title))).toEqual([]);
 });
 
 // X, Slack and LinkedIn read only the first answer of the server, and need the full address.
@@ -193,6 +198,7 @@ it("suggests products, filters them and shows one", async () => {
   await page.getByRole("option", { name: "Linen Shirt", exact: true }).click();
   await page.getByRole("heading", { level: 1, name: "Linen Shirt" }).waitFor();
   await page.getByText("£55.00").waitFor();
+  await page.getByText("Color: White, Navy, Sage").waitFor();
   const picture = await fetch(`${url}/pictures/linen-shirt.svg`);
   expect(picture.headers.get("content-type")).toBe("image/svg+xml");
   expect(await picture.text()).toContain("👔");
@@ -205,7 +211,11 @@ it("suggests products, filters them and shows one", async () => {
   await openFilters();
   await page.getByRole("checkbox", { name: /^Shirts/ }).check();
   await page.waitForURL(/filter\.type=Shirts/);
-  await vi.waitFor(async () => expect(await titlesOf(page)).toHaveLength(3), WAIT);
+  await vi.waitFor(async () => {
+    const titles = await titlesOf(page);
+    expect(titles.length).toBeGreaterThan(3);
+    expect(titles.filter((title) => !/ Shirt$/.test(title))).toEqual([]);
+  }, WAIT);
   for (const path of ["/products/unknown", "/pictures/unknown.svg", "/unknown"]) {
     expect((await fetch(url + path)).status, path).toBe(404);
   }
@@ -399,10 +409,13 @@ it("uses the filters, the order and the synonyms of the shop with a rule", async
     return products.map(({ title }) => title);
   };
   const tables = "q=coffee&filter.type=Tables";
-  expect(await titlesWith(tables, { "espresso-machine": "boost" })).toEqual(["Oak Coffee Table"]);
+  const found = await titlesWith(tables, { "oak-coffee-table": "pin" });
+  expect(found[0]).toBe("Oak Coffee Table");
+  expect(found.filter((title) => !title.endsWith("Coffee Table"))).toEqual([]);
   const cheapFirst = await titlesWith("q=coffee&sort=price_asc", { "espresso-machine": "hide" });
   expect(cheapFirst[0]).toBe("Coffee Beans Dark Roast 1 kg");
-  expect(cheapFirst.at(-1)).toBe("Oak Coffee Table");
+  expect(cheapFirst.at(-1)).toMatch(/Coffee Table$/);
+  expect(cheapFirst).not.toContain("Espresso Machine");
   const couches = await titlesWith("q=couch", { "corner-sofa-bed": "pin" });
   expect(couches).toContain("Velvet Sofa 3 Seater");
 });
