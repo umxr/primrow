@@ -251,6 +251,29 @@ const FORMS = `
   mag
   Maler Malern
   malen
+  mal
+  Topf Töpfe Töpfen
+  töpfern
+  Rauch
+  räuchern
+  Schweiß
+  schweißen
+  Putz
+  putzen
+  still stille stilles
+  stillen
+  Nähe
+  nähen
+  fast
+  fasten
+  Umhang Umhänge
+  umhängen
+  Beton
+  betonen
+  Glut
+  Gluten
+  Trauer
+  trauen
   Geländer Geländern
   Gelände
   Rüde Rüden
