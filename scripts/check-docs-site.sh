@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../docs"
 failed=0
 fail() { echo "FAILED: $1"; failed=1; }
 
-for file in icon.svg logo.svg fonts/funnel-display.woff2 fonts/funnel-sans.woff2; do
+for file in icon.svg logo.svg fonts/funnel-display.woff2 fonts/funnel-sans.woff2 assets/js/search-data.json; do
   [ -f "$site/$file" ] || fail "no $file"
 done
 
