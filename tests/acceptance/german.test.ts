@@ -80,6 +80,10 @@ const SENTENCES: TestProduct[] = [
   { title: "Ton weiß", description: "Zum Töpfern." },
   { title: "Umhang grün", description: "" },
   { title: "Rucksack", description: "Auch zum Umhängen." },
+  { title: "Tüte aus Papier", description: "" },
+  { title: "Badesalz", description: "Tut gut, in 5 min fertig. Gar nicht teuer." },
+  { title: "Mine für Stifte", description: "" },
+  { title: "Anhänger Nichte", description: "" },
 ].map((product, index) => ({ id: index + 1, ...product }));
 /** In English, these types are different words. In German, they have the same form. */
 const ENGLISH: TestProduct[] = [
@@ -257,6 +261,10 @@ it("does not find a product only because a usual word ends with the same letters
     ["töpfern", [47]],
     ["umhang", [48]],
     ["umhängen", [49]],
+    ["tüten", [50]],
+    ["minen", [52]],
+    ["nichte", [53]],
+    ["garen", []],
     ["spiel", []],
   ] as const) {
     const { products, partial } = await sentences.get("search", { q, locale: "de" });
