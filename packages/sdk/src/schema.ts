@@ -591,6 +591,8 @@ export interface paths {
                     };
                     /** @description The products on each page. page * limit can be 10000 at most */
                     limit?: number;
+                    /** @description Tells that all shoppers can see this page, so it is not in an editor or a preview. Primrow remembers the first good answer of a public key to such a page, and nothing about the shopper */
+                    live?: "true";
                     /** @description The language. A text without a translation is in the default language */
                     locale: string;
                     /** @description The ID of the market, if you know it. Send "country" or "market", and not both */
@@ -2747,6 +2749,8 @@ export interface paths {
                     };
                     /** @description The products on each page. page * limit can be 10000 at most */
                     limit?: number;
+                    /** @description Tells that all shoppers can see this page, so it is not in an editor or a preview. Primrow remembers the first good answer of a public key to such a page, and nothing about the shopper */
+                    live?: "true";
                     /** @description The language. A text without a translation is in the default language */
                     locale: string;
                     /** @description The ID of the market, if you know it. Send "country" or "market", and not both */

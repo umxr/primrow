@@ -8,7 +8,9 @@ afterEach(() => void vi.useRealTimers());
 
 const newKey = () => `pk_${randomBytes(24).toString("base64url")}`;
 const key = newKey();
-const owner: KeyOwner = { id: "1", type: "public", storeId: "store" as StoreId };
+const owner: KeyOwner = {
+  ...{ id: "1", type: "public", storeId: "store" as StoreId, isLive: false },
+};
 
 /** A database with one key. */
 function start() {

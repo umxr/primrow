@@ -8,12 +8,16 @@ The folder `extensions/storefront` has two blocks for a Shopify theme. One shows
 
 1. Set `PUBLIC_URL` to the address of your server, such as `https://search.example.com`. The browsers of the shoppers must be able to use this address. Start the server again.
 2. Deploy the app, as in [Use your own app](shopify.md#use-your-own-app). This also deploys the blocks.
-3. Open the app in the Shopify admin, then open **Primrow in your Shopify theme**. Click **Add the products to the search page**. The theme editor opens with the block **Products and filters**. Hide the product list of the theme there, and save. Do the same with the link for the collection pages.
+3. Open the app in the Shopify admin. The list **First steps** shows what is complete. Open **Primrow in your Shopify theme**. Click **Add the products to the search page**. The theme editor opens with the block **Products and filters**. Hide the product list of the theme there, and save. Do the same with the link for the collection pages.
 4. Click **Turn on the search suggestions**, and save in the theme editor. The search field of the theme then shows products while the shopper writes. Turn off the search suggestions of the theme, if it has them.
+
+5. Open the search page of your shop one time. The step **Show Primrow to your shoppers** is then complete.
 
 The links open the theme that your shoppers see. Each click on a link for the products adds one more block. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.
 
 The server connects the blocks approximately 5 minutes after the import of the catalog. It makes a public key with the name `Theme` and writes it into a metafield of the app, together with `PUBLIC_URL`. A store can have 50 keys, so delete one if the store has no space for this key. The app shows the state of the connection.
+
+The step **Show Primrow to your shoppers** is complete after the first page of products that Primrow gives to your published theme. A page in the theme editor or in a preview does not count. The blocks tell this with `live=true` in the address of the search, also without the consent of the shopper. The server saves only the time of the first one, with the key of the theme, and nothing about the shopper. Did you deploy the app with an older version of Primrow? Deploy it again, because the old blocks do not send `live=true`.
 
 When you change `PUBLIC_URL` or delete the key, the server corrects the connection in approximately 5 minutes, or 5 minutes after the end of an active import. When the old address or the old key does not operate, the shoppers see the products of Shopify until then.
 

@@ -7,6 +7,7 @@ import { fillProduct, translate } from "./primrow-product.js";
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
 /** @typedef {import("./primrow-api.js").Search} Search */
 /** @typedef {import("./primrow-api.js").Click} Click */
+/** @typedef {import("./primrow-events.js").Shopify} Shopify */
 
 /** Primrow gives the first 10,000 products of a list, and no page after them. */
 const MAX_PRODUCTS = 10_000;
@@ -15,6 +16,16 @@ const LEAVE_MS = 5000;
 
 /** The address without the part after "#", because that part does not change the products. */
 const here = () => location.pathname + location.search;
+
+/**
+ * Tells if all shoppers can see this page. The app then tells the merchant that Primrow is live. A page
+ * in the theme editor, or with a theme that nobody published, is only for the merchant.
+ */
+function isLive() {
+  const { Shopify } = /** @type {{ Shopify?: Shopify }} */ (window);
+  if (!Shopify || Shopify.designMode || Shopify.visualPreviewMode) return false;
+  return (Shopify.theme?.role ?? "main") === "main";
+}
 
 /** The card of a theme can also have other links. */
 const PRODUCT_LINK = "a[data-field=link]";
@@ -143,6 +154,7 @@ export class PrimrowResults extends HTMLElement {
     }
     // Each count makes the search slower.
     if (this.piece("filters")) parameters.push(["count", "store"]);
+    if (isLive()) parameters.push(["live", "true"]);
     const path = collection ? `collections/${encodeURIComponent(collection)}/products` : "search";
     this.setAttribute("aria-busy", "true");
     // The shopper must not wait for a server that does not answer.

@@ -31,7 +31,7 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 4. Run `shopify app deploy --config <name>`.
 5. In the [Dev Dashboard](https://dev.shopify.com/dashboard), go to **Apps**, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Without it, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
 6. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again. If the store is not in your Shopify organization, also add the public IP address of your server to the IP allowlist of the app.
-7. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store and the import of the catalog.
+7. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list goes away when the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
 
 Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, the order of the collections needs the optional scope `write_products`, the count of the orders needs the optional scopes `write_pixels` and `read_customer_events`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
 

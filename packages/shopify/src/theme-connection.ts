@@ -18,10 +18,17 @@ const WRITE = `mutation ($metafields: [MetafieldsSetInput!]!) {
 }`;
 
 /**
- * `waiting`: the next comparison with Shopify makes the connection. `no_address`: the server does not
+ * `live`: the shoppers got products through the connection. `connected`: the theme can use the server,
+ * but nobody knows if the merchant added the blocks. `waiting`: the next comparison with Shopify makes the connection. `no_address`: the server does not
  * know its public address. `too_many_keys`: the store has no space for the key of the theme.
  */
-export const THEME_STATES = ["connected", "waiting", "no_address", "too_many_keys"] as const;
+export const THEME_STATES = [
+  "live",
+  "connected",
+  "waiting",
+  "no_address",
+  "too_many_keys",
+] as const;
 export type ThemeState = (typeof THEME_STATES)[number];
 
 interface Installed {
@@ -59,10 +66,13 @@ export async function readConnection(graphql: Graphql, { keys, storeId, url }: C
 /** Changes nothing. */
 export async function readThemeState(
   graphql: Graphql,
-  options: ConnectionOptions,
+  options: ConnectionOptions & { keys: Pick<Keys, "findOwner"> },
 ): Promise<ThemeState> {
   const { present, isCorrect, hasSpace } = await readConnection(graphql, options);
-  if (isCorrect) return "connected";
+  if (isCorrect) {
+    const owner = await options.keys.findOwner(present?.key ?? "");
+    return owner?.isLive ? "live" : "connected";
+  }
   return present || hasSpace ? "waiting" : "too_many_keys";
 }
 

@@ -8,6 +8,8 @@ import { Connection, VISIT } from "./primrow-api.js";
  *
  * @typedef {object} Shopify
  * @property {boolean} [designMode] The page is in the theme editor.
+ * @property {boolean} [visualPreviewMode] The page is a picture of a block in the theme editor.
+ * @property {{ role?: string }} [theme] Shopify does not document it. The shoppers see the role "main".
  * @property {{ analyticsProcessingAllowed(): boolean }} [customerPrivacy]
  * @property {(features: { name: string, version: string }[], done: () => void) => void} [loadFeatures]
  */
