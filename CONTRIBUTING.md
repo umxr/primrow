@@ -31,7 +31,7 @@ Some rules of the code are not usual:
 - Logs have only IDs, counts and error messages.
 - Documentation uses short sentences with the active voice, because many readers are not native English speakers.
 
-[CLAUDE.md](CLAUDE.md) has the full list, with the reasons. It is for agents and for people.
+[AGENTS.md](AGENTS.md) has the other rules, with the reasons. It is for agents and for people.
 
 ## Licence
 
