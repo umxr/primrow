@@ -6,6 +6,7 @@
       "**",
       "!pnpm-lock.yaml",
       "!assets",
+      "!docs/404.html",
       "!.claude/skills/pstack",
       "!packages/sdk/src/schema.ts"
     ]

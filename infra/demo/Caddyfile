@@ -14,9 +14,6 @@
 
 # Caddy gets the certificates itself, and writes the address of the visitor into X-Forwarded-For.
 {$PRIMROW_DOMAIN} {
-	# Until the domain has a home page. A browser does not keep this redirect.
-	redir / /demo 302
-
 	@demo path /demo /demo/*
 	handle @demo {
 		reverse_proxy demo:3001
@@ -37,7 +34,16 @@
 		}
 	}
 
-	# Without it, Caddy gives an empty page with the status 200.
+	root /srv/site
+	@page file {path}index.html {path}
+	handle @page {
+		header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+		# The names of the files stay the same after a change.
+		header Cache-Control no-cache
+		file_server
+	}
+	# Without it, Caddy gives an empty page with the status 200. With handle_errors, the log loses the
+	# errors of the demo.
 	handle {
 		respond "This page does not exist." 404
 	}

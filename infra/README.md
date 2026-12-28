@@ -6,7 +6,7 @@ All parts are below one domain:
 
 | Address            | Content                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------- |
-| `example.com`      | The home page. Until there is one, it goes to the demo                                                  |
+| `example.com`      | The home page, from the folder `site/`                                                                  |
 | `example.com/demo` | The demo                                                                                                |
 | `example.com/docs` | The documentation of Primrow. It comes from GitHub Pages, so a new text needs no release of this server |
 | `api.example.com`  | Primrow: the API and the admin portal                                                                   |
