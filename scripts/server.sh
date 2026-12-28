@@ -129,8 +129,17 @@ old_code() {
 # A checkout that stops, for example because the disk is full, leaves half of the files. $state.patch has
 # the changes that a person made in the files of Primrow before the update.
 old_files() {
+  local late
+  late="$state-$(date +%F-%H%M%S).patch"
+  git diff-index --binary --patch HEAD >"$late"
+  if [ ! -s "$late" ] || cmp -s "$late" "$state.patch"; then
+    rm "$late"
+  else
+    echo "The files of Primrow changed during the update. Their changes are now only in $late"
+  fi
   git checkout --quiet --force --detach "$old"
-  if [ -s "$state.patch" ]; then git apply "$state.patch"; fi
+  # With --index, the next try can remove a new file of the person before it brings it back.
+  if [ -s "$state.patch" ]; then git apply --index "$state.patch"; fi
 }
 # The images that a version builds. The others have a version after a colon.
 built() { docker compose config --images | grep -v :; }

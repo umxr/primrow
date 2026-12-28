@@ -185,6 +185,10 @@ printf '#!/bin/sh\ncase "$*" in *pg_dump*) %s compose ps --services --status run
 chmod +x "$place/bin/docker"
 # The tools of Shopify write into files of the clone.
 echo "own change" >>README.md
+echo "own file" >own.toml
+git add own.toml
+files() { git diff HEAD --stat | cat; }
+files_before="$(files)"
 PATH="$place/bin:$PATH" scripts/server.sh update
 expect "an update gets the newest version" "$second" "$(version)"
 expect "no merchant can change data after the copy" "postgres" "$(grep -E 'postgres|server' "$place/running")"
@@ -216,9 +220,7 @@ publish "no script" >/dev/null
 refuses "a version without this script" "is too old for this command" other
 refuses "an unknown version" "The version 1234567 does not exist" 1234567
 origin checkout --quiet main
-files() { git diff HEAD --stat | cat && git status --short; }
-files_before="$(files)"
-expect "the change of the owner stays" " M README.md" "$(git status --short)"
+expect "the two changes of the owner stay" "2 $files_before" "$(git diff HEAD --name-only | count) $(files)"
 # The disk is full, so Git stops after the first files.
 git_real="$(command -v git)"
 printf '#!/bin/sh\ncase "$*" in "checkout --quiet --detach "*) echo half >compose.yaml; exit 1 ;; *) exec %s "$@" ;; esac\n' "$git_real" >"$place/bin/git"
@@ -296,7 +298,10 @@ expect "a version that does not start cannot stay" no "$(PRIMROW_WAIT=5 yes_if s
 # The first way back stopped in the middle of the files, and a person deleted the images to get space.
 git show "$second:apps/server/src/main.ts" >apps/server/src/main.ts
 docker rmi "$project-server:before" >/dev/null
-PRIMROW_COPIES=/dev/null/none scripts/server.sh back
+echo "late change" >>shopify.app.toml
+shown="$(PRIMROW_COPIES=/dev/null/none scripts/server.sh back)"
+late="$(sed -n 's/^The files of Primrow changed.* only in //p' <<<"$shown")"
+expect "a change from the time of the update is not lost" yes "$(yes_if grep "late change" "$late")"
 expect "all files are as before" "$files_before" "$(files)"
 expect "the server has its old version again" "$second" "$(version)"
 expect "the server has its old data again" "$data_second" "$(data)"
@@ -304,7 +309,7 @@ expect "the data from after the update is not lost" "primrow primrow_replaced" "
 sql "drop database primrow_replaced"
 scripts/server.sh update
 expect "then it gets the good version" "$fourth" "$(version)"
-expect "the change of the owner stays" " M README.md" "$(git status --short)"
+expect "the changes of the owner stay" "$files_before" "$(files)"
 expect "after a good update, the newest 14 copies stay" 14 "$(copies | count)"
 expect "the data of the merchant is complete" 2 "$(sql "select count(*) from api_key")"
 expect "the good version finds the same products" "$products_before" "$(products)"
