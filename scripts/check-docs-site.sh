@@ -16,7 +16,7 @@ grep -q "'/docs/assets/js/search-data.json'" "$site/assets/js/just-the-docs.js" 
   fail "the search looks for its data in a wrong place"
 url="$(sed -n 's/^url: *//p' _config.yml)"
 
-# Without it, a visitor gets the page of GitHub.
+# Without it, a visitor gets an empty page.
 grep -q 'id="search-input"' "$site/404.html" || fail "no own page for an unknown address"
 if grep -q '/404.html' "$site/index.html" "$site/assets/js/search-data.json"; then
   fail "the page for an unknown address is in the menu or in the search"

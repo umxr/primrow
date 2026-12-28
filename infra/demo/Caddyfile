@@ -31,6 +31,10 @@
 				pass_thru
 			}
 			rewrite * /404.html
+			# Safari asks if its copy of this page is current. The answer "yes" has no page, and with the
+			# status 404 Safari shows nothing.
+			request_header -If-None-Match
+			request_header -If-Modified-Since
 			file_server {
 				status 404
 			}
