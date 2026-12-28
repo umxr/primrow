@@ -1,40 +1,19 @@
 // UMA-368: a visitor of the home page understands what Primrow does, and tries it immediately.
 import { readFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { extname } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startBrowser } from "./browser.ts";
+import { startSite } from "./site-server.ts";
 
-const SITE = new URL("../../site/", import.meta.url);
-const TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css",
-  ".js": "text/javascript",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".woff2": "font/woff2",
-};
 const WAIT = { timeout: 5000 };
 
-let server: Server;
+let site: Awaited<ReturnType<typeof startSite>>;
 let browser: Browser;
-let url: string;
 beforeAll(async () => {
-  server = createServer(async (request, answer) => {
-    const path = new URL(request.url ?? "", "http://x").pathname.slice(1) || "index.html";
-    const file = await readFile(new URL(path, SITE)).catch(() => undefined);
-    answer.writeHead(file ? 200 : 404, { "content-type": TYPES[extname(path)] ?? "text/plain" });
-    answer.end(file);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  browser = await startBrowser();
-}, 60_000);
+  [site, browser] = await Promise.all([startSite(), startBrowser()]);
+}, 120_000);
 afterAll(async () => {
-  await browser?.close();
-  server?.close();
+  await Promise.all([site?.stop(), browser?.close()]);
 });
 
 let context: BrowserContext;
@@ -47,7 +26,7 @@ async function open(options: Parameters<Browser["newContext"]>[0] = {}) {
   page.setDefaultTimeout(WAIT.timeout);
   page.on("pageerror", (error) => faults.push(error.message));
   page.on("response", (one) => one.status() >= 400 && faults.push(one.url()));
-  await page.goto(url, { waitUntil: "networkidle" });
+  await page.goto(site.url, { waitUntil: "networkidle" });
 }
 beforeEach(async () => {
   faults = [];
@@ -214,7 +193,7 @@ it("asks no other company for files, and is small", async () => {
     answers.push({ origin: new URL(one.url()).origin, size: body.length });
   });
   await page.reload({ waitUntil: "networkidle" });
-  expect(new Set(answers.map(({ origin }) => `${origin}/`))).toEqual(new Set([url]));
+  expect(new Set(answers.map(({ origin }) => `${origin}/`))).toEqual(new Set([site.url]));
   expect(answers.reduce((sum, { size }) => sum + size, 0)).toBeLessThan(100_000);
 });
 
@@ -236,7 +215,7 @@ it("gives a shared link a title, a text and a large picture", async () => {
   expect(await tag("twitter:card")).toBe("summary_large_image");
   const picture = new URL((await tag("og:image")) ?? "");
   expect(picture.origin).toBe("https://primrow.com");
-  const file = await readFile(new URL(picture.pathname.slice(1), SITE));
+  const file = await readFile(new URL(picture.pathname.slice(1), site.folder));
   // The first part of a PNG has its width and its height.
   expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([1200, 630]);
 });
