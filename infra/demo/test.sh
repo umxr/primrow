@@ -45,14 +45,17 @@ rm .env
 infra/demo/start.sh
 # The demo reads the certificate of Caddy only at its start.
 docker compose restart --timeout 5 demo
-port="$(docker compose port caddy 443)" port="${port##*:}"
 # The content, the status, or the address of a redirect.
 get() { curl -sk --max-time 10 --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" "${@:3}"; }
 status() { get "$@" -o /dev/null -w '%{http_code}'; }
 goes_to() { get "$@" -o /dev/null -w '%{http_code} %{redirect_url}' | sed "s/:$port//"; }
 # Not `get | grep -q`: grep stops at the first match, and the pipe then fails when curl still writes.
 finds_coffee() { [[ "$(get primrow.internal '/demo/search?q=coffee')" == *oak-coffee-table* ]] && echo yes || echo no; }
-wait_for_coffee() { for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return; sleep 1; done; }
+# A start can make a new container for Caddy, and Docker then selects a different port.
+wait_for_coffee() {
+  port="$(docker compose port caddy 443)" port="${port##*:}"
+  for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return; sleep 1; done
+}
 
 wait_for_coffee
 expect "the demo searches" yes "$(finds_coffee)"
