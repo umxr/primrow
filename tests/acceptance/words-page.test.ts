@@ -464,6 +464,8 @@ it("removes one entry with a double click, and not the entry that takes its plac
   }));
   await shop.save({ synonyms });
   await open(shop);
+  // The mouse does not scroll, and each entry must be in the window.
+  await page.setViewportSize({ width: 1280, height: 1400 });
   const box = await button("Remove: hat = cap").boundingBox();
   if (!box) throw new Error("The button is not on the page");
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
