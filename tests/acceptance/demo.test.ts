@@ -47,6 +47,7 @@ beforeAll(async () => {
     NODE_ENV: "production",
     PORT: String(port),
     VITE_PRIMROW_URL: primrow.url,
+    VITE_DEMO_URL: "https://demo.example.com",
     TRUSTED_PROXIES: "1",
     ...settings,
   };
@@ -131,6 +132,32 @@ it("leads a new visitor from the first page to a search", async () => {
   ] as const) {
     const link = page.getByRole("link", { name });
     expect(await link.getAttribute("href")).toContain(address);
+  }
+});
+
+it("finds only sofas for a couch, because the first page suggests this search", async () => {
+  await go("/search?q=couch");
+  expect((await titlesOf(page)).toSorted()).toEqual(["Corner Sofa Bed", "Velvet Sofa 3 Seater"]);
+});
+
+// X, Slack and LinkedIn read only the first answer of the server, and need the full address.
+it("gives a shared link a title, a text and a large picture", async () => {
+  for (const path of ["/", "/search?q=coffee", "/products/linen-shirt"]) {
+    const html = await (await fetch(url + path)).text();
+    const tag = (name: string) =>
+      html.match(new RegExp(`<meta (?:property|name)="${name}" content="([^"]+)"`))?.[1];
+    expect(tag("og:title"), path).toContain("Primrow");
+    expect(tag("og:description"), path).toContain("open source");
+    expect(tag("twitter:card"), path).toBe("summary_large_image");
+    const picture = new URL(tag("og:image") ?? "");
+    expect(picture.origin, path).toBe("https://demo.example.com");
+
+    const answer = await fetch(url + picture.pathname);
+    expect(answer.headers.get("content-type")).toBe("image/png");
+    const file = Buffer.from(await answer.arrayBuffer());
+    // The first part of a PNG has its width and its height.
+    expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([1200, 630]);
+    expect(file.length).toBeLessThan(300_000);
   }
 });
 
