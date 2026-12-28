@@ -233,6 +233,8 @@ describe("a compound word", () => {
     ["Allzweckmesser", "allzweck", "messer"],
     ["Spardosen", "spar", "dosen"],
     ["Salatteller", "salat", "teller"],
+    ["Regencapes", "regen", "capes"],
+    ["Basecaps", "base", "caps"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });
@@ -249,6 +251,7 @@ describe("a compound word", () => {
     ...["Black", "Komitee", "Kakteen", "Mangold", "Metamorphosen", "Geschwindigkeitsmesser"],
     ...["Powerbank", "Datenbank", "Steckdose", "Fernglas", "Zahnseide", "Kernbuche", "Madeleine"],
     ...["Maschinenwäsche", "Handwäsche", "einrühren", "unterrühren"],
+    ...["Landscape", "Handicap"],
   ])("%s has no head", (word) => {
     expect(splitCompound(word, "de")).toBeUndefined();
   });
