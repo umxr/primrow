@@ -45,46 +45,48 @@ const HEADS = normalWords(`
 `);
 /** The end of many other words, such as "praktisch" or "Hersteller". It counts only after these parts. */
 const HEADS_AFTER = Object.entries({
-  bank: "bier eck ess fitness flach garten hantel holz küchen park schräg schuh sitz trainings truhen",
+  bank:
+    "bier eck ess fitness flach garten hantel holz klapp küchen metall park polster schlaf schräg " +
+    "schuh sitz trainings truhen werk",
   bier: "craft fass flaschen lager malz schwarz stark weiss weizen",
   buch:
-    "bilder foto gäste hör kinder koch lese mal märchen notiz rezept sach sticker tage taschen " +
-    "vorlese wörter",
+    "back bilder foto gäste hör kinder koch lehr lese mal märchen notiz rezept sach schul skizzen " +
+    "sticker tage taschen vorlese wörter",
   dose:
-    "aufbewahrungs blech brot brotzeit butter frischhalte getränke gewürz kaffee keks konserven " +
-    "lunch pillen schmuck snack tee vorrats zucker",
+    "aufbewahrungs blech brot brotzeit butter frischhalte getränke gewürz glas kaffee keks " +
+    "konserven lunch metall pillen schmuck snack spar tee vorrats zucker",
   glas:
-    "bier champagner cocktail einmach gin honig latte likör longdrink marmeladen martini schnaps " +
-    "sekt tee trink vorrats wasser weck wein weiss whiskey whisky",
-  helm: "bau fahrrad jet kinder kletter motorrad reit roller schutz skater ski snowboard",
-  lack: "acryl auto bunt holz klar möbel nagel sprüh",
-  leine: "flexi führ hunde lauf schlepp wäsche zelt",
+    "bier champagner cocktail dessert einmach gewürz gin honig kaffee kristall latte likör longdrink " +
+    "marmeladen martini saft schnaps sekt tee trink vorrats wasser weck wein weiss whiskey whisky",
+  helm: "bau fahrrad integral jet kinder klapp kletter motorrad reit roller schutz skater ski snowboard",
+  lack: "acryl auto bunt gel haar holz klar möbel nagel sprüh",
+  leine: "flexi führ hunde lauf leder schlepp wäsche zelt",
   licht: "fahrrad nacht rück stand tee",
   messer:
-    "brot butter chef damast filet fleisch gemüse jagd käse klapp koch küchen outdoor rasier " +
-    "santoku schäl steak tafel taschen teppich tranchier",
+    "allzweck brot butter chef cutter damast filet fleisch gemüse jagd käse keramik klapp koch " +
+    "kräuter küchen obst outdoor rasier santoku schäl steak tafel taschen teppich tranchier universal",
   nuss: "cashew erd hasel kokos macadamia muskat para pekan wal",
   öl: "argan baby bart duft haar kokos körper lein massage oliven pflege raps rosen sonnenblumen",
   rad: "drei fahr lauf motor renn",
   ring:
-    "damen diamant dichtungs edelstahl ehe finger freundschafts gold herren memoire partner perlen " +
-    "schlüssel schwimm siegel silber solitär titan trau verlobungs zehen",
+    "damen diamant dichtungs edelstahl ehe finger freundschafts gold herren memoire nasen partner " +
+    "perlen rubin saphir schlüssel schwimm servietten siegel silber solitär titan trau verlobungs zehen",
   rot: "blut dunkel feuer hell kirsch korallen rost rubin wein ziegel",
   seide: "chiffon kunst maulbeer natur roh satin wild",
   stahl: "carbon damast edel feder kohlenstoff werkzeug",
   tee:
-    "eis fenchel früchte grün hagebutten ingwer kamillen kräuter matcha minz oolong pfefferminz " +
-    "rooibos schwarz weiss",
+    "bio brennnessel eis fenchel früchte grün hagebutten ingwer jasmin kamillen kräuter mate matcha " +
+    "minz oolong pfefferminz rooibos rotbusch salbei schwarz weiss",
   teller:
-    "brot dessert dinner ess frühstücks glas grill kinder kompott kuchen pasta pizza platz " +
-    "porzellan servier speise suppen unter",
+    "brot dessert dinner ess frühstücks glas grill holz kinder kompott kuchen papp pasta pizza " +
+    "platz porzellan salat servier speise suppen torten unter",
   tisch:
     "arbeits beistell bistro buchen camping couch eck eichen ess garten glas holz kiefern klapp " +
     "konsolen küchen marmor metall nacht nussbaum schmink schreib steh teak wickel wohnzimmer",
   top: "bikini crop lauf sport tank yoga",
   zelt:
-    "camping dach familien festival iglu kinder kuppel party pavillon spiel strand trekking tunnel " +
-    "wurf",
+    "camping dach falt familien festival garten iglu kinder kuppel party pavillon spiel strand tipi " +
+    "trekking tunnel vor wurf",
 })
   // The head comes before the check of the first part, because the engine can then stop at one letter.
   .map(([head, parts]) => [normalOf(head), normalWords(parts).join("|")])
@@ -99,10 +101,11 @@ const OWN_WORDS = normalWords(`
   unterhemd unterhose
   barock beispiel brocken etikett frottee gebühr jackett krokett parkett pauschal plakett schlicht
   schmutz schwein schweiss trocken vereinzelt
-  anrühr aufruhr bankette berühr buttercreme diskette ebenbild eiscreme erscheinungsbild farbenspiel
-  farbspiel herrühr kakerlake leitbild mangold metamorphose nordweste nudelholz scherbett schauspiel
+  anrühr aufruhr bankette berühr buttercreme diskette durchrühr ebenbild einrühr eiscreme
+  erscheinungsbild farbenspiel farbspiel herrühr kakerlake leitbild mangold metamorphose nordweste nudelholz scherbett schauspiel
   schriftbild sinnbild sorbett spieler stahlwolle streichholz südweste torhüter türdrücker überdecke
-  umrühr verrühr verstopf wechselspiel
+  umrühr unterrühr verrühr verstopf wechselspiel
+  buntwäsche feinwäsche handwäsche kochwäsche maschinenwäsche schonwäsche vorwäsche
 `);
 /** With one of these at its start, a word such as "verriegeln" or "abzudecken" tells what a person does. */
 const VERB_START =
@@ -133,14 +136,36 @@ export const PLURAL_S = "^(?!.*(?:glas|gras)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee)
 export const DATIVE_N = "(el)n$";
 const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DATIVE_N, "u")];
 
+/**
+ * The stemmer removes "-er", as in "roter", and then a "Halter" is equal to "halten", and a "Roller" to
+ * a "Rolle". A noun that has the letters of an adjective is not in this list: a shopper writes
+ * "Wärmer" as "warmer" too, and a "Locher" as "Löcher".
+ */
+const NOUNS_WITH_ER = normalWords(`
+  anhänger binder blender bohrer boxer brenner dämpfer drucker entsafter füller halter hänger heber
+  heizer keller kicker kleber kocher kopierer kühler läufer leiter leuchter löscher lüfter messer mischer mixer
+  öffner ordner rasierer rechner reiniger roller röster rührer sauger schäler schalter scanner schieber
+  schläger schleifer schneider schreiber sender speicher spender spieler ständer stecker sticker
+  strahler taucher toaster träger trockner verdampfer verteiler wecker wischer zähler zerkleinerer
+  zerstäuber
+`);
+/**
+ * Usual verbs of a description whose noun is a different thing, such as "Wäsche", "Sitz" or "Fass". A
+ * verb that is equal to the plural of its noun, such as "liegen", is not in this list, because a
+ * search for "Liegen" must find a "Liege".
+ */
+const VERBS = normalWords(
+  "fassen kleiden rahmen reifen rösten sieben sitzen spülen sticken tanken waschen weben",
+);
+
 /** Words for which the stemmer has a wrong rule. They have the form that the rules above give. */
 const IRREGULAR = [
-  // These are not the same words as "kann", "kochen", "messen", "drucken", "spielen", "wollen", "matt" and "West".
+  ...NOUNS_WITH_ER.map((noun) => `${noun}, ${noun}n => ${noun}`),
+  ...VERBS.map((verb) => `${verb} => ${verb}`),
+  // These are not the same words as "kann", "wann", "weit", "wollen", "matt" and "West".
   "kanne, kannen => kanne",
-  "kocher, kochern => kocher",
-  "messer, messern => messer",
-  "drucker, druckern => drucker",
-  "spieler, spielern => spieler",
+  "wanne, wannen => wanne",
+  "weitere, weiteren, weiterem, weiterer, weiteres => weitere",
   "woll, wolle => wolle",
   "matte, matten => matte",
   "weste, westen => weste",
@@ -148,7 +173,13 @@ const IRREGULAR = [
   "leder => leder",
   "leinen => leinen",
   "poster => poster",
+  // "Reis", "Eis", "Tablett", "Watt", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
+  "eisen => eisen",
+  "tablette, tabletten => tablette",
+  "watte => watte",
+  "kohle, kohlen => kohle",
+  "spaten => spaten",
   "schale, schalen => schale",
   "boots => boots",
   "bus, busse, bussen => bus",
