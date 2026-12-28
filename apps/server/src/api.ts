@@ -740,6 +740,8 @@ export function addApi(
   );
   const drafts = new Map<StoreId, ActiveRules>();
   const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
+  /** A small request does not wait for the large ones. */
+  const smallTurns = createTurns({ total: 8, perStore: 4, perClient: 4 }, MAX_LARGE_WAIT_MS);
   const limitRequests = createRateLimiter(RATE);
   /** The events must not use the requests that the searches need. */
   const limitEventRequests = createRateLimiter(RATE);
@@ -1075,20 +1077,23 @@ export function addApi(
   }
 
   /** Must be behind `allow`, which reads the body. */
-  const takeTurnAbove = (bytes: number) =>
+  const takeTurn = (turnsFor: (bytes: number) => Turns | undefined) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
       // The handler tells the client about a broken body.
       const body = await c.req.arrayBuffer().catch(() => undefined);
-      if (!body || body.byteLength <= bytes) return next();
+      const line = body?.byteLength && turnsFor(body.byteLength);
+      if (!line) return next();
       const { storeId, id: client } = c.var.caller;
       try {
-        return await largeTurns.take({ storeId, client }, next);
+        return await line.take({ storeId, client }, next);
       } catch (error) {
-        if (error instanceof NoTurnError) return refuseTurn(c, error, "large requests");
+        if (error instanceof NoTurnError)
+          return refuseTurn(c, error, line === largeTurns ? "large requests" : "requests");
         throw error;
       }
     });
-  const takeTurnWhenLarge = takeTurnAbove(MAX_SMALL_REQUEST_BYTES);
+  const isLarge = (bytes: number) => bytes > MAX_SMALL_REQUEST_BYTES;
+  const takeTurnWhenLarge = takeTurn((bytes) => (isLarge(bytes) ? largeTurns : undefined));
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
@@ -1249,7 +1254,12 @@ export function addApi(
       summary: "Search with rules that nobody saved",
       description: `Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. ${FILTER_RULES}`,
       security: merchantSecurity,
-      middleware: [allowMerchants, takeTurnWhenLarge, readFilters] as const,
+      // Also a small set of rules needs much memory after its activation.
+      middleware: [
+        allowMerchants,
+        takeTurn((bytes) => (isLarge(bytes) ? largeTurns : smallTurns)),
+        readFilters,
+      ] as const,
       parameters: filterParameters,
       request: {
         query: SearchPreviewParameters,
@@ -1514,7 +1524,7 @@ export function addApi(
         "Tells for each entry if you can add it to the lists of the draft. The server does not keep the entries, and the draft stays. The answer has the order of the request.",
       security: merchantSecurity,
       // Also one entry needs the full draft in memory. Many of them together stopped the server.
-      middleware: [allowMerchants, takeTurnAbove(0)] as const,
+      middleware: [allowMerchants, takeTurn(() => largeTurns)] as const,
       request: { body: { content: content(NewEntries), required: true } },
       responses: {
         200: {
