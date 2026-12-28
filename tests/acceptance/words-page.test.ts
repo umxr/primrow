@@ -477,6 +477,18 @@ it("removes one entry with a double click, and not the entry that takes its plac
   expect((await shop.draft()).synonyms).toEqual([synonyms[0], synonyms[2]]);
 });
 
+it("does not publish with the end of a double click on a different button", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  // The page becomes shorter after "Remove", and "Publish" can come below the mouse.
+  await button("Publish").dispatchEvent("click", { detail: 2 });
+  await sleep(300);
+  expect((await shop.draft()).published).toBe(false);
+  await button("Publish").dblclick();
+  await vi.waitFor(async () => expect((await shop.draft()).published).toBe(true), WAIT);
+});
+
 it("removes the correct one of two entries with the same text on the page", async () => {
   const shop = await newShop();
   const [first, second] = [{ words: ["a = b", "c"] }, { words: ["a", "b = c"] }];
