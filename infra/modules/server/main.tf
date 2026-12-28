@@ -5,7 +5,8 @@ locals {
 }
 
 resource "aws_lightsail_instance" "server" {
-  name              = var.name
+  # All Lightsail resources of a region share one set of names, and the address has `var.name`.
+  name              = "${var.name}-server"
   availability_zone = var.zone
   blueprint_id      = "ubuntu_24_04"
   bundle_id         = var.size

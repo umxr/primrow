@@ -1,5 +1,5 @@
 variable "name" {
-  description = "The name of the server in AWS."
+  description = "The name of the address and the alert in AWS. The server gets the same name with -server."
   type        = string
 }
 
