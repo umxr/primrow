@@ -13,6 +13,9 @@ stop() {
 [ -n "${PRIMROW_DOMAIN:-}" ] || unset PRIMROW_DOMAIN
 known=""
 if [ -e .env ]; then known="$(sed -n 's/^PRIMROW_DOMAIN=//p' .env | tail -n 1 | tr -d "\"'")"; fi
+if [ -e .env ] && [ -z "$known" ]; then
+  stop "The file .env has no PRIMROW_DOMAIN. Add it, and set PUBLIC_URL to https://api.<your domain>."
+fi
 if [ -n "$known" ] && [ "${PRIMROW_DOMAIN:-$known}" != "$known" ]; then
   stop "This server has the domain $known. To change it, change PRIMROW_DOMAIN and PUBLIC_URL in .env, and the DNS records."
 fi

@@ -27,9 +27,13 @@
 		rewrite * /primrow{uri}
 		reverse_proxy {$DOCS_SERVER} {
 			header_up Host {upstream_hostport}
-			# A different company runs this server, and it does not need to know the visitor.
+			# A different company runs this server, and it does not need to know the visitor. The address
+			# of the last page can have the words of a search.
 			header_up -X-Forwarded-For
 			header_up -Cookie
+			header_up -Referer
+			# GitHub sends /docs/assets to /primrow/assets/ on its own domain.
+			header_down Location ^https?://[^/]+/primrow/ /docs/
 		}
 	}
 
