@@ -121,6 +121,8 @@ It replaces the present database, and saves it as a new copy first. If it cannot
 docker compose exec postgres dropdb -U primrow primrow_replaced
 ```
 
+It refuses a copy from a newer version of Primrow, because an older version does not know its tables. Update first.
+
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
 Try this one time before you need it.

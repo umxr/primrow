@@ -85,6 +85,16 @@ remove_old_copies() {
     while read -r old; do [ "$old" = "$copy" ] || rm -f "$old" || true; done
 }
 
+# An older version would start with a newer database, and write wrong data without an error. The table
+# migration has the names of the files that changed the database $1.
+knows_all_changes() {
+  local names name
+  names="$(database psql -U primrow -d "$1" -qAtc 'select name from migration')" || return 1
+  for name in $names; do
+    [ -n "$(git ls-files "packages/*/migrations/${name##*/}")" ] || return 1
+  done
+}
+
 restore() {
   if [ -e "$state" ]; then stop "First end the update"; fi
   start_database
@@ -97,6 +107,8 @@ restore() {
     reason="PostgreSQL cannot read it into a new database. The cause is above."
   elif ! database psql -U primrow -d primrow_new -qc 'select from migration limit 0'; then
     reason="It is not a copy of Primrow."
+  elif ! knows_all_changes primrow_new; then
+    reason="It is from a newer version of Primrow. Use scripts/server.sh update first."
   fi
   if [ -n "$reason" ]; then
     remove primrow_new
