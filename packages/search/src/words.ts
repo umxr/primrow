@@ -1,4 +1,5 @@
 import type { Locale } from "@primrow/core";
+import { LANGUAGES, languageOf } from "./languages.ts";
 
 const HYPHENS = "\\-\\u2010\\u2011";
 /** One word can have these signs between its parts, such as "t-shirt", "men's" or "16:9". */
@@ -15,19 +16,6 @@ const WORDS = new RegExp(
 );
 /** The check before the first letter keeps the time short for a very long word. */
 const WORDS_WITH_HYPHEN = new RegExp(`(?<!${LETTER})${PART}(?:[${HYPHENS}]${PART})+`, "gv");
-
-/** A search for "no show socks" needs its "no", so "no" and "not" are not in this list. */
-const SMALL_WORDS = new Set(
-  (
-    "a an and are as at be but by for from if in into is it its of on or our such that the their " +
-    "then there these they this to was we will with you your"
-  ).split(" "),
-);
-
-/** A regular expression for the engine and for `isEnglish`. */
-export const ENGLISH = "en([_-].*)?";
-const ENGLISH_ONLY = new RegExp(`^${ENGLISH}$`, "i");
-export const isEnglish = (locale: Locale) => ENGLISH_ONLY.test(locale);
 
 const INVISIBLE = /[\p{Cf}--[\u200c\u200d]]/gv;
 /** Gives each letter with an accent one form. Removes characters such as a soft hyphen from words. */
@@ -79,55 +67,6 @@ export function joinNumber(first: string, second: string): string | undefined {
   return NUMBER_ONLY.test(number) && LETTERS_ONLY.test(letters) ? first + second : undefined;
 }
 
-/** Words whose singular has no rule. The engine and `singularOf` use this list. */
-export const IRREGULAR_WORDS = [
-  "men, mens => man",
-  "women, womens => woman",
-  "children, childrens => child",
-  "feet => foot",
-  "teeth => tooth",
-  "mice => mouse",
-  "scarves => scarf",
-  "knives => knife",
-  "shelves => shelf",
-  "leaves => leaf",
-  "loaves => loaf",
-  "halves => half",
-  "calves => calf",
-  "wolves => wolf",
-  "bus, buses => bus",
-  "gas, gases => gas",
-  "lens, lenses => lens",
-  "canvas, canvases => canvas",
-  // These are not the plural of "short", "tight" and "good".
-  "shorts => shorts",
-  "tights => tights",
-  "goods => goods",
-];
-
-const SINGULARS = new Map(
-  IRREGULAR_WORDS.flatMap((rule) => {
-    const [plurals = "", singular = ""] = rule.split(" => ");
-    return plurals.split(", ").map((plural) => [plural, singular] as const);
-  }),
-);
-
-/**
- * Gives one form for the singular and the plural of an English word in small letters. The form is
- * not always a word. It is only equal for the words that the engine also makes equal.
- */
-function singularOf(word: string): string {
-  const own = word.replace(/'s?$/, "");
-  const irregular = SINGULARS.get(own);
-  if (irregular) return irregular;
-  if (own.length < 3 || /(ss|us)$/.test(own)) return own;
-  return own
-    .replace(/(?<=(ss|x|ch|sh|zz))es$/, "")
-    .replace(/(?<!s)s$/, "")
-    .replace(/(?<=..)ie$/, "y")
-    .replace(/(?<=o|x|ch|sh|zz)e$/, "");
-}
-
 /** The accents of Latin and Greek letters. Other marks are different letters, for example in Hindi. */
 const ACCENTS = /([\p{sc=Latin}\p{sc=Greek}])[\u0300-\u036f]+/gu;
 /** Small letters that the engine also reads as these ones, and that have no accent to remove. */
@@ -145,14 +84,11 @@ const plainLetters = (word: string) =>
 
 /** Two words with the same key are the same word for the engine. */
 export const keysOf = (words: string[], locale: Locale): string[] =>
-  words.map((word) => {
-    const key = plainLetters(withoutHyphens(word));
-    return isEnglish(locale) ? singularOf(key) : key;
-  });
+  words.map((word) => languageOf(locale).keyOf(plainLetters(withoutHyphens(word))));
 
 /**
  * Two texts with the same key are the same text for a rule of the merchant. Capital letters, accents,
- * spaces, signs, hyphens and an English plural make no difference.
+ * spaces, signs and hyphens make no difference, and in a language with rules also a plural.
  */
 export function textKey(text: string, locale: Locale): string {
   const cleaned = clean(text);
@@ -171,14 +107,15 @@ const typeKey = (words: SearchWord[], locale: Locale) =>
 
 /**
  * The keys of a product type. Each shopper can use its name, so they do not depend on the language of
- * the type: the English ones are for shoppers in English, and the last one is for all others.
+ * the type: each language with rules has its own keys, and the last one is for all others.
  */
 export function typeKeysOf(type: string): string[] {
-  // "Slip-On Shoes" is also "slip on shoes", and a search in English does not need the "on".
-  const english = [type, type.replace(HYPHEN, " ")].map((text) =>
-    typeKey(wordsOf(text, "en").needed, "en"),
-  );
-  return [...new Set([...english, typeKey(wordsOf(type, "").needed, "")])];
+  const keys = LANGUAGES.flatMap(({ code, hasMainWord }) => {
+    // "Slip-On Shoes" is also "slip on shoes", and a search in English does not need the "on".
+    const texts = hasMainWord ? [type, type.replace(HYPHEN, " ")] : [type];
+    return texts.map((text) => typeKey(wordsOf(text, code).needed, code));
+  });
+  return [...new Set(keys)];
 }
 
 /** Counts the small words between the others too, and "slip-on" as two words, as the engine does. */
@@ -188,8 +125,8 @@ function countWords(words: NeededWord[]): number {
 }
 
 /**
- * In English, the last word tells what the shopper wants: a "phone case" is a case. A small word ends
- * this part, as in "bag for the gym". A size such as in "snowboard 158cm" is not the main word.
+ * The last word tells what the shopper wants: a "phone case" is a case. A small word ends this part,
+ * as in "bag for the gym". A size such as in "snowboard 158cm" is not the main word.
  */
 function mainWordOf(words: NeededWord[]): NeededWord | undefined {
   const end = words.findIndex(({ place }, index) => words[index + 1]?.place !== place + 1);
@@ -199,7 +136,7 @@ function mainWordOf(words: NeededWord[]): NeededWord | undefined {
 
 /**
  * The keys of the types that a text can name, each with its number of words in the text. "Winter
- * boots" can name "Boots" and "Winter Boots". In languages other than English, it is the full text,
+ * boots" can name "Boots" and "Winter Boots". In a language without rules, it is the full text,
  * because we do not know the main word.
  */
 export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, number> {
@@ -209,7 +146,7 @@ export function typeKeysIn(words: NeededWord[], locale: Locale): Map<string, num
   const groups = words
     .flatMap((_, start) => lengths.map((length) => words.slice(start, start + length)))
     .filter((group) =>
-      main && isEnglish(locale) ? group.includes(main) : group.length === words.length,
+      main && languageOf(locale).hasMainWord ? group.includes(main) : group.length === words.length,
     );
   return new Map(groups.map((group) => [typeKey(group, locale), countWords(group)]));
 }
@@ -240,8 +177,9 @@ export function wordsOf(text: string, locale: Locale): TextWords {
   // A text of signs only goes to the engine as it is. It finds nothing, or a product with an emoji.
   const found = splitWords(clean(text)) ?? [text];
   const words = found.map((word, place) => ({ word, place, isLast: place === found.length - 1 }));
-  const isSmall = ({ word }: SearchWord) => SMALL_WORDS.has(word.toLowerCase());
-  if (!isEnglish(locale) || words.every(isSmall)) return { needed: words, small: [] };
+  const { smallWords } = languageOf(locale);
+  const isSmall = ({ word }: SearchWord) => smallWords.has(word.toLowerCase());
+  if (words.every(isSmall)) return { needed: words, small: [] };
   const small = new Set(words.filter(isSmall).map(({ word }) => word.toLowerCase()));
   return { needed: words.filter((word) => !isSmall(word)), small: [...small] };
 }

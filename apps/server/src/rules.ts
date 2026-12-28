@@ -4,8 +4,9 @@ import {
   countTextParts,
   createSynonyms,
   hasWord,
-  isEnglish,
+  LANGUAGES,
   type ListRules,
+  languageOf,
   type RuleTarget,
   type Synonyms,
   textKey,
@@ -151,16 +152,14 @@ const OneRule = z
   )
   .openapi("Rule");
 
-/** Only English has a plural here, and all other languages have the same key. */
-const LANGUAGES = ["en", ""];
-const ofText = (text: string, language: string) =>
-  `${isEnglish(language) ? "en" : ""} ${textKey(text, language)}`;
+const ofText = (text: string, locale: string) =>
+  `${languageOf(locale).code} ${textKey(text, locale)}`;
 const ofCollection = (id: string) => `collection ${id}`;
 
 /** One rule can have two texts that are equal for a shopper. */
 const listsOf = ({ queries = [], collections = [] }: Pick<Rule, "queries" | "collections">) =>
   new Set([
-    ...queries.flatMap((text) => LANGUAGES.map((language) => ofText(text, language))),
+    ...queries.flatMap((text) => LANGUAGES.map(({ code }) => ofText(text, code))),
     ...collections.map(ofCollection),
   ]);
 

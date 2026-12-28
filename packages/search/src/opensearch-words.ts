@@ -1,12 +1,11 @@
 import type { API } from "@opensearch-project/opensearch";
 import type { Locale } from "@primrow/core";
 import { TEXT_FIELDS, type TextField } from "./document.ts";
+import { ENGLISH } from "./english.ts";
+import { LANGUAGES_WITH_RULES, languageOf, localesOfLanguage } from "./languages.ts";
 import type { Synonyms } from "./synonyms.ts";
 import {
   canHaveError,
-  ENGLISH,
-  IRREGULAR_WORDS,
-  isEnglish,
   isNumberThenWord,
   joinNumber,
   type NeededWord,
@@ -41,7 +40,7 @@ export const ANALYSIS: Analysis = {
     // For Greek, it also removes the accents. The other letters are the same as without a language.
     lowercase_all: { type: "lowercase", language: "greek" },
     possessive: { type: "stemmer", language: "possessive_english" },
-    irregular: { type: "stemmer_override", rules: IRREGULAR_WORDS },
+    irregular: { type: "stemmer_override", rules: ENGLISH.irregularWords },
     // The other English stemmers make one word of "dress" and "dressing", or do not know "boots".
     plural: { type: "stemmer", language: "plural_english" },
     // The stemmer makes "hoody" of "hoodies", but does not change "hoodie".
@@ -93,9 +92,13 @@ const NUMBER_START = 1 / 1000;
 
 /** The engine makes a field for each locale when the first product has it. The first match counts. */
 export function textTemplates(defaultLocale: Locale): Templates {
-  const english = isEnglish(defaultLocale) ? `(default|${ENGLISH})` : ENGLISH;
+  const own = languageOf(defaultLocale);
+  const analyzers = LANGUAGES_WITH_RULES.map((language) => {
+    const locales = localesOfLanguage(language);
+    return { analyzer: language.name, locale: language === own ? `(default|${locales})` : locales };
+  });
   return TEXT_FIELDS.flatMap((field) =>
-    Object.entries({ english, words: ".*" }).map(([analyzer, locale]) => ({
+    [...analyzers, { analyzer: "words", locale: ".*" }].map(({ analyzer, locale }) => ({
       [`${field}_${analyzer}`]: {
         match_mapping_type: "string",
         match_pattern: "regex",

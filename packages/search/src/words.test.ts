@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { languageOf } from "./languages.ts";
 import {
   canHaveError,
-  isEnglish,
   joinNumber,
   splitNumber,
   textKey,
@@ -78,7 +78,11 @@ it("gives a word with a hyphen also as one word", () => {
 
 it("knows the locales of English", () => {
   const locales = ["en", "en-GB", "EN_us", "fr", "eng", "den", "default"];
-  expect(locales.filter(isEnglish)).toEqual(["en", "en-GB", "EN_us"]);
+  expect(locales.filter((locale) => languageOf(locale).name === "english")).toEqual([
+    "en",
+    "en-GB",
+    "EN_us",
+  ]);
 });
 
 it("accepts no error in a number, a code, or a short or very long word", () => {

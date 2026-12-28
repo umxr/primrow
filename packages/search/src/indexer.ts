@@ -15,7 +15,7 @@ import {
   SearchEngineError,
   type StoreIndexes,
 } from "./engine.ts";
-import { isEnglish } from "./words.ts";
+import { languageOf } from "./languages.ts";
 
 export interface IndexerOptions {
   /** Not the pool of the searches: each job keeps one connection while it waits for the engine. */
@@ -44,9 +44,9 @@ const MAX_BATCHES = 20;
 
 const NO_INDEXES: StoreIndexes = { others: [] };
 
-/** The engine has rules for English words, and it cannot change them in an index with products. */
+/** The engine cannot change the rules for the words in an index with products. */
 const hasRulesOf = (locale: Locale, { live }: StoreIndexes) =>
-  live?.defaultLocale !== undefined && isEnglish(live.defaultLocale) === isEnglish(locale);
+  live?.defaultLocale !== undefined && languageOf(live.defaultLocale) === languageOf(locale);
 
 const needsBuild = (indexes: StoreIndexes, defaultLocale: Locale) => {
   const { live, others } = indexes;
