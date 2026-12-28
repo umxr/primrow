@@ -220,6 +220,19 @@ const FORMS = `
   Tandem Tandems
   Ei Eier Eiern
   Kaktus Kakteen
+  Stern Sterne Sternen
+  Weihnachtsstern Weihnachtssterne Weihnachtssternen
+  Kürbiskern Kürbiskerne
+  Regalsystem Regalsysteme Regalsystems
+  Gewächs Gewächse
+  Zimmergewächs Zimmergewächse
+  Emblem Embleme Emblems
+  hochmodern hochmoderne
+  superbequem superbequeme
+  Fenster Fenstern
+  Kürbis Kürbisse
+  Ananas Ananasse
+  Kiefer Kiefern kieferne kiefernes
   Schnaps Schnäpse
   System Systeme Systems
   Öse Ösen
