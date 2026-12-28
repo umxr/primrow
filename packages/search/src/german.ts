@@ -137,13 +137,20 @@ const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 export const PLURAL_S =
   "^(?!(?:.*glas|.*gras|.{3,}(?<!rol|cel)los|pumps)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee|.*(?:akku|eau|iglu|kanguru|kanu|menu))s$";
 /**
- * The stemmer keeps the end of "Mänteln". From "Weihnachtsstern" it cuts "ern", but from the plural only
- * "e". Without the ending, it cuts both in the same way. "Bügeln" is almost always the verb, as in "nicht
- * bügeln".
+ * The stemmer keeps the end of "Mänteln". From "Kürbiskern" it cuts "ern", but from the plural only "e".
+ * Without the ending, it cuts both in the same way. "Bügeln" is almost always the verb, as in "nicht bügeln".
  */
 export const LONG_ENDING =
-  "((?<!^bug)el(?=n$)|(?:^.{3,}(?:st|k)|ext|int|mod)ern(?=e)|gewachs(?=e)|" +
+  "((?<!^bug)el(?=n$)|(?:^.{3,}k|ext|int|mod)ern(?=e)|gewachs(?=e)|" +
   "(?:bequ|diad|embl|extr|probl|syst|tand|tot)em(?=[es]))(?:e[mnrs]?|n|s)$";
+/**
+ * The stemmer cuts "Zimtstern" to "zimt", but it cuts only the last letter of "Zimtsterne". So each star
+ * gets an "e". "Fenstern" and "Mustern" are not stars.
+ */
+export const STAR =
+  "^(.{3,}stern(?=e)|.*(?:(?<!fen|fin|for|gang|gin|ham|hip|hol|mon|mun|pen|pol)(?<=..[bdfghklmnprstz])|see|schnee|deko)" +
+  "stern)(?:e[ns]?|s)?$";
+const STAR_WORD = new RegExp(STAR, "u");
 const [PLURAL_S_WORD, LONG_ENDING_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(LONG_ENDING, "u")];
 
 /**
@@ -154,11 +161,12 @@ const [PLURAL_S_WORD, LONG_ENDING_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp
 const NOUNS_WITH_ER = normalWords(`
   anhänger behälter binder blender bohrer boxer brenner bronzer burger camper dämpfer drucker dünger
   entsafter füller hafer halter hänger heber heizer highlighter holster jogger keller kicker kleber
-  kocher kopierer kühler lader läufer leber leiter lenker leuchter löscher lüfter marker messer mischer
-  mixer öffner ordner planer primer printer rasierer rechner reiniger roller röster router rührer
-  rutscher sauger scanner schäler schalter schieber schläger schleifer schneider schreiber sender
-  speicher spender spieler spinner spitzer ständer stecker sticker strahler taucher toaster toner träger
-  trailer trimmer trockner verdampfer verteiler wecker wischer zähler zerkleinerer zerstäuber
+  kocher kopierer kühler lader lager läufer leber leiter lenker leuchter löscher lüfter lüster marker
+  meister messer mischer mixer öffner ordner planer polster primer printer rasierer raster rechner
+  reiniger roller röster router rührer rutscher sauger scanner schäler schalter schieber schiefer
+  schläger schleifer schneider schreiber schwester sender speicher spender spieler spinner spitzer ständer stecker
+  sticker strahler taucher toaster toner träger trailer trimmer trockner verdampfer verteiler wecker
+  wischer zähler zerkleinerer zerstäuber
 `);
 /**
  * Usual verbs of a description. A search for a "Bügel" or a "Grill" must not find "nicht bügeln" or "zum
@@ -226,6 +234,7 @@ const IRREGULAR = [
   "intern => intern",
   `einzel, ${withEndings("einzeln")} => einzel`,
   `bitter, ${withEndings("bitter")} => bitter`,
+  `locker, ${withEndings("locker")} => locker`,
   `sauer, ${withEndings("saur")} => sauer`,
   `teuer, ${withEndings("teur")} => teuer`,
   // The plural rule removed the "s" of "luxuriös" and "Schnaps", and the stemmer that of "Keks".
@@ -283,7 +292,10 @@ function lightStemOf(word: string): string {
 }
 
 function stemOf(word: string): string {
-  const own = normalOf(word).replace(PLURAL_S_WORD, "$1").replace(LONG_ENDING_WORD, "$1");
+  const own = normalOf(word)
+    .replace(PLURAL_S_WORD, "$1")
+    .replace(STAR_WORD, "$1e")
+    .replace(LONG_ENDING_WORD, "$1");
   return IRREGULAR_WORDS.get(own) ?? lightStemOf(own);
 }
 
