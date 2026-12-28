@@ -223,6 +223,24 @@ const FORMS = `
   Stern Sterne Sternen
   Weihnachtsstern Weihnachtssterne Weihnachtssternen
   Kürbiskern Kürbiskerne
+  Zimt
+  Zimtstern Zimtsterne Zimtsternen
+  Stroh
+  Strohstern Strohsterne Strohsternen
+  Goldstern Goldsterne
+  Morgenstern Morgensterne
+  Papierstern Papiersterne
+  Seestern Seesterne
+  Dachfenster Dachfenstern
+  Muster Mustern
+  Polster Polstern
+  Polen
+  Meister Meistern
+  meist
+  Lager Lagern
+  Lage Lagen
+  Schiefer
+  schief schiefe
   Regalsystem Regalsysteme Regalsystems
   Gewächs Gewächse
   Zimmergewächs Zimmergewächse
