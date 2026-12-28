@@ -13,7 +13,7 @@ cleanup() {
   code=$?
   cd "$place/server" 2>/dev/null || cd "$place/origin"
   if [ "$code" -ne 0 ]; then docker compose logs --tail 40 || true; fi
-  docker compose down --volumes --timeout 5 >/dev/null 2>&1 || true
+  docker compose down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   docker rmi "$project-server" "$project-server:before" "$project-extra" "$project-extra:before" "$project-seed" >/dev/null 2>&1 || true
   cd / && rm -rf "$place"
   exit "$code"
