@@ -42,10 +42,13 @@ function useNextFocus() {
   };
 }
 
-/** For a button that goes away: the next one is then below the mouse. */
-const removeWith = (remove: () => void) => ({
+/**
+ * After the first click of a double click, something goes away and a different button can come below
+ * the mouse. That button must ignore the second click.
+ */
+const decideWith = (act: () => void) => ({
   onClick: (event: MouseEvent) => {
-    if (isDecision(event)) remove();
+    if (isDecision(event)) act();
   },
 });
 
@@ -88,7 +91,7 @@ function Chips({ all, group, onRemove }: ChipsProps) {
             <button
               type="button"
               aria-label={`Remove ${text} from ${group}`}
-              {...removeWith(() => onRemove(key))}
+              {...decideWith(() => onRemove(key))}
             >
               ×
             </button>
@@ -170,7 +173,7 @@ function GroupFields({ group, canEdit, proposed, onChange, onRemove }: GroupFiel
         <button
           type="button"
           aria-label={value.trim() ? `Remove the group ${title}` : "Remove the new group"}
-          {...removeWith(onRemove)}
+          {...decideWith(onRemove)}
         >
           Remove group
         </button>
@@ -403,10 +406,15 @@ export function Filters(props: FiltersProps) {
         {canEdit && (
           // With "disabled", a button would lose the focus after the person used it.
           <div className="buttons">
-            <button type="button" aria-disabled={!canDiscard} onClick={discardAll}>
+            <button type="button" aria-disabled={!canDiscard} {...decideWith(discardAll)}>
               Discard
             </button>
-            <button type="button" className="main" aria-disabled={!canSave} onClick={saveAll}>
+            <button
+              type="button"
+              className="main"
+              aria-disabled={!canSave}
+              {...decideWith(saveAll)}
+            >
               Save
             </button>
           </div>
@@ -449,7 +457,7 @@ export function Filters(props: FiltersProps) {
                     <button
                       type="button"
                       aria-label={`Remove ${label}`}
-                      {...removeWith(() => {
+                      {...decideWith(() => {
                         focusNext(() => heading.current);
                         change((all) => all.filter((one) => one.name !== name));
                       })}

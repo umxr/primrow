@@ -39,10 +39,20 @@ function stateOf<T>(
   return error ? "unknown" : "none";
 }
 
-function Step({ state, children }: { state: State; children: ReactNode }) {
+interface StepProps {
+  state: State;
+  /** The step keeps its place. */
+  isHidden?: boolean;
+  children: ReactNode;
+}
+/**
+ * The content must have the same height in each state. An answer can come late, and the person then
+ * works below the list already.
+ */
+function Step({ state, isHidden = false, children }: StepProps) {
   const [mark, name] = MARKS[state];
   return (
-    <li>
+    <li style={isHidden ? { visibility: "hidden" } : undefined}>
       <span role="img" aria-label={name} className={`mark ${state}`}>
         {mark}
       </span>
@@ -102,6 +112,7 @@ export function FirstSteps(props: FirstStepsProps) {
   const live = stateOf({ data: theme.state, error: theme.error }, (state) => state === "live");
   const rules = stateOf(versions, ({ versions }) => versions.length > 0);
   const orders = stateOf(tracking, ({ state }) => state !== "off");
+  const cannotCount = tracking.error instanceof ServerError && tracking.error.status === 501;
 
   // The import of each day and a problem of the server do not bring the list back. The list then stays
   // until the next visit, because the page must not move while the merchant works below it.
@@ -137,12 +148,12 @@ export function FirstSteps(props: FirstStepsProps) {
         <section aria-labelledby="first-steps">
           <div className="bar">
             <h2 id="first-steps">First steps</h2>
+            <p role="status">{isComplete && "All necessary steps are complete."}</p>
             <button type="button" aria-disabled={isBusy} onClick={close}>
               Close this list
             </button>
           </div>
           {error && <p role="alert">{error}</p>}
-          <p role="status">{isComplete && "All necessary steps are complete."}</p>
           {role === "viewer" && (
             <p className="note">You can only read here. An owner or an editor does these steps.</p>
           )}
@@ -150,58 +161,48 @@ export function FirstSteps(props: FirstStepsProps) {
             <Step state={catalog}>{catalogPart}</Step>
             <Step state={connection}>
               {themePart}
-              {live !== "complete" && !theme.isOpen && (
+              {!theme.isOpen && (
                 <p className="detail">Open this part to add the products to your theme.</p>
               )}
             </Step>
             <Step state={live}>
               <h3>Show Primrow to your shoppers</h3>
-              {live !== "complete" && (
-                <>
-                  <p className="detail">
-                    Add the products to your theme, and save it. Then open the{" "}
-                    <a href={`https://${shop}/search`} target="_blank" rel="noreferrer">
-                      search page of your shop
-                    </a>{" "}
-                    one time. A page in the theme editor or in a preview does not count.
-                  </p>
-                  <p className="detail">
-                    Do you have your own storefront and no theme? Primrow cannot complete this step
-                    for it. Close this list when your storefront shows the products.
-                  </p>
-                </>
-              )}
+              <p className="detail">
+                Add the products to your theme, and save it. Then open the{" "}
+                <a href={`https://${shop}/search`} target="_blank" rel="noreferrer">
+                  search page of your shop
+                </a>{" "}
+                one time. A page in the theme editor or in a preview does not count.
+              </p>
+              <p className="detail">
+                Do you have your own storefront and no theme? Primrow cannot complete this step for
+                it. Close this list when your storefront shows the products.
+              </p>
             </Step>
             <Step state={rules}>
               <h3>Publish your first rule</h3>
-              {rules !== "complete" && (
-                <p className="detail">
-                  A rule gives products their place in a collection or in a search. A synonym or a
-                  redirect also completes this step.
-                </p>
-              )}
-              {rules !== "complete" && canEdit && (
+              <p className="detail">
+                A rule gives products their place in a collection or in a search. A synonym or a
+                redirect also completes this step.
+              </p>
+              {canEdit && (
                 <button type="button" onClick={() => open("merchandising")}>
                   Select a collection or a search
                 </button>
               )}
             </Step>
-            {!(tracking.error instanceof ServerError && tracking.error.status === 501) && (
-              <Step state={orders}>
-                <h3>Count the orders</h3>
-                {orders !== "complete" && (
-                  <p className="detail">
-                    This step is optional. It tells you which orders come from a search. Shopify
-                    asks you for a permission.
-                  </p>
-                )}
-                {orders !== "complete" && canEdit && (
-                  <button type="button" onClick={() => open("reports")}>
-                    Go to the count
-                  </button>
-                )}
-              </Step>
-            )}
+            <Step state={orders} isHidden={cannotCount}>
+              <h3>Count the orders</h3>
+              <p className="detail">
+                This step is optional. It tells you which orders come from a search. Shopify asks
+                you for a permission.
+              </p>
+              {canEdit && (
+                <button type="button" onClick={() => open("reports")}>
+                  Go to the count
+                </button>
+              )}
+            </Step>
           </ol>
         </section>
       )}

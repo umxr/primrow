@@ -153,6 +153,11 @@ p[role="status"] {
 .bar > h2 {
   margin: 0;
 }
+/* Not higher than the button in the same row, because the text can come later. */
+.bar > h2 + p[role="status"] {
+  margin: 0;
+  padding-block: 0.25rem;
+}
 .bar > button,
 .bar > .buttons {
   margin-left: auto;
