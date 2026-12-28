@@ -1,12 +1,12 @@
 // The theme writes its CSS to assets/css, so these addresses operate with each address of the site.
 @font-face {
-  font-display: swap;
+  font-display: optional;
   font-family: "Funnel Display";
   font-weight: 300 800;
   src: url("../../fonts/funnel-display.woff2") format("woff2");
 }
 @font-face {
-  font-display: swap;
+  font-display: optional;
   font-family: "Funnel Sans";
   font-weight: 300 800;
   src: url("../../fonts/funnel-sans.woff2") format("woff2");
