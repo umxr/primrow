@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The rules for a commit that need no judgment. `pnpm install` turns this hook on.
+set -euo pipefail
+
+# A merge brings commits that obeyed the rules already.
+if git rev-parse --quiet --verify MERGE_HEAD >/dev/null; then exit 0; fi
+
+changes() { ! git diff --cached --quiet -- "$@"; }
+stop() {
+  echo "pre-commit: $1" >&2
+  exit 1
+}
+
+if changes tests/acceptance && changes apps packages extensions; then
+  stop "Commit the files in tests/acceptance/ first, and the code in the next commit. The reviewer must see if the definition of \"done\" changed."
+fi
+if changes .claude/skills/pstack && ! changes .claude/pstack-version; then
+  stop "Do not change .claude/skills/pstack/, because an update replaces it. Use scripts/update-pstack.sh, or write the rule in AGENTS.md."
+fi
