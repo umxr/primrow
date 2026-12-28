@@ -1,0 +1,33 @@
+# The documentation site. GitHub Pages builds it from this folder, so the pages stay plain Markdown.
+title: Primrow
+description: Open source search and merchandising for e-commerce
+# v0.12.0. A commit cannot change, but a tag can.
+remote_theme: just-the-docs/just-the-docs@2ed4c0af735e95af5c0dcf7a605b07d903005b4e
+plugins:
+  - jekyll-remote-theme
+  - jekyll-include-cache
+  - jekyll-seo-tag
+
+color_scheme: primrow
+aux_links:
+  Demo: https://demo.primrow.com
+  GitHub: https://github.com/umxr/primrow
+heading_anchors: true
+gh_edit_link: true
+gh_edit_link_text: Change this page on GitHub
+gh_edit_repository: https://github.com/umxr/primrow
+gh_edit_branch: main
+gh_edit_source: docs
+gh_edit_view_mode: edit
+
+# The order in the menu. It is here, because GitHub shows such settings in a page as a table.
+defaults:
+  - { scope: { path: README.md }, values: { nav_order: 1, title: Start } }
+  - { scope: { path: self-hosting.md }, values: { nav_order: 2 } }
+  - { scope: { path: shopify.md }, values: { nav_order: 3 } }
+  - { scope: { path: theme.md }, values: { nav_order: 4 } }
+  - { scope: { path: rules.md }, values: { nav_order: 5 } }
+  - { scope: { path: reports.md }, values: { nav_order: 6 } }
+  - { scope: { path: people.md }, values: { nav_order: 7 } }
+  - { scope: { path: api.md }, values: { nav_order: 8 } }
+  - { scope: { path: filters.md }, values: { nav_order: 9 } }

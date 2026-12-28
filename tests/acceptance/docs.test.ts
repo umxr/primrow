@@ -97,3 +97,13 @@ it("leaves the folder of the documentation only with a full address", () => {
 it("keeps the title that the public demo links to", () => {
   expect(anchors(pages.get("README.md") ?? "")).toContain("start-the-full-system");
 });
+
+it("has no signs that the site would remove", async () => {
+  // Jekyll reads them as commands, also in a block of code, and then shows nothing in their place.
+  const texts = files.filter((file) => file.startsWith("docs/") && file.endsWith(".md"));
+  for (const file of texts) {
+    const text = await readFile(new URL(file, ROOT), "utf8");
+    const visible = text.replaceAll(/\{% raw %\}.*?\{% endraw %\}/gs, "");
+    expect(visible.match(/.*(?:\{\{|\{%).*/g), file).toBeNull();
+  }
+});
