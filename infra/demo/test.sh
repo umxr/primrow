@@ -67,9 +67,11 @@ expect "the domain has the home page" yes \
   "$([[ "$(get primrow.internal /)" == *'You decide the first row'* ]] && echo yes || echo no)"
 has() { [[ "$(get primrow.internal "$1")" == *"$2"* ]] && echo yes || echo no; }
 header() { get primrow.internal "$1" -o /dev/null -w "%header{$2}"; }
-expect "the home page loads no file of a different company" \
-  "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
-  "$(header / content-security-policy)"
+for page in / /index.html; do
+  expect "the home page at $page loads no file of a different company" \
+    "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
+    "$(header "$page" content-security-policy)"
+done
 expect "a browser asks for a new home page after a release" no-cache "$(header / cache-control)"
 for page in /demo /docs/rules/; do
   expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"

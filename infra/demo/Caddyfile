@@ -30,7 +30,8 @@
 		root /srv/site
 		encode
 		# The documentation has scripts inside its HTML, so these rules are only for the home page.
-		header / Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+		@home path / /index.html
+		header @home Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 		header Cache-Control no-cache
 		# In this order, because Caddy sorts the directives in a different way. With handle_errors, the log
 		# loses the errors of the demo.
