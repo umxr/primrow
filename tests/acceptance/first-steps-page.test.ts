@@ -186,6 +186,8 @@ it("leads a new merchant from the import to the first rule", { timeout: 90_000 }
   await comeBack();
   await waitForStep(THEME, "Complete");
   await waitForStep(LIVE, "Not complete");
+  // The connection alone does not show a product, so this step names the work.
+  await step(LIVE).getByText("Add the products to your theme").waitFor();
 
   const link = step(LIVE).getByRole("link", { name: "search page of your shop" });
   expect(await link.getAttribute("href")).toBe(`https://${shop.domain}/search`);
@@ -354,4 +356,46 @@ it("shows the other steps when Shopify does not tell the state of the theme", as
   await waitForStep(THEME, "Not known");
   await waitForStep(LIVE, "Not known");
   await waitForStep(RULE, "Not complete");
+});
+
+it("asks for the state of the theme one time, and shows the newest answer", async () => {
+  const shop = await newShop();
+  let count = 0;
+  const { promise: isReleased, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/shopify/theme", async (route) => {
+    const isFirst = ++count === 1;
+    // Shopify is slow, and the merchant comes back before its first answer.
+    if (isFirst) await isReleased;
+    await route.fulfill({ json: { state: isFirst ? "waiting" : "connected" } });
+  });
+  await openInShopify(page, server, shop.domain);
+  await waitForStep(RULE, "Not complete");
+  for (let i = 0; i < 5; i++) await comeBack();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(count, "one open request").toBe(1);
+  release();
+  await waitForStep(THEME, "Complete");
+  expect(count, "one more for all returns").toBe(2);
+
+  // The merchant leaves the page.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(count, "nobody looks at the page").toBe(2);
+});
+
+it("shows if the server counts the orders, and hides the step when it cannot", async () => {
+  const shop = await newShop();
+  let answer: { status?: number; json: object } = { json: { state: "on" } };
+  await page.route("**/v1/order-tracking", (route) => route.fulfill(answer));
+  await openInShopify(page, server, shop.domain);
+  await waitForStep(ORDERS, "Complete");
+  expect(await step(ORDERS).getByRole("button").count()).toBe(0);
+
+  answer = { status: 501, json: { error: "This server has no connection to Shopify" } };
+  await page.reload();
+  await waitForStep(RULE, "Not complete");
+  await vi.waitFor(async () => expect(await step(ORDERS).count()).toBe(0), WAIT);
 });
