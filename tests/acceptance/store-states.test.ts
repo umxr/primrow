@@ -1,0 +1,330 @@
+// UMA-381: the operator learns which store has a problem before its merchant finds it.
+import { existsSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { Catalog, CatalogDriver } from "./catalog-driver.ts";
+import { startOpenSearch, type TestEngine } from "./opensearch.ts";
+import { startPostgres, type TestDatabase } from "./postgres.ts";
+import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import type { SearchDriver, SearchTools } from "./search-driver.ts";
+import type { ShopifyDriver } from "./shopify-import.test.ts";
+import { type FalseShop, type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import type { TestStore } from "./shopify-store.ts";
+
+const TEST_MS = 120_000;
+const MINUTE = 60_000;
+
+let database: TestDatabase;
+let engine: TestEngine;
+let shopify: FalseShopify;
+let server: PrimrowServer;
+let catalog: Catalog;
+let search: SearchTools;
+let driver: ShopifyDriver;
+
+async function load<T>(path: string): Promise<T> {
+  const file = new URL(`../../packages/${path}/src/acceptance-driver.ts`, import.meta.url);
+  if (!existsSync(file)) throw new Error(`The part does not exist: no packages/${path}`);
+  return (await import(file.href)).driver;
+}
+
+beforeAll(async () => {
+  [database, engine, shopify] = await Promise.all([
+    startPostgres(),
+    startOpenSearch(),
+    startFalseShopify(),
+  ]);
+  server = await createPrimrowServer(database.url, shopify.url, engine.url);
+  await server.start();
+  driver = await load<ShopifyDriver>("shopify");
+  catalog = await (await load<CatalogDriver>("core")).open(database.url);
+  search = await (await load<SearchDriver>("search")).open({
+    database: database.url,
+    engine: engine.url,
+  });
+}, 300_000); // The first run can download the images.
+
+afterAll(async () => {
+  await Promise.all([catalog?.close(), search?.close(), server?.crash(), shopify?.close()]);
+  await Promise.all([database?.stop(), engine?.stop()]);
+});
+
+beforeEach(() => {
+  memory = "";
+});
+
+const waitUntil = (description: string, isTrue: () => Promise<boolean>, timeout = 30_000) =>
+  vi.waitFor(async () => expect(await isTrue().catch(() => false), description).toBe(true), {
+    timeout,
+    interval: 100,
+  });
+
+const importState = async (domain: string) =>
+  ((await (await server.readImport(domain)).json()) as { state: string }).state;
+
+let shopCount = 0;
+/** Installs the app on a new shop, and does not wait for its import. */
+async function installShop(changes: Partial<TestStore> = {}, faults: Partial<FalseShop> = {}) {
+  const domain = `private-name-${++shopCount}.myshopify.com`;
+  const shop = shopify.addShop(domain, {
+    locales: [{ locale: "en", published: true }],
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: [{ id: 1, title: "Secret lamp" }],
+    collections: [{ id: 1, title: "Secret light", productIds: [1] }],
+    ...changes,
+  });
+  Object.assign(shop, faults);
+  expect((await server.openApp(domain)).status).toBe(200);
+  const id = await driver.findStoreId(database.url, domain);
+  const isIn = (state: string) => async () => (await importState(domain)) === state;
+  return { domain, shop, id, isIn };
+}
+
+async function installGoodShop() {
+  const store = await installShop();
+  await waitUntil("the import is done", store.isIn("done"));
+  await waitUntil("the store is good", async () => (await stateOf(store.id)) === "good");
+  return store;
+}
+
+/** Makes each time in the database older, as if the server did nothing in these minutes. */
+const passTime = (minutes: number) =>
+  database.run(`do $$ declare each record; begin
+    for each in
+      select table_name, string_agg(
+        format('%1$I = %1$I - interval ''${minutes} minutes''', column_name), ', '
+      ) as changes
+      from information_schema.columns
+      where table_schema = 'public' and data_type = 'timestamp with time zone'
+      group by table_name
+    loop execute format('update %I set %s', each.table_name, each.changes); end loop;
+  end $$`);
+
+/** The one line of the store. It starts with "good" or "problem". */
+async function lineOf(id: string) {
+  const { output } = await server.listStores();
+  const lines = output.split("\n").filter((line) => /^(good|problem) /.test(line));
+  const own = lines.filter((line) => line.includes(id));
+  expect(own, output).toHaveLength(1);
+  return own[0] ?? "";
+}
+const stateOf = async (id: string) => (await lineOf(id)).split(" ")[0];
+
+/** What the regular check wrote for itself, to know what it already told the operator. */
+let memory = "";
+/** All that the check can send to a different company. */
+const sent: string[] = [];
+
+/** Does the regular check, some minutes after the last one, and gives the message for the operator. */
+async function check(minutesLater = 5) {
+  // Each number in the memory is a time in milliseconds.
+  const older = memory.replace(/\b\d{13}\b/g, (time) =>
+    String(Number(time) - minutesLater * MINUTE),
+  );
+  const { code, output, errors } = await server.listStores(["--alert"], older);
+  sent.push(output, errors);
+  expect(code, errors).toBe(0);
+  const [first = "", ...message] = output.split("\n");
+  memory = first;
+  return message.join("\n").trim();
+}
+/** The first check after a start waits longer, so most tests begin some time after it. */
+async function startChecks() {
+  for (let count = 0; count < 5; count++) await check();
+}
+/** The message can also be about the stores of other tests. */
+const linesAbout = (message: string, id: string) =>
+  message.split("\n").filter((line) => line.includes(id));
+
+it("shows each store in one line, and the store with a problem first", {
+  timeout: TEST_MS,
+}, async () => {
+  const good = await installGoodShop();
+  const plain = await catalog.createStore({ defaultLocale: "en" });
+  const bad = await installShop({}, { hasBulkAccess: false });
+  await waitUntil("the import fails", bad.isIn("failed"));
+  await waitUntil("the index is ready", async () => (await stateOf(plain)) === "good");
+
+  const { code, output } = await server.listStores();
+  expect(code, "a monitor can read the result from the exit code").toBe(1);
+  const lines = output.split("\n").filter((line) => /^(good|problem) /.test(line));
+  expect(lines[0]).toContain(bad.id);
+  expect(lines[0]).toContain(bad.domain);
+  expect(lines[0]).toContain("bulk_access_denied");
+  expect(output, "the first thing to do").toMatch(/First step: .*Dev Dashboard/);
+  expect(await lineOf(good.id)).toMatch(new RegExp(`^good .*${good.domain}.* done `));
+  expect(await stateOf(plain), "a store without a platform").toBe("good");
+});
+
+it("tells the operator one time about a problem, and one time about its end", {
+  timeout: TEST_MS,
+}, async () => {
+  const good = await installGoodShop();
+  await startChecks();
+  const bad = await installShop({}, { hasBulkAccess: false });
+  await waitUntil("the import fails", bad.isIn("failed"));
+
+  expect(linesAbout(await check(), bad.id), "it can end in some minutes").toEqual([]);
+  const message = await check();
+  expect(linesAbout(message, bad.id)).toHaveLength(1);
+  expect(message).toContain("bulk_access_denied");
+  expect(linesAbout(message, good.id)).toEqual([]);
+  for (let count = 0; count < 4; count++) {
+    expect(linesAbout(await check(), bad.id), "the same problem").toEqual([]);
+  }
+
+  // The import tries again each hour. While it runs, nobody knows if the problem is gone.
+  bad.shop.hasBulkAccess = true;
+  bad.shop.isHeld = true;
+  expect((await server.openApp(bad.domain)).status).toBe(200);
+  await waitUntil("a new import runs", bad.isIn("running"));
+  for (let count = 0; count < 4; count++) {
+    expect(linesAbout(await check(), bad.id), "an import that runs").toEqual([]);
+  }
+
+  bad.shop.isHeld = false;
+  await waitUntil("the import is done", bad.isIn("done"));
+  await waitUntil("the store is good", async () => (await stateOf(bad.id)) === "good");
+  const messages: string[] = [];
+  for (let count = 0; count < 5; count++) messages.push(await check());
+  const lines = messages.flatMap((each) => linesAbout(each, bad.id));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/good again/);
+});
+
+it("gives no alert for a store that is correct", { timeout: TEST_MS }, async () => {
+  await startChecks();
+  const removed = await installGoodShop();
+  const withoutChannel = await installGoodShop();
+  const neverHadChannel = await installShop({ hasOnlineStore: false });
+  await waitUntil("the import stops", neverHadChannel.isIn("failed"));
+  const slow = await installShop({}, { isHeld: true });
+  await waitUntil("a long first import", slow.isIn("running"));
+  expect((await server.uninstall(removed.domain)).status).toBe(200);
+  withoutChannel.shop.store = { ...withoutChannel.shop.store, hasOnlineStore: false };
+  const added = await catalog.createStore({ defaultLocale: "en" });
+  const stores = { removed, withoutChannel, neverHadChannel, slow, added: { id: added } };
+
+  const messages: string[] = [];
+  for (const minutes of [5, 60, 180]) {
+    await passTime(minutes);
+    for (const [name, { id }] of Object.entries(stores)) {
+      await waitUntil(name, async () => (await stateOf(id)) === "good");
+    }
+    for (let count = 0; count < 4; count++) messages.push(await check());
+  }
+  for (const [name, { id }] of Object.entries(stores)) {
+    expect(linesAbout(messages.join("\n"), id), name).toEqual([]);
+  }
+  expect(await slow.isIn("running")(), "the first import still runs").toBe(true);
+  slow.shop.isHeld = false;
+});
+
+it("finds a store whose changes do not arrive", { timeout: TEST_MS }, async () => {
+  const good = await installGoodShop();
+  const late = await installGoodShop();
+  await startChecks();
+  late.shop.throttled = Number.POSITIVE_INFINITY;
+  expect(
+    (await server.sendWebhook(late.domain, "products/update", { id: 1 })).status,
+    "Shopify tells about a change",
+  ).toBe(200);
+  expect(await stateOf(late.id), "a change needs some seconds").toBe("good");
+
+  await passTime(15);
+  await waitUntil("the other store", async () => (await stateOf(good.id)) === "good");
+  expect(await lineOf(late.id)).toMatch(/^problem .*\b1[56] min/);
+  await check();
+  expect(linesAbout(await check(), late.id)).toHaveLength(1);
+
+  late.shop.throttled = 0;
+  await waitUntil("the change arrives", async () => (await stateOf(late.id)) === "good");
+});
+
+it("gives no alert because the server was stopped", { timeout: TEST_MS }, async () => {
+  const store = await installGoodShop();
+  await startChecks();
+  store.shop.throttled = Number.POSITIVE_INFINITY;
+  await server.sendWebhook(store.domain, "products/update", { id: 1 });
+  await server.crash();
+  await passTime(180);
+  await server.start();
+
+  // The work of three hours waits, and the server needs some minutes for it.
+  expect(await check(180), "the first check after the start").toBe("");
+  expect(await check(), "the second one").toBe("");
+  store.shop.throttled = 0;
+  await waitUntil("all work is done", async () => (await stateOf(store.id)) === "good");
+  for (let count = 0; count < 4; count++) {
+    expect(linesAbout(await check(), store.id)).toEqual([]);
+  }
+
+  // But a server that starts and then does not do its work is a problem.
+  store.shop.throttled = Number.POSITIVE_INFINITY;
+  await server.sendWebhook(store.domain, "products/update", { id: 1 });
+  await server.crash();
+  await passTime(180);
+  await server.start();
+  const messages = [await check(180)];
+  for (let count = 0; count < 5; count++) messages.push(await check());
+  expect(linesAbout(messages.join("\n"), store.id)).toHaveLength(1);
+  store.shop.throttled = 0;
+});
+
+it("finds a store without a correct search index", { timeout: TEST_MS }, async () => {
+  const [good, lost, old] = [
+    await installGoodShop(),
+    await installGoodShop(),
+    await installGoodShop(),
+  ];
+  // While the server operates, it repairs an index in some seconds.
+  await server.crash();
+  await engine.request("DELETE", `/${await search.liveIndex(lost.id)}`);
+  await search.requestRebuild(old.id);
+  expect(await lineOf(lost.id)).toMatch(/^problem .*absent/);
+  expect(await lineOf(old.id)).toMatch(/^problem .*old/);
+  expect(await stateOf(good.id)).toBe("good");
+
+  await server.start();
+  for (const { id } of [lost, old]) {
+    await waitUntil("the server repairs it", async () => (await stateOf(id)) === "good");
+  }
+});
+
+it("does not blame the stores when the engine or the database does not answer", {
+  timeout: TEST_MS,
+}, async () => {
+  const store = await installGoodShop();
+  await engine.pause();
+  try {
+    const { code, output, errors } = await server.listStores();
+    expect(code, "neither good nor a problem of a store").toBe(2);
+    expect(errors).toMatch(/search engine does not answer/i);
+    expect(output, "the import is in the database").toMatch(
+      new RegExp(`^good .*${store.id}.* done .*unknown`, "m"),
+    );
+    const alert = await server.listStores(["--alert"]);
+    expect(alert.code, "the regular check must show that it did not operate").toBe(2);
+    expect(alert.output).toBe("");
+  } finally {
+    await engine.resume();
+  }
+
+  const lost = await createPrimrowServer(
+    "postgres://primrow:private-password@127.0.0.1:1/primrow",
+    shopify.url,
+    engine.url,
+  );
+  for (const options of [[], ["--alert"]]) {
+    const { code, output, errors } = await lost.listStores(options);
+    expect(code).toBe(2);
+    expect(errors).toMatch(/database does not answer/i);
+    expect(output + errors).not.toContain("private-password");
+  }
+});
+
+it("sends only IDs, counts and error codes", () => {
+  const text = sent.join("\n");
+  expect(text).toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+  expect(text).not.toMatch(/private-name|myshopify|secret|olive|example\.com/i);
+});

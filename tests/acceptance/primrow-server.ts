@@ -41,7 +41,18 @@ export interface PrimrowServer {
   uninstall(shop: string): Promise<Response>;
   /** Sends a webhook as Shopify does. */
   sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
+  /**
+   * Runs the command that shows the state of each store, as the operator of the server does. It is a
+   * different process, so it also operates while the server is stopped.
+   */
+  listStores(options?: string[], input?: string): Promise<CommandResult>;
   url: string;
+}
+
+export interface CommandResult {
+  code: number | null;
+  output: string;
+  errors: string;
 }
 
 /** Without an address, this examines the port on all addresses, as the server uses it. */
@@ -212,5 +223,23 @@ export async function createPrimrowServer(
       }),
     uninstall: (shop) => sendWebhook(shop, "app/uninstalled", { shop_domain: shop }),
     sendWebhook,
+    async listStores(options = [], input = "") {
+      const command = spawn(
+        process.execPath,
+        [file("../../apps/server/src/stores.ts"), ...options],
+        { env },
+      );
+      const result: CommandResult = { code: null, output: "", errors: "" };
+      command.stdout.on("data", (chunk) => {
+        result.output += chunk;
+      });
+      command.stderr.on("data", (chunk) => {
+        result.errors += chunk;
+      });
+      command.stdin.on("error", () => {}); // A command that stops early does not read it.
+      command.stdin.end(input);
+      [result.code] = await once(command, "close");
+      return result;
+    },
   };
 }
