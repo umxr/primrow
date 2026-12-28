@@ -83,7 +83,7 @@ async function installShop(changes: Partial<TestStore> = {}, faults: Partial<Fal
 async function installGoodShop() {
   const store = await installShop();
   await waitUntil("the import is done", store.isIn("done"));
-  await waitUntil("the store is good", async () => (await stateOf(store.id)) === "good");
+  await waitUntilGood(store.id);
   return store;
 }
 
@@ -109,6 +109,12 @@ async function lineOf(id: string) {
   return own[0] ?? "";
 }
 const stateOf = async (id: string) => (await lineOf(id)).split(" ")[0];
+/** A failure shows what the operator sees. */
+const waitUntilGood = (id: string) =>
+  vi.waitFor(async () => expect(await lineOf(id)).toMatch(/^good /), {
+    timeout: 30_000,
+    interval: 100,
+  });
 
 /** What the regular check wrote for itself, to know what it already told the operator. */
 let memory = "";
@@ -143,7 +149,7 @@ it("shows each store in one line, and the store with a problem first", {
   const plain = await catalog.createStore({ defaultLocale: "en" });
   const bad = await installShop({}, { hasBulkAccess: false });
   await waitUntil("the import fails", bad.isIn("failed"));
-  await waitUntil("the index is ready", async () => (await stateOf(plain)) === "good");
+  await waitUntilGood(plain);
 
   const { code, output } = await server.listStores();
   expect(code, "a monitor can read the result from the exit code").toBe(1);
@@ -163,10 +169,11 @@ it("tells the operator one time about a problem, and one time about its end", {
   await startChecks();
   const bad = await installShop({}, { hasBulkAccess: false });
   await waitUntil("the import fails", bad.isIn("failed"));
+  await waitUntil("the index is ready", async () => (await lineOf(bad.id)).endsWith("ready"));
 
   expect(linesAbout(await check(), bad.id), "it can end in some minutes").toEqual([]);
   const message = await check();
-  expect(linesAbout(message, bad.id)).toHaveLength(1);
+  expect(linesAbout(message, bad.id), message).toHaveLength(1);
   expect(message).toContain("bulk_access_denied");
   expect(linesAbout(message, good.id)).toEqual([]);
   for (let count = 0; count < 4; count++) {
@@ -184,7 +191,7 @@ it("tells the operator one time about a problem, and one time about its end", {
 
   bad.shop.isHeld = false;
   await waitUntil("the import is done", bad.isIn("done"));
-  await waitUntil("the store is good", async () => (await stateOf(bad.id)) === "good");
+  await waitUntilGood(bad.id);
   const messages: string[] = [];
   for (let count = 0; count < 5; count++) messages.push(await check());
   const lines = messages.flatMap((each) => linesAbout(each, bad.id));
@@ -208,9 +215,7 @@ it("gives no alert for a store that is correct", { timeout: TEST_MS }, async () 
   const messages: string[] = [];
   for (const minutes of [5, 60, 180]) {
     await passTime(minutes);
-    for (const [name, { id }] of Object.entries(stores)) {
-      await waitUntil(name, async () => (await stateOf(id)) === "good");
-    }
+    for (const { id } of Object.values(stores)) await waitUntilGood(id);
     for (let count = 0; count < 4; count++) messages.push(await check());
   }
   for (const [name, { id }] of Object.entries(stores)) {
@@ -232,13 +237,13 @@ it("finds a store whose changes do not arrive", { timeout: TEST_MS }, async () =
   expect(await stateOf(late.id), "a change needs some seconds").toBe("good");
 
   await passTime(15);
-  await waitUntil("the other store", async () => (await stateOf(good.id)) === "good");
+  await waitUntilGood(good.id);
   expect(await lineOf(late.id)).toMatch(/^problem .*\b1[56] min/);
   await check();
   expect(linesAbout(await check(), late.id)).toHaveLength(1);
 
   late.shop.throttled = 0;
-  await waitUntil("the change arrives", async () => (await stateOf(late.id)) === "good");
+  await waitUntilGood(late.id);
 });
 
 it("gives no alert because the server was stopped", { timeout: TEST_MS }, async () => {
@@ -253,8 +258,13 @@ it("gives no alert because the server was stopped", { timeout: TEST_MS }, async 
   // The work of three hours waits, and the server needs some minutes for it.
   expect(await check(180), "the first check after the start").toBe("");
   expect(await check(), "the second one").toBe("");
+  const { length } = store.shop.operations;
   store.shop.throttled = 0;
-  await waitUntil("all work is done", async () => (await stateOf(store.id)) === "good");
+  await passTime(5); // Shopify also refused the comparison, and the next one is after 5 minutes.
+  // The first look at the prices starts one more import.
+  await waitUntil("the next import", async () => store.shop.operations.length > length);
+  await waitUntil("its end", store.isIn("done"));
+  await waitUntilGood(store.id);
   for (let count = 0; count < 4; count++) {
     expect(linesAbout(await check(), store.id)).toEqual([]);
   }
@@ -267,7 +277,7 @@ it("gives no alert because the server was stopped", { timeout: TEST_MS }, async 
   await server.start();
   const messages = [await check(180)];
   for (let count = 0; count < 5; count++) messages.push(await check());
-  expect(linesAbout(messages.join("\n"), store.id)).toHaveLength(1);
+  expect(linesAbout(messages.join("\n"), store.id), await lineOf(store.id)).toHaveLength(1);
   store.shop.throttled = 0;
 });
 
@@ -287,7 +297,7 @@ it("finds a store without a correct search index", { timeout: TEST_MS }, async (
 
   await server.start();
   for (const { id } of [lost, old]) {
-    await waitUntil("the server repairs it", async () => (await stateOf(id)) === "good");
+    await waitUntilGood(id);
   }
 });
 
@@ -297,13 +307,15 @@ it("does not blame the stores when the engine or the database does not answer", 
   const store = await installGoodShop();
   await engine.pause();
   try {
-    const { code, output, errors } = await server.listStores();
+    const [{ code, output, errors }, alert] = await Promise.all([
+      server.listStores(),
+      server.listStores(["--alert"]),
+    ]);
     expect(code, "neither good nor a problem of a store").toBe(2);
     expect(errors).toMatch(/search engine does not answer/i);
     expect(output, "the import is in the database").toMatch(
       new RegExp(`^good .*${store.id}.* done .*unknown`, "m"),
     );
-    const alert = await server.listStores(["--alert"]);
     expect(alert.code, "the regular check must show that it did not operate").toBe(2);
     expect(alert.output).toBe("");
   } finally {
