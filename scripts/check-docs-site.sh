@@ -12,17 +12,27 @@ for file in icon.svg logo.svg fonts/funnel-display.woff2 fonts/funnel-sans.woff2
   [ -f "$site/$file" ] || fail "no $file"
 done
 
+grep -q "'/docs/assets/js/search-data.json'" "$site/assets/js/just-the-docs.js" ||
+  fail "the search looks for its data in a wrong place"
+url="$(sed -n 's/^url: *//p' _config.yml)"
+
 for page in *.md; do
-  html="${page%.md}.html" address="/${page%.md}.html"
-  if [ "$page" = README.md ]; then html=index.html address=/; fi
+  html="${page%.md}.html" address="/docs/${page%.md}.html"
+  if [ "$page" = README.md ]; then html=index.html address=/docs/; fi
   if [ ! -f "$site/$html" ]; then fail "no page for docs/$page"; continue; fi
   grep -q 'id="search-input"' "$site/$html" || fail "no search on $html"
-  grep -qE '<img src="[^"]*/logo.svg" alt="Primrow"' "$site/$html" || fail "no logo on $html"
-  # The start of the address depends on the domain.
-  grep -qE "href=\"[^\"]*$address\" class=\"nav-list-link" "$site/index.html" ||
+  grep -qE '<img src="/docs/logo.svg" alt="Primrow"' "$site/$html" || fail "no logo on $html"
+  grep -qE "href=\"$address\" class=\"nav-list-link" "$site/index.html" ||
     fail "the menu does not have docs/$page"
+  # Google shows this address.
+  grep -qF "<link rel=\"canonical\" href=\"$url$address\"" "$site/$html" ||
+    fail "a wrong canonical address on $html"
   # A link must go to the page of the site, and not to the Markdown file.
   if grep -oE 'href="[^":]*\.md[#"]' "$site/$html"; then fail "a link to a Markdown file on $html"; fi
+  # Outside /docs/ is the home page of the domain, so a style or a link there does not operate.
+  if grep -oE '(href|src)="/[^"]*"' "$site/$html" | grep -v '="/docs/'; then
+    fail "an address outside /docs/ on $html"
+  fi
 done
 
 if [ "$failed" -eq 0 ]; then echo "The site is complete"; fi

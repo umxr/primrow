@@ -13,9 +13,45 @@
 }
 
 # Caddy gets the certificates itself, and writes the address of the visitor into X-Forwarded-For.
-{$DEMO_DOMAIN} {
-	reverse_proxy demo:3001
+{$PRIMROW_DOMAIN} {
+	# Until the domain has a home page. A browser does not keep this redirect.
+	redir / /demo 302
+
+	@demo path /demo /demo/*
+	handle @demo {
+		reverse_proxy demo:3001
+	}
+
+	redir /docs /docs/ permanent
+	handle_path /docs/* {
+		rewrite * /primrow{uri}
+		reverse_proxy {$DOCS_SERVER} {
+			header_up Host {upstream_hostport}
+			# A different company runs this server, and it does not need to know the visitor. The address
+			# of the last page can have the words of a search.
+			header_up -X-Forwarded-For
+			header_up -Cookie
+			header_up -Referer
+			# GitHub sends /docs/assets to /primrow/assets/ on its own domain.
+			header_down Location ^https?://[^/]+/primrow/ /docs/
+		}
+	}
+
+	# Without it, Caddy gives an empty page with the status 200.
+	handle {
+		respond "This page does not exist." 404
+	}
 }
-search.{$DEMO_DOMAIN} {
+
+api.{$PRIMROW_DOMAIN} {
 	reverse_proxy server:3000
+}
+
+# The demo had its own address before, and people shared it.
+demo.{$PRIMROW_DOMAIN} {
+	redir https://{$PRIMROW_DOMAIN}/demo{uri} permanent
+}
+
+www.{$PRIMROW_DOMAIN} {
+	redir https://{$PRIMROW_DOMAIN}{uri} permanent
 }

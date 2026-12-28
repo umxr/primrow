@@ -10,6 +10,7 @@ import { createRateLimiter } from "@primrow/server/src/rate-limiter.ts";
 import { Hono, type MiddlewareHandler } from "hono";
 import { compress } from "hono/compress";
 import { createRequestHandler } from "react-router";
+import { BASE } from "./address.ts";
 
 const MAX_RULE_BYTES = 10_000;
 /** A browser can keep a connection open without a request. */
@@ -45,6 +46,12 @@ const limitPictures = createRateLimiter({ perSecond: 50, burst: 200 });
 
 const build = await import(new URL("./build/server/index.js", import.meta.url).href);
 const answer = createRequestHandler(build, "production");
+// The build has the path in each address, but the addresses of the pictures come from this setting.
+if (build.basename !== (BASE || "/")) {
+  stop(
+    `Start the demo with the VITE_DEMO_URL of its build. The path of the build is ${build.basename}.`,
+  );
+}
 
 function limitWith(limit: typeof limitRequests): MiddlewareHandler {
   return async (c, next) => {
@@ -57,7 +64,7 @@ function limitWith(limit: typeof limitRequests): MiddlewareHandler {
   };
 }
 
-const app = new Hono();
+const app = new Hono().basePath(build.basename);
 app.use(compress());
 app.use(async (c, next) => {
   try {
@@ -72,6 +79,7 @@ app.use(
   "/assets/*",
   serveStatic({
     root: new URL("./build/client", import.meta.url).pathname,
+    rewriteRequestPath: (path) => path.slice(BASE.length),
     onFound: (_, c) => c.header("Cache-Control", "public, max-age=31536000, immutable"),
   }),
 );

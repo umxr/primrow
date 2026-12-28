@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 copy="$(mktemp -d)"
-export COMPOSE_PROJECT_NAME="primrow-demo-test-$$" DEMO_DOMAIN=demo.internal HTTP_PORT=0 HTTPS_PORT=0 PRIMROW_PORT=0
+export COMPOSE_PROJECT_NAME="primrow-demo-test-$$" PRIMROW_DOMAIN=primrow.internal HTTP_PORT=0 HTTPS_PORT=0 PRIMROW_PORT=0
 cleanup() {
   code=$?
   cd "$copy"
@@ -29,33 +29,69 @@ services:
     environment: { NODE_EXTRA_CA_CERTS: /caddy/caddy/pki/authorities/local/root.crt }
     user: root
     volumes: ["caddy:/caddy:ro"]
+  caddy:
+    environment: { DOCS_SERVER: "http://pages" }
+  # In place of GitHub Pages. It answers with what it got, and a folder goes to its own domain.
+  pages:
+    image: caddy:2
+    configs: [{ source: pages, target: /etc/caddy/Caddyfile }]
+configs:
+  pages:
+    content: |
+      :80 {
+        redir /primrow/assets https://pages/primrow/assets/ permanent
+        respond "[{host} {uri} {header.X-Forwarded-For}{header.Cookie}{header.Referer}]"
+      }
 YAML
 export COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml:infra/demo/compose.test.yaml
 
-(unset DEMO_DOMAIN && infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
+(unset PRIMROW_DOMAIN && infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
 expect "a start without a domain stops" yes "$refused"
-(DEMO_DOMAIN=https://demo.internal infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
+(PRIMROW_DOMAIN=https://primrow.internal infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
 expect "a start with an address and not a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$([ -e .env ] && echo yes || echo no)"
+echo "PUBLIC_URL=https://search.demo.primrow.internal" >.env
+infra/demo/start.sh 2>/dev/null && refused=no || refused=yes
+expect "a start with the settings of an older version stops" yes "$refused"
+rm .env
 
 infra/demo/start.sh
 # The demo reads the certificate of Caddy only at its start.
 docker compose restart --timeout 5 demo
 port="$(docker compose port caddy 443)" port="${port##*:}"
+# The content, the status, or the address of a redirect.
 get() { curl -sk --max-time 10 --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" "${@:3}"; }
 status() { get "$@" -o /dev/null -w '%{http_code}'; }
+goes_to() { get "$@" -o /dev/null -w '%{http_code} %{redirect_url}' | sed "s/:$port//"; }
 # Not `get | grep -q`: grep stops at the first match, and the pipe then fails when curl still writes.
-finds_coffee() { [[ "$(get demo.internal '/search?q=coffee')" == *oak-coffee-table* ]] && echo yes || echo no; }
+finds_coffee() { [[ "$(get primrow.internal '/demo/search?q=coffee')" == *oak-coffee-table* ]] && echo yes || echo no; }
 wait_for_coffee() { for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return; sleep 1; done; }
 
 wait_for_coffee
 expect "the demo searches" yes "$(finds_coffee)"
+expect "the pictures of the products are below the demo" yes \
+  "$([[ "$(get primrow.internal '/demo/search?q=coffee')" == *'src="/demo/pictures/oak-coffee-table.svg"'* ]] && echo yes || echo no)"
 expect "a shared link has a picture with the full address" yes \
-  "$([[ "$(get demo.internal /)" == *'content="https://demo.internal/assets/'* ]] && echo yes || echo no)"
-expect "Primrow is ready" 200 "$(status search.demo.internal /readyz)"
+  "$([[ "$(get primrow.internal /demo)" == *'content="https://primrow.internal/demo/assets/'* ]] && echo yes || echo no)"
+expect "the domain goes to the demo until it has a home page" "302 https://primrow.internal/demo" \
+  "$(goes_to primrow.internal /)"
+expect "an old link still finds its page" "301 https://primrow.internal/demo/search?q=red%20mug" \
+  "$(goes_to demo.primrow.internal '/search?q=red%20mug')"
+expect "the address with www goes to the domain" "301 https://primrow.internal/docs/rules.html" \
+  "$(goes_to www.primrow.internal /docs/rules.html)"
+expect "an unknown page is not a page of the demo" 404 "$(status primrow.internal /search)"
+expect "an unknown page is not empty" "This page does not exist." "$(get primrow.internal /search)"
+expect "the documentation comes from its site, without the address, the cookies or the last page of the visitor" \
+  "[pages /primrow/rules.html?a=b ]" "$(get primrow.internal '/docs/rules.html?a=b' \
+    -b 'visitor=1' -e 'https://primrow.internal/demo/search?q=private')"
+expect "a folder of the documentation stays below the domain" "301 https://primrow.internal/docs/assets/" \
+  "$(goes_to primrow.internal /docs/assets)"
+expect "the short address of the documentation operates" "301 https://primrow.internal/docs/" \
+  "$(goes_to primrow.internal /docs)"
+expect "Primrow is ready" 200 "$(status api.primrow.internal /readyz)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
 expect "a browser searches in Primrow" 200 \
-  "$(status search.demo.internal "/v1/search?q=coffee&locale=en&country=GB&key=$key")"
+  "$(status api.primrow.internal "/v1/search?q=coffee&locale=en&country=GB&key=$key")"
 expect "only the owner can read the settings" 600 "$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)"
 expect "only Caddy has a public port" caddy \
   "$(docker compose ps --format '{{.Service}} {{.Publishers}}' | grep '0\.0\.0\.0' | cut -d' ' -f1)"
@@ -69,9 +105,9 @@ limited() {
   grep -q 429 <<<"$codes" && echo yes || echo no
 }
 expect "a false address does not remove the limit of Primrow" yes \
-  "$(limited search.demo.internal "/v1/search?key=$key&n=[1-100]")"
+  "$(limited api.primrow.internal "/v1/search?key=$key&n=[1-100]")"
 expect "a false address does not remove the limit of the demo" yes \
-  "$(limited demo.internal '/search?q=coffee&n=[1-10]')"
+  "$(limited primrow.internal '/demo/search?q=coffee&n=[1-10]')"
 # Without this setting, all visitors share one limit.
 expect "Primrow knows that Caddy is in front of it" 1 \
   "$(docker compose exec -T server printenv TRUSTED_PROXIES)"
@@ -82,7 +118,7 @@ errors() { docker compose logs caddy | grep -c '"status":502' || true; }
 errors_before="$(errors)"
 docker compose stop --timeout 5 demo
 expect "a visitor gets an error when the demo does not answer" 502 \
-  "$(status demo.internal '/search?q=private-words')"
+  "$(status primrow.internal '/demo/search?q=private-words')"
 for _ in $(seq 10); do [ "$(errors)" -gt "$errors_before" ] && break; sleep 1; done
 expect "Caddy writes the error into its log" yes "$([ "$(errors)" -gt "$errors_before" ] && echo yes || echo no)"
 log="$(docker compose logs caddy)"
@@ -92,9 +128,9 @@ expect "the log has no address and no words of a visitor" no \
 before="$(cat .env)"
 # Only this text, because a start that stops later also shows the text of Docker.
 expect "a second start with a different domain stops before it changes something" \
-  "This server has the domain demo.internal. To change it, change DEMO_DOMAIN and PUBLIC_URL in .env, and the DNS records." \
-  "$( (DEMO_DOMAIN=other.internal infra/demo/start.sh) 2>&1 || true)"
-DEMO_DOMAIN="" infra/demo/start.sh
+  "This server has the domain primrow.internal. To change it, change PRIMROW_DOMAIN and PUBLIC_URL in .env, and the DNS records." \
+  "$( (PRIMROW_DOMAIN=other.internal infra/demo/start.sh) 2>&1 || true)"
+PRIMROW_DOMAIN="" infra/demo/start.sh
 expect "a second start keeps the store and its keys" "$before" "$(cat .env)"
 wait_for_coffee
 expect "the demo searches after a second start" yes "$(finds_coffee)"

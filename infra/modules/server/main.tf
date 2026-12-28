@@ -1,7 +1,7 @@
 # One Lightsail server that runs all containers. It has only invented data, so a release replaces it.
 
 locals {
-  names = toset([var.domain, "search.${var.domain}"])
+  names = toset([var.domain, "api.${var.domain}", "demo.${var.domain}", "www.${var.domain}"])
 }
 
 resource "aws_lightsail_instance" "server" {

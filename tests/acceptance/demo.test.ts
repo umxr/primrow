@@ -16,6 +16,8 @@ import { createPrimrowServer, findPort, type PrimrowServer } from "./primrow-ser
 const DEMO = fileURLToPath(new URL("../../apps/demo/", import.meta.url));
 const run = promisify(execFile);
 const WAIT = { timeout: 5000 };
+/** UMA-367: the demo is one part of a domain, next to the home page and the documentation. */
+const PUBLIC = "https://example.com/demo";
 
 let database: TestDatabase;
 let browser: Browser;
@@ -32,7 +34,7 @@ beforeAll(async () => {
   const [postgres, engine] = await Promise.all([startPostgres(), shareOpenSearch()]);
   database = postgres;
   const { stdout } = await run(process.execPath, [join(DEMO, "seed.ts")], {
-    env: { PATH: process.env.PATH, DATABASE_URL: database.url },
+    env: { PATH: process.env.PATH, DATABASE_URL: database.url, VITE_DEMO_URL: PUBLIC },
   });
   const settings = Object.fromEntries(stdout.split("\n").map((line) => line.split("=")));
   secretKey = settings.PRIMROW_SECRET_KEY;
@@ -40,14 +42,14 @@ beforeAll(async () => {
   await primrow.start();
 
   const port = await findPort();
-  url = `http://127.0.0.1:${port}`;
+  url = `http://127.0.0.1:${port}/demo`;
   const env = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
     NODE_ENV: "production",
     PORT: String(port),
     VITE_PRIMROW_URL: primrow.url,
-    VITE_DEMO_URL: "https://demo.example.com",
+    VITE_DEMO_URL: PUBLIC,
     TRUSTED_PROXIES: "1",
     ...settings,
   };
@@ -80,20 +82,28 @@ afterAll(async () => {
 let context: BrowserContext;
 let page: Page;
 let errors: string[];
+/** Requests that would go to the home page of the domain. */
+let outside: string[];
 async function open(options: Parameters<Browser["newContext"]>[0] = {}) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    const { origin, pathname } = new URL(request.url());
+    if (origin === new URL(url).origin && !/^\/demo(\/|$)/.test(pathname)) outside.push(pathname);
+  });
   return { context, page };
 }
 beforeEach(async () => {
   errors = [];
+  outside = [];
   ({ context, page } = await open());
 });
 afterEach(async () => {
   await context.close();
   expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
 });
 
 const sendRule = (address: string, body: unknown, path = "/rule?q=coffee") =>
@@ -150,17 +160,30 @@ it("gives a shared link a title, a text and a large picture", async () => {
     expect(tag("og:description"), path).toContain("open source");
     expect(tag("twitter:card"), path).toBe("summary_large_image");
     // LinkedIn needs the address of the page itself.
-    expect(tag("og:url"), path).toBe(`https://demo.example.com${path}`);
+    expect(tag("og:url"), path).toBe(PUBLIC + (path === "/" ? "" : path));
     expect(tag("og:image:alt"), path).toContain("Primrow");
     const picture = new URL(tag("og:image") ?? "");
-    expect(picture.origin, path).toBe("https://demo.example.com");
+    expect(picture.href, path).toContain(`${PUBLIC}/`);
 
-    const answer = await fetch(url + picture.pathname);
+    const answer = await fetch(new URL(picture.pathname, url));
     expect(answer.headers.get("content-type")).toBe("image/png");
     const file = Buffer.from(await answer.arrayBuffer());
     // The first part of a PNG has its width and its height.
     expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([1200, 630]);
     expect(file.length).toBeLessThan(300_000);
+  }
+});
+
+it("answers only below its own part of the domain", async () => {
+  for (const [path, status] of [
+    ["/demo", 200],
+    ["/demo/", 200],
+    ["/", 404],
+    ["/search?q=coffee", 404],
+    ["/demonstration", 404],
+  ] as const) {
+    const answer = await fetch(new URL(path, url), { redirect: "manual" });
+    expect(answer.status, path).toBe(status);
   }
 });
 
@@ -175,6 +198,10 @@ it("suggests products, filters them and shows one", async () => {
   expect(await picture.text()).toContain("👔");
 
   await go("/search?q=shirt");
+  const pictures = page.getByRole("list", { name: "Products" }).locator("img");
+  const areShown = () =>
+    pictures.evaluateAll((all) => all.map((one) => (one as HTMLImageElement).naturalWidth > 0));
+  await vi.waitFor(async () => expect(new Set(await areShown())).toEqual(new Set([true])), WAIT);
   await openFilters();
   await page.getByRole("checkbox", { name: /^Shirts/ }).check();
   await page.waitForURL(/filter\.type=Shirts/);
@@ -417,6 +444,7 @@ it("does not start with wrong settings", async () => {
   const correct = {
     ...{ PATH: process.env.PATH, PORT: "1", TRUSTED_PROXIES: "1" },
     ...{ VITE_PRIMROW_URL: primrow.url, VITE_PRIMROW_KEY: "pk_1", PRIMROW_SECRET_KEY: "sk_1" },
+    VITE_DEMO_URL: PUBLIC,
   };
   for (const [name, value] of [
     ["TRUSTED_PROXIES", "yes"],
@@ -429,6 +457,9 @@ it("does not start with wrong settings", async () => {
     // The pages show the public key to all people, so the two keys must not be in the wrong place.
     ["VITE_PRIMROW_KEY", "sk_1"],
     ["PRIMROW_SECRET_KEY", "pk_1"],
+    // The pages have the path of the build, so a different path gives pages without pictures.
+    ["VITE_DEMO_URL", ""],
+    ["VITE_DEMO_URL", "https://example.com/shop"],
   ] as const) {
     const env = { ...correct, [name]: value };
     const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
@@ -481,7 +512,7 @@ it("has the fonts of Primrow, and asks no other company for them", async () => {
       .map(({ family }) => family.replaceAll('"', ""));
   });
   expect(fonts.toSorted()).toEqual(["Funnel Display", "Funnel Sans"]);
-  expect([...hosts]).toEqual([url]);
+  expect([...hosts]).toEqual([new URL(url).origin]);
 });
 
 it("has text that is easy to read on each colour, in the light and in the dark", async () => {

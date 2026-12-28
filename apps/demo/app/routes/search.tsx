@@ -58,7 +58,7 @@ async function searchWithRule(
     giftsFirst,
     choices: Object.fromEntries(choices.map(({ id, action }) => [id, action])),
   };
-  const answer = await fetch(`/rule${new URL(request.url).search}`, {
+  const answer = await fetch(`${import.meta.env.BASE_URL}rule${new URL(request.url).search}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
