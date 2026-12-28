@@ -2288,6 +2288,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/rules/draft/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Examine new synonyms and redirects
+         * @description Tells for each entry if you can add it to the lists of the draft. The server does not keep the entries, and the draft stays. The answer has the order of the request.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NewEntries"];
+                };
+            };
+            responses: {
+                /** @description What the draft does with each entry */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EntryVerdicts"];
+                    };
+                };
+                /** @description The request is not valid */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The request is too large */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The content type is not application/json */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rules/publish": {
         parameters: {
             query?: never;
@@ -3222,6 +3328,24 @@ export interface components {
         Completions: {
             products: components["schemas"]["Product"][];
         };
+        /** @description "new": the draft can have the entry. "known": the draft or an entry before it does the same already. "refused": the draft cannot have it, for the reason in `error` */
+        EntryVerdict: {
+            /** @enum {string} */
+            state: "new";
+        } | {
+            /** @enum {string} */
+            state: "known";
+        } | {
+            error: string;
+            /** @enum {string} */
+            state: "refused";
+        };
+        EntryVerdicts: {
+            redirects: components["schemas"]["EntryVerdict"][];
+            synonyms: components["schemas"]["EntryVerdict"][];
+            /** @description The version of the draft */
+            version: number;
+        };
         Failure: {
             error: string;
         };
@@ -3300,6 +3424,10 @@ export interface components {
              * @enum {string}
              */
             type: "public" | "secret";
+        };
+        NewEntries: {
+            redirects?: components["schemas"]["Redirect"][];
+            synonyms?: components["schemas"]["Synonym"][];
         };
         NewEvents: {
             /**
