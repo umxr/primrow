@@ -92,7 +92,7 @@ aws configure set credential_process "aws configure export-credentials --profile
 
 5. Without `PRIMROW_DNS_ZONE`, make the four DNS records that the output `dns_records` shows. Do not put a proxy or a CDN in front of them. If you do, all visitors share one limit.
 
-The server needs some minutes for the installation. Then open `https://api.example.com/readyz` and `https://example.com/demo`.
+The server needs some minutes for the installation. Then open `https://api.example.com/readyz`, `https://example.com` and `https://example.com/demo`.
 
 ## Look for a problem
 
