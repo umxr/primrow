@@ -44,16 +44,30 @@ resource "aws_cloudwatch_metric_alarm" "copy" {
   region              = local.alerts_region
   alarm_name          = "${var.name}-has-no-new-copy"
   alarm_description   = "The last copy of the database is older than one day, or less than 20% of the disk is free. Read infra/store/README.md."
-  namespace           = "Primrow"
-  metric_name         = "DiskFree"
-  statistic           = "Minimum"
   comparison_operator = "LessThanThreshold"
   threshold           = 20
-  period              = 3600
   evaluation_periods  = 26
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
+
+  metric_query {
+    id = "sent"
+    metric {
+      namespace   = "Primrow"
+      metric_name = "DiskFree"
+      dimensions  = { Server = var.domain }
+      period      = 3600
+      stat        = "Minimum"
+    }
+  }
+  # When an hour has no number, AWS looks for an older one, and the email then comes too late.
+  metric_query {
+    id          = "free"
+    expression  = "FILL(sent, 0)"
+    label       = "Free disk in the hour of a copy"
+    return_data = true
+  }
 }
 
 resource "aws_budgets_budget" "account" {

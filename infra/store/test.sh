@@ -53,6 +53,15 @@ receiver=$!
 for _ in $(seq 50); do [ -s "$place/received/port" ] && break; sleep 0.1; done
 aws="http://127.0.0.1:$(cat "$place/received/port")"
 
+# `terraform test` cannot see these lines.
+for file in main copies; do
+  expect "Terraform refuses to delete the data ($file.tf)" 1 "$(grep -c '^ *prevent_destroy *= true$' "infra/modules/store/$file.tf")"
+done
+expect "no new version makes a new server" 1 \
+  "$(grep -c 'ignore_changes *= \[user_data, blueprint_id, availability_zone\]' infra/modules/store/main.tf)"
+# A setting that the owner forgets must not remove the DNS record of a store.
+expect "the DNS zone has no default" 1 "$(grep -c 'get_env("PRIMROW_DNS_ZONE")$' infra/store/terragrunt.hcl)"
+
 (infra/store/start.sh) 2>/dev/null && refused=no || refused=yes
 expect "a start without a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$(yes_if [ -e .env ])"
@@ -76,14 +85,19 @@ expect "Primrow knows its address" https://search.primrow.internal "$(in_server 
 expect "Primrow knows that Caddy is in front of it" 1 "$(in_server TRUSTED_PROXIES)"
 expect "the server does not know the key of the copies" no "$(yes_if in_server COPIES_KEY)"
 
-shown="$(scripts/server.sh copy 2>&1)"
+# Each user of a computer can read the words of a command.
+mkdir "$place/bin"
+printf '#!/bin/sh\necho "$@" >>"%s/words"\nexec %s "$@"\n' "$place" "$(command -v curl)" >"$place/bin/curl"
+chmod +x "$place/bin/curl"
+shown="$(PATH="$place/bin:$PATH" scripts/server.sh copy 2>&1; cat "$place/words")"
+expect "the script uses curl" yes "$(yes_if grep -q "aws-sigv4" "$place/words")"
 copy="$(find "$PRIMROW_COPIES" -name '*.dump')"
 expect "the copy goes to a different place" yes "$(yes_if cmp "$copy" "$place/received/copy.body")"
 expect "it has its own name there" "/bucket/$(basename "$copy")" "$(sed -n 1p "$place/received/copy.head")"
 expect "the request has a signature for S3" yes \
   "$(yes_if grep -qE '^AWS4-HMAC-SHA256 Credential=AKIATEST/[0-9]+/[^/]+/[^/]+/aws4_request' "$place/received/copy.head")"
 expect "AWS learns how much of the disk is free" yes \
-  "$(yes_if grep -qE '^Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData\.member\.1\.MetricName=DiskFree&MetricData\.member\.1\.Unit=Percent&MetricData\.member\.1\.Value=[0-9]+$' "$place/received/signal.body")"
+  "$(yes_if grep -qE '^Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData\.member\.1\.MetricName=DiskFree&MetricData\.member\.1\.Dimensions\.member\.1\.Name=Server&MetricData\.member\.1\.Dimensions\.member\.1\.Value=search\.primrow\.internal&MetricData\.member\.1\.Unit=Percent&MetricData\.member\.1\.Value=[0-9]+$' "$place/received/signal.body")"
 expect "no command shows the key" no "$(yes_if grep -q secret-of-copies <<<"$shown")"
 
 rm "$place/received/signal.body"
@@ -93,6 +107,17 @@ expect "a copy that AWS refuses is an error" no "$(yes_if scripts/server.sh copy
 expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
 expect "the copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' ')"
 rm "$place/received/broken"
+
+# An update writes a new Caddyfile.
+sed 's/^\treverse_proxy/\theader X-Version second\n&/' infra/store/Caddyfile >"$place/Caddyfile" && mv "$place/Caddyfile" infra/store/Caddyfile
+docker compose build caddy >/dev/null 2>&1
+docker compose up --detach --wait >/dev/null 2>&1
+version() {
+  port="$(docker compose port caddy 443)" port="${port##*:}"
+  curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -D - -o /dev/null "https://search.primrow.internal:$port/readyz" | tr -d '\r' | sed -n 's/^x-version: //p'
+}
+for _ in $(seq 30); do [ -n "$(version)" ] && break; sleep 1; done
+expect "an update also changes the settings of Caddy" second "$(version)"
 
 before="$(cat .env)"
 PRIMROW_DOMAIN=other.internal infra/store/start.sh >/dev/null 2>&1

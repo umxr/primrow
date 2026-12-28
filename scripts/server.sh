@@ -111,7 +111,7 @@ send() {
   fi
   if [ -n "$metrics" ]; then
     free="$(df -P "$copies" | awk 'NR == 2 { print 100 - $5 }')"
-    aws --data "Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData.member.1.MetricName=DiskFree&MetricData.member.1.Unit=Percent&MetricData.member.1.Value=$free" "$metrics" ||
+    aws --data "Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData.member.1.MetricName=DiskFree&MetricData.member.1.Dimensions.member.1.Name=Server&MetricData.member.1.Dimensions.member.1.Value=$(setting PRIMROW_DOMAIN)&MetricData.member.1.Unit=Percent&MetricData.member.1.Value=$free" "$metrics" ||
       stop "The signal for the alert is not sent"
   fi
 }

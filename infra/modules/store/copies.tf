@@ -25,6 +25,8 @@ resource "aws_s3_bucket_versioning" "copies" {
   }
 }
 
+# AWS hides a copy after 30 days, and deletes it 30 days later. In that time, a person can bring back a
+# copy that a different file replaced.
 resource "aws_s3_bucket_lifecycle_configuration" "copies" {
   bucket = aws_s3_bucket_versioning.copies.bucket
   rule {

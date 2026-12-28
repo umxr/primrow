@@ -19,9 +19,9 @@ run "first_start" {
   assert {
     condition = jsonencode({
       for port in aws_lightsail_instance_public_ports.server.port_info :
-      "${port.protocol} ${port.from_port}-${port.to_port}" => coalesce(port.cidrs, [])
+      "${port.protocol} ${port.from_port}-${port.to_port}" => setunion(coalesce(port.cidrs, []), coalesce(port.cidr_list_aliases, []))
       }) == jsonencode({
-      "tcp 22-22"   = []
+      "tcp 22-22"   = ["lightsail-connect"]
       "tcp 80-80"   = ["0.0.0.0/0"]
       "tcp 443-443" = ["0.0.0.0/0"]
     })
@@ -44,6 +44,20 @@ run "first_start" {
       ] : strcontains(aws_lightsail_instance.server.user_data, text)
     ])
     error_message = "The first start needs the version, the domain and the place of the copies, and makes a copy each night."
+  }
+
+  assert {
+    # The owner can start Primrow again by hand, but does not know the other lines.
+    condition     = can(regex("(?s)0 3 \\* \\* \\* root /opt/primrow/scripts/server.sh copy .*/etc/cron.d/primrow.*infra/store/start.sh", aws_lightsail_instance.server.user_data))
+    error_message = "A server whose first start stops must also make a copy each night."
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_lightsail_instance.server.user_data, "COPIES_URL=https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/\n") &&
+      strcontains(aws_lightsail_instance.server.user_data, "METRICS_URL=https://monitoring.us-east-1.amazonaws.com/\n")
+    )
+    error_message = "Each region of AWS has its own addresses."
   }
 
   assert {
@@ -77,7 +91,7 @@ run "copies" {
       one(one(aws_s3_bucket_lifecycle_configuration.copies.rule).expiration).days == 30 &&
       one(one(aws_s3_bucket_lifecycle_configuration.copies.rule).noncurrent_version_expiration).noncurrent_days == 30
     )
-    error_message = "A copy has data about people, so it must not stay for more time than we tell."
+    error_message = "A copy has data about people, so it must not stay for more time than we tell: 30 days in the list, and 30 days as an old version."
   }
 
   assert {
@@ -115,9 +129,43 @@ run "alerts" {
   }
 
   assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.ready.namespace == "AWS/Route53" &&
+      aws_cloudwatch_metric_alarm.ready.metric_name == "HealthCheckStatus" &&
+      aws_cloudwatch_metric_alarm.ready.comparison_operator == "LessThanThreshold" &&
+      aws_cloudwatch_metric_alarm.ready.threshold == 1 &&
+      aws_cloudwatch_metric_alarm.ready.period * aws_cloudwatch_metric_alarm.ready.evaluation_periods == 300
+    )
+    error_message = "The owner gets an email when Primrow does not answer for 5 minutes."
+  }
+
+  assert {
     # A copy each night, and two hours for the copy itself.
-    condition     = aws_cloudwatch_metric_alarm.copy.period * aws_cloudwatch_metric_alarm.copy.evaluation_periods == 26 * 3600
-    error_message = "One night without a copy must send an alert."
+    condition = (
+      aws_cloudwatch_metric_alarm.copy.evaluation_periods == 26 &&
+      aws_cloudwatch_metric_alarm.copy.comparison_operator == "LessThanThreshold" &&
+      aws_cloudwatch_metric_alarm.copy.threshold == 20 &&
+      { for query in aws_cloudwatch_metric_alarm.copy.metric_query : query.id => query.expression if query.return_data == true } == { free = "FILL(sent, 0)" }
+    )
+    error_message = "One night without a copy must send an alert. An hour without a number counts as 0, because AWS skips it otherwise."
+  }
+
+  assert {
+    # The same names as in scripts/server.sh.
+    condition = [
+      for query in aws_cloudwatch_metric_alarm.copy.metric_query : join(" ", [
+        one(query.metric).namespace, one(query.metric).metric_name, one(query.metric).dimensions["Server"],
+        one(query.metric).stat, one(query.metric).period,
+      ]) if query.id == "sent"
+    ] == ["Primrow DiskFree search.example.com Minimum 3600"]
+    error_message = "The alarm must read the number of this server."
+  }
+
+  assert {
+    condition = alltrue([
+      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy] : alarm.ok_actions == toset([aws_sns_topic.alerts.arn])
+    ])
+    error_message = "The owner must also know when the problem ends."
   }
 
   assert {

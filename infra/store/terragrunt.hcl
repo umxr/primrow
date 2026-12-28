@@ -11,6 +11,7 @@ inputs = {
   # Only for the first start. scripts/server.sh on the server gets each later version.
   commit      = run_cmd("--terragrunt-quiet", "git", "rev-parse", "HEAD")
   domain      = get_env("PRIMROW_STORE_DOMAIN")
-  dns_zone    = get_env("PRIMROW_DNS_ZONE", "")
+  # No default, because an empty value removes the DNS record, and the search then stops for all shoppers.
+  dns_zone    = get_env("PRIMROW_DNS_ZONE")
   alert_email = get_env("PRIMROW_ALERT_EMAIL")
 }
