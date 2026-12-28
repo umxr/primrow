@@ -35,11 +35,11 @@ const HEADS = normalWords(`
   bett bettwäsche bezug bild decke gardine hocker kerze kissen kommode korb laken lampe leuchte matratze möbel
   rahmen regal schrank sessel sofa spiegel stuhl teppich vase vorhang wäsche
   becher besteck brett flasche gabel geschirr kanne kocher löffel maschine mühle pfanne schüssel tasse topf
-  brot honig kaffee käse kuchen riegel saft salz schokolade wasser wein
+  brot honig kaffee käse keks kuchen riegel saft salz schokolade wasser wein
   balsam bürste creme lotion maske parfum pinsel puder seife serum shampoo spray
   adapter akku drucker hülle kabel kamera ladegerät lautsprecher maus monitor tastatur
   ball futter geschenk hantel heft kalender karte matte napf pflanze puppe puzzle spiel
-  spielzeug wagen werkzeug zubehör
+  spielzeug system wagen werkzeug zubehör
   gold holz leder leinen silber wolle
   beige blau braun gelb grau grün rosa schwarz weiss
 `);
@@ -134,7 +134,8 @@ export const COMPOUND = `^(?!(?:${anyOf(OWN_WORDS)})${ENDING}$|${NO_FIRST_PART}$
 const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 
 /** The next rules remove the endings that the light stemmer of the engine does not know. */
-export const PLURAL_S = "^(?!(?:.*glas|.*gras|pumps)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee)s$";
+export const PLURAL_S =
+  "^(?!(?:.*glas|.*gras|.{3,}(?<!rol|cel)los|pumps)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee|.*(?:akku|eau|iglu|kanguru|kanu|menu))s$";
 /** "Bügeln" is almost always the verb, as in "nicht bügeln". */
 export const DATIVE_N = "(?<!^bug)(el)n$";
 const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DATIVE_N, "u")];
@@ -164,10 +165,36 @@ const VERBS = normalWords(`
   weben zelten
 `);
 
+/** The other forms lose the "e" before the "l", as in "dunkle". */
+const ADJECTIVES_WITH_EL = normalWords(`
+  dunkel edel flexibel komfortabel kompatibel nobel portabel sensibel simpel variabel übel
+`);
+/** A search for "silberne Ringe" must find "Ringe aus Silber". */
+const MATERIALS = Object.entries({
+  eisen: "eisern",
+  glas: "gläsern",
+  gusseisen: "gusseisern",
+  holz: "hölzern",
+  kupfer: "kupfern",
+  leder: "ledern",
+  seide: "seiden",
+  silber: "silbern",
+  stahl: "stählern",
+  stein: "steinern",
+});
+/** The endings of an adjective, such as "rote" and "roter". */
+const ADJECTIVE_ENDINGS = ["e", "em", "en", "er", "es"];
+const withEndings = (word: string) => ADJECTIVE_ENDINGS.map((ending) => word + ending).join(", ");
+
 /** Words for which the stemmer has a wrong rule. They have the form that the rules above give. */
 const IRREGULAR = [
   ...NOUNS_WITH_ER.map((noun) => `${noun}, ${noun}n => ${noun}`),
   ...VERBS.map((verb) => `${verb} => ${verb}`),
+  ...ADJECTIVES_WITH_EL.map((word) => `${withEndings(word.replace(/el$/, "l"))} => ${word}`),
+  ...MATERIALS.map(([noun, word]) => {
+    const adjective = normalOf(word);
+    return `${noun}, ${adjective}, ${withEndings(adjective)} => ${noun}`;
+  }),
   // These are not the same words as "kann", "wann", "weit", "wollen", "matt" and "West".
   "kanne, kannen => kanne",
   "wanne, wannen => wanne",
@@ -176,7 +203,6 @@ const IRREGULAR = [
   "matte, matten => matte",
   "weste, westen => weste",
   "buche, buchen => buche",
-  "leder => leder",
   "leinen => leinen",
   "poster => poster",
   // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
@@ -184,7 +210,6 @@ const IRREGULAR = [
   // "Küchen" stays equal to "Kuchen", because shoppers also write "ü" as "u".
   "kuchen, kuchens => kuchen",
   "kuche => kuche",
-  "eisen => eisen",
   "tablette, tabletten => tablette",
   "watte => watte",
   "wachst => wachsen",
@@ -192,7 +217,27 @@ const IRREGULAR = [
   "modern => modern",
   "extern => extern",
   "intern => intern",
-  "bitter, bittere, bitteren, bitterem, bitterer, bitteres => bitter",
+  "bequem => bequem",
+  "extrem => extrem",
+  "system => system",
+  "tandem => tandem",
+  `einzel, ${withEndings("einzeln")} => einzel`,
+  `bitter, ${withEndings("bitter")} => bitter`,
+  `sauer, ${withEndings("saur")} => sauer`,
+  `teuer, ${withEndings("teur")} => teuer`,
+  // The plural rule removed the "s" of "luxuriös" and "Schnaps", and the stemmer that of "Keks".
+  "luxurio => luxurios",
+  "schnap => schnaps",
+  ...["dachs", "fuchs", "keks", "krebs", "lachs", "luchs", "vlies", "wachs"].map(
+    (s) => `${s} => ${s}`,
+  ),
+  "turki => turkis",
+  // These are too short for the stemmer. "Statuen" is "statun", because "ue" is "ü".
+  "ose, osen => ose",
+  "feen => fee",
+  "eier, eiern => ei",
+  "kakteen, kaktusse, kaktussen => kaktus",
+  "statun => statu",
   // "SUP", "Cap", "Kit", "Mat", "Mode" and "Pumpe" are different words. "Super" is in many texts.
   "super => super",
   "cape, capes => cape",
@@ -200,7 +245,6 @@ const IRREGULAR = [
   "mate => mate",
   "modem, modems => modem",
   "pumps => pumps",
-  "seide, seiden => seide",
   "falle, fallen => falle",
   "kohle, kohlen => kohle",
   "spaten => spaten",
