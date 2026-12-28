@@ -119,7 +119,7 @@ const FORMS = `
   schleudern
   Trage
   Wachs
-  wachsen
+  wachsen wächst
   Klett
   klettern
   Seide Seiden
@@ -136,6 +136,20 @@ const FORMS = `
   Hafen
   Spitze Spitzen
   Spitzer
+  Kuchen Kuchens Küchen
+  Küche
+  Behälter Behältern
+  behalten behält
+  Marke Marken
+  Marker Markern
+  Dünger Düngern
+  düngen
+  Lenker Lenkern
+  lenken
+  Creme Cremes
+  cremen
+  Ruder
+  rudern
 `
   .trim()
   .split("\n")
