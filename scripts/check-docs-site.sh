@@ -45,17 +45,24 @@ for html in "$site"/*.html; do
   if grep -oE '(href|src)="/[^"]*"' "$html" | grep -v '="/docs/'; then
     fail "an address outside /docs/ on $(basename "$html")"
   fi
-  if grep -oE '<(script|img|link rel="(stylesheet|icon|preload)")[^>]* (href|src)="(https?:)?//[^"]*"' "$html"; then
+  # The canonical address is the only link of the head that a browser does not load.
+  if grep -oE "<(script|img|iframe|link)[^>]* (href|src)=\"(https?:)?//[^\"]*\"|(from|import) *[(]?['\"](https?:)?//[^'\"]*" "$html" |
+    grep -v '^<link rel="canonical"'; then
     fail "a file of a different site on $(basename "$html")"
   fi
 done
 
-# The links, the styles, the scripts and the pictures of all pages, and the fonts of the styles.
-for address in $(cat "$site"/*.html | grep -oE '(href|src)="/docs/[^"#]*' | sed 's|.*="/docs/||' | sort -u); do
-  [ -f "$site/$address" ] || fail "no file for /docs/$address"
+# The links, the styles, the scripts and the pictures of all pages. All pages are in one folder, so a
+# relative address starts there too.
+for address in $(cat "$site"/*.html | grep -oE ' (href|src)="[^"#?]+' | sed 's|.*="||' | grep -vE '^([a-z]+:|//)' | sort -u); do
+  file="${address#/docs/}"
+  [ -f "$site/${file:-index.html}" ] || fail "no file for $address"
 done
 for css in "$site"/assets/css/*.css; do
-  for address in $(grep -oE 'url\("[^":]+"' "$css" | sed 's|url("||; s|"||' | sort -u); do
+  if grep -oE "(url[(]|@import) *[\"']?(https?:)?//[^\"')]*" "$css"; then
+    fail "a file of a different site in $(basename "$css")"
+  fi
+  for address in $(grep -oE "url[(][\"']?[^\"':)?#]+[\"')?#]" "$css" | sed -E "s/^url[(][\"']?//; s/.$//" | sort -u); do
     case "$address" in
       /*) fail "$(basename "$css") has the address $address, and not one that starts at its folder" ;;
       *) [ -f "$site/assets/css/$address" ] || fail "no file for $address of $(basename "$css")" ;;
