@@ -11,6 +11,7 @@ COPY packages/shopify/package.json packages/shopify/
 FROM base AS admin
 RUN pnpm install --frozen-lockfile --filter @primrow/admin
 COPY tsconfig.base.json ./
+COPY assets/icon.svg assets/logo.svg assets/
 COPY apps/admin apps/admin
 RUN pnpm --filter @primrow/admin build
 

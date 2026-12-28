@@ -1,16 +1,36 @@
+@font-face {
+  font-display: swap;
+  font-family: "Funnel Display";
+  font-weight: 300 800;
+  src: url("../../../assets/fonts/funnel-display.woff2") format("woff2");
+}
+@font-face {
+  font-display: swap;
+  font-family: "Funnel Sans";
+  font-weight: 300 800;
+  src: url("../../../assets/fonts/funnel-sans.woff2") format("woff2");
+}
 :root {
-  --accent: light-dark(#c81e1e, #f87171);
-  --line: light-dark(#e2e2e6, #3a3a40);
-  --panel: light-dark(#fff, #1f1f23);
-  --quiet: light-dark(#5b5b66, #b0b0ba);
+  --accent: light-dark(#3b1836, #c9a9c6);
+  --on-accent: light-dark(#fff, #3b1836);
+  --edge: light-dark(#917d8e, #8a6c86);
+  --line: light-dark(#e6dde4, #4a2845);
+  --panel: light-dark(#fff, #2c1229);
+  --quiet: light-dark(#6b5568, #bda8bb);
   accent-color: var(--accent);
-  background: light-dark(#f7f7f8, #141417);
+  background: light-dark(#faf8fa, #1d0c1b);
+  font-family: "Funnel Sans", system-ui, sans-serif;
 }
 body {
   max-width: 64rem;
 }
 a {
   color: inherit;
+}
+h1,
+h2,
+.home {
+  font-family: "Funnel Display", system-ui, sans-serif;
 }
 h1 {
   font-size: 1.75rem;
@@ -25,7 +45,7 @@ input:not([type="checkbox"]),
 select,
 button {
   background: var(--panel);
-  border: 1px solid light-dark(#8a8a94, #6b6b75);
+  border: 1px solid var(--edge);
   border-radius: 0.5rem;
   color: inherit;
 }
@@ -59,9 +79,9 @@ header {
   padding: 0.6rem 0.8rem;
 }
 .search > button {
-  background: light-dark(#c81e1e, #b91c1c);
+  background: var(--accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
 }
 footer {
   border-top: 1px solid var(--line);
@@ -154,7 +174,7 @@ details {
 }
 .switch input {
   appearance: none;
-  background: light-dark(#8a8a94, #6b6b75);
+  background: var(--edge);
   border-radius: 99rem;
   cursor: pointer;
   height: 1.75rem;
@@ -173,9 +193,10 @@ details {
   width: 1.35rem;
 }
 .switch input:checked {
-  background: light-dark(#c81e1e, #b91c1c);
+  background: var(--accent);
 }
 .switch input:checked::before {
+  background: var(--on-accent);
   translate: 1.25rem;
 }
 
@@ -231,15 +252,18 @@ main[aria-busy="true"] .products {
   text-decoration: underline;
 }
 .products .mark {
-  background: #b91c1c;
+  background: #3b1836;
   border-radius: 99rem;
-  color: #fff;
+  color: #f6e58b;
   font-size: 0.8rem;
   font-weight: 700;
   left: 0.9rem;
   padding: 0.1rem 0.7rem;
   position: absolute;
   top: 0.9rem;
+}
+.products .mark.bury {
+  color: #c9a9c6;
 }
 .actions {
   display: grid;
@@ -252,9 +276,9 @@ main[aria-busy="true"] .products {
   font-size: 0.875rem;
 }
 .actions [aria-pressed="true"] {
-  background: #b91c1c;
+  background: var(--accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--on-accent);
 }
 @media (prefers-reduced-motion: reduce) {
   .switch input,

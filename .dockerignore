@@ -7,6 +7,8 @@ node_modules
 **/.env.*
 assets/*
 !assets/icon.svg
+!assets/logo.svg
+!assets/fonts
 .claude
 **/build
 **/.react-router

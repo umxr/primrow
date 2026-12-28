@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/umxr/primrow/main/assets/icon.svg" width="64" height="64" alt="">
+
 # @primrow/sdk
 
 Adds the search of [Primrow](https://github.com/umxr/primrow) to a storefront. It operates in browsers and on servers, has no dependencies, and needs less than 1.5 KB compressed.

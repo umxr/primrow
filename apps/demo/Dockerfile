@@ -4,6 +4,7 @@ RUN npm install --global pnpm@11.29.1
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY assets/icon.svg assets/
+COPY assets/fonts assets/fonts
 COPY packages packages
 COPY apps/server apps/server
 COPY apps/demo apps/demo

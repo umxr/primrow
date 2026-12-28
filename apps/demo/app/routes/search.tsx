@@ -128,7 +128,7 @@ export default function Search({ loaderData }: Route.ComponentProps) {
       <ul aria-label="Products" aria-busy={isWaiting} className="products">
         {products.map((product) => (
           <Tile key={product.id} product={product}>
-            {product.rule && <p className="mark">{DONE[product.rule]}</p>}
+            {product.rule && <p className={`mark ${product.rule}`}>{DONE[product.rule]}</p>}
             {q && (
               <div className="actions">
                 {ACTIONS.map((action) => (

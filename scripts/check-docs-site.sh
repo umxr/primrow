@@ -8,11 +8,16 @@ cd "$(dirname "$0")/../docs"
 failed=0
 fail() { echo "FAILED: $1"; failed=1; }
 
+for file in icon.svg logo.svg fonts/funnel-display.woff2 fonts/funnel-sans.woff2; do
+  [ -f "$site/$file" ] || fail "no $file"
+done
+
 for page in *.md; do
   html="${page%.md}.html" address="/docs/${page%.md}.html"
   if [ "$page" = README.md ]; then html=index.html address=/docs/; fi
   if [ ! -f "$site/$html" ]; then fail "no page for docs/$page"; continue; fi
   grep -q 'id="search-input"' "$site/$html" || fail "no search on $html"
+  grep -qE '<img src="/docs/logo.svg" alt="Primrow"' "$site/$html" || fail "no logo on $html"
   grep -qE "href=\"$address\" class=\"nav-list-link" "$site/index.html" ||
     fail "the menu does not have docs/$page"
   # A link must go to the page of the site, and not to the Markdown file.
