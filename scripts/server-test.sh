@@ -121,13 +121,14 @@ if [ "$part" = data ]; then
   # The clone already has the file, because a person used `git pull`. But the server still runs its old image.
   sql "insert into migration (name) values ('shopify/9999_next.sql')"
   touch packages/shopify/migrations/9999_next.sql
+  git add packages/shopify/migrations/9999_next.sql
   docker compose exec -T postgres pg_dump -U primrow --format=custom primrow >"$place/newer.dump"
   sql "delete from migration where name = 'shopify/9999_next.sql'"
   before="$(started)" lost="$(data)"
   shown="$(scripts/server.sh restore "$place/newer.dump" 2>&1 || true)"
   expect "a copy of a newer version is refused" "It is from a newer version of Primrow" \
     "$(grep -o "It is from a newer version of Primrow" <<<"$shown")"
-  rm packages/shopify/migrations/9999_next.sql
+  git rm --quiet --force packages/shopify/migrations/9999_next.sql
   expect "a damaged copy is refused" no "$(yes_if scripts/server.sh restore "$place/damaged.dump")"
   expect "a missing copy is refused" no "$(yes_if scripts/server.sh restore "$place/none.dump")"
   expect "a copy of a different program is refused" no "$(yes_if scripts/server.sh restore "$place/other.dump")"
