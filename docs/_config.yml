@@ -1,7 +1,6 @@
-# The documentation site. GitHub Pages builds it from this folder, so the pages stay plain Markdown.
+# The documentation site. infra/demo/caddy.Dockerfile builds it, and the pages stay plain Markdown.
 title: Primrow
 description: Open source search and merchandising for e-commerce
-# Our server shows the site of GitHub Pages at this address. See infra/demo/Caddyfile.
 url: https://primrow.com
 baseurl: /docs
 # v0.12.0. A commit cannot change, but a tag can.
@@ -13,7 +12,7 @@ plugins:
 
 color_scheme: primrow
 aux_links:
-  Demo: https://demo.primrow.com
+  Demo: https://primrow.com/demo
   GitHub: https://github.com/umxr/primrow
 heading_anchors: true
 gh_edit_link: true

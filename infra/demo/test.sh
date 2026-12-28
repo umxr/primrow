@@ -29,19 +29,6 @@ services:
     environment: { NODE_EXTRA_CA_CERTS: /caddy/caddy/pki/authorities/local/root.crt }
     user: root
     volumes: ["caddy:/caddy:ro"]
-  caddy:
-    environment: { DOCS_SERVER: "http://pages" }
-  # In place of GitHub Pages. It answers with what it got, and a folder goes to its own domain.
-  pages:
-    image: caddy:2
-    configs: [{ source: pages, target: /etc/caddy/Caddyfile }]
-configs:
-  pages:
-    content: |
-      :80 {
-        redir /primrow/assets https://pages/primrow/assets/ permanent
-        respond "[{host} {uri} {header.X-Forwarded-For}{header.Cookie}{header.Referer}]"
-      }
 YAML
 export COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml:infra/demo/compose.test.yaml
 
@@ -58,14 +45,17 @@ rm .env
 infra/demo/start.sh
 # The demo reads the certificate of Caddy only at its start.
 docker compose restart --timeout 5 demo
-port="$(docker compose port caddy 443)" port="${port##*:}"
 # The content, the status, or the address of a redirect.
 get() { curl -sk --max-time 10 --resolve "$1:$port:127.0.0.1" "https://$1:$port$2" "${@:3}"; }
 status() { get "$@" -o /dev/null -w '%{http_code}'; }
 goes_to() { get "$@" -o /dev/null -w '%{http_code} %{redirect_url}' | sed "s/:$port//"; }
 # Not `get | grep -q`: grep stops at the first match, and the pipe then fails when curl still writes.
 finds_coffee() { [[ "$(get primrow.internal '/demo/search?q=coffee')" == *oak-coffee-table* ]] && echo yes || echo no; }
-wait_for_coffee() { for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return; sleep 1; done; }
+# A start can make a new container for Caddy, and Docker then selects a different port.
+wait_for_coffee() {
+  port="$(docker compose port caddy 443)" port="${port##*:}"
+  for _ in $(seq 60); do [ "$(finds_coffee)" = yes ] && return; sleep 1; done
+}
 
 wait_for_coffee
 expect "the demo searches" yes "$(finds_coffee)"
@@ -95,8 +85,6 @@ addresses() {
 for link in $(addresses | sed -E 's|.$||; s|.*"(https://primrow.com)?/?|/|' | sort -u); do
   case "$link" in
     /docs) ;; # The next checks examine it.
-    /docs/*) expect "the home page links to a page of the documentation: $link" yes \
-      "$([ -f "docs/$(basename "$link" .html).md" ] && echo yes || echo no)" ;;
     *) expect "the home page finds $link" 200 "$(status primrow.internal "$link")" ;;
   esac
 done
@@ -106,11 +94,21 @@ expect "the address with www goes to the domain" "301 https://primrow.internal/d
   "$(goes_to www.primrow.internal /docs/rules.html)"
 expect "an unknown page is not a page of the demo" 404 "$(status primrow.internal /search)"
 expect "an unknown page is not empty" "This page does not exist." "$(get primrow.internal /search)"
-expect "the documentation comes from its site, without the address, the cookies or the last page of the visitor" \
-  "[pages /primrow/rules.html?a=b ]" "$(get primrow.internal '/docs/rules.html?a=b' \
-    -b 'visitor=1' -e 'https://primrow.internal/demo/search?q=private')"
-expect "a folder of the documentation stays below the domain" "301 https://primrow.internal/docs/assets/" \
-  "$(goes_to primrow.internal /docs/assets)"
+has() { [[ "$(get primrow.internal "$1")" == *"$2"* ]] && echo yes || echo no; }
+expect "the domain has the documentation" yes "$(has /docs/ '<title>Start | Primrow</title>')"
+expect "a page of the documentation operates without .html" yes "$(has /docs/rules '<title>Pin, boost, bury and hide products | Primrow</title>')"
+expect "the search of the documentation has its data" "200 application/json" \
+  "$(type_of /docs/assets/js/search-data.json)"
+expect "a browser asks for new documentation after a release" no-cache "$(header /docs/rules.html cache-control)"
+expect "the documentation is compressed" gzip \
+  "$(get primrow.internal /docs/api.html -H 'Accept-Encoding: gzip' -o /dev/null -w '%header{content-encoding}')"
+for page in /docs/unknown.html /docs/assets /docs/assets/; do
+  expect "$page is not a page of the documentation" 404 "$(status primrow.internal "$page")"
+  expect "the documentation has its own page for $page" yes "$(has "$page" 'the start of the documentation')"
+done
+known="$(header /docs/unknown.html etag)"
+expect "Safari, which asks with the known version, also gets the page for an unknown address" yes \
+  "$([[ -n "$known" && "$(get primrow.internal /docs/unknown.html -H "If-None-Match: $known")" == *'the start of the documentation'* ]] && echo yes || echo no)"
 expect "the short address of the documentation operates" "301 https://primrow.internal/docs/" \
   "$(goes_to primrow.internal /docs)"
 expect "Primrow is ready" 200 "$(status api.primrow.internal /readyz)"

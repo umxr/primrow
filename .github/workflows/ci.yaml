@@ -57,19 +57,13 @@ jobs:
       - run: terraform -chdir=infra/modules/server init -lockfile=readonly
       - run: terraform -chdir=infra/modules/server test
 
-  # Builds the documentation site with the program of GitHub Pages, which publishes it from `main`.
+  # Builds the documentation site in the same way as the server of the demo.
   docs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      # The build reads the address of the site from the settings of GitHub Pages.
-      pages: read
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/jekyll-build-pages@v1
-        with:
-          source: docs
+      - run: docker build -f infra/demo/caddy.Dockerfile --target site --output _site docs
       - run: ./scripts/check-docs-site.sh _site
       - uses: actions/upload-artifact@v7
         with:
