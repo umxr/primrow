@@ -108,13 +108,13 @@ Look after the first night if there is a new `.dump` file.
 
 OpenSearch needs no copy, because the server makes the indexes again.
 
-To go back to a copy, run this command. It **deletes the present database**, but only after the copy is complete in a new one:
+To go back to a copy, run this command:
 
 ```sh
 scripts/server.sh restore ~/primrow-copies/2027-01-31-030000.dump
 ```
 
-The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
+It replaces the present database, and saves it as a new copy first. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
 Try this one time before you need it.
 
@@ -124,13 +124,17 @@ Try this one time before you need it.
 scripts/server.sh update
 ```
 
+Does your clone not have this file? Then run `git pull` first.
+
 This command gets the newest version, saves your data and starts the new version. The old version answers while the new one is built. Then the search does not answer until the copy is complete and the server has started. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time.
 
 When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
 
+The disk needs space for the database two more times: one for the copy, and one for the way back.
+
 - **Did the update change `shopify.app.toml` or `extensions`?** Then also do [the steps for an older app](shopify.md#use-your-own-app).
-- **Do you want a different version?** Write it at the end, such as `scripts/server.sh update 74c576a`. An older version possibly cannot read the present tables. So first update to it, and then go back to the copy that the update to the newer version made. The name of a copy has its time.
-- **Did the connection to your server close during an update?** Run the command again. If the new version does not start, `git reflog` shows the version before. Update to it, and then go back to the newest copy.
+- **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If not, the command first brings back the old version and its data.
+- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then go back to the copy that the update made. The changes since the update get lost. `git reflog` shows the IDs, and the name of a copy has its time.
 - **Is the disk almost full?** `docker image prune` removes the images of old versions.
 
 ## Watch it
