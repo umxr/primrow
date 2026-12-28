@@ -1,20 +1,38 @@
 #!/usr/bin/env bash
-# Uses server.sh in a clone, as the owner of a server does, and removes everything. It fills a store,
-# saves it, loses it, brings it back, and updates it to good and bad versions.
+# Uses server.sh in a clone, as the owner of a server does, and removes everything. The two parts run at
+# the same time, each with its own server: scripts/server-test.sh [data | update]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+part="${1:-}"
+if [ -z "$part" ]; then
+  logs="$(mktemp -d)"
+  "$0" data >"$logs/data" 2>&1 & data=$!
+  "$0" update >"$logs/update" 2>&1 & update=$!
+  code=0
+  wait "$data" || code=1
+  wait "$update" || code=1
+  cat "$logs/data" "$logs/update"
+  rm -r "$logs"
+  exit "$code"
+fi
+
 place="$(mktemp -d)"
-project="primrow-server-test-$$"
+project="primrow-server-test-$part-$$"
 export COMPOSE_PROJECT_NAME="$project" PRIMROW_PORT=0 PRIMROW_COPIES="$place/copies"
-mkdir "$place/origin"
+mkdir "$place/origin" "$place/bin"
 git ls-files -z --cached --others --exclude-standard | tar --null -cf - -T - | tar -xf - -C "$place/origin"
 cleanup() {
   code=$?
   cd "$place/server" 2>/dev/null || cd "$place/origin"
-  if [ "$code" -ne 0 ]; then docker compose logs --tail 40 || true; fi
+  if [ "$code" -ne 0 ]; then
+    docker compose logs --tail 40 || true
+    cat "$place/interrupted" 2>/dev/null || true
+    echo "${shown:-}"
+  fi
   docker compose down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   docker rmi "$project-server" "$project-server:before" "$project-extra" "$project-extra:before" "$project-seed" >/dev/null 2>&1 || true
+  chmod -R u+rwx "$place" || true
   cd / && rm -rf "$place"
   exit "$code"
 }
@@ -28,6 +46,7 @@ yes_if() { "$@" >/dev/null 2>&1 && echo yes || echo no; }
 # A new version on GitHub.
 origin() { git -C "$place/origin" -c user.name=test -c user.email=test@example.com "$@"; }
 publish() { origin add --all && origin commit --quiet --message "$1" && origin rev-parse HEAD; }
+edit() { sed -i.old "$1" "$place/origin/$2" && rm "$place/origin/$2.old"; }
 origin init --quiet --initial-branch main
 first="$(publish first)"
 git clone --quiet "$place/origin" "$place/server"
@@ -60,99 +79,183 @@ data() {
     --table='collection*' --table=api_key --table=rule_version --table=migration primrow | sort | cksum
 }
 started() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q server)"; }
-copies() { find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' '; }
+copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
+count() { wc -l | tr -d ' '; }
+databases() { sql "select string_agg(datname, ' ' order by datname) from pg_database where datname like 'primrow%'"; }
+
+# The root of a disk has a folder that only the system can read.
+mkdir -p "$PRIMROW_COPIES/lost+found"
+chmod 000 "$PRIMROW_COPIES/lost+found"
 
 products_before="$(products)"
 expect "the store has products" yes "$(yes_if [ -n "$products_before" ])"
 data_before="$(data)"
 
-# Save.
-scripts/server.sh copy
-copy="$(find "$PRIMROW_COPIES" -name '*.dump')"
-expect "one command makes one copy" 1 "$(copies)"
-expect "only the owner can read the copy" 600 "$(stat -c %a "$copy" 2>/dev/null || stat -f %Lp "$copy")"
-docker compose stop --timeout 5 postgres 2>/dev/null
-expect "a copy fails when the database does not answer" no "$(yes_if scripts/server.sh copy)"
-expect "a copy that failed leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f)"
-docker compose up --detach --wait 2>/dev/null
+if [ "$part" = data ]; then
+  scripts/server.sh copy
+  copy="$(copies)"
+  expect "one command makes one copy" 1 "$(copies | count)"
+  expect "only the owner can read the copy" 600 "$(stat -c %a "$copy" 2>/dev/null || stat -f %Lp "$copy")"
 
-# Go back to the copy on the same server. The index also loses the products, because a server that is
-# lost for some days has an index that does not agree with the copy.
-sql "insert into product_change select store_id, id, nextval('product_revision') from product;
-  delete from product; delete from api_key"
-indexed() { docker compose exec -T opensearch curl -s 'http://127.0.0.1:9200/primrow-*/_count' | cut -d, -f1; }
-for _ in $(seq 60); do if [ "$(indexed)" = '{"count":0' ]; then break; fi; sleep 1; done
-expect "the index lost the products" '{"count":0' "$(indexed)"
-expect "the store lost its data" yes "$(yes_if [ "$(data)" != "$data_before" ])"
-damaged="$place/damaged.dump"
-head -c "$(($(wc -c <"$copy") / 2))" "$copy" >"$damaged"
-before="$(started)" lost="$(data)"
-expect "a damaged copy is refused" no "$(yes_if scripts/server.sh restore "$damaged")"
-expect "a missing copy is refused" no "$(yes_if scripts/server.sh restore "$place/none.dump")"
-expect "a refused copy changes nothing" "$before $lost" "$(started) $(data)"
-scripts/server.sh restore "$copy"
-expect "the store has its data again" "$data_before" "$(data)"
-expect "the store finds the same products" "$products_before" "$(products)"
+  # This Docker loses the end of the copy, but reports no error.
+  real="$(command -v docker)"
+  printf '#!/bin/sh\ncase "$*" in *pg_dump*) %s "$@" | head -c 5000 ;; *) exec %s "$@" ;; esac\n' "$real" "$real" >"$place/bin/docker"
+  chmod +x "$place/bin/docker"
+  expect "a copy that is not complete is an error" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh copy)"
+  expect "a copy that is not complete leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
+  docker compose stop --timeout 5 postgres 2>/dev/null
+  expect "a copy fails when the database does not answer" no "$(yes_if scripts/server.sh copy)"
+  expect "it leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
+  docker compose up --detach --wait 2>/dev/null
 
-# Go back to the copy on an empty server. The name of the copy is relative, as a person writes it.
-docker compose down --volumes --timeout 5 2>/dev/null
-docker compose up --detach --wait --wait-timeout 180 2>/dev/null
-expect "the new server is empty" 0 "$(sql "select count(*) from store")"
-(cd "$PRIMROW_COPIES" && "$place/server/scripts/server.sh" restore "$(basename "$copy")")
-expect "a new server has all data of the copy" "$data_before" "$(data)"
-expect "a new server finds the same products" "$products_before" "$(products)"
+  # Go back to the copy on the same server. The index also loses the products, because a server that is
+  # lost for some days has an index that does not agree with the copy.
+  sql "insert into product_change select store_id, id, nextval('product_revision') from product;
+    delete from product; delete from api_key"
+  indexed() { docker compose exec -T opensearch curl -s 'http://127.0.0.1:9200/primrow-*/_count' | cut -d, -f1; }
+  for _ in $(seq 60); do if [ "$(indexed)" = '{"count":0' ]; then break; fi; sleep 1; done
+  expect "the index lost the products" '{"count":0' "$(indexed)"
+  expect "the store lost its data" yes "$(yes_if [ "$(data)" != "$data_before" ])"
+  head -c "$(($(wc -c <"$copy") / 2))" "$copy" >"$place/damaged.dump"
+  docker compose exec -T postgres pg_dump -U primrow --format=custom postgres >"$place/other.dump"
+  before="$(started)" lost="$(data)"
+  expect "a damaged copy is refused" no "$(yes_if scripts/server.sh restore "$place/damaged.dump")"
+  expect "a missing copy is refused" no "$(yes_if scripts/server.sh restore "$place/none.dump")"
+  expect "a copy of a different program is refused" no "$(yes_if scripts/server.sh restore "$place/other.dump")"
+  expect "a refused copy changes nothing" "$before $lost primrow" "$(started) $(data) $(databases)"
+  # In an emergency, the database can be stopped too.
+  docker compose stop --timeout 5 postgres 2>/dev/null
+  scripts/server.sh restore "$copy"
+  expect "the store has its data again" "$data_before" "$(data)"
+  expect "the store finds the same products" "$products_before" "$(products)"
+  expect "no second database stays" primrow "$(databases)"
 
-# Old copies.
-for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
-touch "$PRIMROW_COPIES/before-the-sale.dump"
-scripts/server.sh copy
-expect "the newest 14 copies stay" "14 yes" \
-  "$(find "$PRIMROW_COPIES" -name '20*.dump' | wc -l | tr -d ' ') $(yes_if [ -e "$copy" ])"
-expect "a file with a different name stays" yes "$(yes_if [ -e "$PRIMROW_COPIES/before-the-sale.dump" ])"
+  # Each restore also saves the data that it replaces.
+  replaced="$(copies | tail -n 1)"
+  expect "the replaced data is in a new copy" yes "$(yes_if [ "$replaced" != "$copy" ])"
+  scripts/server.sh restore "$replaced"
+  expect "the replaced data can come back" "$lost" "$(data)"
 
-# Update.
+  # Go back to the copy on an empty server. The name of the copy is relative, as a person writes it.
+  docker compose down --volumes --timeout 5 2>/dev/null
+  docker compose up --detach --wait --wait-timeout 180 2>/dev/null
+  expect "the new server is empty" 0 "$(sql "select count(*) from store")"
+  (cd "$PRIMROW_COPIES" && "$place/server/scripts/server.sh" restore "$(basename "$copy")")
+  expect "a new server has all data of the copy" "$data_before" "$(data)"
+  expect "a new server finds the same products" "$products_before" "$(products)"
+
+  # Old copies, in a folder that has a second name.
+  for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
+  touch "$PRIMROW_COPIES/before-the-sale.dump"
+  ln -s "$PRIMROW_COPIES" "$place/link"
+  PRIMROW_COPIES="$place/link" scripts/server.sh copy
+  expect "the newest 14 copies stay" "14 yes" "$(copies | grep -c /20) $(yes_if [ -e "$copy" ])"
+  expect "a file with a different name stays" yes "$(yes_if [ -e "$PRIMROW_COPIES/before-the-sale.dump" ])"
+  for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2099-01-$day-030000.dump"; done
+  made="$(scripts/server.sh copy | sed -n 's/^Saved //p')"
+  expect "a new copy stays when the clock was wrong" yes "$(yes_if [ -s "$made" ])"
+  exit
+fi
+
+# Update. The local branch main of the clone stays at the first version.
 migrations="$place/origin/packages/core/migrations"
 echo "create table new_in_second (id int);" >"$migrations/9001_second.sql"
 # It also builds an image that the old version does not know.
-sed -i.old "s/^volumes:/  extra:\\n    build: { dockerfile_inline: 'FROM node:24-slim' }\\n    command: sleep 1d\\n    init: true\\n\\nvolumes:/" \
-  "$place/origin/compose.yaml" && rm "$place/origin/compose.yaml.old"
+edit "s/^volumes:/  extra:\\n    build: { dockerfile_inline: 'FROM node:24-slim' }\\n    command: sleep 1d\\n    init: true\\n\\nvolumes:/" compose.yaml
 second="$(publish second)"
 expect "the server has the first version" "$first" "$(version)"
-scripts/server.sh update
+# This Docker writes which services run while the script saves the data.
+real="$(command -v docker)"
+printf '#!/bin/sh\ncase "$*" in *pg_dump*) %s compose ps --services --status running >"%s" </dev/null ;; esac\nexec %s "$@"\n' \
+  "$real" "$place/running" "$real" >"$place/bin/docker"
+chmod +x "$place/bin/docker"
+PATH="$place/bin:$PATH" scripts/server.sh update
 expect "an update gets the newest version" "$second" "$(version)"
+expect "no merchant can change data after the copy" "postgres" "$(grep -E 'postgres|server' "$place/running")"
 expect "the new version runs" 0 "$(sql "select count(*) from new_in_second")"
 expect "an update keeps the products" "$products_before" "$(products)"
+expect "no second database stays" primrow "$(databases)"
 data_second="$(data)"
 
-# The build fails.
+# The new version cannot start for reasons that Docker finds.
+refuses() { # name, reason
+  before="$(started)"
+  shown="$(scripts/server.sh update "${3:-main}" 2>&1)" && failed=no || failed=yes
+  expect "an update stops: $1" "yes $2" "$failed $(grep -oF "$2" <<<"$shown" | head -n 1)"
+  expect "the old version continues without a stop" "$second $before" "$(version) $(started)"
+}
 echo "RUN false" >>"$place/origin/Dockerfile"
 publish "bad build" >/dev/null
-before="$(started)"
-expect "an update that cannot be built fails" no "$(yes_if scripts/server.sh update)"
-expect "the old version continues without a stop" "$second $before" "$(version) $(started)"
+refuses "bad build" "Docker cannot build it."
+origin checkout --quiet -b other "$second"
+edit 's/postgres:18/postgres:19/' compose.yaml
+publish "new database" >/dev/null
+refuses "a different PostgreSQL" "It has a different PostgreSQL" other
+# shellcheck disable=SC2016 # Docker Compose reads it.
+edit 's/postgres:19/postgres:${NEW_SETTING:?}/' compose.yaml
+publish "new setting" >/dev/null
+refuses "a missing setting" "Docker Compose cannot read its settings." other
+origin rm --quiet scripts/server.sh
+publish "no script" >/dev/null
+refuses "a version without this script" "is too old for this command" other
+refuses "an unknown version" "The version 1234567 does not exist" 1234567
+origin checkout --quiet main
 
-# The new version changes the data, and then does not start.
+# The new version changes the data, gives the port of the server to a different service, and then does
+# not start.
+port="$(docker compose port server 3000)"
+export PRIMROW_PORT="${port##*:}"
+docker compose up --detach --wait 2>/dev/null
 origin revert --no-edit HEAD >/dev/null
+good="$(origin rev-parse HEAD)"
 echo "delete from api_key;" >"$migrations/9002_third.sql"
-main="$place/origin/apps/server/src/main.ts"
-sed -i.old 's/^const search = /process.exit(1);\n&/' "$main" && rm "$main.old"
-expect "the bad version stops after it changed the tables" 1 "$(grep -c '^process.exit' "$main")"
+edit 's/^const search = /process.exit(1);\n&/' apps/server/src/main.ts
+# shellcheck disable=SC2016 # Docker Compose reads it.
+edit 's/^.*{PRIMROW_PORT.*$/      - "127.0.0.1::3000"/; s/^    command: sleep 1d$/&\n    ports: ["127.0.0.1:${PRIMROW_PORT}:3000"]/' compose.yaml
+expect "the bad version changes two services and stops" "2 1" \
+  "$(origin diff HEAD compose.yaml | grep -c '^+ ') $(origin diff HEAD apps | grep -c '^+process.exit')"
 publish "bad start" >/dev/null
 expect "an update that does not start fails" no "$(yes_if scripts/server.sh update)"
-expect "the server has its old version again" "$second" "$(version)"
-expect "the server has its old data again" "$data_second" "$(data)"
-expect "the old version finds the same products" "$products_before" "$(products)"
+back() {
+  expect "the server has its old version again" "$second" "$(version)"
+  expect "the server has its old data again" "$data_second primrow" "$(data) $(databases)"
+  expect "the old version finds the same products" "$products_before" "$(products)"
+}
+back
 
-# A different database, whose files the old version cannot read after a failure.
-origin checkout --quiet "$second"
-sed -i.old 's/postgres:18/postgres:19/' "$place/origin/compose.yaml" && rm "$place/origin/compose.yaml.old"
-publish "new database" >/dev/null
-origin branch new-database
-before="$(started)"
-expect "an update to a different PostgreSQL stops" no "$(yes_if scripts/server.sh update origin/new-database)"
-expect "it stops before it changes something" "$second $before" "$(version) $(started)"
+# The connection to the server closes while the new version waits after it changed the data.
+edit 's/^process.exit(1);$/await new Promise(() => setInterval(() => {}, 1000));/' apps/server/src/main.ts
+publish "never ready" >/dev/null
+set -m
+scripts/server.sh update >"$place/interrupted" 2>&1 &
+interrupted=$!
+set +m
+for _ in $(seq 60); do if [ "$(sql "select count(*) from api_key" 2>/dev/null)" = 0 ]; then break; fi; sleep 1; done
+expect "the new version changed the data" 0 "$(sql "select count(*) from api_key")"
+if command -v flock >/dev/null; then
+  shown="$(timeout 3 scripts/server.sh copy 2>&1 || true)"
+  expect "a second command waits" "A different scripts/server.sh runs now. This one waits." "$shown"
+fi
+kill -KILL -- "-$interrupted"
+wait "$interrupted" 2>/dev/null || true
+origin reset --quiet --soft "$good" && origin checkout --quiet HEAD -- . && origin reset --quiet
+rm -f "$migrations/9002_third.sql"
+echo "create table new_in_fourth (id int);" >"$migrations/9003_fourth.sql"
+fourth="$(publish fourth)"
+# Docker Compose 5.5 sometimes reports a success when the time to wait ends. This one always does.
+printf '#!/bin/sh\ncase "$*" in *"compose up"*) %s "$@" || true ;; *) exec %s "$@" ;; esac\n' "$real" "$real" >"$place/bin/docker"
+shown="$(PATH="$place/bin:$PATH" PRIMROW_WAIT=15 scripts/server.sh update 2>&1)"
+expect "the next update first goes back" yes "$(yes_if grep -q "This server has the version $second and its data from before" <<<"$shown")"
+expect "then it gets the good version" "$fourth" "$(version)"
+expect "the data of the merchant is complete" yes "$(yes_if [ "$(sql "select count(*) from api_key")" = 2 ])"
+expect "the good version finds the same products" "$products_before" "$(products)"
+expect "no second database stays" primrow "$(databases)"
 
-# A version that a person selects.
-expect "a selected version is an older one" yes "$(yes_if [ "$first" != "$second" ])"
-expect "an unknown version is refused" no "$(yes_if scripts/server.sh update 1234567)"
-expect "an unknown version changes nothing" "$second $before" "$(version) $(started)"
+# The connection closed, but the new version started and merchants use it.
+echo "$second" >"$(git rev-parse --git-path primrow-update)"
+sql "create database primrow_before"
+sql "update api_key set name = 'A new name'"
+data_now="$(data)"
+scripts/server.sh update main
+expect "the version that started stays" "$fourth" "$(version)"
+expect "the changes of the merchants stay" "$data_now primrow" "$(data) $(databases)"
