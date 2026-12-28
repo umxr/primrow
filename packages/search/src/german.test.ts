@@ -155,7 +155,7 @@ const FORMS = `
   Cap Caps
   Cape Capes
   Kit Kits
-  Kite Kites
+  Kite Kites kiten
   Pumps
   Pumpe Pumpen
   Mode Moden
@@ -274,6 +274,55 @@ const FORMS = `
   Gluten
   Trauer
   trauen
+  Tüte Tüten
+  tut
+  Mine Minen
+  min
+  Skate Skates skaten
+  garen
+  gar
+  Garer
+  lose loser losen loses losem
+  los
+  Jack
+  Nichte Nichten
+  nicht
+  spitz
+  Diffuser
+  diffus diffuse diffuses
+  Charger
+  Charge Chargen
+  Laser
+  las
+  Cooler
+  cool coole cooles
+  Bowl Bowls
+  Straße Straßen
+  Strass
+  Karte Karten
+  Kart Karts
+  Decke Decken
+  Deck Decks
+  Tinte Tinten
+  Tint
+  Seite Seiten
+  seit
+  Mittel Mitteln
+  mittels
+  mager magere magerer mageres
+  stricken
+  Strick
+  Rinde Rinden
+  Rind Rinder
+  Etagere Etageren
+  Etage Etagen
+  Biber
+  Bib Bibs
+  Ginger
+  ging
+  weinen
+  Wein Weine
+  Pump
   Geländer Geländern
   Gelände
   Rüde Rüden
@@ -337,9 +386,9 @@ it("has one key for the forms of a word, and different keys for different words"
 
 it("has the rules only for German", () => {
   for (const locale of ["de", "de-AT", "de_CH", "DE"])
-    expect(textKey("Jacken", locale), locale).toBe("jack");
+    expect(textKey("Lampen", locale), locale).toBe("lamp");
   for (const locale of ["en", "fr", "den", ""])
-    expect(textKey("Jacken", locale), locale).toBe("jacken");
+    expect(textKey("Lampen", locale), locale).toBe("lampen");
 });
 
 describe("a compound word", () => {
