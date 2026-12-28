@@ -243,6 +243,19 @@ const FORMS = `
   schief schiefe
   Schwester Schwestern
   schwer schwere
+  Silvester Silvesters
+  Silver
+  Herbst Herbste Herbstes
+  herb herbe herber herbes
+  Magen
+  mag
+  Maler Malern
+  malen
+  Geländer Geländern
+  Gelände
+  Banner Bannern
+  Schokostern Schokosterne
+  Klebestern Klebesterne
   Locke Locken
   locker lockere lockerer lockeres
   Regalsystem Regalsysteme Regalsystems
