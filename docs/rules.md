@@ -67,6 +67,7 @@ The same draft can have `synonyms`, for words that mean the same:
 - Synonyms operate in all languages. A synonym of a synonym does not count.
 - A text can have 5 words and 10 synonyms. A search uses synonyms with 40 words in total. The first ones of each word count. Here, a word such as "t-shirt" or "No.5" counts as two, and a text can have 10 of these parts.
 - A word with a typing error has no synonyms, but the other words of the search keep theirs.
+- To add hundreds of them, [use a file](#add-many-synonyms-or-redirects-from-a-file).
 
 ## Redirects
 
@@ -83,6 +84,33 @@ For some search texts, a page is better than a list of products. The same draft 
 - Only the texts in `queries` count. A synonym of such a text does not give the address.
 - The texts operate as those of a rule. A text can have only one page.
 - An address starts with `/` for a page of the storefront, or with `https://` for a different site. Primrow refuses all other addresses, because some of them can start a script.
+
+## Add many synonyms or redirects from a file
+
+On the page **Synonyms and redirects**, open **Add many synonyms from a file** or **Add many redirects from a file**, and select a CSV file.
+
+Make the table in Excel, Numbers or Google Sheets. The first row must have these names:
+
+| Search texts | Also finds                  |
+| ------------ | --------------------------- |
+| sofa, couch  |                             |
+| laptop       | notebook, portable computer |
+
+When the second cell is empty, the texts mean the same. With a text in both cells, only a search for the first one finds more. The table for the redirects has a page in the second column:
+
+| Search texts             | Page            |
+| ------------------------ | --------------- |
+| delivery, shipping costs | /pages/delivery |
+
+- Write a comma between two texts in one cell. A comma in a number, such as "1,5", does not divide the text.
+- Save the table as a CSV file in UTF-8. In Excel, select the type "CSV UTF-8". The page refuses other files, because they can break letters such as "ü". The separator of the columns can be a comma or a semicolon.
+- The page first shows how many entries are new, how many exist already, and each row with an error. Nothing changes until you select the button.
+- You can add only the good rows. Then correct the other rows and select the file again: the entries that exist already do not come two times.
+- A file only adds entries to the draft. It does not change or remove entries, and shoppers see nothing before you publish.
+- A file can have 1 MB and 1,000 entries, and each list of a store can have 1,000 entries.
+- Outside of the Shopify admin, you can also download your present lists in this format.
+
+A program can do the same check. Send new entries to `POST /v1/rules/draft/check`, with `synonyms`, `redirects` or both. For each entry, the answer has the `state` `new`, `known` or `refused`, and the reason in `error`. The server saves nothing. `version` is the draft that it compared the entries with, so send it as `basedOn` when you save.
 
 ## Publish the draft
 

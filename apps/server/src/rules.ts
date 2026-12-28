@@ -78,7 +78,7 @@ const sizeOf = (target: RuleProducts) =>
 
 const queriesSchema = z
   .array(wellFormed(200).refine((text) => text.trim() !== "", "The text is empty"))
-  .max(MAX_LISTS);
+  .max(MAX_LISTS, `Write ${MAX_LISTS} texts at most`);
 
 const timeError = 'Write a date and a time with a time zone, such as "2027-11-26T09:00:00Z"';
 export const dateTime = z.iso.datetime({ offset: true, error: timeError }).max(40, timeError);
@@ -176,15 +176,31 @@ const countedListsOf = ({
     ...collections.map(ofCollection),
   ]);
 
+/** The page of each text. */
+function collectPages() {
+  const pages = new Map<string, string>();
+  return {
+    /** True when each text goes to this page already. */
+    has: ({ queries, url }: Redirect) =>
+      queries.every((text) => pages.get(ofText(text, "")) === url),
+    /** Gives a text that has a page already, and then adds nothing. */
+    add(redirect: Redirect): string | undefined {
+      const isTaken = (text: string) =>
+        [...countedListsOf({ queries: [text] })].some((list) => pages.has(list));
+      const taken = redirect.queries.find(isTaken);
+      if (taken !== undefined) return taken;
+      for (const list of countedListsOf(redirect)) pages.set(list, redirect.url);
+      return undefined;
+    },
+  };
+}
+
 /** Finds a text with two pages. */
 async function hasOnePage(redirects: Redirect[]) {
-  const known = new Set<string>();
+  const pages = collectPages();
   for (const redirect of redirects) {
     await pause();
-    for (const list of countedListsOf(redirect)) {
-      if (known.has(list)) return false;
-      known.add(list);
-    }
+    if (pages.add(redirect) !== undefined) return false;
   }
   return true;
 }
@@ -228,8 +244,8 @@ function errorIn(text: string): string | undefined {
 const synonymTexts = (min: number) =>
   z
     .array(synonymText)
-    .min(min)
-    .max(MAX_SYNONYMS + 1);
+    .min(min, min === 1 ? "Write one text or more" : "Write two texts or more")
+    .max(MAX_SYNONYMS + 1, `Write ${MAX_SYNONYMS + 1} texts at most`);
 const OneSynonym = z
   .union([
     z.strictObject({
@@ -251,20 +267,47 @@ const OneSynonym = z
 const toDirections = (one: SynonymTexts) =>
   "words" in one ? { from: one.words, to: one.words } : one;
 
-async function hasFewSynonyms(all: SynonymTexts[]) {
+/** The synonyms of each text, as a shopper with this language gets them. */
+function collectSynonyms(locale: string) {
   const synonymsOf = new Map<string, Set<string>>();
-  for (const { from, to } of all.map(toDirections)) {
-    await pause();
+  function pairsOf(one: SynonymTexts) {
+    const { from, to } = toDirections(one);
     // A key needs some time, and each text is in many pairs.
-    const others = to.map((text) => textKey(text, "en"));
-    for (const own of from.map((text) => textKey(text, "en"))) {
-      const synonyms = synonymsOf.get(own) ?? new Set();
-      synonymsOf.set(own, synonyms);
-      for (const other of others) if (other !== own) synonyms.add(other);
-    }
+    const others = to.map((text) => textKey(text, locale));
+    return from.map((text) => {
+      const own = textKey(text, locale);
+      return { text, own, others: others.filter((other) => other !== own) };
+    });
   }
-  return [...synonymsOf.values()].every(({ size }) => size <= MAX_SYNONYMS);
+  return {
+    /** True when each text has these synonyms already. */
+    has: (one: SynonymTexts) =>
+      pairsOf(one).every(({ own, others }) =>
+        others.every((other) => synonymsOf.get(own)?.has(other)),
+      ),
+    /** Gives a text that would have too many synonyms, and then adds nothing. */
+    add(one: SynonymTexts): string | undefined {
+      const next = new Map<string, Set<string>>();
+      for (const { text, own, others } of pairsOf(one)) {
+        const synonyms = new Set([...(synonymsOf.get(own) ?? []), ...others]);
+        if (synonyms.size > MAX_SYNONYMS) return text;
+        next.set(own, synonyms);
+      }
+      for (const [own, synonyms] of next) synonymsOf.set(own, synonyms);
+      return undefined;
+    },
+  };
 }
+
+async function hasFewSynonyms(all: SynonymTexts[]) {
+  const synonyms = collectSynonyms("en");
+  for (const one of all) {
+    await pause();
+    if (synonyms.add(one) !== undefined) return false;
+  }
+  return true;
+}
+const TOO_MANY_SYNONYMS = `A text can have ${MAX_SYNONYMS} synonyms at most`;
 
 /** Here and not in the schema of one text, because the schema cannot make a pause between two texts. */
 async function refuseSynonyms(all: SynonymTexts[], context: z.RefinementCtx) {
@@ -281,8 +324,7 @@ async function refuseSynonyms(all: SynonymTexts[], context: z.RefinementCtx) {
     }
   }
   if (isCorrect && !(await hasFewSynonyms(all))) {
-    const message = `A text can have ${MAX_SYNONYMS} synonyms at most`;
-    context.addIssue({ code: "custom", message });
+    context.addIssue({ code: "custom", message: TOO_MANY_SYNONYMS });
   }
 }
 
@@ -303,7 +345,9 @@ function isPage(address: string) {
 
 const OneRedirect = z
   .strictObject({
-    queries: queriesSchema.min(1).openapi({ example: ["delivery", "shipping costs"] }),
+    queries: queriesSchema
+      .min(1, "Write one text or more")
+      .openapi({ example: ["delivery", "shipping costs"] }),
     url: wellFormed(2000)
       .refine(isPage, 'The address must start with "/" or "https://", and have no spaces')
       .openapi({ example: "/pages/delivery" }),
@@ -376,6 +420,121 @@ const mustPass =
   async (all: T[], context: z.RefinementCtx) => {
     if (!(await isCorrect(all))) context.addIssue({ code: "custom", message });
   };
+
+const newEntries = (name: string) =>
+  z
+    .array(z.unknown())
+    .max(MAX_RULES, `A list can have ${MAX_RULES.toLocaleString("en")} entries at most`)
+    .optional()
+    .openapi({
+      type: "array",
+      maxItems: MAX_RULES,
+      items: { $ref: `#/components/schemas/${name}` },
+    });
+export const NewEntries = z
+  .strictObject({ synonyms: newEntries("Synonym"), redirects: newEntries("Redirect") })
+  .openapi("NewEntries");
+
+/** What a list does with a new entry. */
+export const Verdict = z
+  .discriminatedUnion("state", [
+    z.object({ state: z.literal("new") }),
+    z.object({ state: z.literal("known") }),
+    z.object({ state: z.literal("refused"), error: z.string() }),
+  ])
+  .openapi("EntryVerdict", {
+    description:
+      '"new": the draft can have the entry. "known": the draft or an entry before it does the same already. "refused": the draft cannot have it, for the reason in `error`',
+  });
+type Verdict = z.infer<typeof Verdict>;
+
+const MAX_QUOTED = 60;
+const quote = (text: string, message: string): Verdict => {
+  const start = text.length > MAX_QUOTED ? `${text.slice(0, MAX_QUOTED).toWellFormed()}…` : text;
+  return { state: "refused", error: `“${start}”: ${message}` };
+};
+
+/** The first fault of an entry, with the text that has it. */
+function refusalOf(entry: unknown, { issues: [first] }: z.ZodError): Verdict {
+  // With too many texts in a list, zod does not tell which form of a synonym the entry has.
+  const tooMany =
+    first?.code === "invalid_union"
+      ? first.errors.flat().find(({ code }) => code === "too_big")
+      : undefined;
+  const { path = [], message = "The entry is not valid" } = tooMany ?? first ?? {};
+  const at = (value: unknown, key: PropertyKey) => (value as Record<PropertyKey, unknown>)?.[key];
+  const text = path.reduce(at, entry);
+  return typeof text === "string" && text
+    ? quote(text, message)
+    : { state: "refused", error: message };
+}
+
+/** Examines each new entry as a save does. The next ones do not see an entry that is refused. */
+async function judge<T>(
+  Entry: z.ZodType<T>,
+  present: T[],
+  entries: unknown[],
+  list: { has(one: T): boolean; add(one: T): Verdict | undefined },
+) {
+  let count = present.length;
+  for (const one of present) {
+    await pause();
+    list.add(one);
+  }
+  const verdicts: Verdict[] = [];
+  for (const entry of entries) {
+    await pause();
+    verdicts.push(judgeOne(entry));
+  }
+  return verdicts;
+
+  function judgeOne(entry: unknown): Verdict {
+    if (!hasFewParts(entry)) {
+      return { state: "refused", error: `The entry has more than ${MAX_PARTS} parts` };
+    }
+    const { data, error } = Entry.safeParse(entry);
+    if (error) return refusalOf(entry, error);
+    if (list.has(data)) return { state: "known" };
+    if (count >= MAX_RULES) {
+      const max = MAX_RULES.toLocaleString("en");
+      return { state: "refused", error: `The list can have ${max} entries at most` };
+    }
+    const refusal = list.add(data);
+    if (!refusal) count++;
+    return refusal ?? { state: "new" };
+  }
+}
+
+export function judgeSynonyms(present: SynonymTexts[], entries: unknown[]) {
+  // A plural is equal only in some languages. So it counts for the limit, but it is not a copy.
+  const [exact, counted] = [collectSynonyms(""), collectSynonyms("en")];
+  return judge(OneSynonym, present, entries, {
+    has: exact.has,
+    add(one) {
+      for (const text of Object.values(one).flat()) {
+        const message = errorIn(text);
+        if (message) return quote(text, message);
+      }
+      const full = counted.add(one);
+      if (full !== undefined) return quote(full, TOO_MANY_SYNONYMS);
+      exact.add(one);
+      return undefined;
+    },
+  });
+}
+
+export function judgeRedirects(present: Redirect[], entries: unknown[]) {
+  const pages = collectPages();
+  return judge(OneRedirect, present, entries, {
+    has: pages.has,
+    add(one) {
+      const taken = pages.add(one);
+      const message =
+        "The text is in a different redirect already. One redirect can have more than one text";
+      return taken === undefined ? undefined : quote(taken, message);
+    },
+  });
+}
 
 const SYNONYMS_DESCRIPTION =
   "Texts that mean the same, for all languages. A synonym of a synonym does not count";

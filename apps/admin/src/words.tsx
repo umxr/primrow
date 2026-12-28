@@ -2,22 +2,16 @@ import { type FormEvent, type ReactNode, useId, useRef } from "react";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { useDraft } from "./draft.ts";
 import { DraftBar } from "./draft-bar.tsx";
-import { type Draft, describeRedirect, describeSynonym } from "./rules.ts";
+import { FileImport } from "./file-import.tsx";
+import { type Draft, describeRedirect, describeSynonym, toTexts } from "./rules.ts";
 import type { CallServer } from "./server.ts";
+import { REDIRECTS, SYNONYMS } from "./words-file.ts";
 
 /** The limits of the server for one entry. */
 const SYNONYM = { texts: 11, characters: 100 };
 const REDIRECT = { texts: 50, characters: 200 };
-
-/** A comma is between two texts, but not when it is a part of a number, such as in "1,5 Liter". */
-const toTexts = (value: string) => [
-  ...new Set(
-    value
-      .split(/(?<!\d),|,(?!\d)/)
-      .map((text) => text.trim())
-      .filter(Boolean),
-  ),
-];
+/** The same object for each render. */
+const NONE: never[] = [];
 
 interface EntriesProps<T> {
   title: string;
@@ -27,10 +21,13 @@ interface EntriesProps<T> {
   onChange: (edit: (all: T[]) => T[]) => Promise<boolean>;
   /** What the entries do, and the forms for new ones. */
   help: ReactNode;
+  /** Before the list, because a list with hundreds of entries would hide it. */
+  fileImport: ReactNode;
   children: ReactNode;
 }
 
-function Entries<T>({ title, all, describe, canEdit, onChange, help, children }: EntriesProps<T>) {
+function Entries<T>(props: EntriesProps<T>) {
+  const { title, all, describe, canEdit, onChange, help, fileImport, children } = props;
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -54,8 +51,9 @@ function Entries<T>({ title, all, describe, canEdit, onChange, help, children }:
         {title}
       </h2>
       <p className="detail">{help}</p>
+      {canEdit && fileImport}
       {all.length === 0 && <p>Your store has no {title.toLowerCase()}.</p>}
-      <ul aria-labelledby={id} className="rows">
+      <ul aria-labelledby={id} className="rows long">
         {all.map(describe).map((text, place) => (
           // The place is necessary, because the server permits two equal entries.
           <li key={`${place} ${text}`}>
@@ -137,6 +135,19 @@ export function Words({ callServer, canEdit, onLost }: WordsProps) {
     <K extends "synonyms" | "redirects">(part: K) =>
     (edit: (all: NonNullable<Draft[K]>) => NonNullable<Draft[K]>) =>
       change((draft) => ({ [part]: edit(draft[part] ?? ([] as NonNullable<Draft[K]>)) }));
+  /** The person saw what the file does to this version, and not to a different one. */
+  const addFromFile =
+    <K extends "synonyms" | "redirects">(part: K) =>
+    (entries: NonNullable<Draft[K]>, version: number) =>
+      change((draft) => {
+        if (draft.version !== version) {
+          throw new Error(
+            "The draft changed after the page examined your file, so nothing is added. Look at the new numbers, then add the rows again.",
+          );
+        }
+        return { [part]: [...(draft[part] ?? []), ...entries] };
+      });
+  const ofFile = { callServer, version: draft.version };
   /** The server also refuses these lists, but it does not tell the cause in the words of the page. */
   function areGood(max: typeof SYNONYM, min: number, ...lists: string[][]) {
     const counts = lists.map(({ length }) => length);
@@ -162,6 +173,15 @@ export function Words({ callServer, canEdit, onLost }: WordsProps) {
         canEdit={canEdit}
         onChange={changeSynonyms}
         help="Shoppers use other words than your titles. With synonyms, a search also finds these products."
+        fileImport={
+          <FileImport
+            {...ofFile}
+            format={SYNONYMS}
+            all={draft.synonyms ?? NONE}
+            describe={describeSynonym}
+            onAdd={addFromFile("synonyms")}
+          />
+        }
       >
         <NewEntry
           name="Add texts that mean the same"
@@ -190,6 +210,15 @@ export function Words({ callServer, canEdit, onLost }: WordsProps) {
         canEdit={canEdit}
         onChange={changeRedirects}
         help="For some search texts, a page is better than a list of products."
+        fileImport={
+          <FileImport
+            {...ofFile}
+            format={REDIRECTS}
+            all={draft.redirects ?? NONE}
+            describe={describeRedirect}
+            onAdd={addFromFile("redirects")}
+          />
+        }
       >
         <NewEntry
           name="Add a redirect"
