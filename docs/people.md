@@ -1,0 +1,44 @@
+# Give each person a role
+
+Each person who opens the app in the Shopify admin gets a role:
+
+| Role   | Permitted actions                                                       |
+| ------ | ----------------------------------------------------------------------- |
+| Viewer | Read the reports, the filters, the rules, the API keys and the people   |
+| Editor | Also change the filters and the rules, and publish the rules            |
+| Owner  | Also make and delete API keys, and change the role of each other person |
+
+- The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor.
+- An owner changes a role on the page of the app, or with `PUT /v1/people/{id}` and `{ "role": "viewer" }`. `GET /v1/people` lists the people.
+- A store always keeps one owner who came from Shopify.
+- Primrow asks Shopify for the name and the email address of a person one time, when the person opens the app for the first time. It deletes them together with the data of the store.
+- A secret key has no role. It can do all that an owner can do, but it cannot read or change the people.
+
+## Sign in without Shopify
+
+A person can also sign in at the address of your server, with a link in an email. The page there shows the people and the API keys of each store that gave access. Set these three settings:
+
+| Setting      | Value                                                                         |
+| ------------ | ----------------------------------------------------------------------------- |
+| `PUBLIC_URL` | The address of your server in a browser, such as `https://search.example.com` |
+| `SMTP_URL`   | Your email server, such as `smtps://user:password@mail.example.com`           |
+| `EMAIL_FROM` | The sender of the emails, such as `Primrow <primrow@example.com>`             |
+
+- **An owner must permit it for each person** on the page of the app, or with `PUT /v1/people/{id}` with `{ "signIn": true }`. Shopify does not tell Primrow when a person leaves your company, so also send `"signIn": false` when this occurs. It operates immediately. The sessions of the person also end, but not while a different merchant on your server permits the same address.
+- **An owner can invite an address** on the page of the app, or with `POST /v1/people` with `{ "email": "...", "role": "viewer" }`. Primrow does not send an invitation, so tell the person the address of your server. `DELETE /v1/people/{id}` removes an invited person.
+- `POST /auth/link` sends the link. It operates one time, for 15 minutes. `POST /auth/session` uses it and sets a cookie for 14 days.
+- With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.
+- One client can ask for 30 links at once, and then for one each 5 seconds. A sign-in with a link also uses this limit. A sign-in with Google has its own limit of the same size. Behind a proxy, this needs [the setting for your proxy](self-hosting.md#tell-the-server-about-your-proxy). Without it, all people share the limit.
+
+### Sign in with Google
+
+People can also use a Google account. This is optional, and it needs the three settings above.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of the type **Web application**.
+2. Add the redirect URI `https://search.example.com/auth/google/callback`, with your `PUBLIC_URL` at the start.
+3. On the page [Audience](https://console.cloud.google.com/auth/audience), select who can use the client. With the status **Testing**, Google accepts only the test users in your list, 100 at most. For all other people, select **Publish app**.
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and start the server again.
+
+- An owner must permit the address first, as for the link.
+- Primrow asks Google only for the email address. It stores no token of Google.
+- It accepts a Gmail address, and an address of a company that uses Google Workspace. For each other address, [Google cannot prove who owns it now](https://developers.google.com/identity/sign-in/web/backend-auth), so the person must use the link by email.

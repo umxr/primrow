@@ -14,7 +14,7 @@ const { products } = await primrow.search({ q: "linen shirt" });
 for (const { title, price } of products) console.log(title, price?.min, price?.currency);
 ```
 
-The [README of Primrow](https://github.com/umxr/primrow#search-with-the-api) explains each parameter and each answer. The names are the same here.
+The [documentation of Primrow](https://github.com/umxr/primrow/blob/main/docs/api.md) explains each parameter and each answer. The names are the same here.
 
 ## Requests
 
