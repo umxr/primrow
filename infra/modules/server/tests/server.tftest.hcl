@@ -33,6 +33,11 @@ run "release" {
   }
 
   assert {
+    condition     = aws_lightsail_instance.server.name != aws_lightsail_static_ip.server.name
+    error_message = "Lightsail refuses a server with the name of the address, because all its resources share one set of names."
+  }
+
+  assert {
     condition     = strcontains(aws_lightsail_instance.server.user_data, "git checkout --quiet --detach ${var.commit}")
     error_message = "The server runs exactly the commit of the release, and not the newest code."
   }
