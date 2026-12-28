@@ -23,7 +23,7 @@ All parts are below one domain:
 
 ## What it costs
 
-The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. The public demo runs on this server. When the memory is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. The build of the pages needs 1 GB more for a short time, so Terraform also adds 2 GB of swap. Add swap to a server without AWS too. The public demo runs on this server. When the memory is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
 
 ## How many visitors it can have
 

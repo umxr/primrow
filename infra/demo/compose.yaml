@@ -34,7 +34,6 @@ services:
         # The demo also searches at the public address. This way stays inside the server.
         aliases: ["api.${PRIMROW_DOMAIN}"]
     volumes:
-      - ./infra/demo/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
 
 volumes:

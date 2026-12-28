@@ -158,9 +158,13 @@ before="$(cat .env)"
 expect "a second start with a different domain stops before it changes something" \
   "This server has the domain primrow.internal. To change it, change PRIMROW_DOMAIN and PUBLIC_URL in .env, and the DNS records." \
   "$( (PRIMROW_DOMAIN=other.internal infra/demo/start.sh) 2>&1 || true)"
+# An update writes a new Caddyfile.
+sed 's/^\treverse_proxy/\theader X-Version second\n&/' infra/demo/Caddyfile >Caddyfile.new && mv Caddyfile.new infra/demo/Caddyfile
 PRIMROW_DOMAIN="" infra/demo/start.sh
 expect "a second start keeps the store and its keys" "$before" "$(cat .env)"
 wait_for_coffee
+expect "a second start uses the new rules of Caddy" second \
+  "$(get api.primrow.internal /readyz -o /dev/null -w '%header{x-version}')"
 expect "the demo searches after a second start" yes "$(finds_coffee)"
 
 secret_of_demo() { docker compose exec -T demo printenv PRIMROW_SECRET_KEY; }

@@ -13,3 +13,6 @@ RUN pnpm --filter @primrow/site build
 
 FROM caddy:2
 COPY --from=build /app/apps/site/dist /srv/site
+# In the image, so that the pages and their rules always change together.
+COPY infra/demo/Caddyfile /etc/caddy/Caddyfile
+RUN PRIMROW_DOMAIN=example.com caddy validate --config /etc/caddy/Caddyfile
