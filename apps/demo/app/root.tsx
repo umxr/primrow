@@ -14,9 +14,11 @@ import {
 } from "react-router";
 import icon from "../../../assets/icon.svg";
 import type { Route } from "./+types/root.ts";
+import share from "./share.png";
 import styles from "./styles.css?url";
 
 const CODE = "https://github.com/umxr/primrow";
+const { VITE_DEMO_URL: address } = import.meta.env;
 
 export const links: Route.LinksFunction = () => [
   { rel: "stylesheet", href: shopStyles },
@@ -31,6 +33,15 @@ export function Layout({ children }: { children: ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="Primrow demo: be a shopper, then be the merchant" />
+        <meta
+          property="og:description"
+          content="Try open source search and merchandising in one minute, without an account."
+        />
+        {/* X, Slack and LinkedIn show a picture only with its full address. */}
+        {address && <meta property="og:image" content={new URL(share, address).href} />}
+        <meta name="twitter:card" content="summary_large_image" />
         <Meta />
         <Links />
       </head>

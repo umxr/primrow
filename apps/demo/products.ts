@@ -171,7 +171,7 @@ export const PRODUCTS: Row[] = [
     "Trousers",
     "Plaindaily",
     "basics,unisex",
-    "Warm trousers for the sofa.",
+    "Warm trousers for a slow weekend.",
     "Grey,Navy",
   ],
   [
@@ -587,7 +587,7 @@ export const PRODUCTS: Row[] = [
   ["Oak Coffee Table", "Tables", "Tarrowmere", "living room", "A low table of solid oak."],
   ["Extendable Dining Table", "Tables", "Tarrowmere", "dining room", "For 4 to 10 people."],
   ["Office Desk Chair", "Chairs", "Tarrowmere", "office", "Supports the back, on wheels.", "Black"],
-  ["Brass Floor Lamp", "Lighting", "Glowmerrin", "living room", "A warm light next to the sofa."],
+  ["Brass Floor Lamp", "Lighting", "Glowmerrin", "living room", "A warm light for a dark corner."],
   ["Ceramic Table Lamp", "Lighting", "Glowmerrin", "bedroom", "A white base with a linen shade."],
   [
     "Linen Duvet Cover",

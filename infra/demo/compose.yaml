@@ -12,6 +12,7 @@ services:
       args:
         VITE_PRIMROW_URL: https://search.${DEMO_DOMAIN}
         VITE_PRIMROW_KEY: ${VITE_PRIMROW_KEY:-}
+        VITE_DEMO_URL: https://${DEMO_DOMAIN}
     restart: unless-stopped
     environment:
       PRIMROW_SECRET_KEY: ${PRIMROW_SECRET_KEY:-}

@@ -11,8 +11,8 @@ COPY examples/hydrogen examples/hydrogen
 
 FROM base AS pages
 RUN pnpm install --frozen-lockfile --filter @primrow/demo...
-# The build writes these two public values into the pages. A change needs a new build.
-ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY
+# The build writes these public values into the pages. A change needs a new build.
+ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY VITE_DEMO_URL
 RUN pnpm --filter @primrow/demo build
 
 FROM base
