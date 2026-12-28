@@ -13,7 +13,22 @@ Terraform makes one Lightsail server in London, and Terragrunt gives it the sett
 
 ## What it costs
 
-The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. We did not test a server with 2 GB yet. When this is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traffic. In a test on a laptop, the containers without Caddy used 1.15 GB. The public demo runs on this server. When the memory is not sufficient, set `size = "medium_3_0"` in `demo/terragrunt.hcl` for 4 GB and 24 dollars, and `alert_dollars = 30`. The state in S3 costs less than 1 dollar. A Route 53 zone for your domain costs 0.50 dollars. AWS has no hard limit for the cost: more traffic costs more, and the alert only sends an email.
+
+## How many visitors it can have
+
+The processor is the limit, and not the memory. AWS gives this server [20% of its processors all the time](https://docs.aws.amazon.com/lightsail/latest/userguide/baseline-cpu-performance.html). For more, the server uses a reserve, which grows while few people search. The plan with 4 GB has the same 20%.
+
+We measured this with 110 products and a search from each visitor every 2 to 3 seconds:
+
+| State of the server                    | Visitors | 95% of the searches in | Searches that got an error |
+| -------------------------------------- | -------- | ---------------------- | -------------------------- |
+| Demo server, 8 minutes after its start | 100      | 45 ms                  | 0%                         |
+| Demo server, 1 minute after its start  | 100      | 1,017 ms               | 7%                         |
+| Laptop with the 20% limit              | 35       | 230 ms                 | 0%                         |
+| Laptop with the 20% limit              | 70       | 1,277 ms               | 1%                         |
+
+The installation uses much of the processor, and a new search engine is slow at first. So release some hours before you expect many visitors. The metric **CPU burst capacity** in the Lightsail console shows the reserve.
 
 ## Release it
 
