@@ -133,7 +133,8 @@ const COMPOUND_WORD = new RegExp(COMPOUND, "u");
 
 /** The next rules remove the endings that the light stemmer of the engine does not know. */
 export const PLURAL_S = "^(?!.*(?:glas|gras)$)(.{2,}(?:[acopwy]|[^ae]i|er)|.+ee)s$";
-export const DATIVE_N = "(el)n$";
+/** "Bügeln" is almost always the verb, as in "nicht bügeln". */
+export const DATIVE_N = "(?<!^bug)(el)n$";
 const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DATIVE_N, "u")];
 
 /**
@@ -142,21 +143,22 @@ const [PLURAL_S_WORD, DATIVE_N_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp(DA
  * "Wärmer" as "warmer" too, and a "Locher" as "Löcher".
  */
 const NOUNS_WITH_ER = normalWords(`
-  anhänger binder blender bohrer boxer brenner dämpfer drucker entsafter füller halter hänger heber
+  anhänger binder blender bohrer boxer brenner dämpfer drucker entsafter füller hafer halter hänger heber
   heizer keller kicker kleber kocher kopierer kühler läufer leiter leuchter löscher lüfter messer mischer mixer
   öffner ordner rasierer rechner reiniger roller röster rührer sauger schäler schalter scanner schieber
-  schläger schleifer schneider schreiber sender speicher spender spieler ständer stecker sticker
+  schläger schleifer schneider schreiber sender speicher spender spieler spitzer ständer stecker sticker
   strahler taucher toaster träger trockner verdampfer verteiler wecker wischer zähler zerkleinerer
   zerstäuber
 `);
 /**
- * Usual verbs of a description whose noun is a different thing, such as "Wäsche", "Sitz" or "Fass". A
- * verb that is equal to the plural of its noun, such as "liegen", is not in this list, because a
+ * Usual verbs of a description. A search for a "Bügel" or a "Grill" must not find "nicht bügeln" or "zum
+ * Grillen". A verb that is equal to a usual plural, such as "liegen", is not in this list, because a
  * search for "Liegen" must find a "Liege".
  */
-const VERBS = normalWords(
-  "fassen kleiden rahmen reifen rösten sieben sitzen spülen sticken tanken waschen weben",
-);
+const VERBS = normalWords(`
+  baden bügeln drucken fassen föhnen grillen kämmen kleiden klettern rahmen reifen rösten schleudern
+  schmücken sieben sitzen spielen spülen sticken tanken tragen wachsen wandern waschen weben zelten
+`);
 
 /** Words for which the stemmer has a wrong rule. They have the form that the rules above give. */
 const IRREGULAR = [
@@ -173,11 +175,13 @@ const IRREGULAR = [
   "leder => leder",
   "leinen => leinen",
   "poster => poster",
-  // "Reis", "Eis", "Tablett", "Watt", "Kohl" and "spät" are different words too.
+  // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
   "eisen => eisen",
   "tablette, tabletten => tablette",
   "watte => watte",
+  "seide, seiden => seide",
+  "falle, fallen => falle",
   "kohle, kohlen => kohle",
   "spaten => spaten",
   "schale, schalen => schale",
