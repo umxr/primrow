@@ -488,7 +488,7 @@ it("has text that is easy to read on each colour, in the light and in the dark",
   for (const colorScheme of ["light", "dark"] as const) {
     const { page, context } = await open({ colorScheme });
     await go("/search?q=coffee", page);
-    await page.getByRole("switch", { name: "Use the rule" }).click();
+    await page.getByRole("button", { name: `Pin ${coffee.at(-1)}`, exact: true }).click();
     const marks = page.getByRole("list", { name: "Products" }).getByText("Pinned", { exact: true });
     await marks.first().waitFor();
     const pressed = page.locator(".actions [aria-pressed=true]").first();
