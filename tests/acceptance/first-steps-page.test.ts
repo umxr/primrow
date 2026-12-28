@@ -81,6 +81,11 @@ const step = (name: string) => list().getByRole("listitem").filter({ hasText: na
 const waitForStep = (name: string, state: "Complete" | "Not complete" | "Not known") =>
   step(name).getByRole("img", { name: state, exact: true }).waitFor();
 const button = (name: string) => page.getByRole("button", { name });
+/** The person works below the list. The buttons are there after the server told the role. */
+async function heightOfList() {
+  await step(RULE).getByRole("button").waitFor();
+  return (await list().boundingBox())?.height;
+}
 /** The page reads the state again when the merchant comes back from a different tab. */
 const comeBack = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 
@@ -208,10 +213,12 @@ it("leads a new merchant from the import to the first rule", { timeout: 90_000 }
   await button("Summer").click();
   await page.getByRole("combobox", { name: "Rule for Wool hat" }).selectOption("Pin");
   await page.getByText("Your store has changes that shoppers do not see").waitFor();
+  const height = await heightOfList();
   await button("Publish").click();
   await waitForStep(RULE, "Complete");
   // The list stays until the next visit, so that the page does not move below the mouse.
   await list().getByText("All necessary steps are complete").waitFor();
+  expect(await heightOfList()).toBe(height);
   await waitForStep(ORDERS, "Not complete");
 
   await page.reload();
@@ -392,10 +399,32 @@ it("shows if the server counts the orders, and hides the step when it cannot", a
   await page.route("**/v1/order-tracking", (route) => route.fulfill(answer));
   await openInShopify(page, server, shop.domain);
   await waitForStep(ORDERS, "Complete");
-  expect(await step(ORDERS).getByRole("button").count()).toBe(0);
 
   answer = { status: 501, json: { error: "This server has no connection to Shopify" } };
   await page.reload();
   await waitForStep(RULE, "Not complete");
   await vi.waitFor(async () => expect(await step(ORDERS).count()).toBe(0), WAIT);
+});
+
+it.each([
+  { orders: { json: { state: "on" } }, name: "the server counts the orders" },
+  { orders: { status: 501, json: { error: "No connection" } }, name: "it cannot count them" },
+])("does not move the page after late answers, when $name", async ({ orders }) => {
+  const shop = await newShop();
+  const { promise: isReleased, resolve: release } = Promise.withResolvers<void>();
+  const answers = { "/v1/order-tracking": orders, "/shopify/theme": { json: { state: "live" } } };
+  for (const [path, answer] of Object.entries(answers)) {
+    await page.route(`**${path}`, async (route) => {
+      await isReleased;
+      await route.fulfill(answer);
+    });
+  }
+  await openInShopify(page, server, shop.domain);
+  await waitForStep(RULE, "Not complete");
+  const before = await heightOfList();
+  release();
+  await waitForStep(LIVE, "Complete");
+  if (!("status" in orders)) await waitForStep(ORDERS, "Complete");
+  else await vi.waitFor(async () => expect(await step(ORDERS).count()).toBe(0), WAIT);
+  expect(await heightOfList()).toBe(before);
 });
