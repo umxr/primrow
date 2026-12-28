@@ -4,7 +4,7 @@ mock_provider "aws" {}
 variables {
   name   = "primrow-demo"
   commit = "3aeffec000000000000000000000000000000001"
-  domain = "demo.example.com"
+  domain = "example.com"
 }
 
 run "release" {
@@ -43,7 +43,7 @@ run "release" {
   }
 
   assert {
-    condition     = strcontains(aws_lightsail_instance.server.user_data, "DEMO_DOMAIN=demo.example.com ")
+    condition     = strcontains(aws_lightsail_instance.server.user_data, "PRIMROW_DOMAIN=example.com ")
     error_message = "The server must know its domain."
   }
 
@@ -58,8 +58,8 @@ run "release" {
   }
 
   assert {
-    condition     = output.dns_records == { for name in ["demo.example.com", "search.demo.example.com"] : name => aws_lightsail_static_ip.server.ip_address }
-    error_message = "The owner needs both DNS records."
+    condition     = output.dns_records == { for name in ["example.com", "api.example.com", "demo.example.com", "www.example.com"] : name => aws_lightsail_static_ip.server.ip_address }
+    error_message = "The owner needs all DNS records."
   }
 }
 
@@ -100,9 +100,9 @@ run "dns_in_route_53" {
     condition = {
       for name, record in aws_route53_record.server : name => [record.type, one(record.records)]
       } == {
-      for name in ["demo.example.com", "search.demo.example.com"] : name => ["A", aws_lightsail_static_ip.server.ip_address]
+      for name in ["example.com", "api.example.com", "demo.example.com", "www.example.com"] : name => ["A", aws_lightsail_static_ip.server.ip_address]
     }
-    error_message = "Both names must go to the server, so that the owner does not make them by hand."
+    error_message = "All names must go to the server, so that the owner does not make them by hand."
   }
 
   assert {
@@ -130,7 +130,7 @@ run "refuses_a_branch" {
 run "refuses_a_command_in_the_domain" {
   command = plan
   variables {
-    domain = "demo.example.com; reboot"
+    domain = "example.com; reboot"
   }
   expect_failures = [var.domain]
 }
