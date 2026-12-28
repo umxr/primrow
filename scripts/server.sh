@@ -19,7 +19,11 @@ stop() {
 }
 database() { docker compose exec -T postgres "$@"; }
 sql() { database psql -U primrow -d postgres -qAtc "$1"; }
-exists() { [ "$(sql "select count(*) from pg_database where datname = '$1'")" = 1 ]; }
+exists() {
+  local count
+  count="$(sql "select count(*) from pg_database where datname = '$1'")" || stop "PostgreSQL does not answer"
+  [ "$count" = 1 ]
+}
 remove() { database dropdb -U primrow --if-exists --force "$1" 2>/dev/null; }
 # PostgreSQL does not copy or rename a database that a person uses at the same time.
 disconnect() { sql "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'primrow'" >/dev/null; }
@@ -53,7 +57,7 @@ replace_database() {
 # No command deletes this database, because no copy has its data.
 refuse_replaced() {
   if exists primrow_replaced; then
-    stop "PostgreSQL has a database primrow_replaced, which is in no copy. This server did not change. If you do not need it, delete it with: docker compose exec postgres dropdb -U primrow primrow_replaced"
+    stop "PostgreSQL has a database primrow_replaced, which is in no copy. This server did not change. Save or delete it first, as docs/self-hosting.md tells."
   fi
 }
 
@@ -78,6 +82,7 @@ save() {
 }
 
 restore() {
+  if [ -e "$state" ]; then stop "First end the update"; fi
   start_database
   is_good "$1" || stop "The copy $1 is damaged. This server did not change."
   refuse_replaced
@@ -100,10 +105,7 @@ restore() {
     start || true
     stop "The copy $1 is not used. The cause is above."
   fi
-  # An update that did not end must not bring its old data over this copy.
-  remove primrow_before
   start || stop "This server has the data of $1, but it does not start."
-  rm -f "$state"
   echo "This server has the data of $1"
 }
 
@@ -125,9 +127,9 @@ go_back() {
   old_code
   start_database
   if exists primrow_before; then replace_database primrow_before; fi
-  start --no-build
   rm "$state"
   echo "This server has the version $old and its data from before the update"
+  start --no-build || stop "But it does not start."
 }
 
 complete() {
@@ -151,21 +153,23 @@ finish_last_update() {
   fi
 }
 
-back() {
-  start_database
-  refuse_replaced
+# Merchants can change data as soon as the server answers, and that is before it is ready.
+save_and_go_back() {
   docker compose stop server
+  copy=""
   if exists primrow_before; then save || true; fi
   go_back
 }
 
 keep() {
+  start_database
+  exists primrow_before || stop "The new version did not start yet, or the old data is already back. Use scripts/server.sh back."
   start --no-build || stop "The present version does not start."
   complete
 }
 
 update() {
-  local new image postgres
+  local new image postgres name
   if [ -e "$state" ]; then finish_last_update; fi
 
   git fetch --quiet origin
@@ -176,11 +180,14 @@ update() {
   old="$(git rev-parse HEAD)"
   postgres="$(docker compose config --images postgres)"
   start_database
-  remove primrow_before
+  refuse_replaced
+  for name in primrow_before primrow_new primrow_discard; do remove "$name"; done
   for image in $(built); do docker tag "$image" "$image:before"; done
 
   echo "Update from $old to $new"
-  echo "$old" >"$state"
+  # In two steps, because an empty file does not tell the old version.
+  echo "$old" >"$state.new"
+  mv "$state.new" "$state"
   if ! git checkout --quiet --detach "$new"; then
     rm "$state"
     stop "This server keeps its version"
@@ -210,7 +217,7 @@ update() {
     docker compose logs --tail 40 server >&2 || true
   fi
   echo "The version $new does not operate. This server goes back to $old." >&2
-  go_back
+  save_and_go_back
   exit 1
 }
 
@@ -259,7 +266,10 @@ main() {
   case "$1" in
     restore) restore "$file" ;;
     update) update "${2:-main}" ;;
-    back) back ;;
+    back)
+      start_database
+      save_and_go_back
+      ;;
     keep) keep ;;
   esac
   exit
