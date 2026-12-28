@@ -150,6 +150,44 @@ const FORMS = `
   cremen
   Ruder
   rudern
+  Leber
+  Leben
+  Holster Holstern
+  SUP
+  Super
+  Cap Caps
+  Cape Capes
+  Kit Kits
+  Kite Kites
+  Pumps
+  Pumpe Pumpen
+  Mode Moden
+  Modem Modems
+  Modern moderne moderner modernes modernen
+  Extern externe externer externes externen
+  Intern interne interner internes internen
+  Bitter bittere bitterer bitteres bitteren
+  Bitte
+  Wahl
+  wählen
+  Ton Töne
+  Toner Tonern
+  Burg
+  Burger Burgern Burgers
+  Lader Ladern
+  laden
+  Jogger Joggern Joggers
+  joggen
+  Plan Pläne
+  Planer Planern
+  Print Prints
+  Printer Printern
+  Trimmer Trimmern
+  trimmen
+  Spinne Spinnen
+  Spinner Spinnern
+  Rutsche Rutschen
+  Rutscher Rutschern
 `
   .trim()
   .split("\n")
