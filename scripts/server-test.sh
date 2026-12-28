@@ -123,15 +123,16 @@ if [ "$part" = data ]; then
   expect "a missing copy is refused" no "$(yes_if scripts/server.sh restore "$place/none.dump")"
   expect "a copy of a different program is refused" no "$(yes_if scripts/server.sh restore "$place/other.dump")"
   expect "a refused copy changes nothing" "$before $lost primrow" "$(started) $(data) $(databases)"
-  # In an emergency, the database can be stopped too, and other things are not in order: a container of
-  # a person, half of an earlier restore, and an update that did not end.
-  docker compose run --no-deps --entrypoint true server 2>/dev/null
-  sql "create database primrow_new" && sql "create database primrow_before"
   state="$(git rev-parse --git-path primrow-update)"
   version >"$state"
+  expect "a restore does not run while an update is open" no "$(yes_if scripts/server.sh restore "$copy")"
+  rm "$state"
+  # In an emergency, the database can be stopped too, and there are a container of a person and half of an
+  # earlier restore.
+  docker compose run --no-deps --entrypoint true server 2>/dev/null
+  sql "create database primrow_new"
   docker compose stop --timeout 5 postgres 2>/dev/null
   scripts/server.sh restore "$copy"
-  expect "a restore ends an update that did not end" no "$(yes_if [ -e "$state" ])"
   expect "the store has its data again" "$data_before" "$(data)"
   expect "the store finds the same products" "$products_before" "$(products)"
   expect "no second database stays" primrow "$(databases)"
@@ -228,7 +229,23 @@ edit 's/^.*{PRIMROW_PORT.*$/      - "127.0.0.1::3000"/; s/^    command: sleep 1d
 expect "the bad version changes two services and stops" "2 1" \
   "$(origin diff HEAD compose.yaml | grep -c '^+ ') $(origin diff HEAD apps | grep -c '^+process.exit')"
 publish "bad start" >/dev/null
-expect "an update that does not start fails" no "$(yes_if scripts/server.sh update)"
+# With this Docker, a merchant changes data while the new version starts.
+cat >"$place/bin/docker" <<SH
+#!/bin/sh
+case "\$*" in
+  *--wait-timeout*)
+    $real "\$@"
+    code=\$?
+    [ -e "$place/changed" ] || $real compose exec -T postgres psql -qU primrow -c 'create table made_while_starting (id int)'
+    touch "$place/changed"
+    exit "\$code"
+    ;;
+esac
+exec $real "\$@"
+SH
+expect "an update that does not start fails" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh update)"
+expect "a change from the time of the start is in a copy" yes \
+  "$(docker compose exec -T postgres pg_restore --list <"$(copies | tail -n 1)" | grep -q made_while_starting && echo yes || echo no)"
 back() {
   expect "the server has its old version again" "$second" "$(version)"
   expect "the server has its old data again" "$data_second primrow" "$(data) $(databases)"
@@ -289,3 +306,16 @@ expect "an update asks which data is correct" no "$(yes_if scripts/server.sh upd
 scripts/server.sh keep
 expect "the present data stays" "$fourth $data_now primrow" "$(version) $(data) $(databases)"
 expect "the way back is not possible without an update" no "$(yes_if scripts/server.sh back)"
+
+# PostgreSQL does not answer, and the old version does not start.
+state="$(git rev-parse --git-path primrow-update)"
+version >"$state"
+expect "a version that was not built cannot stay" no "$(yes_if scripts/server.sh keep)"
+sql "create database primrow_before"
+printf '#!/bin/sh\ncase "$*" in *pg_database*) exit 1 ;; *) exec %s "$@" ;; esac\n' "$real" >"$place/bin/docker"
+expect "no answer about the databases is an error" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh update)"
+expect "the server then keeps its data" "$data_now primrow primrow_before" "$(data) $(databases)"
+sql "drop database primrow_before"
+printf '#!/bin/sh\ncase "$*" in *--wait-timeout*) exit 1 ;; *) exec %s "$@" ;; esac\n' "$real" >"$place/bin/docker"
+expect "a way back without a start is an error" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh back)"
+expect "but the update has its end" no "$(yes_if [ -e "$state" ])"
