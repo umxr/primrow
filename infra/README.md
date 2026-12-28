@@ -14,12 +14,12 @@ All parts are below one domain:
 
 **Do not use it for a real store.** Each release deletes the server and its data, and makes a new one. For a real store on AWS, read [Host a real store on AWS](store/README.md). For a different computer, read [Run Primrow on your own server](../docs/self-hosting.md).
 
-| Part                  | Function                                                                                                   |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                                          |
-| `demo/terragrunt.hcl` | The settings of the demo                                                                                   |
-| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much                           |
-| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS that has an x86 processor |
+| Part                  | Function                                                                         |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                |
+| `demo/terragrunt.hcl` | The settings of the demo                                                         |
+| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much |
+| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS |
 
 ## What it costs
 
