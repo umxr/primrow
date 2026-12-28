@@ -10,6 +10,14 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 const HOOKS = fileURLToPath(new URL("../../.githooks", import.meta.url));
 const TEST = "tests/acceptance/api.test.ts";
 const CODE = "apps/server/src/main.ts";
+const ALL_CODE = [
+  CODE,
+  "packages/a.ts",
+  "extensions/a.ts",
+  "examples/a.ts",
+  "infra/a.tf",
+  "scripts/a.sh",
+];
 const PSTACK = ".claude/skills/pstack/README.md";
 
 let folder: string;
@@ -38,10 +46,10 @@ beforeEach(async () => {
 });
 afterEach(() => rm(folder, { recursive: true }));
 
-it("refuses a test of the definition of done together with code", async () => {
-  await write(TEST, CODE);
+it.each(ALL_CODE)("refuses a test of the definition of done together with %s", async (code) => {
+  await write(TEST, code);
   await expect(commit()).rejects.toThrow("Commit the files in tests/acceptance/ first");
-  await git("rm", "--cached", CODE);
+  await git("rm", "--cached", code);
   await commit();
   await git("add", "--all");
   await commit();
@@ -65,4 +73,25 @@ it("accepts a merge that has tests and code", async () => {
   await commit();
   await git("merge", "--no-commit", "other");
   await commit();
+});
+
+// GitHub puts the tests and the code of a pull request in one commit. To take it back is often urgent.
+it("accepts a revert and a copy of a commit that has tests and code", async () => {
+  await git("switch", "--create", "other");
+  await write(TEST);
+  await commit();
+  await write(CODE);
+  await commit();
+  await git("switch", "main");
+  await git("merge", "--squash", "other");
+  await commit();
+
+  await git("revert", "--no-commit", "HEAD");
+  await commit();
+
+  await write(CODE);
+  await commit();
+  await expect(git("cherry-pick", "HEAD~2")).rejects.toThrow("conflict");
+  await write(CODE);
+  await git("-c", "core.editor=true", "cherry-pick", "--continue");
 });
