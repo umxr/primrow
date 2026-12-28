@@ -1,6 +1,6 @@
 # Count what the shoppers do
 
-Primrow counts the searches, the clicks, the cart and the orders. A theme of Shopify [does this itself](theme.md#what-the-theme-tells-primrow), and your own storefront sends its events.
+Primrow counts the searches, the clicks, the cart and the orders. A theme of Shopify [tells the searches and the clicks itself](theme.md#what-the-theme-tells-primrow). For the cart and the orders, a merchant [starts the count](theme.md#count-the-cart-and-the-orders-of-your-theme) one time. Your own storefront sends all its events.
 
 ## Tell Primrow what the shoppers do
 
