@@ -61,7 +61,14 @@ export function useTheme(callServer: CallServer) {
     if (isDone) return;
     let timer: ReturnType<typeof setTimeout>;
     let isActive = true;
+    let isReading = false;
+    let isOld = false;
     const update = async () => {
+      // An old answer must not replace a newer one, so only one request is open.
+      isOld = isReading;
+      if (isReading) return;
+      isReading = true;
+      clearTimeout(timer);
       try {
         const answer = await callServer<{ state: State }>("GET", "/shopify/theme");
         if (!isActive) return;
@@ -72,8 +79,10 @@ export function useTheme(callServer: CallServer) {
         setState(undefined);
         setError((error as Error).message);
       }
+      isReading = false;
+      // The merchant came back while the server answered.
+      if (isOld) return update();
       // Each read is also a request to Shopify, so only a person who looks at it needs a new one.
-      clearTimeout(timer);
       if (isOpen) timer = setTimeout(update, READ_AGAIN_MS);
     };
     /** The merchant comes back from the theme editor or from the shop. */

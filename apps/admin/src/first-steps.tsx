@@ -159,7 +159,7 @@ export function FirstSteps(props: FirstStepsProps) {
               {live !== "complete" && (
                 <>
                   <p className="detail">
-                    Click “Save” in the theme editor. Then open the{" "}
+                    Add the products to your theme, and save it. Then open the{" "}
                     <a href={`https://${shop}/search`} target="_blank" rel="noreferrer">
                       search page of your shop
                     </a>{" "}

@@ -126,7 +126,9 @@ export function createKeys(pool: Pool): Keys {
 
     async markLive(id) {
       await pool.query(
-        "update api_key set live_at = clock_timestamp() where id = $1 and live_at is null",
+        // Another change of the key can keep the row for a long time. The next search then tries again.
+        `update api_key set live_at = clock_timestamp()
+         where id = (select id from api_key where id = $1 and live_at is null for update skip locked)`,
         [id],
       );
     },

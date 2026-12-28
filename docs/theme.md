@@ -10,7 +10,6 @@ The folder `extensions/storefront` has two blocks for a Shopify theme. One shows
 2. Deploy the app, as in [Use your own app](shopify.md#use-your-own-app). This also deploys the blocks.
 3. Open the app in the Shopify admin. The list **First steps** shows what is complete. Open **Primrow in your Shopify theme**. Click **Add the products to the search page**. The theme editor opens with the block **Products and filters**. Hide the product list of the theme there, and save. Do the same with the link for the collection pages.
 4. Click **Turn on the search suggestions**, and save in the theme editor. The search field of the theme then shows products while the shopper writes. Turn off the search suggestions of the theme, if it has them.
-
 5. Open the search page of your shop one time. The step **Show Primrow to your shoppers** is then complete.
 
 The links open the theme that your shoppers see. Each click on a link for the products adds one more block. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.

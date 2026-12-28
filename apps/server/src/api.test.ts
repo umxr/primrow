@@ -773,25 +773,28 @@ describe("the events of a shopper", () => {
 describe("the first use of a key by the shoppers", () => {
   const collection = "/v1/collections/1/products";
   const live = { live: "true" };
+  const search = async () => ({ products: [], total: 1 });
 
   it("is one write, although the cache does not know it yet", async () => {
     const markLive = vi.fn(async () => {});
-    const { read } = start({ markLive });
+    const listCollection = search;
+    const { read } = start({ markLive, search, listCollection });
     await Promise.all(Array.from({ length: 20 }, () => read(live)));
     await read(live, collection);
     expect(markLive.mock.calls).toEqual([["1"]]);
   });
 
-  it("is not in a search that does not tell it, that fails, or that has a known key", async () => {
+  it("is not in a search that does not tell it, finds nothing, fails, or has a known key", async () => {
     const markLive = vi.fn(async () => {});
-    await start({ markLive }).read();
-    const search = async () => {
+    await start({ markLive, search }).read();
+    expect((await start({ markLive }).read(live)).status).toBe(200);
+    const fail = async () => {
       throw new SearchEngineError("no_answer");
     };
-    expect((await start({ markLive, search }).read(live)).status).toBe(503);
+    expect((await start({ markLive, search: fail }).read(live)).status).toBe(503);
     const findOwner = async () => ({ id: "1", type: "public", storeId, isLive: true }) as const;
-    expect((await start({ markLive, findOwner }).read(live)).status).toBe(200);
-    const { app } = start({ markLive });
+    expect((await start({ markLive, search, findOwner }).read(live)).status).toBe(200);
+    const { app } = start({ markLive, search });
     const headers = { authorization: `Bearer ${secretKey}` };
     const query = "market=uk&locale=en&live=true";
     expect((await app.request(`/v1/search?${query}`, { headers })).status).toBe(200);
@@ -799,14 +802,14 @@ describe("the first use of a key by the shoppers", () => {
   });
 
   it("never delays or stops the search", async () => {
-    const silent = start({ markLive: () => new Promise(() => {}) });
+    const silent = start({ search, markLive: () => new Promise(() => {}) });
     expect((await silent.read(live)).status).toBe(200);
 
     vi.useFakeTimers({ toFake: ["performance"] });
     const markLive = vi.fn(async () => {
       throw Object.assign(new Error("secret"), { code: "57P01" });
     });
-    const { read, log } = start({ markLive });
+    const { read, log } = start({ markLive, search });
     expect((await read(live)).status).toBe(200);
     await setTimeout(1);
     expect(log.mock.calls).toEqual([[expect.stringContaining("57P01")]]);

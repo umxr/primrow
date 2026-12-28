@@ -1023,7 +1023,7 @@ export function addApi(
   ) =>
     answer(c, c.var.caller, { rules, country, market }, async (visit) => {
       const { result } = await readPage(c.var, list, visit, { countGroups: true });
-      if (live) markLive(c.var.caller);
+      if (live && result.total > 0) markLive(c.var.caller);
       return { ...result, page };
     });
 

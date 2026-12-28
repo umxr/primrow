@@ -67,6 +67,22 @@ it("remembers only the first use of a key by the shoppers", async () => {
   await keys.markLive(one.id);
 });
 
+it("does not wait for another change of the key", async () => {
+  const { id, key } = await keys.create(await newStore(), { type: "public", name: "Theme" });
+  const other = await pool.connect();
+  try {
+    await other.query("begin");
+    await other.query("select 1 from api_key where id = $1 for update", [id]);
+    await keys.markLive(id);
+    expect(await keys.findOwner(key)).toMatchObject({ isLive: false });
+  } finally {
+    await other.query("rollback");
+    other.release();
+  }
+  await keys.markLive(id);
+  expect(await keys.findOwner(key)).toMatchObject({ isLive: true });
+}, 5000);
+
 it("removes only a key of the same store, and all keys of a deleted store", async () => {
   const [store, other] = [await newStore(), await newStore()];
   const { id, key } = await keys.create(store, { type: "public", name: "Storefront" });
