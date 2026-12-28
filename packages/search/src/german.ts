@@ -151,16 +151,17 @@ const [PLURAL_S_WORD, LONG_ENDING_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp
  * "Wärmer" as "warmer" too, and a "Locher" as "Löcher".
  */
 const NOUNS_WITH_ER = normalWords(`
-  anhänger banner barbier behälter binder blender bohrer bomber bowler boxer brenner bronzer burger
-  camper collier dämpfer drucker dünger entsafter fischer fleischer füller geländer hafer halfter
-  halter hänger heber heizer highlighter hocker holster jogger kammer keller kicker kleber kocher
-  kopierer kühler lader lager läufer leber leiter lenker leuchter löscher lüfter lüster maler marker
-  meister messer meter mischer mixer öffner ordner planer polster primer printer puffer rasierer
-  raster rechner reiniger ringer rocker roller röster router rührer rutscher sauger scanner schäler
-  schalter schieber schiefer schläger schleifer schneider schreiber schwester sender skater speicher
-  spender spieler spinner spitzer ständer stecker sticker strahler streuer tanker taucher toaster
-  toner träger trailer trauer trimmer trockner trucker verdampfer verteiler wanderer weber wecker
-  wischer wunder zähler zerkleinerer zerstäuber
+  anhänger banner barbier behälter biber binder blender bohrer bomber bowler boxer brenner bronzer
+  burger camper charger choker collier cooler dämpfer diffuser drucker dünger entsafter fischer
+  fleischer füller garer geländer ginger hafer halfter halter hänger heber heizer highlighter hocker
+  holster jogger kammer keller kicker kleber kocher kopierer kühler lader lager laser läufer leber
+  leiter lenker leuchter löscher lüfter lüster maler marker meister messer meter mischer mixer
+  öffner ordner planer polster primer printer puffer rasierer raster rechner reiniger ringer rocker
+  roller röster router rührer rutscher sauger scanner schäler schalter schieber schiefer schläger
+  schleifer schneider schreiber schwester sender skater speicher spender spieler spinner spitzer
+  ständer stecker sticker strahler streuer tanker taucher toaster toner träger trailer trauer
+  trimmer trockner trucker verdampfer verteiler wanderer weber wecker wischer wunder zähler
+  zerkleinerer zerstäuber
 `);
 /**
  * Usual verbs of a description. A search for a "Bügel" or a "Grill" must not find "nicht bügeln" or "zum
@@ -168,10 +169,10 @@ const NOUNS_WITH_ER = normalWords(`
  * search for "Liegen" must find a "Liege".
  */
 const VERBS = normalWords(`
-  baden betonen bügeln cremen drucken fassen fasten föhnen grillen kämmen kleiden klettern malen
-  nähen putzen rahmen räuchern reifen rösten rudern schleudern schmücken schweißen sieben sitzen
-  spielen spülen sticken stillen tanken töpfern tragen umhängen wachsen wählen wandern waschen weben
-  zelten
+  baden betonen bügeln cremen drucken fassen fasten föhnen garen grillen kämmen kleiden klettern
+  malen nähen putzen rahmen räuchern reifen rösten rudern schleudern schmücken schweißen sieben
+  sitzen spielen spülen sticken stillen stricken tanken töpfern tragen umhängen wachsen wählen
+  wandern waschen weben weinen zelten
 `);
 
 /** The other forms lose the "e" before the "l", as in "dunkle". */
@@ -196,9 +197,18 @@ const MATERIALS = Object.entries({
 const ADJECTIVE_ENDINGS = ["e", "em", "en", "er", "es"];
 const withEndings = (word: string) => ADJECTIVE_ENDINGS.map((ending) => word + ending).join(", ");
 
+/**
+ * Without the "e", each of these is a different word, such as "tut", "min", "nicht", "spitz" or "Deck".
+ * Descriptions have the short words very often.
+ */
+const NOUNS_WITH_E = normalWords(`
+  bowle decke jacke karte mine nichte pumpe rinde seite spitze straße tinte tüte
+`);
+
 /** Words for which `CUT` is wrong. They have the form that the rules above give. */
 const IRREGULAR = [
   ...NOUNS_WITH_ER.map((noun) => `${noun}, ${noun}n => ${noun}`),
+  ...NOUNS_WITH_E.map((noun) => `${noun}, ${noun}n => ${noun}`),
   ...VERBS.map((verb) => `${verb} => ${verb}`),
   ...ADJECTIVES_WITH_EL.map((word) => `${withEndings(word.replace(/el$/, "l"))} => ${word}`),
   ...MATERIALS.map(([noun, word]) => {
@@ -219,6 +229,10 @@ const IRREGULAR = [
   "magen => magen",
   "ruder => ruder",
   "gluten => gluten",
+  "etagere, etageren => etagere",
+  // "Lose" is also the form of "los", as in "los geht's". "Mittels" is not a "Mittel".
+  "lose, loser, losen, loses, losem => lose",
+  "mittels => mittels",
   // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
   // "Küchen" stays equal to "Kuchen", because shoppers also write "ü" as "u".
@@ -233,6 +247,7 @@ const IRREGULAR = [
   "intern => intern",
   `einzel, ${withEndings("einzeln")} => einzel`,
   `bitter, ${withEndings("bitter")} => bitter`,
+  `mager, ${withEndings("mager")} => mager`,
   `locker, ${withEndings("locker")} => locker`,
   `sauer, ${withEndings("saur")} => sauer`,
   `teuer, ${withEndings("teur")} => teuer`,
@@ -256,7 +271,8 @@ const IRREGULAR = [
   // "SUP", "Cap", "Kit", "Mat", "Mode" and "Pumpe" are different words. "Super" is in many texts.
   "super => super",
   "cape, capes => cape",
-  "kite, kites => kite",
+  "kite, kites, kiten => kite",
+  "skate, skates, skaten => skate",
   "mate => mate",
   "modem, modems => modem",
   "pumps => pumps",
