@@ -68,6 +68,8 @@ it("finds a page with the search", async () => {
   const result = page.getByRole("dialog").getByRole("link", { name: /pin, boost, bury/i });
   await result.first().click();
   await page.waitForURL(/\/docs\/rules\//);
+  const entry = await readFile(new URL("pagefind/pagefind-entry.json", site.folder), "utf8");
+  expect(JSON.parse(entry).languages.en.page_count).toBe(sources.length);
 });
 
 it("has only links that operate", async () => {

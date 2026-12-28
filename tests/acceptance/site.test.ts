@@ -25,6 +25,8 @@ async function open(options: Parameters<Browser["newContext"]>[0] = {}) {
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   page.on("pageerror", (error) => faults.push(error.message));
+  // The browser writes here when the page breaks its own Content-Security-Policy.
+  page.on("console", (one) => one.type() === "error" && faults.push(one.text()));
   page.on("response", (one) => one.status() >= 400 && faults.push(one.url()));
   await page.goto(site.url, { waitUntil: "networkidle" });
 }

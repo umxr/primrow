@@ -35,7 +35,17 @@ export async function startSite() {
   // Not all variables, because Vitest sets DEV, and the search is then not in the pages.
   const { PATH, HOME } = process.env;
   const env = { PATH, HOME, NODE_ENV: "production", ASTRO_TELEMETRY_DISABLED: "1" };
-  await promisify(execFile)(join(cwd, "node_modules/.bin/astro"), ["build"], { cwd, env });
+  try {
+    await promisify(execFile)(join(cwd, "node_modules/.bin/astro"), ["build"], { cwd, env });
+  } catch (error) {
+    await rm(copy, { recursive: true });
+    throw error;
+  }
+
+  // The real rules, because a browser refuses a script inside the HTML of the home page.
+  const caddyfile = await readFile(join(ROOT, "infra/demo/Caddyfile"), "utf8");
+  const [, rules] = /header @home Content-Security-Policy "([^"]+)"/.exec(caddyfile) ?? [];
+  if (!rules) throw new Error("The Caddyfile has no Content-Security-Policy for the home page");
 
   const folder = pathToFileURL(`${cwd}/dist/`);
   const server = createServer(async (request, answer) => {
@@ -43,6 +53,7 @@ export async function startSite() {
     const name = pathname.slice(1) + (pathname.endsWith("/") ? "index.html" : "");
     const file = await readFile(new URL(name, folder)).catch(() => undefined);
     const type = file ? (TYPES[extname(name)] ?? "application/octet-stream") : TYPES[".html"];
+    if (pathname === "/") answer.setHeader("content-security-policy", rules);
     answer.writeHead(file ? 200 : 404, { "content-type": type });
     answer.end(file ?? (await readFile(new URL("404.html", folder))));
   });
