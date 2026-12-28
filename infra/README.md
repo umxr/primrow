@@ -17,18 +17,25 @@ The server has 2 GB of memory and costs 12 dollars each month, with 3 TB of traf
 
 ## How many visitors it can have
 
-The processor is the limit, and not the memory. AWS gives this server [20% of its processors all the time](https://docs.aws.amazon.com/lightsail/latest/userguide/baseline-cpu-performance.html). For more, the server uses a reserve, which grows while few people search. The plan with 4 GB has the same 20%.
+Expect 100 visitors for a short time, and 35 to 50 for a long time. These are visitors who search at the same time.
 
-We measured this with 110 products and a search from each visitor every 2 to 3 seconds:
+The processor is the limit. AWS gives this server [20% of its processors all the time](https://docs.aws.amazon.com/lightsail/latest/userguide/baseline-cpu-performance.html). For more, the server uses a reserve, which grows while few people search. The plan with 4 GB has the same 20%.
 
-| State of the server                    | Visitors | 95% of the searches in | Searches that got an error |
-| -------------------------------------- | -------- | ---------------------- | -------------------------- |
-| Demo server, 8 minutes after its start | 100      | 45 ms                  | 0%                         |
-| Demo server, 1 minute after its start  | 100      | 1,017 ms               | 7%                         |
-| Laptop with the 20% limit              | 35       | 230 ms                 | 0%                         |
-| Laptop with the 20% limit              | 70       | 1,277 ms               | 1%                         |
+We measured this for 18 seconds to 2 minutes, with 110 products and a search from each visitor every 2 to 3 seconds:
 
-The installation uses much of the processor, and a new search engine is slow at first. So release some hours before you expect many visitors. The metric **CPU burst capacity** in the Lightsail console shows the reserve.
+| Server                                    | Visitors | 95% of the answers in | Searches that got an error |
+| ----------------------------------------- | -------- | --------------------- | -------------------------- |
+| Demo server, 8 minutes after its start    | 100      | 45 ms                 | 0%                         |
+| Demo server, 1 minute after its start     | 100      | 1,017 ms              | 7%                         |
+| Laptop, search engine with 0.4 processors | 50       | 420 ms                | 0%                         |
+| Laptop, search engine with 0.4 processors | 70       | 1,277 ms              | 1%                         |
+| Laptop, search engine with 0.4 processors | 100      | 2,105 ms              | 12%                        |
+
+- The laptop shows the order of size for a server without a reserve, and not exact limits. Only its search engine had less processor time.
+- On the demo server, all visitors of the test had one address, and Primrow limits each address. Real visitors have different addresses.
+- Primrow refuses a search that waits for more than 1 second, and stops one that the search engine does not answer in 2 seconds. These are the errors.
+
+A new search engine is slow in its first minutes, and the reserve needs hours to grow. So release some hours before you expect many visitors. We did not prove that a small reserve was a part of the errors after the start. In the Lightsail console, **Metrics** shows the reserve as **CPU burst capacity**.
 
 ## Release it
 
