@@ -48,6 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/smoke.sh
+      # A server that saves its data, loses it, and gets good and bad updates.
+      - run: ./scripts/server-test.sh
       # The public demo and its server, without an AWS account.
       - run: ./infra/demo/test.sh
       - uses: hashicorp/setup-terraform@v3

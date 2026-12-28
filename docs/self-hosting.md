@@ -88,55 +88,50 @@ Then load the `Caddyfile` again with `sudo systemctl reload caddy`. We did not t
 
 ## 6. Save your data
 
-All data that cannot come back is in PostgreSQL: the rules, the keys, the people, the reports and the access to the shops. Save it each day, and keep the copy on a different computer:
+All data that cannot come back is in PostgreSQL: the rules, the keys, the people, the reports and the access to the shops. This command saves it in the folder `~/primrow-copies`, and keeps the newest 14 copies:
 
 ```sh
-mkdir -p -m 700 ~/primrow-copies
-copy=~/primrow-copies/$(date +%F-%H%M%S).dump
-docker compose exec -T postgres pg_dump -U primrow --format=custom primrow > "$copy.part" && mv "$copy.part" "$copy"
+scripts/server.sh copy
 ```
 
-A copy that fails keeps the name `.part`, and the older copies stay. Delete the copies that you do not need. For a copy each day, put these commands into a script file, and start the file with cron. Write `cd ~/primrow || exit 1` as its first command, with the folder of your clone, because cron starts in a different folder. Look after the first night if there is a new `.dump` file.
+It examines each new copy. When it fails, it keeps the older copies and gives an error. For a copy each night, open the list of cron with `crontab -e`, and add this line with the folder of your clone:
 
+```
+0 3 * * * ~/primrow/scripts/server.sh copy
+```
+
+Look after the first night if there is a new `.dump` file.
+
+- **Keep the copies on a different computer too.** A broken server also loses its copies. `PRIMROW_COPIES` gives a different folder.
 - **Keep the `ENCRYPTION_KEY` too.** Without it, the search operates after you go back to a copy, but each merchant must open the app again and make new webhooks.
-- **Protect the copy.** It contains the names and email addresses of the people who use Primrow, and the texts that shoppers searched.
+- **Protect the copies.** They contain the names and email addresses of the people who use Primrow, and the texts that shoppers searched.
 
 OpenSearch needs no copy, because the server makes the indexes again.
 
-To go back to a copy, first examine it. Continue only when this prints `good`:
+To go back to a copy, run this command. It **deletes the present database**, but only after the copy is complete in a new one:
 
 ```sh
-copy=~/primrow-copies/2027-01-31-030000.dump
-docker compose exec -T postgres pg_restore --file=/dev/null < "$copy" && echo good
+scripts/server.sh restore ~/primrow-copies/2027-01-31-030000.dump
 ```
 
-Then replace the database in the same terminal, because the commands use `$copy` again:
-
-```sh
-docker compose stop server
-docker compose exec -T postgres dropdb -U primrow --force primrow
-docker compose exec -T postgres createdb -U primrow primrow
-docker compose exec -T postgres pg_restore -U primrow --dbname=primrow --exit-on-error < "$copy"
-docker compose exec opensearch curl -X DELETE 'http://127.0.0.1:9200/primrow-*'
-docker compose up --detach --wait
-```
-
-The second line deletes the present database. The fifth line deletes the search indexes, because they can have products that are newer than the copy. The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
+The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
 Try this one time before you need it.
 
 ## Update
 
-Save your data first, because a new version can change the tables. Also write down the result of `git rev-parse HEAD`, which is your present version.
-
 ```sh
-git pull
-docker compose up --build --detach --wait
+scripts/server.sh update
 ```
 
-The search does not answer for some seconds while the server starts. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time. Did the update change `shopify.app.toml` or `extensions`? Then also do [the steps for an older app](shopify.md#use-your-own-app).
+This command gets the newest version, saves your data and starts the new version. The old version answers while the new one is built. Then the search does not answer until the copy is complete and the server has started. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time.
 
-To go back to the older version, use `git checkout` with the version that you wrote down. Then go back to the copy of your data as in step 6, but use `docker compose up --build --detach --wait` as the last command. Before the next update, write down your version first, and then run `git switch main`.
+When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
+
+- **Did the update change `shopify.app.toml` or `extensions`?** Then also do [the steps for an older app](shopify.md#use-your-own-app).
+- **Do you want a different version?** Write it at the end, such as `scripts/server.sh update 74c576a`. An older version possibly cannot read the present tables. So first update to it, and then go back to the copy that the update to the newer version made. The name of a copy has its time.
+- **Did the connection to your server close during an update?** Run the command again. If the new version does not start, `git reflog` shows the version before. Update to it, and then go back to the newest copy.
+- **Is the disk almost full?** `docker image prune` removes the images of old versions.
 
 ## Watch it
 
