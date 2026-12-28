@@ -94,6 +94,20 @@ it("gives the address on each page of a search, but not in a different list", as
   expect(await shop.get(path, draft, shop.secretKey)).not.toHaveProperty("redirect");
 });
 
+it("accepts two texts that are the same word only in German, and prefers the exact text", async () => {
+  await save([
+    { queries: ["print"], url: "/pages/print" },
+    { queries: ["printer"], url: "/pages/printer" },
+  ]);
+  for (const locale of ["en", "de"]) {
+    expect((await find("print", { locale })).redirect, locale).toBe("/pages/print");
+    expect((await find("Printer", { locale })).redirect, locale).toBe("/pages/printer");
+  }
+  await save([{ queries: ["Gutschein"], url: "/pages/gutschein" }]);
+  expect((await find("gutscheine", { locale: "de" })).redirect).toBe("/pages/gutschein");
+  expect(await find("gutscheine", { locale: "en" })).not.toHaveProperty("redirect");
+});
+
 it("goes to the shoppers together with the rules", async () => {
   const shoppersGet = async () =>
     ((await shop.get("search", { q: "delivery" })) as RedirectResults).redirect;
