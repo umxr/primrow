@@ -3,6 +3,9 @@
 #   scripts/server.sh copy               Save the database in ~/primrow-copies
 #   scripts/server.sh restore <file>     Replace the database with a copy
 #   scripts/server.sh update [version]   Save the database, and start the newest version of Primrow
+# Only after an update that did not end:
+#   scripts/server.sh back               Bring back the old version and its data from before the update
+#   scripts/server.sh keep               Keep the present version and the present data
 set -euo pipefail
 
 copies="${PRIMROW_COPIES:-$HOME/primrow-copies}"
@@ -18,21 +21,40 @@ database() { docker compose exec -T postgres "$@"; }
 sql() { database psql -U primrow -d postgres -qAtc "$1"; }
 exists() { [ "$(sql "select count(*) from pg_database where datname = '$1'")" = 1 ]; }
 remove() { database dropdb -U primrow --if-exists --force "$1" 2>/dev/null; }
+# PostgreSQL does not copy or rename a database that a person uses at the same time.
+disconnect() { sql "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'primrow'" >/dev/null; }
 is_good() { database pg_restore --file=/dev/null <"$1"; }
 start_database() { docker compose up --detach --wait --no-build postgres; }
-# When the time ends, Docker Compose 5.5 sometimes reports a success. So this examines each container.
+# When the time ends, Docker Compose 5.5 sometimes reports a success. So this examines each service, but
+# not the containers of `docker compose run`. It prints each one that does not operate.
 start() {
+  local services
   docker compose up --detach --wait --wait-timeout "$WAIT" "$@" &&
-    ! docker compose ps --all --format '{{.State}} {{.Health}}' | grep -vE '^running (healthy)?$'
+    services="$(docker compose ps --all --orphans=false --format '{{.Label "com.docker.compose.oneoff"}} {{.Service}} {{.State}} {{.Health}}')" &&
+    ! sed -n 's/^False //p' <<<"$services" | grep -vE '^[^ ]+ running (healthy)?$' >&2
 }
 
-# The database $1 gets the name primrow, and the present one gets the name $2. Both or none of them
-# change. The indexes can have newer products than the database, so the server must make them again.
+# The database $1 gets the name primrow. The present one goes away if $copy has its data. If not, it
+# stays with the name primrow_replaced. The indexes can have newer products than the database, so the
+# server must make them again.
 replace_database() {
-  remove "$2"
-  docker compose stop server opensearch
-  docker compose run --rm --no-deps -T --entrypoint sh opensearch -c 'rm -rf /usr/share/opensearch/data/*' </dev/null
-  sql "alter database primrow rename to $2; alter database $1 rename to primrow"
+  local aside=primrow_discard
+  if [ -z "$copy" ]; then aside=primrow_replaced; fi
+  docker compose stop server opensearch &&
+    docker compose run --rm --no-deps -T --entrypoint sh opensearch -c 'rm -rf /usr/share/opensearch/data/*' </dev/null &&
+    remove primrow_discard && disconnect &&
+    # Both names change, or none of them.
+    sql "alter database primrow rename to $aside; alter database $1 rename to primrow" || return 1
+  if [ "$aside" = primrow_replaced ]; then
+    echo "The data from before stays in PostgreSQL with the name primrow_replaced"
+  fi
+  remove primrow_discard
+}
+# No command deletes this database, because no copy has its data.
+refuse_replaced() {
+  if exists primrow_replaced; then
+    stop "PostgreSQL has a database primrow_replaced, which is in no copy. This server did not change. If you do not need it, delete it with: docker compose exec postgres dropdb -U primrow primrow_replaced"
+  fi
 }
 
 # Writes the name of the new copy into $copy. The other commands ask for its result, and Bash then does
@@ -58,26 +80,37 @@ save() {
 restore() {
   start_database
   is_good "$1" || stop "The copy $1 is damaged. This server did not change."
+  refuse_replaced
   remove primrow_new
   database createdb -U primrow primrow_new
-  if ! database pg_restore -U primrow --dbname=primrow_new --exit-on-error <"$1" ||
-    ! database psql -U primrow -d primrow_new -qc 'select from migration limit 0'; then
+  local reason=""
+  if ! database pg_restore -U primrow --dbname=primrow_new --exit-on-error <"$1"; then
+    reason="PostgreSQL cannot read it into a new database. The cause is above."
+  elif ! database psql -U primrow -d primrow_new -qc 'select from migration limit 0'; then
+    reason="It is not a copy of Primrow."
+  fi
+  if [ -n "$reason" ]; then
     remove primrow_new
-    stop "The copy $1 is not a complete copy of Primrow. This server did not change."
+    stop "The copy $1 is not used. $reason This server did not change."
   fi
   docker compose stop server
   copy=""
-  save || echo "The present database stays in PostgreSQL with the name primrow_replaced" >&2
-  replace_database primrow_new primrow_replaced
-  if [ -n "$copy" ]; then remove primrow_replaced; fi
+  save || true
+  if ! replace_database primrow_new; then
+    start || true
+    stop "The copy $1 is not used. The cause is above."
+  fi
   # An update that did not end must not bring its old data over this copy.
   remove primrow_before
-  start
+  start || stop "This server has the data of $1, but it does not start."
+  rm -f "$state"
   echo "This server has the data of $1"
 }
 
-# While an update runs, $state has the version from before. As soon as the new version can change the
-# data, the database primrow_before has the data from before.
+# While an update runs, $state has the version from before. When the way back starts, it also gets the
+# word "back". As soon as the new version can change the data, the database primrow_before has the data
+# from before. A later command never selects between the two databases itself, because merchants
+# possibly used the server in the meantime.
 old_code() {
   git checkout --quiet --detach "$old"
   for image in $(built); do docker tag "$image:before" "$image"; done
@@ -86,32 +119,15 @@ old_code() {
 built() { docker compose config --images | grep -v :; }
 
 go_back() {
+  echo back >>"$state"
   # A new service can have the port of an old one. The settings of the new version can be wrong.
   docker compose rm --stop --force || true
   old_code
   start_database
-  if exists primrow_before; then
-    replace_database primrow_before primrow_failed
-    remove primrow_failed
-  fi
+  if exists primrow_before; then replace_database primrow_before; fi
   start --no-build
   rm "$state"
   echo "This server has the version $old and its data from before the update"
-}
-
-finish_last_update() {
-  old="$(cat "$state")"
-  echo "The last update did not end"
-  start_database
-  if exists primrow_before; then
-    # Merchants used the new version if it started. Then their changes must stay.
-    if [ "$(git rev-parse HEAD)" != "$old" ] && start --no-build; then
-      complete
-      return
-    fi
-    save || true
-  fi
-  go_back
 }
 
 complete() {
@@ -120,14 +136,36 @@ complete() {
   echo "This server has the version $(git rev-parse HEAD)"
 }
 
+finish_last_update() {
+  echo "The last update did not end"
+  start_database
+  if ! exists primrow_before; then
+    # The new version did not change the data, or the old data is back.
+    go_back
+  elif grep -q back "$state"; then
+    stop "The way back stopped before the old data was back."
+  elif start --no-build; then
+    complete
+  else
+    stop "The present version does not start."
+  fi
+}
+
+back() {
+  start_database
+  refuse_replaced
+  docker compose stop server
+  if exists primrow_before; then save || true; fi
+  go_back
+}
+
+keep() {
+  start --no-build || stop "The present version does not start."
+  complete
+}
+
 update() {
   local new image postgres
-  state="$(git rev-parse --git-path primrow-update)"
-  # shellcheck disable=SC2154 # The trap sets it.
-  trap 'code=$?; if [ "$code" -ne 0 ] && [ -e "$state" ]; then
-    echo "The way back did not end. Correct the cause above, and run the command again. ${copy:+The data is also in $copy}" >&2
-  fi' EXIT
-  copy=""
   if [ -e "$state" ]; then finish_last_update; fi
 
   git fetch --quiet origin
@@ -164,7 +202,7 @@ update() {
 
   # No change of a merchant must come between the copy and the new version.
   docker compose stop server
-  if save && database createdb -U primrow --template=primrow primrow_before; then
+  if save && disconnect && database createdb -U primrow --template=primrow primrow_before; then
     if start; then
       complete
       return
@@ -174,6 +212,19 @@ update() {
   echo "The version $new does not operate. This server goes back to $old." >&2
   go_back
   exit 1
+}
+
+# After an update that did not end, only a person knows which data is correct.
+# shellcheck disable=SC2329 # The trap uses it.
+explain() {
+  code=$?
+  if [ "$code" -eq 0 ] || [ ! -e "$state" ]; then return; fi
+  cat >&2 <<EOT
+An update from the version $(head -n 1 "$state") did not end. Correct the cause above, and then select:
+  scripts/server.sh back   The old version, and its data from before the update
+  scripts/server.sh keep   The present version, and the present data
+${copy:+The last copy of the data is $copy}
+EOT
 }
 
 # Two commands at the same time would use the same names. macOS has no flock.
@@ -188,19 +239,28 @@ one_at_a_time() {
 # Bash reads this block before it starts, because an update replaces this file.
 main() {
   case "${1:-} $#" in
-    "copy 1" | "update 1" | "update 2") ;;
+    "copy 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,5p' "$0"; exit 2 ;;
+    *) sed -n '3,8p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
   one_at_a_time
+  copy=""
+  state="$(git rev-parse --git-path primrow-update)"
+  old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
-    copy) save ;;
+    copy) save; exit ;;
+    back | keep) [ -n "$old" ] || stop "No update is open" ;;
+  esac
+  trap explain EXIT
+  case "$1" in
     restore) restore "$file" ;;
     update) update "${2:-main}" ;;
+    back) back ;;
+    keep) keep ;;
   esac
   exit
 }
