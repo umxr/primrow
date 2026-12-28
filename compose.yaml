@@ -31,7 +31,8 @@ services:
         ]
       interval: 10s
       timeout: 5s
-      start_period: 30s
+      # A new version can change the tables of a large store before it answers.
+      start_period: 600s
       start_interval: 1s
 
   # PostgreSQL and OpenSearch have no public port. Only the server can connect to them.
