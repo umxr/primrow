@@ -1,0 +1,13 @@
+# This comes first, because a person can start Primrow by hand after an error, and does not know this line.
+echo '0 3 * * * root /opt/primrow/scripts/server.sh copy >>/var/log/primrow.log 2>&1' >/etc/cron.d/primrow
+
+# The log of the installation shows each command, and it must not have the key.
+set +x
+export PRIMROW_DOMAIN=${domain}
+export COPIES_URL=${copies_url}
+export COPIES_KEY=${copies_key}
+export METRICS_URL=${metrics_url}
+./infra/store/start.sh
+
+# The first copy proves that S3 and the alert operate. The log then has an error, or the word "Sent".
+HOME=/root ./scripts/server.sh copy

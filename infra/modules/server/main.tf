@@ -12,7 +12,10 @@ resource "aws_lightsail_instance" "server" {
   bundle_id         = var.size
   # Docker hides the address of an IPv6 client. All visitors would then share one limit.
   ip_address_type = "ipv4"
-  user_data       = templatefile("${path.module}/start.sh.tftpl", { commit = var.commit, domain = var.domain })
+  user_data = templatefile("${path.module}/start.sh.tftpl", {
+    commit = var.commit
+    start  = "PRIMROW_DOMAIN=${var.domain} ./infra/demo/start.sh"
+  })
 }
 
 resource "aws_lightsail_static_ip" "server" {

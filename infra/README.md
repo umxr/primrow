@@ -12,7 +12,7 @@ All parts are below one domain:
 | `api.example.com`  | Primrow: the API and the admin portal                                                                     |
 | `demo` and `www`   | They go to the addresses above                                                                            |
 
-**Do not use it for a real store.** Each release deletes the server and its data, and makes a new one. For a real store, read [Run Primrow on your own server](../docs/self-hosting.md).
+**Do not use it for a real store.** Each release deletes the server and its data, and makes a new one. For a real store on AWS, read [Host a real store on AWS](store/README.md). For a different computer, read [Run Primrow on your own server](../docs/self-hosting.md).
 
 | Part                  | Function                                                                                                   |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- |
