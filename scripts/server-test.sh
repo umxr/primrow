@@ -259,8 +259,9 @@ exec $real "\$@"
 SH
 for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
 expect "an update that does not start fails" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh update)"
+# Not `| grep -q`, which stops at the first match. The pipe then fails when PostgreSQL still writes.
 expect "a change from the time of the start is in a copy" yes \
-  "$(docker compose exec -T postgres pg_restore --list <"$(copies | tail -n 1)" | grep -q made_while_starting && echo yes || echo no)"
+  "$(docker compose exec -T postgres pg_restore --list <"$(copies | tail -n 1)" | grep made_while_starting >/dev/null && echo yes || echo no)"
 expect "a failed update deletes no older copy" 20 "$(copies | grep -c /2020)"
 back() {
   expect "the server has its old version again" "$second" "$(version)"
