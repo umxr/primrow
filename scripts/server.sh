@@ -85,6 +85,37 @@ remove_old_copies() {
     while read -r old; do [ "$old" = "$copy" ] || rm -f "$old" || true; done
 }
 
+# Sends the copy to S3, and tells CloudWatch how much of the disk is free. Without this signal, the owner
+# of the server gets an alert. See infra/store/README.md.
+send() {
+  local bucket metrics checksum free
+  setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
+  # Each user of a computer can read the words of a command, so the key does not go there. Not `--retry`,
+  # because curl 8.14.1 then reports a failure as a success.
+  aws() {
+    for _ in 1 2 3; do
+      printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
+        curl --fail --silent --show-error --output /dev/null --connect-timeout 20 --max-time 3600 \
+          --config - --aws-sigv4 aws:amz "$@" && return
+      sleep 5
+    done
+    return 1
+  }
+  bucket="$(setting COPIES_URL)" metrics="$(setting METRICS_URL)"
+  if [ -n "$bucket" ]; then
+    # S3 refuses a file that changed on its way.
+    checksum="$(openssl dgst -sha256 -r "$copy" | cut -d' ' -f1)"
+    aws --header "x-amz-content-sha256: $checksum" --upload-file "$copy" "$bucket$(basename "$copy")" ||
+      stop "The copy is not in $bucket"
+    echo "Sent it to $bucket"
+  fi
+  if [ -n "$metrics" ]; then
+    free="$(df -P "$copies" | awk 'NR == 2 { print 100 - $5 }')"
+    aws --data "Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData.member.1.MetricName=DiskFree&MetricData.member.1.Unit=Percent&MetricData.member.1.Value=$free" "$metrics" ||
+      stop "The signal for the alert is not sent"
+  fi
+}
+
 restore() {
   if [ -e "$state" ]; then stop "First end the update"; fi
   start_database
@@ -292,6 +323,7 @@ main() {
     copy)
       save
       remove_old_copies
+      send
       exit
       ;;
     back | keep) [ -n "$old" ] || stop "No update is open" ;;

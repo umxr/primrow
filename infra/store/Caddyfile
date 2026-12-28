@@ -1,0 +1,18 @@
+{
+	# An error line has the address, the words and the browser of the shopper. The log must not.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+				# The error of a broken connection has the address behind the arrow.
+				error regexp `->[0-9.]+:[0-9]+` "->shopper"
+			}
+		}
+	}
+}
+
+# Caddy gets the certificate itself, and writes the address of the shopper into X-Forwarded-For.
+{$PRIMROW_DOMAIN} {
+	reverse_proxy server:3000
+}
