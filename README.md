@@ -512,7 +512,7 @@ To fill a database with that store, set `DATABASE_URL` and run `pnpm --filter @p
 
 `apps/demo` also has pages where a visitor changes a rule and sees the result. Only that visitor sees the rule, and no server saves it. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `pnpm --filter @primrow/demo build` and `pnpm --filter @primrow/demo start`. To put them on a public address, see [the guide](apps/demo/README.md).
 
-Do you use Claude Code? The repository contains its rules, a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `CLAUDE.md` and `.claude/`.
+Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the repository also contains a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `.claude/`.
 
 To help with Primrow, see [how to contribute](CONTRIBUTING.md). To report a security fault, see [the security policy](SECURITY.md).
 

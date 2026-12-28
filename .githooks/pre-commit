@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# The rules for a commit that need no judgment. `pnpm install` turns this hook on.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+# These commits copy or take back a commit that obeyed the rules already.
+for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD SQUASH_MSG; do
+  if [ -e "$(git rev-parse --git-path "$state")" ]; then exit 0; fi
+done
+
+changes() { ! git diff --cached --quiet -- "$@"; }
+stop() {
+  echo "pre-commit: $1" >&2
+  exit 1
+}
+
+if changes tests/acceptance && changes apps packages extensions examples infra scripts; then
+  stop "Commit the files in tests/acceptance/ first, and the code in the next commit. The reviewer must see if the definition of \"done\" changed."
+fi
+if changes .claude/skills/pstack && ! changes .claude/pstack-version; then
+  stop "Do not change .claude/skills/pstack/, because an update replaces it. Use scripts/update-pstack.sh, or write the rule in AGENTS.md."
+fi

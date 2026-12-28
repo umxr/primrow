@@ -1,5 +1,5 @@
 {
   "extends": "../../examples/hydrogen/tsconfig.json",
-  "compilerOptions": { "rootDirs": [".", "./.react-router/types"] },
+  "compilerOptions": { "erasableSyntaxOnly": true, "rootDirs": [".", "./.react-router/types"] },
   "include": ["app", "*.ts", ".react-router/types/**/*"]
 }

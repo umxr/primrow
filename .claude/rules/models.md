@@ -45,7 +45,7 @@ The child does not see this chat, and its worktree has only commits. So write th
 
 - **Code:** the full SHA, the commands to get it, and the base to compare with.
 - **Purpose and questions:** what the change must do, and what you are least sure of.
-- **Rules:** tell Gemini to read `AGENTS.md` first. Write each rule that is important for the task again, because the deny rules in `.claude/settings.json` work only for Claude Code.
+- **Rules:** tell Gemini to read `AGENTS.md` first, with its last section "If you are not Claude Code". Write each rule that is important for the task again, because the deny rules in `.claude/settings.json` work only for Claude Code.
 - **Result:** the first line is PASS, PASS+NOTES or FAIL with the full SHA. Then each fault with a file, a line, a concrete case and its proof. Say if the agent must post it on the pull request or only return it.
 
 Do not write the content of Linear, names of merchants, secrets or personal data into the brief. The brief and all files that the agent reads go to Google.
