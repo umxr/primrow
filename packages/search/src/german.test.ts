@@ -59,6 +59,36 @@ const FORMS = `
   Leinen
   Boot
   Boots
+  Wäsche
+  waschen
+  Träger Trägern
+  tragen
+  Halter Haltern Halters
+  halten hält
+  Reiniger Reinigern
+  reinigen
+  Sauger Saugern
+  saugen
+  Leiter Leitern
+  leiten
+  Rolle Rollen
+  Roller Rollern
+  Box Boxen
+  Boxer Boxern
+  Stick Sticks
+  Sticker Stickern
+  sticken
+  Sitz Sitze
+  sitzen
+  Fass Fässer Fässern
+  fassen
+  Sieb Siebe
+  sieben
+  Wanne Wannen
+  wann
+  weit weite weiter weiten
+  weitere weiteren weiteres
+  warm warme warmer Wärme
 `
   .trim()
   .split("\n")
@@ -100,6 +130,10 @@ describe("a compound word", () => {
     ["Hundeleine", "hunde", "leine"],
     // Not a "Spiel".
     ["Plattenspieler", "platten", "spieler"],
+    ["Werkbank", "werk", "bank"],
+    ["Allzweckmesser", "allzweck", "messer"],
+    ["Spardosen", "spar", "dosen"],
+    ["Salatteller", "salat", "teller"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });
@@ -115,6 +149,7 @@ describe("a compound word", () => {
     ...["Diskette", "Sorbett", "Kakerlaken", "Südwesten", "gerunzelter", "Diebstahl", "Wilhelm"],
     ...["Black", "Komitee", "Kakteen", "Mangold", "Metamorphosen", "Geschwindigkeitsmesser"],
     ...["Powerbank", "Datenbank", "Steckdose", "Fernglas", "Zahnseide", "Kernbuche", "Madeleine"],
+    ...["Maschinenwäsche", "Handwäsche", "einrühren", "unterrühren"],
   ])("%s has no head", (word) => {
     expect(splitCompound(word, "de")).toBeUndefined();
   });

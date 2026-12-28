@@ -1425,6 +1425,14 @@ describe("with the real engine", () => {
     }
   });
 
+  it("does not prefer a German type that has two different letters", async () => {
+    const typed = (title: string, type: string) =>
+      product(title, {}, { title: { de: title }, productType: { de: type } });
+    const cakes = [typed("Torte mit Obst", "Kuchen"), typed("Torte mit Obst und Sahne", "Torf")];
+    const { find } = await newStore(cakes);
+    expect(await find("tortte", "de")).toEqual(cakes.map(({ id }) => id));
+  });
+
   it("needs the exact parts of a code in their order", async () => {
     const variant = (sku: string) => ({
       ...{ id: sku, sku, available: true, options: [], prices: {} },
@@ -1485,7 +1493,9 @@ describe("with the real engine", () => {
     // The last ones have the letters of a head at their end, or a form that the stemmer does not know.
     const text = `${GERMAN_PRODUCTS.flat().join(" ")} Hersteller Dessertteller Zufuhr Taucheruhr
       verriegeln abzudecken einzubetten Schlüsselring anbringen Plattenspieler Übertopf überdecken
-      Kaffeegenuss Haselnuss Kanne Messer Drucker Wolle Matte Weste Buche Kocher`;
+      Kaffeegenuss Haselnuss Kanne Messer Drucker Wolle Matte Weste Buche Kocher
+      Maschinenwäsche einrühren waschen Wäsche Halter halten Reiniger reinigen Leiter Roller Sieb
+      sieben Wanne weitere Werkbank Allzweckmesser`;
     const endings = ["", "e", "en", "ern", "es", "s", "est", "innen"];
     const words = [...new Set(text.match(/\p{L}+/gu))].flatMap((word) =>
       endings.map((ending) => word + ending),
