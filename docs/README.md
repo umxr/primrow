@@ -1,6 +1,6 @@
 # Documentation of Primrow
 
-Primrow is open source search and merchandising for e-commerce. It is in early development, and these pages describe the newest version. To see it first, [try the demo](https://demo.primrow.com).
+Primrow is open source search and merchandising for e-commerce. It is in early development, and these pages describe the newest version. To see it first, [try the demo](https://primrow.com/demo).
 
 ## Start
 

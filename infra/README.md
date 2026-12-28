@@ -4,22 +4,22 @@ Terraform makes one Lightsail server in London, and Terragrunt gives it the sett
 
 All parts are below one domain:
 
-| Address            | Content                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------- |
-| `example.com`      | The home page, from the folder `site/`                                                                  |
-| `example.com/demo` | The demo                                                                                                |
-| `example.com/docs` | The documentation of Primrow. It comes from GitHub Pages, so a new text needs no release of this server |
-| `api.example.com`  | Primrow: the API and the admin portal                                                                   |
-| `demo` and `www`   | They go to the addresses above                                                                          |
+| Address            | Content                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `example.com`      | The home page, from the folder `site/`                                                                    |
+| `example.com/demo` | The demo                                                                                                  |
+| `example.com/docs` | The documentation of Primrow. The server builds it from the folder `docs/`, so a new text needs a release |
+| `api.example.com`  | Primrow: the API and the admin portal                                                                     |
+| `demo` and `www`   | They go to the addresses above                                                                            |
 
 **Do not use it for a real store.** Each release deletes the server and its data, and makes a new one. For a real store, read [Run Primrow on your own server](../docs/self-hosting.md).
 
-| Part                  | Function                                                                         |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                |
-| `demo/terragrunt.hcl` | The settings of the demo                                                         |
-| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much |
-| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS |
+| Part                  | Function                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                                          |
+| `demo/terragrunt.hcl` | The settings of the demo                                                                                   |
+| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much                           |
+| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS that has an x86 processor |
 
 ## What it costs
 
