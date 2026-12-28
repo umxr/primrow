@@ -117,7 +117,6 @@ const FORMS = `
   Schleuder
   schleudern
   Trage
-  Wachs
   wachsen wächst
   Klett
   klettern
@@ -208,6 +207,19 @@ const FORMS = `
   Plateau Plateaus
   Keks Kekse Keksen
   Lachs Lachse
+  Wachs Wachse
+  Fuchs Füchse
+  Dach Dächer
+  Dachs Dachse
+  Vlies Vliese
+  Türkis türkise türkises
+  Rollo Rollos
+  Känguru Kängurus
+  Gusseisen gusseisern gusseiserne
+  einzeln einzelne einzelnes
+  Tandem Tandems
+  Ei Eier Eiern
+  Kaktus Kakteen
   Schnaps Schnäpse
   System Systeme Systems
   Öse Ösen
@@ -262,6 +274,7 @@ describe("a compound word", () => {
     ["Regencapes", "regen", "capes"],
     ["Basecaps", "base", "caps"],
     ["Regalsysteme", "regal", "systeme"],
+    ["Butterkekse", "butter", "kekse"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });
