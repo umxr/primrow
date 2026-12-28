@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Runs start.sh in a copy of the repository, examines the HTTPS address and the copies, and removes
+# everything. Caddy signs its own certificate for a domain that ends in .internal.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+place="$(mktemp -d)"
+export COMPOSE_PROJECT_NAME="primrow-store-test-$$" HTTP_PORT=0 HTTPS_PORT=0 PRIMROW_PORT=0 PRIMROW_COPIES="$place/copies"
+receiver=""
+cleanup() {
+  code=$?
+  cd "$place/server"
+  if [ -n "$receiver" ]; then kill "$receiver" || true; fi
+  if [ "$code" -ne 0 ] && [ -e .env ]; then docker compose logs --tail 30 || true; fi
+  if [ -e .env ]; then docker compose down --volumes --rmi local --timeout 5 >/dev/null 2>&1 || true; fi
+  cd / && rm -rf "$place"
+  exit "$code"
+}
+trap cleanup EXIT
+expect() {
+  if [ "$2" != "$3" ]; then echo "FAILED: $1 (expected $2, got $3)"; exit 1; fi
+  echo "ok: $1"
+}
+yes_if() { "$@" >/dev/null 2>&1 && echo yes || echo no; }
+
+mkdir "$place/server" "$place/received"
+git ls-files -z --cached --others --exclude-standard | tar --null -cf - -T - | tar -xf - -C "$place/server"
+cd "$place/server"
+# The server has a clone, and scripts/server.sh asks Git if an update is open.
+git init --quiet
+
+# Takes the place of AWS. It keeps each request, and refuses a file whose content does not agree with
+# its signed checksum, as S3 does.
+cat >"$place/receiver.mjs" <<'JS'
+import { createHash } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+const folder = process.argv[2];
+const server = createServer(async (request, response) => {
+  const body = Buffer.concat(await request.toArray());
+  const checksum = createHash("sha256").update(body).digest("hex");
+  const { authorization = "", "x-amz-content-sha256": signed } = request.headers;
+  const isCopy = request.method === "PUT";
+  const bad = existsSync(`${folder}/broken`) || (isCopy && signed !== checksum);
+  writeFileSync(`${folder}/${isCopy ? "copy" : "signal"}.body`, body);
+  writeFileSync(`${folder}/${isCopy ? "copy" : "signal"}.head`, `${request.url}\n${authorization}\n`);
+  response.writeHead(bad ? 403 : 200).end("answer of AWS");
+});
+server.listen(0, "127.0.0.1", () => writeFileSync(`${folder}/port`, String(server.address().port)));
+JS
+node "$place/receiver.mjs" "$place/received" &
+receiver=$!
+for _ in $(seq 50); do [ -s "$place/received/port" ] && break; sleep 0.1; done
+aws="http://127.0.0.1:$(cat "$place/received/port")"
+
+(infra/store/start.sh) 2>/dev/null && refused=no || refused=yes
+expect "a start without a domain stops" yes "$refused"
+expect "a start that stops leaves no settings" no "$(yes_if [ -e .env ])"
+
+export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/"
+infra/store/start.sh
+# The next commands of a person know only the file.
+unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL
+status() {
+  port="$(docker compose port caddy 443)" port="${port##*:}"
+  curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w '%{http_code}' "https://search.primrow.internal:$port$1"
+}
+for _ in $(seq 30); do [ "$(status /readyz)" = 200 ] && break; sleep 1; done
+expect "Primrow is ready at its address" 200 "$(status /readyz)"
+expect "the admin portal loads" 200 "$(status /)"
+expect "only the owner can read the settings" 600 "$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)"
+expect "only Caddy has a public port" caddy \
+  "$(docker compose ps --format '{{.Service}} {{.Publishers}}' | grep '0\.0\.0\.0' | cut -d' ' -f1)"
+in_server() { docker compose exec -T server printenv "$1"; }
+expect "Primrow knows its address" https://search.primrow.internal "$(in_server PUBLIC_URL)"
+expect "Primrow knows that Caddy is in front of it" 1 "$(in_server TRUSTED_PROXIES)"
+expect "the server does not know the key of the copies" no "$(yes_if in_server COPIES_KEY)"
+
+shown="$(scripts/server.sh copy 2>&1)"
+copy="$(find "$PRIMROW_COPIES" -name '*.dump')"
+expect "the copy goes to a different place" yes "$(yes_if cmp "$copy" "$place/received/copy.body")"
+expect "it has its own name there" "/bucket/$(basename "$copy")" "$(sed -n 1p "$place/received/copy.head")"
+expect "the request has a signature for S3" yes \
+  "$(yes_if grep -qE '^AWS4-HMAC-SHA256 Credential=AKIATEST/[0-9]+/[^/]+/[^/]+/aws4_request' "$place/received/copy.head")"
+expect "AWS learns how much of the disk is free" yes \
+  "$(yes_if grep -qE '^Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData\.member\.1\.MetricName=DiskFree&MetricData\.member\.1\.Unit=Percent&MetricData\.member\.1\.Value=[0-9]+$' "$place/received/signal.body")"
+expect "no command shows the key" no "$(yes_if grep -q secret-of-copies <<<"$shown")"
+
+rm "$place/received/signal.body"
+sleep 1 # The name of a copy has its second.
+touch "$place/received/broken"
+expect "a copy that AWS refuses is an error" no "$(yes_if scripts/server.sh copy)"
+expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
+expect "the copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' ')"
+rm "$place/received/broken"
+
+before="$(cat .env)"
+PRIMROW_DOMAIN=other.internal infra/store/start.sh >/dev/null 2>&1
+expect "a second start keeps the settings and the keys" "$before" "$(cat .env)"
