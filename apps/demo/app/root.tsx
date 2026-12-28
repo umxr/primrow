@@ -10,6 +10,7 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useLocation,
   useNavigation,
 } from "react-router";
 import icon from "../../../assets/icon.svg";
@@ -28,6 +29,7 @@ export const links: Route.LinksFunction = () => [
 
 export function Layout({ children }: { children: ReactNode }) {
   const { state } = useNavigation();
+  const { pathname, search } = useLocation();
   return (
     <html lang={LOCALE}>
       <head>
@@ -39,8 +41,17 @@ export function Layout({ children }: { children: ReactNode }) {
           property="og:description"
           content="Try open source search and merchandising in one minute, without an account."
         />
-        {/* X, Slack and LinkedIn show a picture only with its full address. */}
-        {address && <meta property="og:image" content={new URL(share, address).href} />}
+        {/* X, Slack and LinkedIn need the full addresses. */}
+        {address && (
+          <>
+            <meta property="og:url" content={new URL(address).origin + pathname + search} />
+            <meta property="og:image" content={new URL(share, address).href} />
+            <meta
+              property="og:image:alt"
+              content="The Primrow demo: a search for coffee, with a table that the merchant pinned to the top"
+            />
+          </>
+        )}
         <meta name="twitter:card" content="summary_large_image" />
         <Meta />
         <Links />
