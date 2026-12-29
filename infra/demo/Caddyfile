@@ -12,8 +12,16 @@
 	}
 }
 
+# A browser that was here one time never uses HTTP again.
+(https) {
+	header Strict-Transport-Security max-age=31536000
+}
+
 # Caddy gets the certificates itself, and writes the address of the visitor into X-Forwarded-For.
 {$PRIMROW_DOMAIN} {
+	import https
+	header X-Content-Type-Options nosniff
+
 	@demo path /demo /demo/*
 	handle @demo {
 		reverse_proxy demo:3001
@@ -52,14 +60,17 @@
 }
 
 api.{$PRIMROW_DOMAIN} {
+	import https
 	reverse_proxy server:3000
 }
 
 # The demo had its own address before, and people shared it.
 demo.{$PRIMROW_DOMAIN} {
+	import https
 	redir https://{$PRIMROW_DOMAIN}/demo{uri} permanent
 }
 
 www.{$PRIMROW_DOMAIN} {
+	import https
 	redir https://{$PRIMROW_DOMAIN}{uri} permanent
 }

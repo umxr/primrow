@@ -116,6 +116,9 @@ export function createApp({
   // No other site can show our pages in a frame. The page in the Shopify admin replaces this.
   app.use(async (c, next) => {
     c.header("Content-Security-Policy", "frame-ancestors 'none'");
+    c.header("X-Content-Type-Options", "nosniff");
+    // Not "no-referrer": the browser then hides the origin, and the server refuses the forms of our pages.
+    c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     await next();
   });
 

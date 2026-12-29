@@ -72,6 +72,13 @@ for page in / /index.html; do
     "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
     "$(header "$page" content-security-policy)"
 done
+for host in primrow.internal api.primrow.internal demo.primrow.internal www.primrow.internal; do
+  expect "a browser then uses only HTTPS for $host" max-age=31536000 \
+    "$(get "$host" / -o /dev/null -w '%header{strict-transport-security}')"
+done
+for page in / /demo /docs/rules/; do
+  expect "a browser does not guess the type of $page" nosniff "$(header "$page" x-content-type-options)"
+done
 expect "a browser asks for a new home page after a release" no-cache "$(header / cache-control)"
 for page in /demo /docs/rules/; do
   expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"

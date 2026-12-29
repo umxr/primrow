@@ -48,9 +48,12 @@ A proxy receives the requests of the internet and sends them to Primrow. [Caddy]
 
 ```
 search.example.com {
+	header Strict-Transport-Security max-age=31536000
 	reverse_proxy 127.0.0.1:3000
 }
 ```
+
+With the `header` line, a browser that opened this address one time uses only HTTPS for it, for one year.
 
 Then load it with `sudo systemctl reload caddy`, and open `https://search.example.com/readyz` in a browser.
 
@@ -303,7 +306,7 @@ MAX_EVENTS_PER_DAY=500000
 
 1000 is the smallest possible number. With a larger number, the reports also keep [more lines](reports.md#see-what-the-shoppers-search), and need more space. With a smaller number, they keep fewer lines: at the next start, the server removes the least used texts of a store above the new maximum, and they do not come back. The totals stay.
 
-One address can use only a part of the number. For this, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). With a number that is too low, many shoppers share one part, and the reports miss the events above it without a sign. Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
+One address can use only a part of the number. With IPv6, all networks of one customer (a `/48`) share this part. Many addresses together can still use the full number. For this limit, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). With a number that is too low, many shoppers share one part, and the reports miss the events above it without a sign. Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
 
 ## When a shop has a fault
 

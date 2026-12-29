@@ -173,12 +173,23 @@ export const allStoreFilters = z
   )
   .openapi({ description: FILTERS_DESCRIPTION });
 
+/** Correct filters have five levels with this list. JSON.stringify stops with an error when there are thousands. */
+const MAX_LEVELS = 10;
+const isDeeper = (content: unknown, levels: number): boolean =>
+  typeof content === "object" &&
+  content !== null &&
+  (levels === 0 || Object.values(content).some((part) => isDeeper(part, levels - 1)));
+
 /** Without the white space that a program can send. */
 export const sizeOf = (content: unknown) => Buffer.byteLength(JSON.stringify(content));
 /** For the requests. */
 export const newStoreFilters = z
   .array(z.unknown())
   .max(MAX_STORE_FILTERS)
+  .refine((filters) => !isDeeper(filters, MAX_LEVELS), {
+    message: "The filters have too many levels",
+    abort: true,
+  })
   .refine(
     (filters) => sizeOf(filters) <= MAX_FILTERS_BYTES,
     `The filters can have ${MAX_FILTERS_BYTES / 1000} kB at most`,

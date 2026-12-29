@@ -194,6 +194,19 @@ it("gives one address only a part of the number", { timeout: TEST_MS }, async ()
   expect(server.log).not.toContain(address);
 });
 
+it("gives one part of the number to all networks of a customer with IPv6", {
+  timeout: TEST_MS,
+}, async () => {
+  const shop = await newShop();
+  // A provider can give 65,536 networks to one customer. The third group is the same in all of them.
+  expect((await send(shop, REQUEST, "2001:db8:90:1::1")).status).toBe(204);
+  const answer = await send(shop, 100, "2001:db8:90:2::1");
+  expect(answer.status).toBe(429);
+  expect(Number(answer.headers.get("retry-after"))).toBeGreaterThan(3600);
+  expect((await send(shop, 100, "2001:db8:91:1::1")).status, "a different customer").toBe(204);
+  expect(await countEvents(shop.id)).toBe(REQUEST + 100);
+});
+
 it("tells the merchant which day is not complete", { timeout: TEST_MS }, async () => {
   const [full, good] = [await newShop(), await newShop()];
   const incomplete = async (shop: Shop) => {

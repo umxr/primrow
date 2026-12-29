@@ -94,13 +94,16 @@ PATH="$place/away:$PATH" infra/store/start.sh
 expect "the first start tries again" 2 "$(grep -c '^try$' "$place/tries")"
 # The next commands of a person know only the file.
 unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL ALERTS_URL ALERTS_TOPIC
-status() {
+# The second argument tells curl what to write.
+ask() {
   port="$(docker compose port caddy 443)" port="${port##*:}"
-  curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w '%{http_code}' "https://search.primrow.internal:$port$1"
+  curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w "$2" "https://search.primrow.internal:$port$1"
 }
+status() { ask "$1" '%{http_code}'; }
 for _ in $(seq 30); do [ "$(status /readyz)" = 200 ] && break; sleep 1; done
 expect "Primrow is ready at its address" 200 "$(status /readyz)"
 expect "the admin portal loads" 200 "$(status /)"
+expect "a browser then uses only HTTPS" max-age=31536000 "$(ask / '%header{strict-transport-security}')"
 expect "a new image of PostgreSQL has the same Debian" postgres:18-trixie "$(docker compose config --images postgres)"
 expect "only the owner can read the settings" 600 "$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)"
 expect "only Caddy has a public port" caddy \

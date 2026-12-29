@@ -14,5 +14,7 @@
 
 # Caddy gets the certificate itself, and writes the address of the shopper into X-Forwarded-For.
 {$PRIMROW_DOMAIN} {
+	# A browser that was here one time never uses HTTP again.
+	header Strict-Transport-Security max-age=31536000
 	reverse_proxy server:3000
 }
