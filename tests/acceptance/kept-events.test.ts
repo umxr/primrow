@@ -47,6 +47,11 @@ beforeEach(() => avoidMidnight(TEST_MS), 2 * TEST_MS);
 
 async function newShop() {
   const shop = await installShop(server, shopify, `kept-${++shops}.myshopify.com`, STORE);
+  // An event needs the markets, which the import saves before the products.
+  await vi.waitFor(async () => expect((await shop.get("search", { q: "snow" })).total).toBe(1), {
+    timeout: 30_000,
+    interval: 200,
+  });
   const id = await database.run(
     `select store_id from shopify_shop where domain = '${shop.domain}'`,
   );

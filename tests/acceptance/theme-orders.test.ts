@@ -157,12 +157,15 @@ it("keeps the pixel correct", async () => {
   one.source.pixel = undefined;
   await compareUntil(one, () => expect(settings(one)).toMatchObject({ url: server.url }));
 
-  // The pixel has the address from before a change of `PUBLIC_URL`.
+  // The pixel has the address from before a change of `PUBLIC_URL`. A late comparison can correct it
+  // before the test sees the state, so Shopify refuses this until then.
+  one.source.refusesPixel = true;
   one.source.pixel = {
     id: "1",
     settings: JSON.stringify({ ...settings(one), url: "https://old.example.com" }),
   };
   expect(await track(one, "GET")).toEqual([200, "waiting"]);
+  one.source.refusesPixel = false;
   await compareUntil(one, () => expect(settings(one).url).toBe(server.url));
 }, 90_000);
 
