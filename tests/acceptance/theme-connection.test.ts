@@ -78,7 +78,8 @@ it("connects the theme after the first import, and keeps the connection correct"
   await vi.waitFor(async () => expect(await search()).toBe(200), WAIT);
 
   // The merchant deletes the key.
-  expect((await shop.send("DELETE", `keys/${key?.id}`)).status).toBe(204);
+  const deleted = await first.asMerchant(DOMAIN, `/v1/keys/${key?.id}`, { method: "DELETE" });
+  expect(deleted.status).toBe(204);
   await compareUntil(() => expect(connection().key).not.toBe(key?.key));
   const [second] = await themeKeys();
   expect(connection()).toEqual({ url: FIRST_URL, key: second?.key });

@@ -148,7 +148,8 @@ it("keeps the pixel correct", async () => {
     keys: { id: string; key?: string }[];
   };
   const used = keys.find(({ key }) => key === old);
-  expect((await one.send("DELETE", `keys/${used?.id}`)).status).toBe(204);
+  const path = `/v1/keys/${used?.id}`;
+  expect((await server.asMerchant(one.domain, path, { method: "DELETE" })).status).toBe(204);
   await compareUntil(one, () => expect(settings(one).key).not.toBe(old));
   expect(settings(one)).toEqual(JSON.parse(connection(one) ?? ""));
   expect(one.source.pixel?.id).toBe(id);

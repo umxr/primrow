@@ -23,7 +23,6 @@ import {
   StaleVersionError,
   type StoreFilters,
   type StoreId,
-  UnknownKeyError,
   UnknownStoreError,
   type Webhook,
   WebhookLimitError,
@@ -507,7 +506,8 @@ const NamedProducts = z
   .openapi("NamedProducts");
 
 const KeyType = z.enum(["public", "secret"]).openapi({
-  description: "A public key can only search. A secret key can also change the keys",
+  description:
+    "A public key can only search and send events. A secret key can also change the search of the store",
 });
 const NewKey = z
   .object({
@@ -680,11 +680,7 @@ const Key = z
     createdAt: z.iso.datetime(),
     madeBy: AuthorAnswer.optional().openapi({
       description:
-        "The person or the key that made this key. Absent for a key that Primrow made itself, and for a key from before the server recorded this",
-    }),
-    personId: z.string().optional().openapi({
-      description:
-        "The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person",
+        "The person who made this key. Absent for a key that Primrow made itself, and for a key from before the server recorded this",
     }),
     invitedBy: z.array(z.string()).optional().openapi({
       description:
@@ -1804,66 +1800,6 @@ export function addApi(
     },
   );
 
-  app.openapi(
-    createRoute({
-      method: "post",
-      path: "/v1/keys",
-      summary: "Make a new API key",
-      description: "The server cannot show a secret key again, so save it immediately.",
-      ...forMerchants("owner"),
-      request: { body: { content: content(NewKey), required: true } },
-      responses: {
-        201: { description: "The new key", content: content(Key.required({ key: true })) },
-        400: failure("The request is not valid"),
-        409: failure("The store has too many keys. Delete one first"),
-        413: failure("The request is too large"),
-        415: failure("The content type is not application/json"),
-        ...merchantRefusals,
-      },
-    }),
-    async (c) => {
-      try {
-        const { id, type, storeId } = c.var.caller;
-        const madeBy = type === "person" ? { person: loginOf(c.var.caller) } : { key: id };
-        const key = await keys.create(storeId, { ...c.req.valid("json"), madeBy });
-        return c.json(toKeyAnswer(key), 201);
-      } catch (error) {
-        if (error instanceof KeyLimitError) return c.json({ error: error.message }, 409);
-        if (error instanceof NotOwnerError) return refuseRole(c, "owner");
-        // The key or the store went away after the check.
-        if (error instanceof UnknownKeyError || error instanceof UnknownStoreError) {
-          return c.json({ error: "The key is not valid" }, 401);
-        }
-        return databaseFailed(c, error);
-      }
-    },
-  );
-
-  app.openapi(
-    createRoute({
-      method: "delete",
-      path: "/v1/keys/{id}",
-      summary: "Delete an API key",
-      description: "The servers refuse the key after some seconds.",
-      ...forMerchants("owner"),
-      request: { params: z.object({ id: z.string() }) },
-      responses: {
-        204: { description: "The key is deleted" },
-        404: failure("The store has no key with this ID"),
-        ...merchantRefusals,
-      },
-    }),
-    async (c) => {
-      try {
-        return (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
-          ? c.body(null, 204)
-          : c.json({ error: "The store has no key with this ID" }, 404);
-      } catch (error) {
-        return databaseFailed(c, error);
-      }
-    },
-  );
-
   const noEncryptionKey = (c: Context) =>
     c.json({ error: "This server has no ENCRYPTION_KEY, so it has no webhooks" }, 503);
 
@@ -2127,7 +2063,8 @@ export function addApi(
   );
 
   // Without a login, no person can come. A key belongs to a server, and it must not read the
-  // names of people or give a person more rights.
+  // names of people or give a person more rights. It also must not make or delete keys: a person who
+  // left can still have a key, and could make new ones faster than an owner deletes them.
   if (logins.length === 0) return;
   const forPeople = (least: Role) => ({
     security: personSecurity,
@@ -2137,6 +2074,65 @@ export function addApi(
     ...refusals,
     403: failure("A key cannot use this endpoint, or the role of the person does not permit it"),
   };
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/v1/keys",
+      summary: "Make a new API key",
+      description: "The server cannot show a secret key again, so save it immediately.",
+      ...forPeople("owner"),
+      request: { body: { content: content(NewKey), required: true } },
+      responses: {
+        201: { description: "The new key", content: content(Key.required({ key: true })) },
+        400: failure("The request is not valid"),
+        409: failure("The store has too many keys. Delete one first"),
+        413: failure("The request is too large"),
+        415: failure("The content type is not application/json"),
+        ...peopleRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        const madeBy = loginOf(c.var.caller);
+        const key = await keys.create(c.var.caller.storeId, { ...c.req.valid("json"), madeBy });
+        return c.json(toKeyAnswer(key), 201);
+      } catch (error) {
+        if (error instanceof KeyLimitError) return c.json({ error: error.message }, 409);
+        if (error instanceof NotOwnerError) return refuseRole(c, "owner");
+        // The store went away after the check.
+        if (error instanceof UnknownStoreError) {
+          return c.json({ error: "The key is not valid" }, 401);
+        }
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "delete",
+      path: "/v1/keys/{id}",
+      summary: "Delete an API key",
+      description: "The servers refuse the key after some seconds.",
+      ...forPeople("owner"),
+      request: { params: z.object({ id: z.string() }) },
+      responses: {
+        204: { description: "The key is deleted" },
+        404: failure("The store has no key with this ID"),
+        ...peopleRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        return (await keys.remove(c.var.caller.storeId, c.req.valid("param").id))
+          ? c.body(null, 204)
+          : c.json({ error: "The store has no key with this ID" }, 404);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
 
   /** Gives the answer for each error of a change of the people. */
   function peopleFailed(c: Context, error: unknown) {

@@ -16,13 +16,8 @@ export interface ApiKey {
   /** Absent for a secret key, because we store only its hash. */
   key?: string;
   createdAt: Date;
-  /** Absent when the server does not know it. The person or the key can be gone now. */
+  /** Absent when the server does not know the person, who can be gone now. */
   madeBy?: Author;
-  /**
-   * The person at the start: this person made the key, or made the key that made it, and so on.
-   * Absent when the server does not know the person, who can be gone now.
-   */
-  personId?: string;
   /** The people who led to the invitation of this person, as for the person. */
   invitedBy?: string[];
 }
@@ -40,14 +35,13 @@ export interface KeyOwner {
 
 export interface Keys {
   /**
-   * Only this answer contains a secret key. `madeBy` is the ID of the key or the person that asks for
-   * the new one. Throws a KeyLimitError when the store has too many keys, an UnknownKeyError when
-   * the key does not exist now, a NotOwnerError when the person is not an owner now, and an
-   * UnknownStoreError without a store.
+   * Only this answer contains a secret key. `madeBy` is absent for a key that Primrow makes itself.
+   * Throws a KeyLimitError when the store has too many keys, a NotOwnerError when the person is not
+   * an owner now, and an UnknownStoreError without a store.
    */
   create(
     storeId: StoreId,
-    key: Pick<ApiKey, "type" | "name"> & { madeBy?: { key: string } | { person: Login } },
+    key: Pick<ApiKey, "type" | "name"> & { madeBy?: Login },
   ): Promise<ApiKey & { key: string }>;
   /** The oldest key is first. */
   list(storeId: StoreId): Promise<ApiKey[]>;
@@ -66,9 +60,6 @@ export const MAX_KEYS = 50;
 export class KeyLimitError extends Error {
   override name = "KeyLimitError";
 }
-export class UnknownKeyError extends Error {
-  override name = "UnknownKeyError";
-}
 
 const PREFIXES = { public: "pk_", secret: "sk_" };
 const KEY = /^(pk|sk)_[\w-]{32}$/;
@@ -83,21 +74,14 @@ interface KeyRow extends Pick<ApiKey, "id" | "type" | "name" | "createdAt"> {
   key: string | null;
   personId: string | null;
   invitedBy: string[] | null;
-  madeByKey: string | null;
 }
 const COLUMNS = `id, type, name, public_key as key, created_at as "createdAt",
-  person_id as "personId", invited_by as "invitedBy", made_by_key as "madeByKey"`;
-function toKey({ key, personId, invitedBy, madeByKey, ...rest }: KeyRow): ApiKey {
-  const madeBy: Author | undefined = madeByKey
-    ? { type: "key", id: madeByKey }
-    : personId
-      ? { type: "person", id: personId }
-      : undefined;
+  person_id as "personId", invited_by as "invitedBy"`;
+function toKey({ key, personId, invitedBy, ...rest }: KeyRow): ApiKey {
   return {
     ...rest,
     ...(key !== null && { key }),
-    ...(madeBy && { madeBy }),
-    ...(personId !== null && { personId }),
+    ...(personId !== null && { madeBy: { type: "person", id: personId } }),
     ...(invitedBy && { invitedBy }),
   };
 }
@@ -113,36 +97,17 @@ export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): K
           storeId,
         ]);
         if (store.rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
-        let personId: string | null = null;
-        let invitedBy: string[] | null = null;
-        let madeByKey: string | null = null;
-        if (madeBy && "person" in madeBy) {
-          ({ invitedBy } = await requireOwner(client, storeId, madeBy.person));
-          personId = madeBy.person.id;
-        }
-        if (madeBy && "key" in madeBy) {
-          // A person can hold a request until the merchant deletes the key. The lock makes such a
-          // deletion wait for this key.
-          const maker = await client.query<Pick<KeyRow, "personId" | "invitedBy">>(
-            `select person_id as "personId", invited_by as "invitedBy" from api_key
-             where store_id = $1 and id = $2 for key share`,
-            [storeId, madeBy.key],
-          );
-          if (!maker.rows[0]) throw new UnknownKeyError(`Key ${madeBy.key} does not exist`);
-          // The merchant can delete the maker later, so the new key has its own copy.
-          ({ personId, invitedBy } = maker.rows[0]);
-          madeByKey = madeBy.key;
-        }
+        const person = madeBy && (await requireOwner(client, storeId, madeBy));
         const key = PREFIXES[type] + randomBytes(24).toString("base64url");
         const { rows } = await client.query<KeyRow>(
           `insert into api_key
-             (id, store_id, type, name, hash, public_key, person_id, invited_by, made_by_key)
-           select $1, $2, $3, $4, $5, $6, $7, $8, $9
+             (id, store_id, type, name, hash, public_key, person_id, invited_by)
+           select $1, $2, $3, $4, $5, $6, $7, $8
            where (select count(*) from api_key where store_id = $2) < ${MAX_KEYS}
            returning ${COLUMNS}`,
           [
             ...[randomUUID(), storeId, type, name, hashOf(key), type === "public" ? key : null],
-            ...[personId, invitedBy, madeByKey],
+            ...[madeBy?.id ?? null, person?.invitedBy ?? null],
           ],
         );
         if (!rows[0]) throw new KeyLimitError(`A store can have ${MAX_KEYS} keys at most`);

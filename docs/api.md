@@ -4,10 +4,10 @@ Do you use JavaScript or TypeScript? [`@primrow/sdk`](https://github.com/umxr/pr
 
 The page of the app has a section **API keys**. Each key has one of two types:
 
-| Type   | Starts with | Use                                                                                                         |
-| ------ | ----------- | ----------------------------------------------------------------------------------------------------------- |
-| Public | `pk_`       | For the pages of a storefront. All people can read it there, so it can only search and send events          |
-| Secret | `sk_`       | For your own server. It can search, and make and delete keys. Primrow shows it one time and never in a list |
+| Type   | Starts with | Use                                                                                                              |
+| ------ | ----------- | ---------------------------------------------------------------------------------------------------------------- |
+| Public | `pk_`       | For the pages of a storefront. All people can read it there, so it can only search and send events               |
+| Secret | `sk_`       | For your own server. It can also change the rules and the filters. Primrow shows it one time and never in a list |
 
 A page on any domain can search with a public key:
 
