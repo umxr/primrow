@@ -59,10 +59,11 @@ beforeEach(async () => {
 
 async function newShop() {
   const shop = await installShop(server, shopify, `reports-${++shops}.myshopify.com`, STORE);
-  await vi.waitFor(
-    async () => expect((await shop.search("search", { q: "snow" })).status).toBe(200),
-    { timeout: 30_000, interval: 200 },
-  );
+  // A store without products also gives 200. An event needs the markets, which come before the products.
+  await vi.waitFor(async () => expect((await shop.get("search", { q: "snow" })).total).toBe(1), {
+    timeout: 30_000,
+    interval: 200,
+  });
   const id = await database.run(
     `select store_id from shopify_shop where domain = '${shop.domain}'`,
   );
