@@ -9,12 +9,12 @@ import { installShop, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 
 const HELP = {
-  Merchandising: "rules/",
-  "Synonyms and redirects": "rules/#synonyms",
-  Filters: "filters/#select-the-filters-of-the-storefront-and-group-their-values",
-  Reports: "reports/#see-what-the-shoppers-search",
-  History: "rules/#publish-the-draft",
-  "People and keys": "people/",
+  Merchandising: "app/#merchandising",
+  "Synonyms and redirects": "app/#synonyms-and-redirects",
+  Filters: "app/#filters",
+  Reports: "app/#reports",
+  History: "app/#history",
+  "People and keys": "app/#people-and-keys",
 };
 const NOT_CONNECTED = "shopify/#use-your-own-app";
 
