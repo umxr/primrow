@@ -216,7 +216,8 @@ type TrackingState = z.infer<typeof Tracking>["state"];
 interface OrderTracking {
   read(storeId: StoreId): Promise<TrackingState>;
   start(storeId: StoreId): Promise<TrackingState>;
-  stop(storeId: StoreId): Promise<void>;
+  /** False when the connector has no access to a part of the shop, which then still counts. */
+  stop(storeId: StoreId): Promise<boolean>;
 }
 
 /** A person can do what the role permits, but cannot search. */
@@ -1902,12 +1903,20 @@ export function addApi(
       summary: "Stop to count the cart and the orders",
       description: "The app also gives its permission back. The present numbers stay.",
       ...forMerchants("editor"),
-      responses: { 204: { description: "The shop sends nothing more" }, ...trackingRefusals },
+      responses: {
+        204: { description: "The shop sends nothing more" },
+        409: failure(
+          "The server has no access to one app of the shop, which possibly still counts",
+        ),
+        ...trackingRefusals,
+      },
     }),
     async (c) => {
       if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
-      await orderTracking.stop(c.var.caller.storeId);
-      return c.body(null, 204);
+      if (await orderTracking.stop(c.var.caller.storeId)) return c.body(null, 204);
+      const error =
+        "Primrow has no access to one app of this store, and that app possibly still counts. In the Shopify admin, remove the Primrow app that you do not use.";
+      return c.json({ error }, 409);
     },
   );
 

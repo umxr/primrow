@@ -168,7 +168,9 @@ export async function runComparisons(
       track(
         compare(comparison)
           .catch((error) => {
-            if (!signal.aborted) throw error;
+            if (signal.aborted) return;
+            const { storeId } = comparison;
+            log(`The comparison of store ${storeId} stopped: ${describeError(error)}`);
           })
           .finally(() => active--),
       );

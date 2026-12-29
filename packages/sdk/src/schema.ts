@@ -1119,6 +1119,15 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
+                /** @description The server has no access to one app of the shop, which possibly still counts */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
                 /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
                 429: {
                     headers: {
