@@ -10,6 +10,7 @@ import {
 } from "./collection-order.ts";
 import { describeError, isAboutData } from "./errors.ts";
 import { type Item, isProductId, toCollection, toItemId, toProduct } from "./items.ts";
+import { findMovedCollections, MAX_PRODUCTS_OF_LOOK } from "./memberships.ts";
 import type { Plan } from "./plan.ts";
 import { PAUSE_WHEN_THROTTLED_MS, readItem } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
@@ -25,6 +26,11 @@ const CLAIM = "interval '5 seconds'";
 const RENEW_CLAIMS_MS = 1500;
 /** With the longer wait after each failure, this is about 25 minutes. */
 const MAX_ATTEMPTS = 12;
+/**
+ * Shopify can calculate the products of an automated collection after it tells the change of the
+ * product. A change must be in the index after 10 seconds, so the look cannot be much later.
+ */
+const LOOK_AFTER_MS = 3000;
 
 /**
  * A page of 250 products of a collection costs 14 points, and the smallest plan of Shopify gives 100
@@ -74,6 +80,20 @@ const MARK_FOUND = mark(`
     where due_at is not null or updated_at is distinct from changed_at
   ) queue
   where due_at is null
+  order by id`);
+
+/**
+ * Marks collections with different products on Shopify. Many products can go into them one after the
+ * other. So the time from the last read of a collection becomes longer with its pages, and with those
+ * of the smaller collections that changed with it.
+ */
+const MARK_MOVED = mark(`
+  select $1, id, greatest(clock_timestamp(), read_at + seconds * interval '1 second')
+  from (
+    select id, sum(pages) over (order by pages, id) * ${SECONDS_FOR_PAGE} as seconds
+    from unnest($2::text[], $3::integer[]) as found (id, pages)
+  ) moved
+  left join shopify_change on shop = $1 and item_id = id
   order by id`);
 
 const TOPIC = /^(products|collections)\/(create|update|delete)$/;
@@ -220,6 +240,14 @@ function toOperation(
     collection ? store.saveCollections([collection]) : store.removeCollections([id]);
 }
 
+/** The changed products of a shop whose collections this server must compare, and the time for it. */
+interface Look {
+  /** The last read of a product. */
+  claim: Claim;
+  dueAt: Map<string, number>;
+  isActive: boolean;
+}
+
 /** Reads each marked item again and saves it, until the signal stops it. */
 export async function runChanges(
   { signal, log }: RunOptions,
@@ -229,6 +257,8 @@ export async function runChanges(
 ): Promise<void> {
   const active = new Set<Claim>();
   const pausedUntil = new Map<string, number>();
+  /** Only in memory: the next comparison finds the changes when the server stops before a look. */
+  const looks = new Map<string, Look>();
   let renewAt = 0;
 
   /**
@@ -281,6 +311,7 @@ export async function runChanges(
         if (saved && order) await updateMerchantOrder(client, shop, itemId, saved, order);
         else if (saved) await forgetMerchantOrder(client, shop, itemId);
       });
+      if (item && isProductId(itemId)) lookLater(claim);
     } catch (error) {
       if (!isAboutData(error)) throw error;
       log(`Store ${storeId} cannot have ${itemId}: ${describeError(error)}`);
@@ -302,6 +333,60 @@ export async function runChanges(
     }
   }
 
+  function lookLater(claim: Claim) {
+    const look = looks.get(claim.shop) ?? { claim, dueAt: new Map(), isActive: false };
+    look.claim = claim;
+    look.dueAt.set(claim.itemId, Date.now() + LOOK_AFTER_MS);
+    looks.set(claim.shop, look);
+  }
+
+  /** Marks the collections that these products went into or out of. */
+  async function lookAtCollections({ shop, clientId, storeId }: Claim, productIds: string[]) {
+    const graphql = connectApi({ clientId, shop }, signal);
+    const moved = await findMovedCollections(graphql, catalog.forStore(storeId), productIds);
+    if (moved.length === 0) return;
+    await pool.query(MARK_MOVED, [
+      shop,
+      moved.map(({ id }) => id),
+      moved.map(({ products }) => Math.max(1, Math.ceil(products / 250))),
+    ]);
+  }
+
+  /** Starts one look for each shop that has products to compare. */
+  function startLooks(track: (work: Promise<void>) => void) {
+    const now = Date.now();
+    for (const [shop, look] of looks) {
+      if (look.isActive || (pausedUntil.get(shop) ?? 0) > now) continue;
+      const productIds = [...look.dueAt]
+        .filter(([, dueAt]) => dueAt <= now)
+        .slice(0, MAX_PRODUCTS_OF_LOOK)
+        .map(([id]) => id);
+      if (productIds.length === 0) continue;
+      for (const id of productIds) look.dueAt.delete(id);
+      look.isActive = true;
+      track(
+        lookAtCollections(look.claim, productIds)
+          .catch((error) => {
+            if (signal.aborted) return;
+            if (error instanceof ShopifyError && error.isThrottled) {
+              pausedUntil.set(shop, Date.now() + PAUSE_WHEN_THROTTLED_MS);
+              for (const id of productIds) if (!look.dueAt.has(id)) look.dueAt.set(id, 0);
+              return;
+            }
+            const { storeId } = look.claim;
+            const count = productIds.length;
+            log(
+              `Store ${storeId} cannot compare the collections of ${count} products: ${describeError(error)}`,
+            );
+          })
+          .finally(() => {
+            look.isActive = false;
+            if (look.dueAt.size === 0) looks.delete(shop);
+          }),
+      );
+    }
+  }
+
   /** The number of active reads of each shop. A paused shop gets no more places. */
   function countReads() {
     const reads = new Map<string, number>();
@@ -319,6 +404,7 @@ export async function runChanges(
       await pool.query(RENEW, [claims.map(({ shop }) => shop), claims.map(({ itemId }) => itemId)]);
       renewAt = Date.now() + RENEW_CLAIMS_MS;
     }
+    startLooks(track);
     if (active.size === MAX_READS) return;
     const reads = countReads();
     const { rows } = await pool.query<Claim>(CLAIM_NEXT, [

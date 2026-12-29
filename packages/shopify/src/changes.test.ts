@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createCatalog, inTransaction, migrate } from "@primrow/core";
 import { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { execute } from "../../../tests/acceptance/shopify-graphql.ts";
 import {
@@ -437,6 +437,76 @@ it("waits when Shopify gets too many queries, and does not count this as a failu
   isBusy = false;
   await waitUntil(shop.areAllDone);
   expect(await shop.catalog.listProductIds()).toHaveLength(8);
+});
+
+describe("a product that goes into a collection without a webhook for the collection", () => {
+  const productsOf = async (shop: TestShop, id: number) =>
+    (await shop.catalog.readCollectionForMerchant(gid("Collection", id)))?.productIds;
+  const setCollection = (shop: TestShop, id: number, productIds: number[]) => {
+    const others = shop.store.collections.filter((one) => one.id !== id);
+    shop.store = {
+      ...shop.store,
+      collections: [...others, { id, title: `Set ${id}`, productIds, updatedAt: new Date() }],
+    };
+  };
+  async function installWith(products: number, collections: number) {
+    const shop = await new TestShop().install();
+    for (let id = 1; id <= products; id++) shop.setProduct(id, "Lamp");
+    for (let id = 1; id <= collections; id++) setCollection(shop, id, []);
+    await shop.catalog.saveCollections(
+      shop.store.collections.map(({ id }) => ({
+        id: gid("Collection", id),
+        title: { en: "Set" },
+        productIds: [],
+      })),
+    );
+    return shop;
+  }
+
+  it("asks again when Shopify gets too many queries", async () => {
+    const shop = await installWith(1, 1);
+    const { graphql } = shop;
+    let refusals = 0;
+    shop.graphql = (query, variables) => {
+      if (!query.includes("nodes(ids") || refusals === 2) return graphql(query, variables);
+      refusals++;
+      return Promise.reject(refusedQuery(["THROTTLED"]));
+    };
+    setCollection(shop, 1, [1]);
+    startServer([shop]);
+    await shop.mark(1);
+    await waitUntil(async () => (await productsOf(shop, 1))?.length === 1, 15_000);
+    expect(refusals).toBe(2);
+    expect(log).toEqual([]);
+  });
+
+  it("finds many products, and reads no collection that the catalog does not have", async () => {
+    const shop = await installWith(60, 1);
+    const ids = shop.store.products.map(({ id }) => id);
+    setCollection(shop, 1, ids);
+    setCollection(shop, 2, ids);
+    startServer([shop]);
+    await Promise.all(ids.map((id) => shop.mark(id)));
+    await waitUntil(async () => (await productsOf(shop, 1))?.length === 60);
+    expect(shop.reads).not.toContain(gid("Collection", 2));
+  });
+
+  it("does not take a product from a collection when Shopify gives only a part of the list", async () => {
+    const shop = await installWith(1, 60);
+    for (let id = 1; id <= 60; id++) setCollection(shop, id, [1]);
+    await shop.catalog.saveCollections(
+      shop.store.collections.map(({ id }) => ({
+        id: gid("Collection", id),
+        title: { en: "Set" },
+        productIds: [gid("Product", 1)],
+      })),
+    );
+    startServer([shop]);
+    await shop.mark(1);
+    await waitUntil(shop.areAllDone);
+    await sleep(4500);
+    expect(shop.reads).toEqual([gid("Product", 1)]);
+  });
 });
 
 it("uses an app that has access, also when the app of the last import is gone", async () => {
