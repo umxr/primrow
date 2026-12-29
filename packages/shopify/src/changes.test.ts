@@ -296,6 +296,54 @@ it("leaves places for products while the collections of many shops are slow", as
   );
 });
 
+it("reads a product also when the newer changes of its shop are collections that must wait", async () => {
+  const busy = await Promise.all(Array.from({ length: 5 }, () => new TestShop().install()));
+  const shop = await new TestShop().install();
+  const releases = [...busy, shop].map(holdFirstRead);
+  await Promise.all(
+    busy.flatMap((one) => [1, 2, 3].map((id) => one.mark(id, "collections/update"))),
+  );
+  await Promise.all([1, 2, 3].map((id) => shop.mark(id)));
+  startServer([...busy, shop]);
+  await waitUntil(() => [...busy, shop].flatMap(({ reads }) => reads).length === 18);
+  // Two places of the shop are free, and all places for collections are full.
+  await pool.query(
+    `insert into shopify_change (shop, item_id, marked_at)
+     select $1, 'gid://shopify/' || item, clock_timestamp() + number * interval '1 millisecond'
+     from unnest(array['Product/4', 'Collection/1', 'Collection/2', 'Collection/3'])
+       with ordinality as due (item, number)`,
+    [shop.domain],
+  );
+  await waitUntil(() => shop.reads.includes(gid("Product", 4)), 3000);
+  expect(shop.reads.filter((id) => id.includes("/Collection/"))).toEqual([]);
+  for (const release of releases) release();
+  await waitUntil(shop.areAllDone);
+});
+
+it("gives a collection its turn also when its shop has many changed products", async () => {
+  // A collection needs more time than a product, and the reads do not end at the same moment.
+  let count = 0;
+  const slowly = async (answer: unknown, id: string) => {
+    await sleep(id.includes("/Collection/") ? 500 + ((++count * 37) % 200) : 60);
+    return answer;
+  };
+  const busy = await Promise.all(Array.from({ length: 5 }, () => new TestShop().install()));
+  const shop = await new TestShop().install();
+  for (const one of [...busy, shop]) one.answer = slowly;
+  await Promise.all(
+    busy.flatMap((one) =>
+      Array.from({ length: 80 }, (_, index) => one.mark(index + 1, "collections/update")),
+    ),
+  );
+  await Promise.all(Array.from({ length: 900 }, (_, index) => shop.mark(index + 1)));
+  startServer([...busy, shop]);
+  await waitUntil(() => shop.reads.length > 10);
+  await shop.mark(1, "collections/update");
+  await waitUntil(() => shop.reads.includes(gid("Collection", 1)), 3000);
+  for (const one of [...busy, shop])
+    expect(await one.areAllDone(), "all queues are full").toBe(false);
+}, 20_000);
+
 it("gives an item back when the server stops", async () => {
   const shop = await new TestShop().install();
   holdFirstRead(shop);

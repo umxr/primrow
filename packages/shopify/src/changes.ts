@@ -171,35 +171,50 @@ interface Claim {
   plan: Plan;
 }
 
-const nextOf = (type: string, places: string) => `select * from (
-  select shop, item_id, marked_at from shopify_change
-  where shop = import.shop and item_id ${type} and due_at <= now()
-    and (claimed_until is null or claimed_until <= now())
-  order by marked_at desc
-  limit greatest(0, ${places})
-  for update skip locked
-) next_of_type`;
-const FREE = `${MAX_READS_OF_SHOP} - coalesce(reads, 0)`;
 const IS_COLLECTION = "like '%/Collection/%'";
+const dueOf = (type: string) => `shopify_change
+  where shop = import.shop and item_id ${type} and due_at <= now()
+    and (claimed_until is null or claimed_until <= now())`;
+const nextOf = (type: string, active: string, places: string) => `select * from (
+  select shop, item_id, marked_at,
+    row_number() over (order by marked_at desc) + ${active} as turn_of_type
+  from (
+    select shop, item_id, marked_at from ${dueOf(type)}
+    order by marked_at desc
+    limit greatest(0, ${places})
+    for update skip locked
+  ) locked
+) next_of_type`;
+const READS = "coalesce(reads, 0)";
+const COLLECTIONS = "coalesce(collections, 0)";
+const FREE = `${MAX_READS_OF_SHOP} - ${READS}`;
+/**
+ * A shop with many changed products keeps one place for its first collection. Without a free place, the
+ * shop would lose each turn of the collection to a different shop.
+ */
+const KEPT = `case when ${COLLECTIONS} = 0 and exists (select from ${dueOf(IS_COLLECTION)}) then 1 else 0 end`;
 /**
  * Takes the next items and shares the places between the shops. $1 are the shops with active reads, $2
  * the numbers of these reads, and $4 how many of them are for collections. $3 is the number of free
- * places, and $5 how many of them can go to collections. In a shop, the newest change is first, because
- * an import does the oldest ones when there are too many.
+ * places, and $5 how many of them can go to collections. The shop with the fewest active collections
+ * gets the next one of these. In a shop, the newest change is first, because an import does the oldest
+ * ones when there are too many.
  */
 const CLAIM_NEXT = `
   with due as (
     select change.shop, change.item_id, installation.client_id, place, marked_at,
-      row_number() over (partition by change.item_id ${IS_COLLECTION} order by place, marked_at) as turn
+      row_number() over (
+        partition by change.item_id ${IS_COLLECTION} order by turn_of_type, marked_at
+      ) as turn
     from shopify_import import ${WITH_ACCESS}
     left join unnest($1::text[], $2::integer[], $4::integer[]) as active (shop, reads, collections)
       on active.shop = import.shop
     cross join lateral (
-      select *, row_number() over (order by marked_at desc) + coalesce(reads, 0) as place
+      select *, row_number() over (order by marked_at desc) + ${READS} as place
       from (
-        ${nextOf(`not ${IS_COLLECTION}`, FREE)}
+        ${nextOf(`not ${IS_COLLECTION}`, READS, `${FREE} - ${KEPT}`)}
         union all
-        ${nextOf(IS_COLLECTION, `least(${FREE}, ${MAX_COLLECTIONS_OF_SHOP} - coalesce(collections, 0), $5)`)}
+        ${nextOf(IS_COLLECTION, COLLECTIONS, `least(${FREE}, ${MAX_COLLECTIONS_OF_SHOP} - ${COLLECTIONS}, $5)`)}
       ) due_of_shop
       order by marked_at desc
       limit ${FREE}
