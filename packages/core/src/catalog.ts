@@ -483,9 +483,11 @@ export function createCatalog(pool: Pool): Catalog {
     },
     async deleteStore(storeId, client) {
       const work = async (client: PoolClient) => {
-        // A count of the reports locks its lines before the stores. With this lock, one of the two
-        // waits for the other or does not start.
+        // The cleaning of the reports, and the count of an older server, lock their lines before the
+        // stores. With the first lock, one of the two waits for the other or does not start. The
+        // second one does the same for a count of this store.
         await lockInTransaction(client, "report", "all", "shared");
+        await lockInTransaction(client, "report", storeId, "exclusive");
         await client.query(
           `with deleted as (delete from store where id = $1 returning id)
            insert into deleted_store select id from deleted`,

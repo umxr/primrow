@@ -67,6 +67,7 @@ export {
 export { findOrdered } from "./positions.ts";
 export {
   createReports,
+  findLateReports,
   type ReportOptions,
   type Reports,
   type SearchNumbers,

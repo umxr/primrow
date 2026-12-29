@@ -2,6 +2,7 @@ import {
   type Catalog,
   createCatalog,
   findFullStores,
+  findLateReports,
   type StoreId,
   type StoreProblem,
 } from "@primrow/core";
@@ -65,6 +66,13 @@ const EVENTS_PROBLEM: StoreProblem = {
     "Compare the number of events with the visits of the shop. If the events are real, increase MAX_EVENTS_PER_DAY, as docs/self-hosting.md tells.",
 };
 
+const REPORTS_PROBLEM: StoreProblem = {
+  code: "reports_late",
+  text: "The reports do not get the new searches. The last count was more than 1 hour ago.",
+  firstStep: "Search the ID of the store in the log of the server.",
+  isDelay: true,
+};
+
 function findIndexProblem(
   index: IndexState | undefined,
   { delay, isBuilding, isImporting }: { delay: number; isBuilding: boolean; isImporting: boolean },
@@ -107,10 +115,11 @@ export async function readStoreStates(
 ): Promise<{ stores: StoreState[]; engineError?: Error }> {
   const catalog: Pick<Catalog, "readIndexDelays"> = createCatalog(database);
   // The indexes come last, because the server can make a store and its index after the first read.
-  const [delays, shops, fullStores] = await Promise.all([
+  const [delays, shops, fullStores, lateReports] = await Promise.all([
     catalog.readIndexDelays(),
     readShopStates(database),
     findFullStores(database),
+    findLateReports(database),
   ]);
   const ids = [...delays.keys()];
   let engineError: Error | undefined;
@@ -132,6 +141,7 @@ export async function readStoreStates(
         : [
             findIndexProblem(index, { delay: delay ?? 0, isBuilding, isImporting }),
             fullStores.has(id) ? EVENTS_PROBLEM : undefined,
+            lateReports.has(id) ? REPORTS_PROBLEM : undefined,
           ];
     const problems = [shop?.problem, ...ownProblems].filter((problem) => problem !== undefined);
     const ages = [delay, shop?.oldestChange ?? null].filter((age) => age !== null);
