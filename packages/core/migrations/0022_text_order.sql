@@ -2,8 +2,10 @@
 -- can need some milliseconds or more for two texts, and one count of the events compares thousands of
 -- them. A list that a person reads gives its own order.
 
--- An old server that still runs counts the events in this sequence. A different one can be a deadlock.
-lock table search_total, search_revenue, event;
+-- An old server can still count the events or delete a store, and both use these tables. The first line
+-- waits for a count, with the same lock. The second one has the sequence of a deletion.
+select pg_advisory_xact_lock(hashtextextended('all', 5));
+lock table event, search_total, search_revenue;
 
 -- No index of this table has these columns, so its size is not important here.
 alter table event
