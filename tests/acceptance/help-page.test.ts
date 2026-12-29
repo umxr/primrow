@@ -90,7 +90,7 @@ it("links to the documentation when the store is not connected", async () => {
 it("tells why the theme editor opens without the block, because Shopify does not", async () => {
   await openInShopify(page, server, shop.domain);
   await page.getByText(/^Primrow in your Shopify theme/).click();
-  await page.getByText("If the editor does not show “Products and filters”").waitFor();
+  await page.getByText("your theme is probably too old").waitFor();
   expect(await addressOf("Help: Your theme is too old")).toBe(
     `https://primrow.com/docs/${OLD_THEME}`,
   );
