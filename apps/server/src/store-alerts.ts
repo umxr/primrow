@@ -28,6 +28,7 @@ interface KnownStore {
 }
 
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 /** The regular check runs every 5 minutes. A check can be some seconds early. */
 const SOME_SECONDS = 30_000;
 /** So the second check with the same problem tells it. A fault that ends itself gives no alert. */
@@ -56,6 +57,10 @@ export function parseMemory(text: string): Memory | undefined {
     return undefined;
   }
 }
+
+/** An earlier time is only important when the operator has at least one day less. */
+const isNews = (deletionAt: string, told?: string) =>
+  !told || deletionAt > told || Date.parse(told) - Date.parse(deletionAt) >= DAY;
 
 /**
  * Compares the stores with the last check. Gives the next memory, and one line for each problem that is
@@ -90,7 +95,7 @@ export function findNews(
     let known: KnownStore = last?.stores[id] ?? { since: {}, told: [] };
     const deletionAt = state?.shop?.deletionAt?.toISOString();
     // The merchant can come back and leave again between two checks. The time is then a different one.
-    if (deletionAt && deletionAt !== known.deletionAt) {
+    if (deletionAt && isNews(deletionAt, known.deletionAt)) {
       // The earlier problems have no meaning now, but their end is not good news. After a restore, the
       // server can be wrong about this store, and only the operator can find that.
       known = { since: {}, told: [APP_REMOVED], deletionAt };
