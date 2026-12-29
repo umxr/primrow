@@ -319,8 +319,10 @@ it("deletes the events after 90 days, and all events with the store", async () =
   const body = { ...visit(), events: [searched()] };
   await waitUntil(async () => (await send(body, { key: other.publicKey })).status === 204);
   expect(await eventsOf(body.session)).toHaveLength(1);
+  // The import can still write, and it also locks its row before the store.
   await database.run(
-    `delete from store using shopify_shop where store.id = store_id and domain = '${other.domain}'`,
+    `select from shopify_import where shop = '${other.domain}' for update;
+     delete from store using shopify_shop where store.id = store_id and domain = '${other.domain}'`,
   );
   expect(await eventsOf(body.session)).toEqual([]);
   expect(await eventsOf(young.session)).toHaveLength(1);
