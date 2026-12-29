@@ -313,6 +313,14 @@ it("is silent when the server deletes the store in time, and tells a late deleti
   ]);
 });
 
+it("does not take a deleted store for a good one with the memory of an older version", () => {
+  const known = { since: {}, told: ["app_removed"], isRemoved: true };
+  const older = { ...running, stores: { a: known } };
+  expect(run(every5(5, []), older).news).toEqual([]);
+  const late = { ...running, stores: { a: { ...known, told: [...known.told, "deletion_late"] } } };
+  expect(run(every5(5, []), late).news).toEqual(["5: Store a is deleted."]);
+});
+
 it("forgets the earlier problems of a store that lost its app", () => {
   const before = [...every5(3, [store("a", [NO_ACCESS])]), ...every5(3, [removed("a")], 20)];
   const start = run(before, running).memory;

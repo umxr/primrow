@@ -973,6 +973,34 @@ it("does not let the operator delete a store when one of its two apps has access
   expect(await storesOfShop()).toEqual([storeId]);
 });
 
+it("does not let the operator delete a store that gets new access at the same time", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await setTokenEnd(publicApp, 30);
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      "update shopify_installation set access_expires_at = now() + interval '1 hour' where shop = $1",
+      [shop],
+    );
+    const changed = deleteAsInGuide(storeId);
+    await vi.waitFor(async () => {
+      const { rowCount } = await pool.query(
+        `select from pg_stat_activity
+         where datname = current_database() and wait_event_type = 'Lock' and query like '%removed_at = now%'`,
+      );
+      expect(rowCount).toBeGreaterThan(0);
+    });
+    await client.query("commit");
+    expect(await changed).toBe(0);
+  } finally {
+    client.release(true);
+  }
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+});
+
 it("does not use the time of a removal from before the last tokens", async () => {
   await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
