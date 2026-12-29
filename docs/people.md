@@ -16,13 +16,14 @@ Each person who opens the app in the Shopify admin gets a role:
 
 ## Sign in without Shopify
 
-A person can also sign in at the address of your server, with a link in an email. The page there shows the people and the API keys of each store that gave access. Set these three settings:
+A person can also sign in at the address of your server, with a link in an email. The page there shows the people and the API keys of each store that gave access. Set these four settings:
 
-| Setting      | Value                                                                         |
-| ------------ | ----------------------------------------------------------------------------- |
-| `PUBLIC_URL` | The address of your server in a browser, such as `https://search.example.com` |
-| `SMTP_URL`   | Your email server, such as `smtps://user:password@mail.example.com`           |
-| `EMAIL_FROM` | The sender of the emails, such as `Primrow <primrow@example.com>`             |
+| Setting           | Value                                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`      | The address of your server in a browser, such as `https://search.example.com`                             |
+| `SMTP_URL`        | Your email server, such as `smtps://user:password@mail.example.com`                                       |
+| `EMAIL_FROM`      | The sender of the emails, such as `Primrow <primrow@example.com>`                                         |
+| `TRUSTED_PROXIES` | [The number of proxies in front of your server](self-hosting.md#tell-the-server-about-your-proxy), or `0` |
 
 - **An owner must permit it for each person** on the page of the app, or with `PUT /v1/people/{id}` with `{ "signIn": true }`. Shopify does not tell Primrow when a person leaves your company, so also send `"signIn": false` when this occurs. It operates immediately. The sessions of the person also end, but not while a different merchant on your server permits the same address.
 - **When the merchant removes the last app of the store from Shopify,** nobody can sign in to this store or use an old session. Each person keeps the access to other stores. [All of it comes back](shopify.md#when-a-store-leaves) when the merchant opens the app again before the deletion.
@@ -30,11 +31,12 @@ A person can also sign in at the address of your server, with a link in an email
 - **The API keys of a person who leaves continue to operate,** because a website can use them. In the answer of `GET /v1/keys`, `madeBy` has the ID of the person who made each key. `invitedBy` has the IDs of all people who led to the access of this person. They are absent when Primrow does not know them. [Replace the keys of this person](app.md#people-and-keys). The webhooks of this person also continue, and [the page names them](app.md#people-and-keys).
 - `POST /auth/link` sends the link. It operates one time, for 15 minutes. `POST /auth/session` uses it and sets a cookie for 14 days.
 - With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.
-- One client can ask for 30 links at once, and then for one each 5 seconds. A sign-in with a link also uses this limit. A sign-in with Google has its own limit of the same size. Behind a proxy, this needs [the setting for your proxy](self-hosting.md#tell-the-server-about-your-proxy). Without it, all people share the limit.
+- One client can ask for 30 links at once, and then for one each 5 seconds. A sign-in with a link also uses this limit. A sign-in with Google has its own limit of the same size. Without `TRUSTED_PROXIES`, all people would share the limit, so the server then refuses to start.
+- One address gets three emails in 15 minutes at most, if the person does not use the links. It gets 20 emails in 24 hours, and then one each hour. Because of one merchant, 100 different addresses get an email in 24 hours. Primrow does not tell a person that a limit is the reason, because the answer of `POST /auth/link` is always the same. For this, it keeps a hash of each address for 24 hours, also after you removed the person.
 
 ### Sign in with Google
 
-People can also use a Google account. This is optional, and it needs the three settings above.
+People can also use a Google account. This is optional, and it needs the four settings above.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), make an OAuth client of the type **Web application**.
 2. Add the redirect URI `https://search.example.com/auth/google/callback`, with your `PUBLIC_URL` at the start.

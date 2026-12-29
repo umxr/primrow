@@ -80,6 +80,67 @@ it("counts only the links that a person can still use, also for simultaneous req
   expect(await make()).toBeDefined();
 });
 
+/** Makes each saved email older, and ends its link. */
+const passMinutes = async (minutes: number) => {
+  await pool.query("delete from sign_in_link");
+  await pool.query("update sign_in_email set sent_at = sent_at - $1 * interval '1 minute'", [
+    minutes,
+  ]);
+};
+
+it("sends 20 emails to an address on one day, and then one each hour", async () => {
+  await storeWithGuest("daily@example.com");
+  const make = () => signIn.createLink("Daily@example.com");
+  for (let sent = 0; sent < 20; sent++) {
+    // A used link and an old link count too.
+    const link = await make();
+    if (sent % 2) await signIn.useLink(link?.token ?? "");
+    else await pool.query("update sign_in_link set expires_at = now()");
+  }
+  expect(await make()).toBeUndefined();
+  await passMinutes(59);
+  expect(await make()).toBeUndefined();
+  await passMinutes(1);
+  const together = await Promise.all([make(), make(), make()]);
+  expect(together.filter(Boolean)).toHaveLength(1);
+
+  await passMinutes(24 * 60 - 1);
+  await signIn.forgetExpired();
+  expect((await pool.query("select from sign_in_email")).rowCount).toBe(1);
+  await passMinutes(1);
+  await signIn.forgetExpired();
+  expect((await pool.query("select from sign_in_email")).rowCount).toBe(0);
+  expect(await make()).toBeDefined();
+});
+
+it("does not count an email that the server did not send", async () => {
+  await storeWithGuest("failed@example.com");
+  for (let tries = 0; tries < 25; tries++) {
+    const link = await signIn.createLink("failed@example.com");
+    expect(link).toBeDefined();
+    await signIn.dropLink(link?.token ?? "");
+  }
+});
+
+it("sends emails to 100 addresses of one merchant on one day, but a different merchant helps", async () => {
+  const { store, owner } = await storeWithGuest("guest0@example.com");
+  const other = await storeWithGuest("other@example.com");
+  const make = (index: number) => signIn.createLink(`guest${index}@example.com`);
+  const addresses = Array.from({ length: 101 }, (_, index) => `guest${index}@example.com`);
+  for (const email of addresses.slice(1)) {
+    await people.invite(store, { email, role: "viewer" }, inApp(owner));
+  }
+  const links = await Promise.all(addresses.map((_, index) => make(index)));
+  expect(links.filter(Boolean)).toHaveLength(100);
+  const last = links.findIndex((link) => !link);
+  expect(await make((last + 1) % 101), "an address that got one today").toBeDefined();
+  expect(await signIn.createLink("other@example.com")).toBeDefined();
+
+  const email = addresses[last] ?? "";
+  await people.invite(other.store, { email, role: "viewer" }, inApp(other.owner));
+  expect(await make(last)).toBeDefined();
+});
+
 it("does not mix two people who have the same address", async () => {
   const store = await catalog.createStore({ defaultLocale: "en" });
   const [owner, one, two] = [
