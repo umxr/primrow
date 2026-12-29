@@ -92,14 +92,17 @@ sudo /opt/primrow/scripts/server.sh update
 
 ```sh
 cd /opt/primrow
-sudo scripts/server.sh update
-sudo docker compose pull postgres
-sudo docker compose up --detach --wait
-sudo apt-get update && sudo apt-get upgrade
+sudo scripts/server.sh update &&
+  sudo docker compose pull postgres &&
+  sudo docker compose up --detach --wait &&
+  sudo apt-get update &&
+  sudo apt-get upgrade
 ```
 
+When one command fails, the next ones do not run. Correct the cause before you continue: a start after a failed `update` can write wrong data.
+
 - `update` saves the data, and also gets the newest images of Node and Caddy.
-- `pull` gets the corrections of PostgreSQL 18. The database stops for some seconds.
+- `pull` gets the corrections of PostgreSQL 18, but no new Debian, because that can change the order of texts and break the indexes. The database stops for some seconds.
 - `upgrade` also updates Docker, which stops Primrow for a moment.
 - OpenSearch changes only with a new version of Primrow.
 

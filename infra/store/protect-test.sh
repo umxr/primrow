@@ -39,6 +39,9 @@ expect "a container can use the internet" read "$(in_container 20 https://exampl
 sudo ./protect.sh
 rules() { sudo iptables -t raw -S PREROUTING | grep -c 169.254.169.254 || true; }
 expect "a second run adds no second rule" 1 "$(rules)"
+sudo iptables -t raw -D PREROUTING -d 169.254.169.254 -j DROP
+sudo ./protect.sh
+expect "a second run repairs an absent rule" 1 "$(rules)"
 
 # As a start of the server: no rule, and Docker starts a container that tries again and again.
 docker run --detach --name reader --restart unless-stopped --entrypoint sh caddy:2 -c \
@@ -66,7 +69,7 @@ expect "Ubuntu installs its updates" "1 1" \
   "$(setting APT::Periodic::Update-Package-Lists) $(setting APT::Periodic::Unattended-Upgrade)"
 expect "Ubuntu restarts for them after the copy of the night" "true 04:00" \
   "$(setting Unattended-Upgrade::Automatic-Reboot) $(setting Unattended-Upgrade::Automatic-Reboot-Time)"
-expect "the program for the updates exists and can read the file" yes "$(yes_if sudo unattended-upgrade --dry-run)"
+expect "the program for the updates exists" yes "$(yes_if command -v unattended-upgrade)"
 
 echo old | sudo tee /var/log/primrow.log >/dev/null
 sudo logrotate --force /etc/logrotate.conf

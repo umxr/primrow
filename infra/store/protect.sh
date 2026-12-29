@@ -42,5 +42,5 @@ WantedBy=docker.service
 EOT
 systemctl daemon-reload
 systemctl enable primrow-metadata.service
-# `enable --now` tells no error when the start fails.
-systemctl start primrow-metadata.service
+# `enable --now` tells no error when the start fails, and `start` does not repair an absent rule.
+systemctl restart primrow-metadata.service
