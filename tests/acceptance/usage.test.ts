@@ -9,6 +9,7 @@ import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 import { gid, type TestStore } from "./shopify-store.ts";
+import { type SlowEngine, startSlowEngine } from "./slow-engine.ts";
 
 const TEST_MS = 60_000;
 /** The server saves the count each 10 seconds. */
@@ -26,15 +27,15 @@ const STORE: TestStore = {
 const LIST = `collections/${encodeURIComponent(gid("Collection", 1))}/products`;
 
 let database: TestDatabase;
+let engine: SlowEngine;
 let shopify: FalseShopify;
 let server: PrimrowServer;
 let shops = 0;
 
 beforeAll(async () => {
-  let engine: { url: string };
   [database, engine, shopify] = await Promise.all([
     startPostgres(),
-    shareOpenSearch(),
+    shareOpenSearch().then(({ url }) => startSlowEngine(url)),
     startFalseShopify(),
   ]);
   server = await createPrimrowServer(database.url, shopify.url, engine.url, {
@@ -43,7 +44,7 @@ beforeAll(async () => {
   await server.start();
 }, 120_000);
 afterAll(async () => {
-  await Promise.all([server?.crash(), shopify?.close()]);
+  await Promise.all([server?.crash(), shopify?.close(), engine?.close()]);
   await database?.stop();
 });
 
@@ -150,11 +151,36 @@ it("counts each page that a shopper got while the server stopped", {
   await sleep(500);
   const start = performance.now();
   await server.stop();
-  expect(performance.now() - start, "it does not wait for the time limit").toBeLessThan(4000);
+  expect(performance.now() - start, "it does not wait for the time limit").toBeLessThan(3000);
   await Promise.all(shoppers);
   expect(pages).toBeGreaterThan(16);
   await server.start();
   expect((await readUsage(shop)).months[0]?.searches).toBe(pages);
+});
+
+it("counts the pages that the server still had to make when the stop started", {
+  timeout: 2 * TEST_MS,
+}, async () => {
+  await avoidMidnight(TEST_MS);
+  const shop = await newShop();
+  // These clients keep their connection for the next page, as a proxy does.
+  let answer = () => {};
+  engine.held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const pages = ["slow snow", "slow boots"].map((q) => shop.search("search", { q }));
+  await vi.waitFor(() => expect(engine.running).toBe(2));
+  const start = performance.now();
+  const stopped = server.stop();
+  await sleep(300);
+  answer();
+  const answers = await Promise.all(pages);
+  await stopped;
+  const time = performance.now() - start;
+  await server.start();
+  expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+  expect(time, "it does not wait for the time limit").toBeLessThan(2000);
+  expect((await readUsage(shop)).months[0]?.searches).toBe(2);
 });
 
 it("keeps the count also when a client holds its connection during the stop", {
