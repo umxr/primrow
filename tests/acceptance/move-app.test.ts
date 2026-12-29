@@ -220,12 +220,44 @@ it("keeps the count in the new app when a person opens the old one again", {
   shop.source.pixel = { id: gid("WebPixel", 9), settings: newAppIn(shop).pixel?.settings ?? "" };
   expect(await state(server.of(OLD), "PUT")).toEqual([200, "on"]);
   onlyNew();
+  // The comparison also keeps the new app, although the old one has all that it needs.
+  shop.source.canReadEvents = true;
+  shop.source.pixel = { id: gid("WebPixel", 9), settings: newAppIn(shop).pixel?.settings ?? "" };
   const { metafieldReads } = shop.source;
   await compareUntil(shop, () =>
     expect(shop.source.metafieldReads).toBeGreaterThan(metafieldReads),
   );
   await sleep(1000);
   onlyNew();
+});
+
+it("continues with the new app after its first import failed", { timeout: 90_000 }, async () => {
+  const [shop, wayBack] = await Promise.all([newShop(), newShop()]);
+  const next = server.of(NEW);
+  const stepOf = ({ domain }: Shop) =>
+    database.run(`select client_id, state->>'step' from shopify_import where shop = '${domain}'`);
+  // The operator did not enable the bulk queries of the new app.
+  for (const each of [shop, wayBack]) {
+    each.source.hasBulkAccess = false;
+    expect((await next.openApp(each.domain)).status).toBe(200);
+    await vi.waitFor(async () => expect(await stepOf(each)).toContain(`${NEW.id}|failed`), WAIT);
+    each.source.hasBulkAccess = true;
+  }
+  // The server ignores an opening from before the last one, and the false token is 5 seconds old.
+  await sleep(7000);
+
+  // An opening of the old app starts the import again, but the new app keeps the work.
+  expect((await server.openApp(shop.domain)).status).toBe(200);
+  await vi.waitFor(async () => expect(await stepOf(shop)).toContain(`${NEW.id}|done`), WAIT);
+  await compareUntil(shop, () => expect(connectionOf(newAppIn(shop))).toBeDefined());
+
+  // This merchant gives up the new app, so the old one does the work again.
+  expect((await next.uninstall(wayBack.domain)).status).toBe(200);
+  await vi.waitFor(async () => {
+    expect((await next.asMerchant(wayBack.domain, "/v1/store")).status).toBe(401);
+  }, WAIT);
+  expect((await server.openApp(wayBack.domain)).status).toBe(200);
+  await vi.waitFor(async () => expect(await stepOf(wayBack)).toContain(`${OLD.id}|done`), WAIT);
 });
 
 it("asks for the permission of the new app before it orders a collection on Shopify again", {
