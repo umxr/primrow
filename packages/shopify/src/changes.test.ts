@@ -320,6 +320,39 @@ it("reads a product also when the newer changes of its shop are collections that
   await waitUntil(shop.areAllDone);
 });
 
+it("keeps a place for a collection until its turn comes", async () => {
+  const busy = await Promise.all(Array.from({ length: 5 }, () => new TestShop().install()));
+  const shop = await new TestShop().install();
+  // Each read waits until the test ends it.
+  const ends = new Map<string, () => void>();
+  for (const one of [...busy, shop]) {
+    one.answer = async (answer, id) => {
+      await new Promise<void>((resolve) => ends.set(`${one.domain} ${id}`, resolve));
+      return answer;
+    };
+  }
+  const endOne = (one: TestShop, type: string) => {
+    const key = [...ends.keys()].find((key) =>
+      key.startsWith(`${one.domain} gid://shopify/${type}/`),
+    );
+    ends.get(key as string)?.();
+    ends.delete(key as string);
+  };
+  await Promise.all(
+    busy.flatMap((one) => [1, 2, 3, 4].map((id) => one.mark(id, "collections/update"))),
+  );
+  await Promise.all(Array.from({ length: 20 }, (_, index) => shop.mark(index + 1)));
+  startServer([...busy, shop]);
+  await waitUntil(() => ends.size === 20);
+  await shop.mark(1, "collections/update");
+  // The place of the product stays free, because all places for collections are full.
+  endOne(shop, "Product");
+  await sleep(1200);
+  expect(shop.reads).toHaveLength(5);
+  endOne(busy[0] as TestShop, "Collection");
+  await waitUntil(() => shop.reads.includes(gid("Collection", 1)), 3000);
+});
+
 it("gives a collection its turn also when its shop has many changed products", async () => {
   // A collection needs more time than a product, and the reads do not end at the same moment.
   let count = 0;
