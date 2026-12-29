@@ -152,6 +152,7 @@ The disk needs space for the database three more times: one for the copy, one fo
 
 - `/readyz` gives the status 200 when the database and the search engine operate, and 503 when one of them does not. Let a monitor read it.
 - `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
+- The log has the ID of each store that the server deletes [after an uninstall](shopify.md#when-a-merchant-removes-the-app). Each hour, it also has the ID of each store that has no access to Shopify, although no message about an uninstall came. The server does not delete such a store. Ask the merchant to open the app again.
 - `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
 - Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before the first start. It applies only to new containers.
 

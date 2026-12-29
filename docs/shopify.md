@@ -21,6 +21,16 @@ After the import, the catalog follows each change on Shopify:
 - **Fixed market prices:** Shopify also sends no webhook when a merchant changes a fixed price in a price list. Each comparison reads up to 12,500 of these prices, and the next one continues. In a store with 100,000 fixed prices, a change is thus in the catalog after about 45 minutes, and a change of more than 1,000 products after 80 minutes at most. A price that changes and goes back between two reads can stay wrong until the import of the next day.
 - **Import of each day:** a full import also finds the items that a merchant deleted while the server got no webhooks. It also removes a product or a collection that changed to data that Primrow cannot save. When this happens to more than 1 % of the products or of the collections, and to more than one, the cause is probably a fault of Primrow. The import then fails and removes nothing, and the log has the IDs of the bad items that it found before it stopped. After a failed import, the next one starts one hour later. While the cause stays, each import fails: webhooks and comparisons still update the catalog, but a deleted item whose webhook got lost stays in it. The server also starts an import when more than 1,000 changes wait, because that is faster than to read them one by one.
 
+## When a merchant removes the app
+
+Shopify tells the server about the uninstall. 48 hours later, Shopify can also tell it to delete the data. Shopify does not promise this second message for an app with custom distribution. When it does not come, the server deletes the data itself 7 days after the first message.
+
+- A merchant who opens the app again before that keeps all data.
+- A store with two of your apps keeps its data until 7 days after the last uninstall.
+- An app that only lost its access is not an uninstall. The server then keeps the data and [writes the store to the log](self-hosting.md#watch-it).
+
+Keep the app in `SHOPIFY_APPS` until the merchant removed it. Without the app in this setting, the server does not accept the message about the uninstall, and keeps the data.
+
 ## Use your own app
 
 Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli).
