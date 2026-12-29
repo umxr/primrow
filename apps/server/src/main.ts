@@ -214,7 +214,12 @@ repeat(60, "delete the old events", async () => {
 repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
 );
-repeat(10, "count the searches", createReports(eventDatabase, { log }).refresh);
+const reports = createReports(eventDatabase, {
+  log,
+  // Ten full days in which each search has a different text.
+  maxRecentLines: 10 * config.MAX_EVENTS_PER_DAY,
+});
+repeat(10, "count the searches", reports.refresh);
 /** A server that stops without a warning loses the searches of 10 seconds from the count. */
 repeat(1 / 6, "save the number of searches", usage.save);
 
