@@ -48,8 +48,14 @@ afterAll(async () => {
   await Promise.all([database?.stop(), engine?.stop()]);
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   memory = "";
+  // A test that failed can leave the server stopped, and the next test must not fail because of it.
+  const isStopped = await fetch(`${server.url}/healthz`).then(
+    () => false,
+    () => true,
+  );
+  if (isStopped) await server.start();
 });
 
 const waitUntil = (description: string, isTrue: () => Promise<boolean>, timeout = 30_000) =>
@@ -83,7 +89,7 @@ async function installShop(changes: Partial<TestStore> = {}, faults: Partial<Fal
 async function installGoodShop() {
   const store = await installShop();
   await waitUntil("the import is done", store.isIn("done"));
-  await waitUntilGood(store.id);
+  await waitUntilReady(store.id);
   return store;
 }
 
@@ -112,6 +118,12 @@ async function lineOf(id: string) {
   return own[0] ?? "";
 }
 const stateOf = async (id: string) => (await lineOf(id)).split(" ")[0];
+/** A store is also good while the servers make its index, but nobody can search or change it then. */
+const waitUntilReady = (id: string) =>
+  vi.waitFor(async () => expect(await lineOf(id)).toMatch(/^good .* ready$/), {
+    timeout: 30_000,
+    interval: 100,
+  });
 /** A failure shows what the operator sees. */
 const waitUntilGood = (id: string) =>
   vi.waitFor(async () => expect(await lineOf(id)).toMatch(/^good /), {
@@ -325,9 +337,7 @@ it("finds a store without a correct search index", { timeout: TEST_MS }, async (
   expect(await stateOf(good.id)).toBe("good");
 
   await server.start();
-  for (const { id } of [lost, old]) {
-    await waitUntilGood(id);
-  }
+  for (const { id } of [lost, old]) await waitUntilReady(id);
 });
 
 it("does not blame the stores when the engine or the database does not answer", {
