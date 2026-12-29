@@ -38,12 +38,12 @@ start() {
     ! sed -n 's/^False //p' <<<"$services" | grep -vE '^[^ ]+ running (healthy)?$' >&2
 }
 
-# Old data does not tell if a merchant came back after the uninstall, and the server deletes a store some
-# days after it. With the present as the time of the opening, the server keeps the store and writes it to
-# the log, and an old message of Shopify does not change that.
+# Old data does not tell if a merchant removed the app and came back since then, and Shopify can still send
+# the messages about this uninstall. With the present as the time of each opening, they are too old for the
+# server, and it deletes no store of this data. A later uninstall is newer, and operates as always.
 keep_stores() {
   database psql -U primrow -d "$1" -qv ON_ERROR_STOP=1 -c "do \$\$ begin
-    update shopify_installation set opened_at = now() where tokens is null and opened_at is null;
+    update shopify_installation set opened_at = now();
   exception when undefined_table then null; end \$\$"
 }
 

@@ -125,7 +125,7 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
-**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it does not delete the stores that had no app in this data, also when Shopify sends an old message again. `scripts/server.sh back` has the same effect. It also does not delete the store of a merchant who left before the server had this function. The log names these stores each hour:
+**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it deletes no store because of an uninstall from before you went back, also when the message of Shopify comes later. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. The log names each of these stores each hour, from the time when the server finds that it has no access:
 
 ```sh
 docker compose logs --since 1h server | grep "no access to Shopify"
@@ -137,7 +137,7 @@ This command shows the shop of each ID:
 docker compose exec postgres psql -U primrow -c 'select store_id, domain from shopify_shop'
 ```
 
-Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store.
+Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store. Shopify gives 30 days from the uninstall, so do not wait too long.
 
 ### Delete the store of a merchant who left
 
@@ -147,7 +147,7 @@ Use this command with the ID of the store from the log. The server deletes the s
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
 ```
 
-The answer `UPDATE 0` means that nothing changed. Older copies still have the data of the store.
+The answer `UPDATE 0` means that nothing changed. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
 
 **To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above.
 
@@ -182,7 +182,7 @@ The disk needs space for the database three more times: one for the copy, one fo
 
 - `/readyz` gives the status 200 when the database and the search engine operate, and 503 when one of them does not. Let a monitor read it.
 - `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
-- The log has the ID of each store that lost its last app, with the time of [the deletion](shopify.md#when-a-store-leaves), and then of each store that the server deleted. Each hour, it also has the ID of each store that has no access to Shopify, but that the server does not delete by itself. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left).
+- The log has the ID of each store that lost its last app, with the time of [the deletion](shopify.md#when-a-store-leaves), at once and then each hour. It also has the ID of each store that the server deleted. Each hour, it has the ID of each store that has no access to Shopify, but that the server does not delete by itself. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left).
 - `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
 - Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before the first start. It applies only to new containers.
 

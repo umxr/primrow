@@ -27,7 +27,7 @@ import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
 import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
-import { findShopsWithoutAccess, lockShop } from "./removal.ts";
+import { describeWait, findShopsWithoutAccess, lockShop } from "./removal.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
@@ -338,9 +338,7 @@ export function createShopify({
       return rowCount ? findShopsWithoutAccess(client, shop) : [];
     });
     for (const { storeId, deletionAt } of found) {
-      if (!deletionAt) continue;
-      const time = deletionAt.toISOString();
-      log(`Store ${storeId} has no app now. If no merchant opens one, its data goes after ${time}`);
+      if (deletionAt) log(describeWait(storeId, deletionAt));
     }
   }
 

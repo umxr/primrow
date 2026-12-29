@@ -18,7 +18,10 @@ export const lockShop = (client: PoolClient, shop: string) =>
 interface ShopWithoutAccess {
   shop: string;
   storeId: StoreId;
-  /** Null when an app of the shop has no saved uninstall, or an opening after it. */
+  /**
+   * Null when an app of the shop has no saved uninstall, or an opening after it. Tokens can be newer
+   * than `removed_at` when an old version of the server, which does not know it, used the database.
+   */
   deletionAt: Date | null;
   isDue: boolean | null;
 }
@@ -29,7 +32,7 @@ export async function findShopsWithoutAccess(database: Pool | PoolClient, shop?:
     `select *, "deletionAt" <= now() as "isDue"
      from (
        select domain as shop, store_id as "storeId",
-         case when bool_and(opened_at is null and removed_at is not null)
+         case when bool_and(opened_at is null and coalesce(removed_at >= confirmed_at, false))
            then max(removed_at) + $2 * interval '1 day'
          end as "deletionAt"
        from shopify_shop join shopify_installation on shop = domain
@@ -43,6 +46,11 @@ export async function findShopsWithoutAccess(database: Pool | PoolClient, shop?:
   return rows;
 }
 
+export const describeWait = (storeId: StoreId, deletionAt: Date) =>
+  `Store ${storeId} has no app now. If no merchant opens one, its data goes after ${deletionAt.toISOString()}`;
+
+const LOCK_TIMEOUT = "55P03";
+
 /**
  * The only code that deletes a store. It cannot ask Shopify first, because each request needs a token
  * and the uninstall ended them all. The saved facts are sufficient: a merchant who comes back must
@@ -54,10 +62,11 @@ export async function deleteRemovedStores(pool: Pool, { signal, log }: RunOption
   const catalog = createCatalog(pool);
   for (const { shop, storeId, deletionAt, isDue } of await findShopsWithoutAccess(pool)) {
     if (signal.aborted) return;
-    if (!deletionAt) {
-      log(`Store ${storeId} has no access to Shopify, and the server does not delete it by itself`);
+    if (!isDue) {
+      const noAccess = `Store ${storeId} has no access to Shopify, and the server does not delete it by itself`;
+      log(deletionAt ? describeWait(storeId, deletionAt) : noAccess);
+      continue;
     }
-    if (!isDue) continue;
     try {
       const isDeleted = await inTransaction(pool, async (client) => {
         // One store with a lock must not stop the others. The next run tries it again.
@@ -76,7 +85,12 @@ export async function deleteRemovedStores(pool: Pool, { signal, log }: RunOption
         log(`Store ${storeId} is deleted, ${DAYS_AFTER_UNINSTALL} days after the uninstall`);
       }
     } catch (error) {
-      log(`Store ${storeId} is not deleted after the uninstall: ${describeError(error)}`);
+      const reason = describeError(error);
+      log(
+        reason === LOCK_TIMEOUT
+          ? `Store ${storeId} is busy, so the next run tries to delete it`
+          : `Store ${storeId} is not deleted after the uninstall: ${reason}`,
+      );
     }
   }
 }
