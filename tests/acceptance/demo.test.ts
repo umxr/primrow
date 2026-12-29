@@ -356,12 +356,13 @@ it("shows that a slow search is on its way, also from an error page", async () =
       };
     });
     longestMs = Math.max(longestMs, ...transitions.map(({ endTime }) => endTime));
-    return { ...now, facts: { ...now.facts, transitions } };
+    // One line, because Vitest shows only the lines next to a difference.
+    return { ...now, facts: JSON.stringify({ ...now.facts, transitions }) };
   };
   const state = (isBusy: string, opacity: string) => ({
     isBusy,
     opacity,
-    facts: expect.anything(),
+    facts: expect.any(String),
   });
   for (const path of ["/search?q=coffee", "/unknown"]) {
     await go(path);
