@@ -50,8 +50,12 @@ export function Conditions(props: ConditionsProps) {
   const { callServer, rule, canEdit, values, collections, onAdd, onRemove } = props;
   const [filter, setFilter] = useState("vendor");
   const [newAction, setNewAction] = useState<GroupAction>("boost");
-  /** The page shows a new part before the server gives the title of its collection. */
-  const [selected, setSelected] = useState(new Map<string, string>());
+  /**
+   * The page shows a new part before the server gives the title of its collection. These titles are
+   * only for the present `collections`, because the next ones have the titles of all saved parts.
+   */
+  const [selected, setSelected] = useState({ collections, titles: new Map<string, string>() });
+  const newTitles = selected.collections === collections ? selected.titles : undefined;
   const id = useId();
   const all = conditionsOf(rule);
   if (!canEdit && all.length === 0) return null;
@@ -69,10 +73,10 @@ export function Conditions(props: ConditionsProps) {
     if (field instanceof HTMLInputElement) field.value = "";
   }
   function addCollection({ id, title }: NamedCollection) {
-    setSelected((all) => new Map(all).set(id, title));
+    setSelected({ collections, titles: new Map(newTitles).set(id, title) });
     onAdd(newAction, { filter, values: [id] });
   }
-  const titleOf = (id: string) => collections.get(id) ?? selected.get(id);
+  const titleOf = (id: string) => collections.get(id) ?? newTitles?.get(id);
 
   return (
     <>

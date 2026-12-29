@@ -89,7 +89,12 @@ In this example, the products of the collection "New in" come first in the colle
 4. Look at the list. It shows the order at the start of the sale. Products that you pinned in **Always** are still before the new collection. To put a new product before them, pin it in this plan.
 5. Click **Publish** before the start.
 
-The rule follows the collection. When you add a product to "New in" in Shopify, it also gets the rule. When you remove a product, it loses the rule. This usually takes some seconds. A collection with thousands of products can take some minutes when you change many products at the same time.
+The rule follows the collection. When you add a product to "New in" in Shopify, it also gets the rule. When you remove a product, it loses the rule. How fast this is depends on the collection:
+
+- **You add the product to the collection yourself:** the rule usually follows in some seconds.
+- **Shopify adds the product, because the collection has conditions such as a tag:** Shopify itself needs time for this. In our tests, it usually took 30 to 45 seconds. Shopify gives no promise, so do not make this change in the last minute before a sale. Primrow usually follows some seconds after Shopify.
+
+It takes longer when you change many products at the same time, or when a collection has thousands of products.
 
 Did a person delete the collection in Shopify, or remove it from the Online Store? Then the rule does nothing for it, and shoppers see the usual order. The app shows a warning at the rule.
 
