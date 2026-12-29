@@ -143,7 +143,8 @@ export function findNews(
         memory.stores[id] = {
           ...{ since, told, gone },
           ...(badSince !== undefined && { badSince }),
-          ...(deletionAt && { deletionAt }),
+          // The time that the operator knows, so that small steps to an earlier time also count together.
+          ...(deletionAt && known.deletionAt && { deletionAt: known.deletionAt }),
         };
       }
       continue;

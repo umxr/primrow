@@ -341,3 +341,20 @@ it.each(["2027-01-31T03:04:00.000Z", "2027-01-29T03:00:00.000Z"])(
     ]);
   },
 );
+
+it("tells an earlier time only when it is one day or more before the time that it told", () => {
+  const at = (time: string) => [removed("a", [], new Date(time))];
+  const checks: [number, StoreState[]][] = [
+    ...every5(3, at("2027-01-31T03:00:00Z")),
+    ...every5(3, at("2027-01-30T04:00:00Z"), 20),
+    ...every5(3, at("2027-01-30T03:00:00Z"), 35),
+    // Two steps of 15 hours.
+    ...every5(3, at("2027-01-29T12:00:00Z"), 50),
+    ...every5(3, at("2027-01-28T21:00:00Z"), 65),
+  ];
+  expect(run(checks, running).news).toEqual([
+    `5: ${removedLine("a")}`,
+    `35: ${removedLine("a", "2027-01-30T03:00:00.000Z")}`,
+    `65: ${removedLine("a", "2027-01-28T21:00:00.000Z")}`,
+  ]);
+});
