@@ -130,6 +130,7 @@ it("asks for the permission, and gives the theme the order until the person turn
   await part().getByText("hidden products").waitFor();
   await part().getByText("only when your collection pages use the usual product list").waitFor();
   // After the click, it is too late for a merchant who does not read the text again.
+  await part().getByText("changes your shop immediately, without “Publish”").waitFor();
   await part().getByText("Before you uninstall the app, give the old order back").waitFor();
   await published(IN_THE_LIST);
   await button(TURN_ON).focus();
@@ -161,6 +162,40 @@ it("asks for the permission, and gives the theme the order until the person turn
   // The button that had the focus is gone, and the next Tab key must not start at the top.
   expect(await part().evaluate((node) => node.contains(document.activeElement))).toBe(true);
 }, 120_000);
+
+it("tells the same time before an old version comes back", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  const rules = [{ collections: [SUMMER], pin: products(2) }];
+  const saved = await shop.send("PUT", "rules/draft", { rules });
+  const { version } = (await saved.json()) as { version: number };
+  expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
+  await openInShopify(page, server, shop.domain);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const history = page.getByRole("region", { name: "History" });
+  /** The page reads the state at the first click, because another person can change it. */
+  async function waitForTime(time: string) {
+    await history.getByRole("button", { name: "Bring version 1 back" }).click();
+    await history.getByText(`Shoppers then get version 1 ${time}.`).waitFor();
+    await history.getByRole("button", { name: "Keep the rules" }).click();
+  }
+  await waitForTime(IN_THE_LIST);
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await waitForTime(IN_THE_THEME);
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await waitForTime(IN_THE_LIST);
+
+  // Without an answer, the page must not promise the shorter time.
+  await page.route("**/v1/collection-orders", (route) => route.abort());
+  await waitForTime(IN_THE_THEME);
+  await page.unroute("**/v1/collection-orders");
+  // A server without a connection to Shopify has no order in a theme.
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ status: 501, json: { error: "No connection" } }),
+  );
+  await waitForTime(IN_THE_LIST);
+}, 60_000);
 
 it("changes nothing when the merchant refuses the permission", async () => {
   const shop = await newShop();
