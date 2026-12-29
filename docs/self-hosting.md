@@ -156,13 +156,14 @@ The answer `UPDATE 0` means that nothing changed. The command does nothing when 
 
 **Did Shopify close or freeze the shop?** Shopify can then refuse each question, also the one about the access. The store does not get `no access`, but has the problem that Primrow cannot compare it with Shopify. If the merchant left, use the same command 2 days after the last comparison. Do other stores have the same problem? Then the cause is probably your server and not the shop, so do not use the command.
 
-**Does the command always answer `UPDATE 0` for a closed shop?** Shopify can continue to give access to a closed shop that still has the app. The command then does nothing. There is a way only if no other store uses this app, and if you have a second app in `SHOPIFY_APPS`, because the server deletes stores only while it has an app:
+**Does the command always answer `UPDATE 0` for a closed shop?** Shopify can continue to give access to a closed shop that still has the app. The command then does nothing. There is a way only if no other store uses this app:
 
-1. Remove the app from `SHOPIFY_APPS`, and start the server again. The merchant cannot open the app now.
-2. Wait 3 days, and use the command.
-3. Write the app into `SHOPIFY_APPS` again after the store is deleted, if you still need it.
+1. Remove the app from `SHOPIFY_APPS` in `.env`. Is it the only app? Then save the line with `ENCRYPTION_KEY` in a different place, and remove the two lines. The server does not start with only one of them.
+2. Start the server again with `docker compose up --detach --wait`. It now gets no new access to the shop.
+3. Wait 3 days, and use the command.
+4. Write the same lines into `.env` again, and start the server again. A merchant who opens the app can then stop the deletion.
 
-In all other cases, there is no way yet. Do not remove an app that a different store uses, because this store then gets no changes from Shopify.
+If a different store uses the app, there is no way yet. Do not remove the app then, because this store gets no changes from Shopify without it.
 
 **To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above. If you used the command above, the merchant must also open the app, because the command deleted the access to Shopify. This is also necessary when a closed shop opens again.
 

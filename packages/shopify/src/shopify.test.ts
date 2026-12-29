@@ -968,6 +968,8 @@ it("lets the operator delete a closed store with good tokens after its app left 
   await setTokenEnd(publicApp, 2.9);
   await expect(without.accessToken(installation)).rejects.toThrow("no app registration");
   expect(await deleteAsInGuide(storeId)).toBe(1);
+  // The app is in the settings again, but only an opening gives new access.
+  await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
 });
