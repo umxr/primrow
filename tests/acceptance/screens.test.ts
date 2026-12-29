@@ -2,7 +2,7 @@
 import { setTimeout } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildPages, prepareBusy, startBrowser } from "./browser.ts";
+import { buildPages, clickAsSafari, prepareBusy, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -268,6 +268,16 @@ describe("a collection", () => {
     const focused = () => page.evaluate(() => document.activeElement?.textContent);
     await vi.waitFor(async () => expect(await focused()).toBe("Summer"), WAIT);
     expect((await shop.draft()).rules, "a rule without an action goes away").toEqual([]);
+  });
+
+  it("keeps the place of the keyboard after a click in Safari", async () => {
+    await clickAsSafari(page);
+    await openSummer(await newShop());
+    await ruleOf(COTTON).selectOption("Hide");
+    await button(`Show ${COTTON}`).click();
+    await waitForOrder(...USUAL);
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    await vi.waitFor(async () => expect(await focused()).toBe("Summer"), WAIT);
   });
 
   it("tells the pinned products that no shopper can see now", async () => {

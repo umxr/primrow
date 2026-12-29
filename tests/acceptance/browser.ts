@@ -69,3 +69,13 @@ export async function prepareBusy(page: Page) {
       document.title += " busy";
     });
 }
+
+/** Safari does not give the focus to a button that a person clicks. Run this before the page opens. */
+export const clickAsSafari = (page: Page) =>
+  page.addInitScript(() => {
+    addEventListener("mousedown", (event) => {
+      if (!(event.target as Element).closest("button")) return;
+      event.preventDefault();
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+  });
