@@ -59,5 +59,6 @@ The blocks have no part in the checkout. To count the cart and the orders, Primr
 - **The visit:** the pixel reads the entry `primrow:session` that the blocks keep, and sends nothing without it. A product in the cart makes the visit 30 minutes longer. An order that comes later is not counted. An order is also not counted when the checkout has a different domain from the shop, because the browser does not show the entry there.
 - **What is not counted:** a product that the shopper adds after the payment, because Shopify tells the order only one time. From an order with more than 200 different products, some can be missing, because of the limit for each shopper.
 - **End:** click **Stop the count**, or send `DELETE /v1/order-tracking`. The server removes the pixel and gives the permission back. The present numbers stay.
+- **Two of your apps in one store:** only one of them counts. When you start the count in one app, the server ends it in the other one. See [Move a store to a different app](shopify.md#move-a-store-to-a-different-app).
 
 The server corrects the pixel in approximately 5 minutes when you change `PUBLIC_URL` or delete the key of the theme.

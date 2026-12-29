@@ -22,6 +22,7 @@ import {
 import { markChange, runChanges } from "./changes.ts";
 import { type CollectionOrders, createCollectionOrders } from "./collection-order.ts";
 import { runComparisons } from "./compare.ts";
+import { describeError } from "./errors.ts";
 import { createImports, type ImportStatus } from "./import.ts";
 import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
@@ -591,18 +592,21 @@ export function createShopify({
     return rows;
   }
 
-  /** Gives undefined for a store without an installed app. */
-  async function askFor(storeId: StoreId): Promise<Graphql | undefined> {
-    const [installation] = await findInstallations(storeId);
-    if (!installation) return undefined;
-    return async (query, variables) => {
+  const askAs =
+    (installation: Installation): Graphql =>
+    async (query, variables) => {
       try {
         return await graphql(installation, query, variables);
       } catch (error) {
-        // For this function, it is also a missing answer of Shopify.
+        // For the caller, it is also a missing answer of Shopify.
         throw error instanceof NoAccessError ? new ShopifyError(error.message) : error;
       }
     };
+
+  /** Gives undefined for a store without an installed app. */
+  async function askFor(storeId: StoreId): Promise<Graphql | undefined> {
+    const [installation] = await findInstallations(storeId);
+    return installation && askAs(installation);
   }
 
   const createOrderTracking = (url: string): OrderTracking => ({
@@ -612,11 +616,22 @@ export function createShopify({
     },
     async start(storeId) {
       const ask = await askFor(storeId);
-      return ask ? keepPixel(ask, { keys, storeId, url }) : "off";
+      if (!ask) return "off";
+      const state = await keepPixel(ask, { keys, storeId, url });
+      if (state !== "on") return state;
+      const [, ...others] = await findInstallations(storeId);
+      for (const other of others) {
+        // The pixel is on, and the next comparison tries this again.
+        await removePixel(askAs(other)).catch((error) =>
+          log(`The pixel of a second app of store ${storeId} stays: ${describeError(error)}`),
+        );
+      }
+      return state;
     },
     async stop(storeId) {
-      const ask = await askFor(storeId);
-      if (ask) await removePixel(ask);
+      for (const installation of await findInstallations(storeId)) {
+        await removePixel(askAs(installation));
+      }
     },
   });
 
