@@ -194,6 +194,12 @@ it("tells how many collections of one part are missing, also for a viewer", asyn
   const shop = await newShop();
   const others = Array.from({ length: 6 }, (_, id) => gid("Collection", 100 + id));
   await shop.save({ collections: [SALE], hide: [inside(NEW, ...others)] });
+  expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);
+  const answer = await server.asMerchant(shop.domain, "/v1/people");
+  const { people } = (await answer.json()) as { people: { id: string; isYou: boolean }[] };
+  const init = { method: "PUT", body: JSON.stringify({ role: "viewer" }) };
+  const path = `/v1/people/${people.find(({ isYou }) => !isYou)?.id}`;
+  expect((await server.asMerchant(shop.domain, path, init)).status).toBe(200);
   await open(shop, VIEWER);
   await waitForOrder(LINEN, HAT);
   expect((await texts())[0]).toMatch(
