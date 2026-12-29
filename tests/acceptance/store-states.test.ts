@@ -249,6 +249,32 @@ it("finds a store whose changes do not arrive", { timeout: TEST_MS }, async () =
   await waitUntilGood(late.id);
 });
 
+it("finds a store that Primrow cannot compare in full, also without only its prices", {
+  timeout: TEST_MS,
+}, async () => {
+  const [good, bad] = [await installGoodShop(), await installGoodShop()];
+  // The first look at the prices starts one more import. After it, only a comparison gives a new time.
+  const counts = [good, bad].map(({ shop }) => shop.operations.length);
+  await passTime(5);
+  for (const [index, { shop, isIn }] of [good, bad].entries()) {
+    await waitUntil("the next import", async () => shop.operations.length > (counts[index] ?? 0));
+    await waitUntil("its end", isIn("done"));
+  }
+  const imports = [good, bad].map(({ shop }) => shop.operations.length);
+
+  bad.shop.refusesPrices = true;
+  const { length } = bad.shop.pricePages;
+  await passTime(40);
+  await waitUntil("Shopify refuses the prices", async () => bad.shop.pricePages.length > length);
+  await waitUntilGood(good.id);
+  expect(await lineOf(bad.id)).toMatch(/^problem .*\b4\d min/);
+
+  bad.shop.refusesPrices = false;
+  await passTime(5);
+  await waitUntilGood(bad.id);
+  expect([good, bad].map(({ shop }) => shop.operations.length)).toEqual(imports);
+});
+
 it("gives no alert because the server was stopped", { timeout: TEST_MS }, async () => {
   const store = await installGoodShop();
   await startChecks();
