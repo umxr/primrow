@@ -44,6 +44,7 @@ curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&on
 - **Large shops:** 90 days after the end of a month, the server keeps 100,000 lines with a text for this month. A line has the numbers, or the revenue in one currency, of one text on one day in one market. The most used texts stay, but a text with more than 10,000 lines goes first. The numbers of the removed texts go to the searches without a text, so the totals of the store, of each day and of each market stay correct. The server does this at the start and then each day. A very large month can need more than one run.
 - **Old texts in a report:** a text can stay in one month and go in the next one. A report of both months then shows a number for this text that is too small. To compare the texts of old months, read each month alone. The reports in the app are not longer than 90 days, so they do not have this problem.
 - **Days that are not complete:** `incomplete` is `true` for a day on which the store reached its maximum number of events. The true numbers of this day are higher.
+- **False numbers:** all people can see the public key of your storefront, so a person can send false events. The limits for one day and one address make this difficult, but not impossible. A sign is a text or a day with many searches and no clicks, while Shopify shows no more visitors. Then do not use the numbers of this text or day. A new public key does not help, because the page of the shop shows it too. Primrow never uses the events for the order of the products, so false ones cannot change your search.
 - **Missing shoppers:** the numbers have only the shoppers who permit the analytics. Compare the days with each other, and not with the orders of Shopify.
 
 ## See how much your store uses Primrow
@@ -57,5 +58,6 @@ curl "http://localhost:3000/v1/usage" -H "Authorization: Bearer sk_..."
 - **What counts:** each correct answer of `/v1/search` is in `searches`, of `/v1/collections/{id}/products` in `collections`, and of `/v1/autocomplete` in `suggestions`. The next page of a list, a page with a filter and a page without products count too.
 - **What does not count:** a preview, the draft of the rules, and a request that the server refuses.
 - **All shoppers** are in these numbers, also the ones who do not permit the analytics. So the numbers are higher than the searches of the report. Primrow keeps only the numbers, and nothing about a shopper.
+- **Programs:** all people can see the public key of your storefront, so a search by a program with this key counts too.
 - **Time:** a month is a month in UTC. The server saves the numbers every 10 seconds. When it stops without a warning, the searches of these seconds are missing. It never counts a search two times.
 - **No limit:** these numbers stop nothing. Primrow has no maximum number of searches or products.
