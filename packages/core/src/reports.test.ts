@@ -572,3 +572,25 @@ it("finds a store whose events wait for a count, and not one without new events"
   expect(await findLateReports(pool)).toEqual(new Set());
   expect(await countsOf(quiet)).toEqual([]);
 });
+
+it("gives the connection back with the usual settings", async () => {
+  // The next work of the server uses the same connection.
+  const single = new Pool({ connectionString: database.url, max: 1 });
+  try {
+    await createEvents(single, 10).save(store, { session: randomUUID(), market: "uk" }, [
+      { id: randomUUID(), type: "search", text: "lamp", locale: "en", total: 1 },
+    ]);
+    const settings = async () =>
+      (
+        await single.query(
+          "select name, setting from pg_settings where name in ('enable_nestloop', 'statement_timeout')",
+        )
+      ).rows;
+    const before = await settings();
+    await createReports(single, { log: () => {} }).refresh();
+    expect(await numbersOf()).toHaveLength(1);
+    expect(await settings()).toEqual(before);
+  } finally {
+    await single.end();
+  }
+});

@@ -44,7 +44,7 @@ export const EVENT_DAYS = 90;
 /** The day in UTC, also when the database has a different time zone. */
 export const TODAY = "(now() at time zone 'UTC')::date";
 /** A deletion with more events would hold its locks for a long time. */
-const MAX_DELETED = 10_000;
+export const MAX_DELETED = 10_000;
 
 /** A telephone number has 7 digits or more, of each script, with some signs between them. */
 const LONG_NUMBER = /\p{Nd}(?:[\s\p{P}\p{S}]*\p{Nd}){6}/u;

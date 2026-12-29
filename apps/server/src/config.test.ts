@@ -45,6 +45,15 @@ describe("loadConfig", () => {
     }
   });
 
+  it("limits the events of all stores together also without a setting", () => {
+    const read = (MAX_KEPT_EVENTS?: string) =>
+      loadConfig({ ...valid, MAX_KEPT_EVENTS }).MAX_KEPT_EVENTS;
+    expect([read(), read(""), read("5000000")]).toEqual([20_000_000, 20_000_000, 5_000_000]);
+    for (const wrong of ["0", "9999", "many", "1.5"]) {
+      expect(() => read(wrong)).toThrow("MAX_KEPT_EVENTS");
+    }
+  });
+
   describe("the sign-in without a platform", () => {
     const settings = {
       PUBLIC_URL: "https://search.example.com/",

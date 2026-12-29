@@ -21,6 +21,8 @@ TRUSTED_PROXIES=1
 OPENSEARCH_HEAP=1g
 # For each store. The usual number is for a larger disk. See infra/store/README.md.
 MAX_EVENTS_PER_DAY=20000
+# For all stores together. The oldest events go first, and the reports lose nothing.
+MAX_KEPT_EVENTS=5000000
 POSTGRES_PASSWORD=$password
 COPIES_URL=${COPIES_URL:-}
 COPIES_KEY=${COPIES_KEY:-}

@@ -99,4 +99,4 @@ export const NewEvents = z
   .refine(isOnePlace, NOT_ONE_PLACE)
   .openapi("NewEvents");
 
-export const EVENTS_DESCRIPTION = `The server keeps the events for ${EVENT_DAYS} days. It accepts each content type, because a browser asks for permission before it sends \`application/json\` to a different site.`;
+export const EVENTS_DESCRIPTION = `The server keeps the events for ${EVENT_DAYS} days at most. It accepts each content type, because a browser asks for permission before it sends \`application/json\` to a different site.`;
