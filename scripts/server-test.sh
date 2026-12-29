@@ -272,9 +272,10 @@ echo "create table new_in_second (id int);" >"$migrations/9001_second.sql"
 edit "s/^volumes:/  extra:\\n    build: { dockerfile_inline: 'FROM node:24-slim' }\\n    command: sleep 1d\\n    init: true\\n\\nvolumes:/" compose.yaml
 second="$(publish second)"
 expect "the server has the first version" "$first" "$(version)"
-# This Docker writes which services run while the script saves the data.
+# This Docker writes which services run while the script saves the data. On GitHub, the list had the server
+# one time after its stop, so this waits a moment. A server that did not stop stays in the list.
 real="$(command -v docker)"
-printf '#!/bin/sh\ncase "$*" in *pg_dump*) %s compose ps --services --status running >"%s" </dev/null ;; esac\nexec %s "$@"\n' \
+printf '#!/bin/sh\ncase "$*" in *pg_dump*) sleep 2; %s compose ps --services --status running >"%s" </dev/null ;; esac\nexec %s "$@"\n' \
   "$real" "$place/running" "$real" >"$place/bin/docker"
 chmod +x "$place/bin/docker"
 # The tools of Shopify write into files of the clone.
