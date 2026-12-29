@@ -26,7 +26,13 @@ const stops: (() => Promise<void>)[] = [];
 function startServer() {
   const pool = new Pool({ connectionString: database.url });
   pool.on("error", () => {});
-  const server = createShopify({ pool, webhookPool: pool, apps: [app], encryptionKey });
+  const server = createShopify({
+    pool,
+    webhookPool: pool,
+    apps: [app],
+    encryptionKey,
+    log: () => {},
+  });
   const controller = new AbortController();
   const running = server.runJobs({
     signal: controller.signal,
