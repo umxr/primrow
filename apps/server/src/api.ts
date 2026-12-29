@@ -592,6 +592,10 @@ const PersonAnswer = z
       description: "An owner invited the email address, and no platform knows the person yet",
     }),
     isYou: z.boolean().openapi({ description: "True for the person who asks" }),
+    invitedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to the invitation. The last one invited this person, the one before invited that one, and so on. The IDs stay after the removal of these people. Absent when nobody invited the person, and for an invitation from before the server recorded this",
+    }),
   })
   .openapi("Person");
 /** The largest number that the database accepts. */
@@ -681,6 +685,10 @@ const Key = z
     personId: z.string().optional().openapi({
       description:
         "The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person",
+    }),
+    invitedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to the invitation of this person, as in the list of the people",
     }),
   })
   .openapi("ApiKey");
@@ -2230,7 +2238,9 @@ export function addApi(
       responses: {
         201: { description: "The person", content: content(PersonAnswer) },
         400: failure("The request is not valid"),
-        409: failure("The address is already in the list, or the list is full"),
+        409: failure(
+          "The address is already in the list, the list is full, or too many people led to the invitation of the person who asks",
+        ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
         ...peopleRefusals,

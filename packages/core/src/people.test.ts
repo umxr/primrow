@@ -127,6 +127,34 @@ it("keeps the person of a chain of keys after the keys before it and the person 
     { id: third.id, madeBy: { type: "key", id: second.id }, personId: guest.id },
     { id: fourth.id, madeBy: { type: "key", id: third.id }, personId: guest.id },
   ]);
+  const [ownerId] = guest.invitedBy ?? [];
+  expect((await keys.list(store)).map(({ invitedBy }) => invitedBy)).toEqual([
+    [ownerId],
+    [ownerId],
+  ]);
+  expect(ownerId).toBe(owner.id);
+});
+
+it("keeps all who led to an invitation, also when the invited person comes from the platform", async () => {
+  const store = await newStore();
+  const first = await add(store, "First");
+  const invite = async (email: string, by: Login) =>
+    (await people.invite(store, { email, role: "owner" }, by)).id;
+  const outside = (id: string) => ({ id, isOutsidePlatform: true });
+  const second = await invite("second@example.com", inApp(first));
+  const third = await invite("third@example.com", outside(second));
+  await people.remove(store, second, inApp(first));
+  const fourth = await invite("fourth@example.com", outside(third));
+  await people.remove(store, third, inApp(first));
+  const user = { name: "Fourth", email: "fourth@example.com", ownsAccount: false };
+  await inTransaction(pool, (client) => people.add(store, user, client));
+  expect(await people.list(store)).toEqual([
+    { id: first, name: "First", role: "owner", ...inPlatform },
+    {
+      ...{ id: fourth, name: "Fourth", email: "fourth@example.com", role: "owner" },
+      ...{ signIn: true, isInvited: false, invitedBy: [first, second, third] },
+    },
+  ]);
 });
 
 it("makes one owner and one organization when two people come at the same time", async () => {
