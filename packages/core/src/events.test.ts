@@ -85,7 +85,10 @@ it("refuses the events of a store that does not exist", async () => {
  * Starts the work while the deletion of a store waits in the middle for one event of the store. The
  * deletion already has a lock of the store then.
  */
-async function duringDeletion(work: (store: StoreId) => Promise<unknown>) {
+async function duringDeletion(
+  work: (store: StoreId) => Promise<unknown>,
+  deleteStore: (store: StoreId) => Promise<unknown> = createCatalog(pool).deleteStore,
+) {
   const catalog = createCatalog(pool);
   const deleted = await catalog.createStore({ defaultLocale: "en" });
   await events.save(deleted, newVisit(), [searchFor("hat")]);
@@ -102,14 +105,14 @@ async function duringDeletion(work: (store: StoreId) => Promise<unknown>) {
   try {
     await client.query("begin");
     await client.query("select from event where store_id = $1 for update", [deleted]);
-    const deletion = catalog.deleteStore(deleted);
+    const deletion = deleteStore(deleted);
     await vi.waitFor(() => waiting(1));
     const working = work(deleted);
     // The work waits too, or it ends without a wait.
     await Promise.race([working.catch(() => {}), vi.waitFor(() => waiting(2))]);
     await client.query("commit");
     const [first, second] = await Promise.allSettled([deletion, working]);
-    expect(first).toEqual({ status: "fulfilled", value: undefined });
+    expect(first).toMatchObject({ status: "fulfilled" });
     expect((await catalog.listStores()).map(({ id }) => id)).not.toContain(deleted);
     return second;
   } finally {
@@ -128,6 +131,36 @@ it("does not stop the deletion of a store with a count of the reports", async ()
   const result = await duringDeletion(() => createReports(pool, { log }).refresh());
   expect(result).toEqual({ status: "fulfilled", value: undefined });
   expect(lines).toEqual([]);
+});
+
+it("keeps nothing of a store that an older server deletes during its count, and counts the others", async () => {
+  // This server does not know the lock of the count for one store.
+  const deleteAsBefore = (id: StoreId) =>
+    pool.query(
+      `with locked as materialized (
+         select pg_advisory_xact_lock_shared(hashtextextended('all', 5))
+       ), deleted as (
+         delete from store using locked where id = $1 returning id
+       ) insert into deleted_store select id from deleted`,
+      [id],
+    );
+  const other = await createCatalog(pool).createStore({ defaultLocale: "en" });
+  // The stores with fewer events come first.
+  await events.save(
+    other,
+    newVisit(),
+    Array.from({ length: 9 }, () => searchFor("after")),
+  );
+  const lines: string[] = [];
+  let deleted = "";
+  await duringDeletion((id) => {
+    deleted = id;
+    return createReports(pool, { log: (line) => lines.push(line) }).refresh();
+  }, deleteAsBefore);
+  expect(lines).toEqual([`The server did not count the searches of store ${deleted}: 40P01`]);
+  const counted = "select sum(searches)::int as searches from search_total where store_id = $1";
+  expect((await pool.query(counted, [deleted])).rows).toEqual([{ searches: null }]);
+  expect((await pool.query(counted, [other])).rows).toEqual([{ searches: 1 }]);
 });
 
 it("does not wait for the events of a store during its deletion to delete the old ones", async () => {

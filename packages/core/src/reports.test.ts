@@ -306,31 +306,29 @@ it("stops the count of a store after its time, and counts the others", async () 
   expect(await countsOf(other)).toEqual(["0 hat 3 0 0"]);
 });
 
-it("continues with the other stores after it lost its connection in the middle", async () => {
+it("counts all other stores, and cleans, when the count of one store always ends its connection", async () => {
   const [first, second, third] = [store, await newStore(), await newStore()];
   await save(first, ["hat"]);
-  await save(second, ["slow", "hat"]);
+  await save(second, ["bad", "hat"]);
   await save(third, ["hat", "hat", "hat"]);
-  const accept = await onInsert("slow", "perform pg_sleep(60)");
+  await add("(now() at time zone 'UTC')::date - interval '26 months'", ["ancient"]);
+  const accept = await onInsert("bad", "perform pg_terminate_backend(pg_backend_pid())");
   const lines: string[] = [];
   const reports = createReports(pool, { log: (line) => lines.push(line) });
-  const run = reports.refresh().then(
-    () => "done",
-    () => "lost",
-  );
-  await waitFor(1, "wait_event = 'PgSleep'");
-  await pool.query(
-    "select pg_terminate_backend(pid) from pg_stat_activity where wait_event = 'PgSleep'",
-  );
-  expect(await run).toBe("lost");
-  await accept();
-  expect(lines, "not one line for each store").toEqual([]);
+  try {
+    for (let run = 0; run < 2; run++) await reports.refresh();
+  } finally {
+    await accept();
+  }
   expect(await countsOf(first)).toEqual(["0 hat 1 0 0"]);
-  expect([await countsOf(second), await countsOf(third)]).toEqual([[], []]);
+  expect(await countsOf(second)).toEqual([]);
+  expect(await countsOf(third)).toEqual(["0 hat 3 0 0"]);
+  const line = `The server did not count the searches of store ${second}: 57P01`;
+  expect(lines, "one line for each run").toEqual([line, line]);
 
   await reports.refresh();
   expect(await countsOf(first)).toEqual(["0 hat 1 0 0"]);
-  expect(await countsOf(second)).toEqual(["0 hat 1 0 0", "0 slow 1 0 0"]);
+  expect(await countsOf(second)).toEqual(["0 bad 1 0 0", "0 hat 1 0 0"]);
   expect(await countsOf(third)).toEqual(["0 hat 3 0 0"]);
 });
 
@@ -421,6 +419,90 @@ it("lets the deletion of a store wait only for the count of the same store", asy
   }
   expect(lines).toEqual([]);
   expect(await catalog.listStores()).toEqual([]);
+});
+
+it("does not let the removal of a product wait for a count", async () => {
+  await save(store, ["slow"]);
+  const accept = await onInsert("slow", "perform pg_sleep(2)");
+  try {
+    const counting = createReports(pool).refresh();
+    await waitFor(1, "wait_event = 'PgSleep'");
+    await createCatalog(pool).forStore(store).removeProducts(["1"]);
+    await waitFor(1, "wait_event = 'PgSleep'");
+    await counting;
+  } finally {
+    await accept();
+  }
+  expect(await countsOf(store)).toEqual(["0 slow 1 0 0"]);
+});
+
+it("counts a store also during a removal of its products", async () => {
+  await save(store, ["hat"]);
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await createCatalog(pool).forStore(store, client).removeProducts(["1"]);
+    const counting = createReports(pool).refresh();
+    await Promise.race([counting, waitFor(1, "wait_event_type = 'Lock'")]);
+    await client.query("commit");
+    await counting;
+  } finally {
+    client.release();
+  }
+  expect(await countsOf(store)).toEqual(["0 hat 1 0 0"]);
+});
+
+/** Moves the events of today, and what the server knows about this day, some days back. */
+async function moveBack(storeId: StoreId, days: number) {
+  await pool.query(
+    `update event set at = at - $2 * interval '1 day'
+     where store_id = $1 and at >= (now() at time zone 'UTC')::date::timestamp at time zone 'UTC'`,
+    [storeId, days],
+  );
+  await pool.query(
+    `update event_day set day = day - $2::int, counted_at = counted_at - $2 * interval '1 day'
+     where store_id = $1 and day = (now() at time zone 'UTC')::date`,
+    [storeId, days],
+  );
+}
+
+it("counts each day again that an older server did not mark as counted", async () => {
+  for (const days of [5, 4, 3, 2, 0]) {
+    await save(store, ["hat"]);
+    if (days > 0) await moveBack(store, days);
+  }
+  // The older server counted the last day. It did not count two others, because this store then failed.
+  await add("(now() at time zone 'UTC')::date - 5", ["hat"], { searches: 1 });
+  await add("(now() at time zone 'UTC')::date - 2", ["hat"], { searches: 1 });
+  await add("(now() at time zone 'UTC')::date", ["hat"], { searches: 1 });
+  expect(await findLateReports(pool)).toEqual(new Set([store]));
+  await createReports(pool).refresh();
+  expect(await countsOf(store)).toEqual([0, 2, 3, 4, 5].map((day) => `${day} hat 1 0 0`));
+  expect(await findLateReports(pool)).toEqual(new Set());
+});
+
+it("does not read the earlier days again for a store without new searches", async () => {
+  const events = createEvents(pool, 1000);
+  const visit = { session: randomUUID(), market: "uk" };
+  const saveCart = () =>
+    events.save(store, visit, [{ id: randomUUID(), type: "cart", product: "1", quantity: 1 }]);
+  await saveCart();
+  await moveBack(store, 3);
+  await saveCart();
+  await createReports(pool).refresh();
+  // No server saves such an event. It only shows which days the next count reads.
+  const old = searchFor("old");
+  await events.save(store, visit, [old]);
+  await pool.query("update event set at = at - interval '3 days' where id = $1", [old.id]);
+  await createReports(pool).refresh();
+  const { rows } = await pool.query("select from search_total where text = 'old'");
+  expect(rows).toEqual([]);
+
+  await save(store, ["hat"]);
+  await createReports(pool).refresh();
+  const today = new Date().toISOString().slice(0, 10);
+  const report = await createReports(pool).read(store, { from: today, to: today, limit: 10 });
+  expect([report.total.searches, report.texts.map(({ text }) => text)]).toEqual([1, ["hat"]]);
 });
 
 it("deletes the totals that are too old, also when each count fails", async () => {
