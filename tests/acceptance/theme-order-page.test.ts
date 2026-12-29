@@ -119,6 +119,7 @@ it("asks for the permission, and gives the theme the order until the person turn
   await part().locator("summary").focus();
   await page.keyboard.press("Enter");
   await part().getByText("hidden products").waitFor();
+  await part().getByText("only when your collection pages use the usual product list").waitFor();
   await button(TURN_ON).focus();
   await page.keyboard.press("Enter");
   await told("status", "Your theme shows the order of the published rules");

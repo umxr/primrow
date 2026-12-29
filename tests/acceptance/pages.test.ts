@@ -178,6 +178,45 @@ it("shows the logo outside of Shopify, but only the name in the Shopify admin", 
   expect(await logo().count()).toBe(0);
 });
 
+it("tells only a problem of the system, and what it means for the shop", async () => {
+  const problems = () => page.getByRole("alert").allTextContents();
+  const waitForProblems = (...expected: RegExp[]) =>
+    vi.waitFor(
+      async () =>
+        expect(await problems()).toEqual(expected.map((text) => expect.stringMatching(text))),
+      WAIT,
+    );
+  const noResults = /^The search engine .* Shoppers get no results from Primrow now\./;
+  // This server has a database, but no search engine.
+  await page.goto(server.url);
+  await waitForProblems(noResults);
+
+  let state = { database: "up", search: "up" };
+  await page.route("**/readyz", (route) => {
+    const ready = Object.values(state).every((one) => one === "up");
+    return route.fulfill({ status: ready ? 200 : 503, json: { ready, dependencies: state } });
+  });
+  const isRead = page.waitForResponse("**/readyz");
+  await page.reload();
+  await isRead;
+  await button("Send the link").waitFor();
+  expect(await problems()).toEqual([]);
+  expect(await page.getByText(/database|search engine|system/i).count()).toBe(0);
+
+  state = { database: "down", search: "up" };
+  await page.reload();
+  await waitForProblems(/^The database .* cannot save .* Shoppers can search for one hour at most/);
+  // The search cannot continue without its engine.
+  state = { database: "down", search: "down" };
+  await page.reload();
+  await waitForProblems(noResults, /^The database .* cannot save (?!.*one hour)/);
+
+  await page.unroute("**/readyz");
+  await page.route("**/readyz", (route) => route.abort());
+  await page.reload();
+  await waitForProblems(/^The server does not answer\. .* products of Shopify/);
+});
+
 describe("the sign-in page", () => {
   it("signs a person in with the link of the email, and out again", async () => {
     const { domain, address, change } = await newShop();

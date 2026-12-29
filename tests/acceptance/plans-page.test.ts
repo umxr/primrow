@@ -123,10 +123,12 @@ it("plans a sale with the keyboard, and shows the list as it will be", async () 
   await page.getByText("You see the list of 1 May 2030, 09:00").waitFor();
   expect(await isFocused(when())).toBe(true);
   // Nobody can save a rule without an action.
-  await page.getByText("This plan has no rule yet").waitFor();
+  const next = page.getByText("This plan has no rule yet, and Primrow saves it only with a rule");
+  expect(await next.textContent()).toContain("Then click “Publish”.");
   expect((await shop.draft()).rules).toEqual([usual]);
 
   await ruleOf(HAT).selectOption("Pin");
+  await next.waitFor({ state: "detached" });
   await waitForOrder(HAT, BELT, LINEN);
   // The first rule wins, so the products of the sale are before those of the usual rule.
   await shop.waitForRules(sale, usual);

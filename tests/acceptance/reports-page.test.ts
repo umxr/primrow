@@ -99,7 +99,7 @@ async function newShop(totals: Total[], isWithMarkets = true) {
 async function open({ domain }: Shop, user?: string) {
   await openInShopify(page, server, domain, user);
   await page.getByRole("button", { name: "Reports", exact: true }).click();
-  await page.getByRole("heading", { name: "Searches", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Reports", exact: true }).waitFor();
 }
 const facts = async () => {
   const names = await page.locator("dl.tiles dt").allTextContents();
