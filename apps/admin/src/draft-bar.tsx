@@ -1,22 +1,25 @@
 import { isDecision } from "./decision.ts";
 import { StickyBar } from "./sticky-bar.tsx";
 
-interface DraftBarProps {
+export interface DraftBarProps {
   canEdit: boolean;
   isPublished: boolean;
   canPublish: boolean;
   publish: () => void;
   error: string | undefined;
+  /** When shoppers get a change. See `timeOfChange`. */
+  time: string;
 }
 
 /** Tells if the shoppers have the last changes, and gives them the changes. */
-export function DraftBar({ canEdit, isPublished, canPublish, publish, error }: DraftBarProps) {
+export function DraftBar(props: DraftBarProps) {
+  const { canEdit, isPublished, canPublish, publish, error, time } = props;
   return (
     <StickyBar>
       {error && <p role="alert">{error}</p>}
       <p role="status" className={isPublished ? "" : "note"}>
         {isPublished
-          ? "Published. Shoppers see a change after 10 seconds at most."
+          ? `Published. Shoppers see a change ${time}`
           : canPublish &&
             (canEdit
               ? "Your store has changes that shoppers do not see. “Publish” sends all of them, also those of other people and other lists."

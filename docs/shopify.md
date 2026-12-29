@@ -46,7 +46,7 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 6. Is the store not in your Shopify organization? Then do the steps in [Give the app to a store of a different company](#give-the-app-to-a-store-of-a-different-company) now. If it is in your organization, open the app in the Dev Dashboard and click **Install app**.
 7. Open the app in the Shopify admin. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list does not come back after the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
 
-**After an update of Primrow,** an app can need new permissions, webhooks or theme blocks. This command keeps the client ID, the name and the address, and brings the new permissions and webhooks. If you have no file, or made it with `shopify app config link`, copy its `name`, delete the old file, and use the command of step 2. Then write the `name` into the new file.
+**After an update of Primrow,** an app can need new permissions, webhooks or theme blocks. This command keeps the client ID, the name and the address, and brings the new permissions and webhooks. If you have no file, or made it with `shopify app config link`, write down the name of the app from the Dev Dashboard, and delete the old file. Then use the command of step 2, and write this name into the new file.
 
 ```sh
 node scripts/shopify-app.ts my-shop

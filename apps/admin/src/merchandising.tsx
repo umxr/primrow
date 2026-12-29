@@ -1,11 +1,11 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useAnswer } from "./answer.ts";
-import { DraftBar } from "./draft-bar.tsx";
+import { DraftBar, type DraftBarProps } from "./draft-bar.tsx";
 import { labelOf, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
 import type { CallServer } from "./server.ts";
-import { type AskPermission, ThemeOrder } from "./theme-order.tsx";
+import { type AskPermission, ThemeOrder, useOrder } from "./theme-order.tsx";
 
 interface Collections {
   collections: { id: string; title: string; products: number }[];
@@ -58,6 +58,28 @@ function FindCollection({
         </p>
       )}
     </div>
+  );
+}
+
+interface ListStateProps {
+  callServer: CallServer;
+  askPermission: AskPermission | undefined;
+  onLost: (message: string) => void;
+  bar: Omit<DraftBarProps, "time">;
+  /** The list of a search has none. */
+  collectionId: string | undefined;
+}
+
+/** Tells where the shoppers have the last changes of this list, and when. */
+function ListState({ bar, collectionId, ...others }: ListStateProps) {
+  const theme = useOrder(others.callServer, collectionId, bar.isPublished);
+  return (
+    <>
+      <DraftBar {...bar} time={theme.time} />
+      {collectionId && (
+        <ThemeOrder {...others} canEdit={bar.canEdit} {...{ collectionId, theme }} />
+      )}
+    </>
   );
 }
 
@@ -149,13 +171,13 @@ function Lists({
           onPlan={(plan) => setWanted({ ...shown.wanted, market, plan, pages: 1 })}
           onMore={() => setWanted({ ...shown.wanted, market, pages: shown.wanted.pages + 1 })}
         >
-          <DraftBar {...{ canEdit, isPublished, canPublish, publish, error }} />
-          {"collection" in shown.wanted.list && (
-            <ThemeOrder
-              {...{ callServer, canEdit, askPermission, onLost }}
-              collectionId={shown.wanted.list.collection}
-            />
-          )}
+          <ListState
+            {...{ callServer, askPermission, onLost }}
+            bar={{ canEdit, isPublished, canPublish, publish, error }}
+            collectionId={
+              "collection" in shown.wanted.list ? shown.wanted.list.collection : undefined
+            }
+          />
         </ProductList>
       )}
     </>

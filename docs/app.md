@@ -63,7 +63,7 @@ Do your collection pages show the usual product list of your theme, and not the 
 
 **This click changes your shop immediately,** without **Publish**. The page then has the order of the rules that you published last.
 
-- After each **Publish**, the new order is usually there in less than a minute.
+- After each **Publish**, and after an old version comes back, the new order is usually there in less than a minute.
 - A hidden product stays on the page, in the last place.
 - The order is the same in all markets.
 - When you move a product by hand in Shopify, Primrow puts it back.
@@ -84,7 +84,7 @@ The rule also operates for a product that is sold out later. But a pinned produc
 A rule cannot select the products of a collection, but it can select a tag. In Shopify, give the products of the new collection one tag, such as `new-in`. Then plan the sale:
 
 1. Select the list that must show them first, such as the collection "Sale". The products must be in this list.
-2. Open **Plan a sale**. Write the **Start** and the **End** in the time of your computer. Click **Add the plan**.
+2. Open **Plan a sale**. Write the **Start** and the **End** in the time of your computer. Click **Add the plan**. Primrow saves the plan only after step 3, with its rule.
 3. Go to **Rules for many products**. Select **Boost**, then **Tag**, and write `new-in` exactly as in Shopify. Click **Add**.
 4. Look at the list. It shows the order at the start of the sale. Products that you pinned in **Always** are still before the new collection. To put a new product before them, pin it in this plan.
 5. Click **Publish** before the start.
@@ -158,7 +158,7 @@ To go back to an old version:
 2. Read the message. It tells if you lose changes that nobody published.
 3. Click **Confirm: bring version … back**. Shoppers then get the old version without **Publish**. To stop, click **Keep the rules**.
 
-Primrow keeps 100 versions. A saved draft also uses a number, so the list does not have all numbers. The filters have no history.
+Primrow keeps 100 versions. Each saved change uses a number, but only a publication is in this list. The filters have no history.
 
 ## People and keys
 
@@ -188,5 +188,7 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 - **A product is not in the list.** Look at **Hidden products** and **Pinned, but not in this list**, below the products. In Shopify, the product must be active, in the Online Store, and in the market.
 - **"A different person changed the rules at the same time."** Your last change is not saved. Look at the new list, then make the change again.
 - **The report is empty.** Complete the [first steps](#first-steps). Without the consent in your cookie banner, Primrow does not count a shopper.
+- **"The search engine of Primrow does not operate."** Your theme shows the products of Shopify in that time. Tell the person who operates the server.
+- **"The database of Primrow does not operate."** You cannot save your work. Shoppers can search for one hour at most, so tell the person who operates the server immediately.
 - **"The server does not answer."** Your theme then shows the products of Shopify. Load the page again after some minutes. If the message stays, tell the person who operates the server.
 - **"Your last changes can be lost."** The app does not know if it saved them. Look for your last changes on the page, and make them again if they are not there.

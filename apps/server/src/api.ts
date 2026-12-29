@@ -48,7 +48,7 @@ import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
-import { limitBody } from "./body-limit.ts";
+import { createBodyReader, LARGE_REQUESTS, MAX_SMALL_BODY_BYTES, readBody } from "./body-reader.ts";
 import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import { countLines, EVENTS_DESCRIPTION, NewEvents } from "./events.ts";
@@ -69,6 +69,7 @@ import {
   isUnique,
   problemsOf,
   readJson,
+  refuseTurn,
   wellFormed,
 } from "./http.ts";
 import { isOnePlace, NOT_ONE_PLACE, type Place, placeFields } from "./place.ts";
@@ -99,16 +100,21 @@ const STORE_EVENT_RATE = { perSecond: 100, burst: 2000 };
 /** For one key. The cache of the keys knows the mark before the next attempt. */
 const LIVE_MARK_RATE = { perSecond: 0.1, burst: 1 };
 const RETRY_AFTER_S = 5;
-const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
-const MAX_SMALL_REQUEST_BYTES = 10_000;
-const MAX_EVENTS_REQUEST_BYTES = 50_000;
-const MAX_FILTERS_REQUEST_BYTES = 200_000;
-const MAX_RULES_REQUEST_BYTES = 1_000_000;
+const isLarge = (bytes: number) => bytes > MAX_SMALL_BODY_BYTES;
+/** The body of each other endpoint is small. */
+const MAX_BODY_BYTES = new Map([
+  ["/v1/events", 50_000],
+  // Enough for all rules of one list. The server activates them again for each request.
+  ["/v1/preview/search", 200_000],
+  ["/v1/filters", 200_000],
+  ["/v1/rules/draft", 1_000_000],
+  ["/v1/rules/draft/check", 1_000_000],
+]);
 /** The check of so many rules can need half a second, so a store has one such request at a time. */
 const MAX_LARGE_WAIT_MS = 5000;
-/** Enough for all rules of one list. The server activates them again for each request. */
-const MAX_PREVIEW_REQUEST_BYTES = 200_000;
+/** The large bodies in memory. One store can have only a part, so the others can always save. */
+export const MAX_LARGE_BYTES = { total: 60_000_000, perOwner: 10_000_000 };
 /** Only some merchants examine their draft at the same time. */
 const MAX_DRAFTS = 100;
 const MAX_STORE_FILTERS = 25;
@@ -752,6 +758,8 @@ export function addApi(
   const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   /** A small request does not wait for the large ones. */
   const smallTurns = createTurns({ total: 8, perStore: 4, perClient: 4 }, MAX_LARGE_WAIT_MS);
+  const merchantBodies = createBodyReader(MAX_LARGE_BYTES);
+  const shopperBodies = createBodyReader(MAX_LARGE_BYTES);
   const limitRequests = createRateLimiter(RATE);
   /** The events must not use the requests that the searches need. */
   const limitEventRequests = createRateLimiter(RATE);
@@ -831,27 +839,37 @@ export function addApi(
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
       if (caller.role && !hasRole(caller.role, least)) return refuseRole(c, least);
-      // A client can hold the body until an owner deletes the key or changes the role, or until the
-      // person signs out. Thus the last check comes after the full body.
       const hasBody = ["POST", "PUT"].includes(c.req.method);
-      // The handler tells the client about a broken body.
-      if (hasBody) await c.req.arrayBuffer().catch(() => {});
-      // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
-      const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
+      // Shoppers have their own memory, so they cannot stop the work of a merchant.
+      const body =
+        hasBody &&
+        (await readBody(c, caller.type === "public" ? shopperBodies : merchantBodies, {
+          owner: caller.storeId,
+          maxSize: MAX_BODY_BYTES.get(c.req.path) ?? MAX_SMALL_BODY_BYTES,
+        }));
+      if (body && "refusal" in body) return body.refusal;
       try {
-        if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
-          return c.json({ error: "The key is not valid" }, 401);
+        // A client can hold the body until an owner deletes the key or changes the role, or until the
+        // person signs out. Thus the last check comes after the full body.
+        // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
+        const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
+        try {
+          if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
+            return c.json({ error: "The key is not valid" }, 401);
+          }
+          if (caller.role && hasBody) {
+            const now = await findCaller(c, token, types);
+            if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
+            if (!hasRole(now.role, least)) return refuseRole(c, least);
+          }
+        } catch (error) {
+          return databaseFailed(c, error);
         }
-        if (caller.role && hasBody) {
-          const now = await findCaller(c, token, types);
-          if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
-          if (!hasRole(now.role, least)) return refuseRole(c, least);
-        }
-      } catch (error) {
-        return databaseFailed(c, error);
+        c.set("caller", { ...caller, shopper });
+        return await next();
+      } finally {
+        if (body) body.end();
       }
-      c.set("caller", { ...caller, shopper });
-      return next();
     });
 
   app.openAPIRegistry.registerComponent("securitySchemes", "publicKey", {
@@ -929,14 +947,8 @@ export function addApi(
   /** The rules are the published ones, the draft, or some that nobody saved. */
   type Wanted = Place & { rules?: "draft" | ActiveRules | undefined; at?: string | undefined };
 
-  function refuseTurn(c: Context, { isOwnFault }: NoTurnError, tasks: string) {
-    c.header("Retry-After", String(RETRY_TURN_AFTER_S));
-    return isOwnFault
-      ? c.json({ error: `Too many ${tasks} at the same time` }, 429)
-      : c.json({ error: "The service is busy. Try again later." }, 503);
-  }
   function searchFailed(c: Context, storeId: StoreId, error: unknown) {
-    if (error instanceof NoTurnError) return refuseTurn(c, error, "searches");
+    if (error instanceof NoTurnError) return refuseTurn(c, error.isOwnFault, "searches");
     if (!(error instanceof SearchEngineError)) throw error;
     logFailure(`A search of store ${storeId} failed: ${error.code}`);
     return unavailable(c);
@@ -1080,22 +1092,6 @@ export function addApi(
       engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
   });
 
-  for (const [path, maxSize] of [
-    ["/v1/events", MAX_EVENTS_REQUEST_BYTES],
-    ["/v1/preview/search", MAX_PREVIEW_REQUEST_BYTES],
-    ["/v1/keys", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/filters", MAX_FILTERS_REQUEST_BYTES],
-    ["/v1/rules/draft", MAX_RULES_REQUEST_BYTES],
-    ["/v1/rules/draft/check", MAX_RULES_REQUEST_BYTES],
-    ["/v1/rules/publish", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/rules/versions/:version/restore", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/webhooks", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/people", MAX_SMALL_REQUEST_BYTES],
-    ["/v1/people/:id", MAX_SMALL_REQUEST_BYTES],
-  ] as const) {
-    app.use(path, limitBody(maxSize));
-  }
-
   /** Must be behind `allow`, which reads the body. */
   const takeTurn = (turnsFor: (bytes: number) => Turns | undefined) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
@@ -1108,11 +1104,10 @@ export function addApi(
         return await line.take({ storeId, client }, next);
       } catch (error) {
         if (error instanceof NoTurnError)
-          return refuseTurn(c, error, line === largeTurns ? "large requests" : "requests");
+          return refuseTurn(c, error.isOwnFault, line === largeTurns ? LARGE_REQUESTS : "requests");
         throw error;
       }
     });
-  const isLarge = (bytes: number) => bytes > MAX_SMALL_REQUEST_BYTES;
   /** The full content is in memory until the end, so many small requests also need a line. */
   const takeTurnBySize = takeTurn((bytes) => (isLarge(bytes) ? largeTurns : smallTurns));
 

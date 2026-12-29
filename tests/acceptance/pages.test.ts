@@ -68,6 +68,10 @@ beforeEach(async () => {
   await context.addInitScript(() => {
     if (location.protocol === "http:") localStorage.setItem("primrow-view", "people");
   });
+  // This server has no search engine, and the page tells it on each view.
+  await context.route("**/readyz", (route) =>
+    route.fulfill({ json: { ready: true, dependencies: { database: "up", search: "up" } } }),
+  );
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];
@@ -177,6 +181,80 @@ it("shows the logo outside of Shopify, but only the name in the Shopify admin", 
   await page.getByRole("heading", { level: 1, name: "Primrow" }).waitFor();
   expect(await logo().count()).toBe(0);
 });
+
+it("tells only a problem of the system, and what it means for the shop", async () => {
+  const problems = () => page.getByRole("alert").allTextContents();
+  const waitForProblems = (...expected: RegExp[]) =>
+    vi.waitFor(
+      async () =>
+        expect(await problems()).toEqual(expected.map((text) => expect.stringMatching(text))),
+      WAIT,
+    );
+  const noResults = /^The search engine .* Shoppers get no results from Primrow now\./;
+  // This server has a database, but no search engine.
+  await context.unroute("**/readyz");
+  await page.goto(server.url);
+  await waitForProblems(noResults);
+
+  let state = { database: "up", search: "up" };
+  await page.route("**/readyz", (route) => {
+    const ready = Object.values(state).every((one) => one === "up");
+    return route.fulfill({ status: ready ? 200 : 503, json: { ready, dependencies: state } });
+  });
+  const isRead = page.waitForResponse("**/readyz");
+  await page.reload();
+  await isRead;
+  await button("Send the link").waitFor();
+  expect(await problems()).toEqual([]);
+  expect(await page.getByText(/database|search engine|system/i).count()).toBe(0);
+
+  state = { database: "down", search: "up" };
+  await page.reload();
+  await waitForProblems(/^The database .* cannot save .* Shoppers can search for one hour at most/);
+  // The search cannot continue without its engine.
+  state = { database: "down", search: "down" };
+  await page.reload();
+  await waitForProblems(noResults, /^The database .* cannot save (?!.*one hour)/);
+
+  await page.unroute("**/readyz");
+  await page.route("**/readyz", (route) => route.abort());
+  await page.reload();
+  await waitForProblems(/^The server does not answer\. .* products of Shopify/);
+});
+
+it("takes the message about a problem away when the problem is gone, and then asks no more", async () => {
+  const problems = page.getByRole("alert");
+  await page.clock.install();
+  let requests = 0;
+  let search = "down";
+  await page.route("**/readyz", (route) => {
+    requests++;
+    return route.fulfill({ json: { dependencies: { database: "up", search } } });
+  });
+  await page.goto(server.url);
+  await problems.filter({ hasText: "The search engine" }).waitFor();
+  await page.clock.fastForward(30_000);
+  await vi.waitFor(() => expect(requests).toBe(2), WAIT);
+  await problems.filter({ hasText: "The search engine" }).waitFor();
+  search = "up";
+  // The page must have the second answer before it can wait again.
+  await vi.waitFor(async () => {
+    await page.clock.fastForward(30_000);
+    expect(await problems.count()).toBe(0);
+  }, WAIT);
+  // A page can stay open all day.
+  const asked = requests;
+  for (let times = 0; times < 5; times++) await page.clock.fastForward(60_000);
+  await button("Send the link").waitFor();
+  expect(requests).toBe(asked);
+});
+
+it("tells that the server does not answer also when the answer never comes", async () => {
+  await page.route("**/readyz", () => {});
+  await page.goto(server.url);
+  const told = page.getByRole("alert").filter({ hasText: "The server does not answer." });
+  await told.waitFor({ timeout: 15_000 });
+}, 30_000);
 
 describe("the sign-in page", () => {
   it("signs a person in with the link of the email, and out again", async () => {

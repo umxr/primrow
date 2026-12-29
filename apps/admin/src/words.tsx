@@ -5,6 +5,7 @@ import { DraftBar } from "./draft-bar.tsx";
 import { FileImport } from "./file-import.tsx";
 import { type Draft, describeRedirect, describeSynonym, toTexts } from "./rules.ts";
 import { type CallServer, PageRefusal } from "./server.ts";
+import { useOrder } from "./theme-order.tsx";
 import { REDIRECTS, SYNONYMS } from "./words-file.ts";
 
 /** The limits of the server for one entry. */
@@ -128,6 +129,7 @@ interface WordsProps {
 /** Here a person tells what the words of the shoppers mean. */
 export function Words({ callServer, canEdit, onLost }: WordsProps) {
   const { draft, change, setError, ...bar } = useDraft(callServer, onLost);
+  const { time } = useOrder(callServer, undefined, bar.isPublished);
   if (!draft) return bar.error ? <p role="alert">{bar.error}</p> : <p>Reading the synonyms…</p>;
 
   /** Changes one part of the draft, and keeps all others. */
@@ -165,7 +167,7 @@ export function Words({ callServer, canEdit, onLost }: WordsProps) {
 
   return (
     <>
-      <DraftBar {...{ canEdit, ...bar }} />
+      <DraftBar {...{ canEdit, time, ...bar }} />
       <Entries
         title="Synonyms"
         all={draft.synonyms ?? []}

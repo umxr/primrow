@@ -200,6 +200,6 @@ it("shows nothing when the server cannot make a pixel", async () => {
   const isRead = page.waitForResponse("**/v1/order-tracking");
   await open(shop, undefined, undefined, withoutAddress);
   expect((await isRead).status()).toBe(501);
-  await page.getByRole("heading", { name: "Searches", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Reports", exact: true }).waitFor();
   expect(await page.getByText(TITLE).count()).toBe(0);
 }, 60_000);

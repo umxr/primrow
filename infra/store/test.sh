@@ -50,7 +50,8 @@ server.listen(0, "127.0.0.1", () => writeFileSync(`${folder}/port`, String(serve
 JS
 node "$place/receiver.mjs" "$place/received" &
 receiver=$!
-for _ in $(seq 50); do [ -s "$place/received/port" ] && break; sleep 0.1; done
+# A busy computer of CI needed more than 5 seconds for the start of Node.
+for _ in $(seq 300); do [ -s "$place/received/port" ] && break; kill -0 "$receiver"; sleep 0.1; done
 aws="http://127.0.0.1:$(cat "$place/received/port")"
 
 # `terraform test` cannot see these lines.

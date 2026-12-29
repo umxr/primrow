@@ -23,6 +23,8 @@ export class PageRefusal extends Error {}
 
 /** A different person saved a newer version. */
 export const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;
+/** The server refuses a large request before it reads it, so it cannot tell what is too large. */
+export const isTooLarge = (error: unknown) => error instanceof ServerError && error.status === 413;
 
 /** The server also names the place in the request, such as "redirects.1.url: ". */
 export const withoutPlace = (text: string) =>
@@ -33,6 +35,9 @@ export const withoutPlace = (text: string) =>
  * server tells only the reason when it refuses the content. A save without an answer can also be done.
  */
 export function textOfFailedSave(error: unknown): string {
+  if (isTooLarge(error)) {
+    return "Your change is not saved, because the draft is then too large. All rules, synonyms and redirects together can have 1 MB.";
+  }
   const text = withoutPlace((error as Error).message);
   // An answer that the page cannot read has the status of a success.
   const isServerRefusal =
