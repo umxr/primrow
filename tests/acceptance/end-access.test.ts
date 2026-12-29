@@ -8,6 +8,7 @@ import { type MailServer, startMailServer } from "./mail-server.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { sendMany } from "./requests.ts";
 import type { TimeDriver } from "./shopify-collections.test.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 
@@ -34,6 +35,7 @@ beforeAll(async () => {
   [database, shopify, mail] = [ownDatabase, ownShopify, ownMail];
   const settings = {
     PUBLIC_URL,
+    TRUSTED_PROXIES: "1",
     SMTP_URL: mail.url,
     EMAIL_FROM: "Primrow <primrow@example.com>",
     ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -206,6 +208,21 @@ it("keeps the access of a person to a different store", { timeout: TEST_MS }, as
     gone.domain,
   );
   await signIn(guest);
+});
+
+it("does not count the session of a removed store as a wrong one", {
+  timeout: TEST_MS,
+}, async () => {
+  const gone = await newStore();
+  const { session } = await newStore();
+  expect((await server.uninstall(gone.domain)).status).toBe(200);
+  // Both persons work in the same office. This server never saw their sessions, as after a restart.
+  const office = { "x-forwarded-for": "192.0.2.50" };
+  const read = async (headers: Headers) =>
+    (await send("/v1/keys", { ...headers, ...office }, undefined, other)).status;
+  const statuses = await sendMany(150, () => read(gone.session));
+  expect(new Set(statuses)).toEqual(new Set([403]));
+  expect(await read(session)).toBe(200);
 });
 
 it("gives all of it back when the merchant opens the app again", { timeout: TEST_MS }, async () => {
