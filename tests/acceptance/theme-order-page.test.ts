@@ -258,7 +258,8 @@ it("promises no time for the theme after the permission is gone, also before the
 
   await shop.open();
   await published(NOT_IN_THE_THEME);
-  await show("on");
+  await told("alert", "Primrow has no permission");
+  expect(await part().getByText("Your theme shows the order").count()).toBe(0);
   expect(await part().getByText("less than a minute").count()).toBe(0);
   await page.getByRole("button", { name: /^Winter/ }).click();
   await page.getByRole("heading", { name: /^Winter/ }).waitFor();
@@ -357,7 +358,7 @@ it("ends the order also when the merchant refuses the permission", async () => {
   await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
   await shop.permit(false);
   await shop.open(() => false);
-  await show("on");
+  await told("alert", "Primrow has no permission");
   await button(TURN_OFF).click();
   await told("alert", "gives the old order back when it has the permission");
   await part().getByText("Order in your Shopify theme: problem").waitFor(IN_TIME);

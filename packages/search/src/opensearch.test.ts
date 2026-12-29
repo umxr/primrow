@@ -80,14 +80,14 @@ describe("with a false engine", () => {
       setTimeout(() => {
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ hits: { total: { value: 0 }, hits: [] } }));
-      }, 800);
+      }, 600);
     }, 1000);
     const start = performance.now();
     const query = { text: "shrit", locale: "en", market: "uk", limit: 1 };
     const search = engine.search(randomUUID() as StoreId, query);
     await expect(search).rejects.toMatchObject({ name: "SearchEngineError" });
-    // With a time for each of the two requests, the answer comes after 1.8 seconds.
-    expect(performance.now() - start).toBeLessThan(1600);
+    // With a time for each of the two requests, the answer comes after 1.6 seconds.
+    expect(performance.now() - start).toBeLessThan(1500);
     expect(requests).toBe(2);
   });
 

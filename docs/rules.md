@@ -107,7 +107,7 @@ When the second cell is empty, the texts mean the same. With a text in both cell
 - The page first shows how many entries are new, how many exist already, and each row with an error. Nothing changes until you select the button.
 - You can add only the good rows. Then correct the other rows and select the file again: the entries that exist already do not come two times.
 - A file only adds entries to the draft. It does not change or remove entries, and shoppers see nothing before you publish.
-- A file can have 1 MB and 1,000 entries, and each list of a store can have 1,000 entries.
+- A file can have 1,000 entries, and each list of a store can have 1,000 entries. When the page tells that a file is too large, divide it into smaller files. This occurs at 1 MB, or a little before.
 - Outside of the Shopify admin, you can also download your present lists in this format.
 
 A program can do the same check. Send new entries to `POST /v1/rules/draft/check`, with `synonyms`, `redirects` or both. For each entry, the answer has the `state` `new`, `known` or `refused`, and the reason in `error`. The server saves nothing. `version` is the draft that it compared the entries with, so send it as `basedOn` when you save.
