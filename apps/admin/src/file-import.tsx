@@ -1,10 +1,11 @@
 import { type ChangeEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
-import { type CallServer, withoutPlace } from "./server.ts";
+import { type CallServer, isTooLarge, withoutPlace } from "./server.ts";
 import { type FileFormat, type FileRow, readRows, writeRows } from "./words-file.ts";
 
 /** The server accepts a request of this size. */
 const MAX_BYTES = 1_000_000;
+const TOO_LARGE = "The file is too large. It can have 1 MB and 1,000 entries.";
 
 /** The site around a frame can block a download, and the page cannot find out. */
 const IS_ALONE = window.top === window;
@@ -80,7 +81,7 @@ export function FileImport<T>(props: FileImportProps<T>) {
         if (!isNewest) return;
         // The numbers are from before the last change.
         setResult(undefined);
-        setError(withoutPlace(error.message));
+        setError(isTooLarge(error) ? TOO_LARGE : withoutPlace(error.message));
       },
     );
     return () => {
@@ -101,7 +102,7 @@ export function FileImport<T>(props: FileImportProps<T>) {
     input.value = "";
     show(undefined);
     try {
-      if (selected.size > MAX_BYTES) throw new Error("The file is too large. It can have 1 MB.");
+      if (selected.size > MAX_BYTES) throw new Error(TOO_LARGE);
       const bytes = await selected.arrayBuffer().catch(() => {
         throw new Error("The browser cannot read this file. Select it again.");
       });

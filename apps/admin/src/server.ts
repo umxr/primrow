@@ -23,6 +23,8 @@ export class PageRefusal extends Error {}
 
 /** A different person saved a newer version. */
 export const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;
+/** The server refuses a large request before it reads it, so it cannot tell what is too large. */
+export const isTooLarge = (error: unknown) => error instanceof ServerError && error.status === 413;
 
 /** The server also names the place in the request, such as "redirects.1.url: ". */
 export const withoutPlace = (text: string) =>
