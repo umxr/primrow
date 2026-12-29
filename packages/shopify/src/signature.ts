@@ -28,6 +28,7 @@ export class WrongSignatureError extends InvalidWebhookError {
 
 const CLOCK_DIFFERENCE_S = 10;
 const COMPACT_JWS = /^(([\w-]+)\.([\w-]+))\.([\w-]+)$/;
+const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const SHOP_ORIGIN = /^https:\/\/([a-z0-9][a-z0-9-]*\.myshopify\.com)$/;
 
 function isSignature(
@@ -93,6 +94,16 @@ export interface Webhook {
   payload: Record<string, unknown>;
 }
 
+/**
+ * The shop in the header of a webhook, which Shopify does not sign. Use it only to select the secrets
+ * that come first.
+ */
+export function claimedShopOf(headers: Headers): string | undefined {
+  const shop = headers.get("x-shopify-shop-domain")?.toLowerCase() ?? "";
+  return SHOP_DOMAIN.test(shop) ? shop : undefined;
+}
+
+/** Each wrong secret needs one calculation with the full body, so the sequence is important. */
 export function verifyWebhook(
   headers: Headers,
   body: Uint8Array,

@@ -12,7 +12,7 @@ const MAX_WRONG = 1000;
 /** For what this process does not know, so that random API keys cannot fill the database. */
 const NEW_KEYS = { perSecond: 200, burst: 400 };
 /** For one client, so that it cannot use up the limit of all. */
-const WRONG_KEYS = { perSecond: 10, burst: 100 };
+export const WRONG_KEYS = { perSecond: 10, burst: 100 };
 
 /** Nobody knows the value now. */
 export class CheckError extends Error {

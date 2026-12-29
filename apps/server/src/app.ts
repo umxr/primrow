@@ -4,6 +4,7 @@ import { type Shopify, ShopifyError } from "@primrow/shopify";
 import { HTTPException } from "hono/http-exception";
 import { type ApiDependencies, addApi } from "./api.ts";
 import { refuseInput } from "./http.ts";
+import { createSessionLimit } from "./session-limit.ts";
 import { addEmbeddedPage, addShopifyRoutes, shopifyLogin } from "./shopify.ts";
 import { addSignInRoutes, type SignInDependencies, sessionLogin } from "./sign-in.ts";
 
@@ -138,16 +139,17 @@ export function createApp({
     return c.json({ ready, dependencies: Object.fromEntries(entries) }, ready ? 200 : 503);
   });
 
+  const sessionLimit = createSessionLimit(trustedProxies);
   if (shopify) addShopifyRoutes(app, shopify, { trustedProxies, log });
   if (signIn) {
     const nameStores: SignInDependencies["nameStores"] = async (ids) =>
       shopify?.nameStores(ids) ?? new Map();
-    addSignInRoutes(app, { ...signIn, nameStores, trustedProxies, log });
+    addSignInRoutes(app, { ...signIn, sessionLimit, nameStores, trustedProxies, log });
   }
   if (api) {
     const logins = [
       ...(shopify ? [shopifyLogin(shopify)] : []),
-      ...(signIn ? [sessionLogin(signIn)] : []),
+      ...(signIn ? [sessionLogin({ ...signIn, sessionLimit })] : []),
     ];
     addApi(app, { ...api, logins, log });
   }

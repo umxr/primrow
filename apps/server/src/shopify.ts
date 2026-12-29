@@ -21,8 +21,9 @@ const MAX_WEBHOOK_BYTES = 1024 * 1024;
 /** All webhooks together. The signature is of the full body, so the server must read it first. */
 export const MAX_WEBHOOKS_BYTES = 40 * MAX_WEBHOOK_BYTES;
 /**
- * For one client, because each wrong signature needs one calculation for each app. It does not count
- * the correct webhooks: many stores share the addresses of Shopify.
+ * For one client, because each wrong signature needs one calculation for each app. All shops share the
+ * addresses of Shopify, also those of the apps of other companies. Thus this never refuses a webhook
+ * with the correct signature of an app that is on its shop.
  */
 const WRONG_SIGNATURES = { perSecond: 10, burst: 100 };
 
@@ -189,23 +190,34 @@ export function addShopifyRoutes(
   // Not in the API description, because only Shopify can sign a request to this route.
   app.post("/shopify/webhooks", async (c) => {
     const client = clientOfRequest(c, trustedProxies);
-    const waitS = client === undefined ? 0 : limitWrongSignatures.waitS(client);
-    if (waitS > 0) {
+    const readWaitS = () => (client === undefined ? 0 : limitWrongSignatures.waitS(client));
+    const refuse = (waitS: number) => {
       c.header("Retry-After", String(Math.ceil(waitS)));
       return c.json({ error: "Too many webhooks with a wrong signature" }, 429);
-    }
+    };
+    const first = await shopify.findWebhookApps(c.req.raw.headers);
+    const earlyWaitS = readWaitS();
+    if (first.length === 0 && earlyWaitS > 0) return refuse(earlyWaitS);
     // Shopify sends a refused webhook again.
     const read = await readBody(c, webhooks, { owner: "", maxSize: MAX_WEBHOOK_BYTES });
     if ("refusal" in read) return read.refusal;
+    let waitS = 0;
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
-      const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);
+      // Many can arrive together, so look again immediately before the calculations.
+      waitS = readWaitS();
+      const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body, {
+        first,
+        onlyFirst: waitS > 0,
+      });
       // The webhooks for products and collections have no ID of the shop, and there are very many.
       if (shopId) log(`Shopify webhook ${topic} for shop ${shopId}`);
       return c.body(null, 200);
     } catch (error) {
       if (!(error instanceof InvalidWebhookError)) throw error;
       if (error instanceof WrongSignatureError && client !== undefined) {
+        // It can be correct for an app that is not on this shop. Shopify then sends it again.
+        if (waitS > 0) return refuse(waitS);
         limitWrongSignatures(client);
       }
       return c.json({ error: error.message }, 401);
