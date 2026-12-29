@@ -12,6 +12,7 @@ const KEY = `pk_${"a".repeat(32)}`;
 interface Answer {
   status?: number;
   total?: number;
+  /** `Infinity` is a server that never answers. */
   delay?: number;
 }
 const FAST: Answer = {};
@@ -32,6 +33,7 @@ async function warm(answerOf: (request: number) => Answer, environment = {}) {
     requests.push({ url: new URL(request.url ?? "", "http://primrow"), answer });
     const { status = 200, total = 3, delay = 0 } = answer;
     const products = Array.from({ length: total }, (_, id) => ({ id: `${id}` }));
+    if (delay === Number.POSITIVE_INFINITY) return;
     setTimeout(() => {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify({ total, products }));
@@ -42,6 +44,8 @@ async function warm(answerOf: (request: number) => Answer, environment = {}) {
   const start = performance.now();
   const { stdout } = await promisify(execFile)(process.execPath, [WARM, address], {
     env: { PATH: process.env.PATH, VITE_PRIMROW_KEY: KEY, ...environment },
+    // The script must stop itself before this.
+    timeout: 10_000,
   });
   return { requests, stdout, ms: performance.now() - start };
 }
@@ -64,10 +68,15 @@ it("searches until the answers have products and are fast", async () => {
   }
   const { requests } = await warm(() => FAST);
   expect(requests.every(({ url }) => url.searchParams.get("key") === KEY)).toBe(true);
+  // The search page also counts the filters, and that is more work for the engine.
+  const searches = requests.filter(({ url }) => url.pathname === "/v1/search");
+  for (const { url } of searches) {
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ count: "store", limit: "24" });
+  }
 });
 
 it("opens the demo also when the search stays slow or is away", async () => {
-  for (const answer of [{ status: 503 }, { delay: 600 }]) {
+  for (const answer of [{ status: 503 }, { delay: 600 }, { delay: Number.POSITIVE_INFINITY }]) {
     const { stdout, ms } = await warm(() => answer, { WARM_SECONDS: "2" });
     expect(ms).toBeLessThan(6000);
     expect(stdout).toContain("still slow");
