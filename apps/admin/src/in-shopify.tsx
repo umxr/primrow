@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FirstSteps } from "./first-steps.tsx";
+import { HelpLink } from "./help.tsx";
 import { type AppBridge, type CallServer, callFromShopify, readSession } from "./server.ts";
 import { Store } from "./store.tsx";
 
@@ -39,7 +40,15 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
   }, [callServer]);
 
   if (!result) return <p>Connecting your store…</p>;
-  if ("error" in result) return <p role="alert">Primrow is not connected. {result.error}</p>;
+  if ("error" in result)
+    return (
+      <>
+        <p role="alert">Primrow is not connected. {result.error}</p>
+        <p>
+          <HelpLink about="Connect a store" part="shopify/#use-your-own-app" />
+        </p>
+      </>
+    );
   const { shop, needsSteps } = result;
   return (
     <>
