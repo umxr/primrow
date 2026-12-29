@@ -200,7 +200,7 @@ repeat(60, "delete the old events", events.forgetOld);
 repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
 );
-repeat(10, "count the searches", createReports(eventDatabase).refresh);
+repeat(10, "count the searches", createReports(eventDatabase, { log }).refresh);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;
