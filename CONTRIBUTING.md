@@ -52,6 +52,13 @@ pnpm dev            # server on port 3000, admin on port 5173
 | `pnpm ci:local` | All CI jobs but `speed`, at the same time      |
 | `pnpm format`   | Correct the format of all files                |
 
+GitHub also runs the tests of the shopper pages in WebKit, the engine of Safari and of each browser on an iPhone. To run them on your computer, download WebKit one time:
+
+```sh
+pnpm exec playwright-core install webkit
+pnpm test:safari
+```
+
 GitHub runs all of CI on each pull request. Before each push, a hook runs only lint and the type checks. Two of the tests are about the search itself:
 
 - **Speed:** the 95th percentile of each type of request must be 50 ms or less on the server.

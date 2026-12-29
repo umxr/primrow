@@ -12,7 +12,7 @@ import {
   type Product,
   type StoreId,
 } from "../../packages/core/src/index.ts";
-import { startBrowser } from "./browser.ts";
+import { isSafari, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -222,7 +222,8 @@ it("shows the products of a search, with the prices of the country", async () =>
 
   theme.country = "CH";
   await go("/search?q=linen");
-  await page.getByText(/^1.234\.50\s€$/).waitFor();
+  // Safari writes the currency first.
+  await page.getByText(/^(1.234\.50\s€|€\s1.234\.50)$/).waitFor();
 });
 
 it("shows a collection in the order of the merchant, and sorts it", async () => {
@@ -620,7 +621,9 @@ it("shows the full focus frame of each value while the list scrolls", async () =
       const all = list.getBoundingClientRect();
       return Math.min(own.top - all.top, all.bottom - own.bottom);
     });
-  for (const key of ["Tab", "Shift+Tab"]) {
+  // On a Mac, Safari goes to a checkbox only with the Option key.
+  const tab = isSafari && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+  for (const key of [tab, `Shift+${tab}`]) {
     for (let step = 1; step < count; step++) {
       await page.keyboard.press(key);
       expect(await readSpace(), `${key} ${step}`).toBeGreaterThanOrEqual(5);
@@ -702,7 +705,7 @@ it("does not make the page wider than the screen in a theme with its own spaces"
   // Some languages have long names for the sort orders. A theme can also draw its own arrow in a list.
   theme.layout = usual.layout.replace(
     "</head>",
-    "<style>select { padding-right: 32px; }</style></head>",
+    "<style>select { appearance: none; padding-right: 32px; }</style></head>",
   );
   await page.setViewportSize({ width: 320, height: 700 });
   await go("/search?q=linen");
@@ -1508,7 +1511,8 @@ it("shows the new list after a press that is not a click", async () => {
   await pause(600);
   expect(await options().count()).toBe(0);
 
-  // A finger moves the list or the page.
+  // A finger moves the list or the page. Only Chrome lets a test hold a finger on the page.
+  if (isSafari) return;
   const touch = await context.newCDPSession(page);
   const send = (type: "touchStart" | "touchMove" | "touchEnd", y = 0) =>
     touch.send("Input.dispatchTouchEvent", {
