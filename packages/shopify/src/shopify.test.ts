@@ -1245,15 +1245,15 @@ it("uses the time of the last uninstall, and keeps the time of the deletion", as
   const uninstall = (seconds: number) =>
     sendWebhook(publicApp, "app/uninstalled", new Date(Date.now() - seconds * 1000));
   await uninstall(40);
-  const planned = await daysToDeletion();
+  await passDays(1);
   await uninstall(10);
-  expect(await daysToDeletion()).toBeCloseTo(planned, 4);
+  expect(await daysToDeletion()).toBeCloseTo(6, 1);
   // An older message comes again, and changes nothing.
   await uninstall(40);
   shopify.tokenFailures = [400];
   await expect(server.openApp(tokenFrom(20))).rejects.toThrow(InvalidIdTokenError);
   expect(await isClosed()).toBe(true);
-  await deleteAfter(7);
+  await deleteAfter(6);
   expect(await storesOfShop()).toEqual([]);
 });
 
