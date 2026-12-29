@@ -1104,7 +1104,10 @@ export interface paths {
                             id: string;
                             /** @description Only the answer to a new key contains a secret key */
                             key: string;
+                            madeBy?: components["schemas"]["RuleAuthor"] & unknown;
                             name: string;
+                            /** @description The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person */
+                            personId?: string;
                             /**
                              * @description A public key can only search. A secret key can also change the keys
                              * @enum {string}
@@ -2033,7 +2036,7 @@ export interface paths {
         };
         /**
          * Read what the shoppers search, and what each search brings
-         * @description The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for 25 months. An order goes to the last click on the same product in the same visit, and to the day of its search. `texts` does not have the texts that can contain personal data, but `total` and `days` count them.
+         * @description The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for 25 months. An order goes to the last click on the same product in the same visit, and to the day of its search. `texts` does not have the texts that can contain personal data, but `total` and `days` count them. For days that are more than 90 days old, the numbers of a text can be too small, because the server then removes texts with few uses, and a text with very many lines.
          */
         get: {
             parameters: {
@@ -3281,7 +3284,10 @@ export interface components {
             id: string;
             /** @description Only the answer to a new key contains a secret key */
             key?: string;
+            madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             name: string;
+            /** @description The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person */
+            personId?: string;
             /**
              * @description A public key can only search. A secret key can also change the keys
              * @enum {string}
@@ -3488,7 +3494,10 @@ export interface components {
                 /** @enum {string} */
                 type: "cart";
             } | {
-                /** @example GBP */
+                /**
+                 * @description The code of ISO 4217. Primrow keeps an order in a currency that it does not know as "XXX"
+                 * @example GBP
+                 */
                 currency: string;
                 /**
                  * Format: uuid

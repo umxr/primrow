@@ -1,4 +1,5 @@
 import { type MouseEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type Author, nameOfAuthor } from "./authors.ts";
 import { describeChanges, type RuleSet } from "./changes.ts";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { Person } from "./people.tsx";
@@ -8,10 +9,6 @@ import { type KeptOrders, readKeptOrders, timeOfChange } from "./theme-order.tsx
 import { timeOf } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
-interface Author {
-  type: "person" | "key";
-  id: string;
-}
 interface Version {
   version: number;
   publishedAt: string;
@@ -128,14 +125,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
       .catch((error: Error) => setError(error.message));
   }, [load]);
 
-  function nameOf({ type, id }: Author) {
-    if (type === "person") {
-      if (!people) return "a person";
-      return people.find((person) => person.id === id)?.name ?? "a person without access now";
-    }
-    const key = keys?.find((key) => key.id === id);
-    return key ? `the key “${key.name}”` : "a deleted key";
-  }
+  const nameOf = (author: Author) => nameOfAuthor(author, people, keys);
 
   /** The button with the focus goes away with its version. */
   function isGone(version: number, all: Version[] | undefined) {

@@ -9,6 +9,7 @@ import {
   createPeople,
   inTransaction,
   type Keys,
+  type Login,
   migrate,
   NotOwnerError,
   type People,
@@ -107,6 +108,25 @@ it("makes a request that an owner held do nothing after the owner lost the role"
   for (const wrong of ["not an ID", "\0", ""]) {
     expect(await people.change(store, wrong, { role: "editor" }, inApp(second))).toBeUndefined();
   }
+});
+
+it("keeps the person of a chain of keys after the keys before it and the person are gone", async () => {
+  const store = await newStore();
+  const owner = inApp(await add(store, "First"));
+  const guest = await people.invite(store, { email: "guest@example.com", role: "owner" }, owner);
+  const create = (name: string, madeBy: { key: string } | { person: Login }) =>
+    keys.create(store, { type: "secret", name, madeBy });
+  const first = await create("First", { person: { id: guest.id, isOutsidePlatform: true } });
+  const second = await create("Second", { key: first.id });
+  await keys.remove(store, first.id);
+  const third = await create("Third", { key: second.id });
+  await keys.remove(store, second.id);
+  expect(await people.remove(store, guest.id, owner)).toBe(true);
+  const fourth = await create("Fourth", { key: third.id });
+  expect(await keys.list(store)).toMatchObject([
+    { id: third.id, madeBy: { type: "key", id: second.id }, personId: guest.id },
+    { id: fourth.id, madeBy: { type: "key", id: third.id }, personId: guest.id },
+  ]);
 });
 
 it("makes one owner and one organization when two people come at the same time", async () => {

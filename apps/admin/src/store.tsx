@@ -3,7 +3,7 @@ import { useFilters } from "./filters.ts";
 import { Filters } from "./filters-page.tsx";
 import { HelpLink } from "./help.tsx";
 import { History } from "./history.tsx";
-import { ApiKeys } from "./keys.tsx";
+import { type ApiKey, ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person, type Role } from "./people.tsx";
 import { Reports } from "./reports.tsx";
@@ -62,6 +62,11 @@ interface StoreProps {
 export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps) {
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
+  const [keys, setKeys] = useState<ApiKey[]>([]);
+  /** Counts the keys that this page made or deleted. */
+  const keyChanges = useRef(0);
+  /** The number of the last request for the keys, and of the request that gave the present list. */
+  const keyReads = useRef({ last: 0, used: 0 });
   const [error, setError] = useState<string>();
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
@@ -75,6 +80,25 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   useEffect(() => {
     readPeople().catch((error: Error) => setError(error.message));
   }, [readPeople]);
+
+  const readKeys = useCallback(async () => {
+    for (;;) {
+      const before = keyChanges.current;
+      const read = ++keyReads.current.last;
+      const { keys } = await callServer<{ keys: ApiKey[] }>("GET", "/v1/keys");
+      // The page has a newer list.
+      if (read < keyReads.current.used) return;
+      // Else a list from before a change takes this change back on the page.
+      if (keyChanges.current === before) {
+        keyReads.current.used = read;
+        return setKeys(keys);
+      }
+    }
+  }, [callServer]);
+  const changeKeys = useCallback((change: (keys: ApiKey[]) => ApiKey[]) => {
+    keyChanges.current++;
+    setKeys(change);
+  }, []);
 
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
@@ -135,11 +159,14 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
       {view === "people" && (
         <>
           {people ? (
-            <People {...{ callServer, people, isOwner, hasSignIn }} onChange={readPeople} />
+            <People
+              {...{ callServer, people, isOwner, hasSignIn, keys, readKeys }}
+              onChange={readPeople}
+            />
           ) : (
             !error && <p>Reading the people…</p>
           )}
-          <ApiKeys {...{ callServer, isOwner }} />
+          <ApiKeys {...{ callServer, isOwner, people, keys, readKeys, changeKeys }} />
         </>
       )}
     </>

@@ -367,6 +367,11 @@ it("tells what the shopper pays, also with a discount for the full order", async
     ["1", 80, "GBP"],
     ["2", 20, "GBP"],
   ]);
+  const nothing = { currencyCode: null, subtotalPrice: null };
+  expect(await told((page) => page.order(two, nothing)), "no currency").toEqual([
+    ["1", 80, "XXX"],
+    ["2", 20, "XXX"],
+  ]);
   const variant = { product: { id: "1" }, price: amount(50) };
   const lineItems = [{ variant, quantity: 2 }];
   const more = { lineItems, subtotalPrice: amount(75) };
