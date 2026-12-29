@@ -1,7 +1,7 @@
 // UMA-315: the theme tells Primrow the searches and the clicks, but only while the shopper permits it.
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { startBrowser } from "./browser.ts";
+import { isSafari, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -371,26 +371,30 @@ it("tells only the clicks that open a product, also with a card of the theme", a
   expect((await lines()).map(({ type }) => type)).toEqual(["search", "click"]);
 });
 
-it("tells one click for each product that the shopper opens in a new tab", async () => {
-  await addShopify(true);
-  await search("linen");
-  await waitForLines(1);
-  // The menu of the right button can also copy the link.
-  await product("Linen shirt").click({ button: "right" });
-  await page.keyboard.press("Escape");
-  await product("Linen shirt").click({ button: "middle" });
-  await page.getByLabel("Search").fill("wool");
-  const hat = page.getByRole("option").first().getByRole("link");
-  await hat.click({ button: "right" });
-  await hat.click({ button: "middle" });
-  await waitForLines(4);
-  await pause();
-  const clicks = (await lines()).filter(({ type }) => type === "click");
-  expect(clicks.map(({ product_id }) => product_id)).toEqual([
-    gid("Product", 1),
-    gid("Product", 4),
-  ]);
-});
+// The middle button of the WebKit of the tests opens the link in the same tab, also without Primrow.
+it.skipIf(isSafari)(
+  "tells one click for each product that the shopper opens in a new tab",
+  async () => {
+    await addShopify(true);
+    await search("linen");
+    await waitForLines(1);
+    // The menu of the right button can also copy the link.
+    await product("Linen shirt").click({ button: "right" });
+    await page.keyboard.press("Escape");
+    await product("Linen shirt").click({ button: "middle" });
+    await page.getByLabel("Search").fill("wool");
+    const hat = page.getByRole("option").first().getByRole("link");
+    await hat.click({ button: "right" });
+    await hat.click({ button: "middle" });
+    await waitForLines(4);
+    await pause();
+    const clicks = (await lines()).filter(({ type }) => type === "click");
+    expect(clicks.map(({ product_id }) => product_id)).toEqual([
+      gid("Product", 1),
+      gid("Product", 4),
+    ]);
+  },
+);
 
 it("does not tell a search with a filter, a redirect or a collection", async () => {
   await addShopify(true);

@@ -4,14 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { type Browser, chromium, type Page } from "playwright-core";
+import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import type { PrimrowServer } from "./primrow-server.ts";
 
+/** Safari has the engine WebKit, as each browser on an iPhone. See CONTRIBUTING.md. */
+export const isSafari = process.env.TEST_BROWSER === "webkit";
+
 /** Uses the Chrome of this computer, so that the tests download no browser. */
-export const startBrowser = (): Promise<Browser> =>
-  chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" },
-  );
+export function startBrowser(): Promise<Browser> {
+  if (isSafari) return webkit.launch();
+  const path = process.env.CHROME_PATH;
+  return chromium.launch(path ? { executablePath: path } : { channel: "chrome" });
+}
 
 /** Builds the pages in a new folder. */
 export async function buildPages() {

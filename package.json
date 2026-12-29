@@ -15,6 +15,7 @@
     "format": "biome check --write .",
     "typecheck": "pnpm -r typecheck && tsc -p extensions && tsc -p tests",
     "test": "./scripts/start-docker.sh && vitest run ${TEST_PART:+--shard=$TEST_PART}",
+    "test:safari": "TEST_BROWSER=webkit pnpm test acceptance/theme acceptance/demo.test acceptance/hydrogen acceptance/site.test",
     "build": "pnpm -r build",
     "check": "./scripts/check.sh",
     "speed": "./scripts/start-docker.sh && node tests/speed/speed.ts",
