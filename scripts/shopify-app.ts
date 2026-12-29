@@ -13,7 +13,7 @@ function stop(reason: string): never {
 }
 
 /** Each of these keys is one time in the file, at the start of a line. */
-const lineOf = (key: string) => new RegExp(`^${key}[ \\t]*=[ \\t]*(.*)$`, "m");
+const lineOf = (key: string) => new RegExp(`^${key}[ \\t]*=[ \\t]*(.+)$`, "m");
 const read = (text: string, key: string) =>
   lineOf(key).exec(text)?.[1] ?? stop(`The file has no ${key}`);
 const readText = (text: string, key: string) =>
@@ -25,7 +25,10 @@ function originOf(address: string): string {
     stop("The address must start with https:// and have no path");
   }
   // Shopify refuses these addresses in `allowed_sources`.
-  if (!/\.[a-z][a-z\d-]*$/.test(url.hostname)) stop("The address must have a domain name");
+  const isDomain = /^[a-z\d.-]+\.[a-z][a-z\d-]*$/.test(url.hostname);
+  if (!isDomain || /\.(localhost|myshopify\.com)$/.test(url.hostname)) {
+    stop("The address must have the domain name of your server");
+  }
   return url.origin;
 }
 

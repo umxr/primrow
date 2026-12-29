@@ -23,7 +23,7 @@ After the import, the catalog follows each change on Shopify:
 
 ## Use your own app
 
-Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli). In these steps, `my-shop` is a name that only you see, and `https://search.example.com` is the address of your server. It must have a domain name, because Shopify refuses an IP address.
+Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli). In these steps, `my-shop` is a name that only you see, and `https://search.example.com` is the address of your server. It must be the same as `PUBLIC_URL` of the server, because the theme blocks use that address. It must have a domain name, because Shopify refuses an IP address.
 
 **Is the app for a store of a different company?** Then make it in a [Partner organization](https://shopify.dev/docs/apps/launch/distribution/select-distribution-method). The Dev Dashboard of a store has no card **Distribution**, and you cannot continue without it.
 
@@ -46,7 +46,7 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 6. Is the store not in your Shopify organization? Then do the steps in [Give the app to a store of a different company](#give-the-app-to-a-store-of-a-different-company) now. If it is in your organization, open the app in the Dev Dashboard and click **Install app**.
 7. Open the app in the Shopify admin. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list does not come back after the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
 
-**After an update of Primrow,** an app can need new permissions, webhooks or theme blocks. This command keeps the client ID, the name and the address, and brings the new permissions and webhooks. If you have no file, or made it with `shopify app config link`, delete it and use the command of step 2.
+**After an update of Primrow,** an app can need new permissions, webhooks or theme blocks. This command keeps the client ID, the name and the address, and brings the new permissions and webhooks. If you have no file, or made it with `shopify app config link`, use the command of step 2. First delete an old file, and then write its `name` into the new file.
 
 ```sh
 node scripts/shopify-app.ts my-shop
@@ -66,7 +66,7 @@ Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then 
    docker compose exec server node -e 'fetch("https://checkip.amazonaws.com").then((answer) => answer.text()).then(console.log)'
    ```
 
-2. **Permit only this address.** Since November 2026, Shopify does not install a new custom app in the store of a different company without [an IP allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist). In the Dev Dashboard, open the app, go to **Settings**, and find the card **IP allowlist**. Create a policy, select **Allow some external requests**, add a rule with the address, and add the app under **Assigned apps**. Set **Enforcement** to **Enforced**, and save. Shopify needs up to 30 minutes for the change. You can use one policy for all your apps on this server. From 1 January 2027, one older app without a policy stops the installation of all your apps in stores of other companies. So also give the policy to your older apps.
+2. **Permit only this address.** Since November 2026, Shopify does not install a new custom app in the store of a different company without [an IP allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist). In the Dev Dashboard, open the app, go to **Settings**, and find the card **IP allowlist**. Create a policy, select **Allow some external requests**, add a rule with the address, and add the app under **Assigned apps**. Set **Enforcement** to **Enforced**, and save. Shopify needs up to 30 minutes for the change. You can use one policy for all your apps on this server. From 1 January 2027, one older app without a policy stops the installation of all your apps in stores of other companies. [The same rule](https://shopify.dev/docs/apps/build/security/storefront/declare-network-access) applies to an app that does not tell its server. So also give the policy to your older apps, and update and deploy them.
 3. **Select the distribution.** On the **Home** page of the app, find the card **Distribution**, and click **Select distribution method**. Select custom distribution. You cannot change this later for this app.
 4. **Make the link.** Click **Manage custom install link**, and write the `myshopify.com` domain of the store. Click **Generate link**, and send the link to the owner of the store.
 5. The owner opens the link and installs the app. Then the app shows the import and the list **First steps**.
