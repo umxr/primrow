@@ -380,7 +380,7 @@ it.each<[string, string | Buffer, RegExp]>([
   [
     // The request has more characters than the file.
     "is smaller than 1 MB, but has very many rows",
-    `Search texts,Also finds\n${"sofa,couch\n".repeat(30_000)}`,
+    `Search texts,Also finds\n${"sofa,couch\n".repeat(40_000)}`,
     /1 MB.*1,000 entries/,
   ],
 ])("explains why it cannot use a file that %s", async (_, content, reason) => {
