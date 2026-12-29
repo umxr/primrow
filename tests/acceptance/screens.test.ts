@@ -604,6 +604,24 @@ describe("the draft", () => {
     expect((await shop.draft()).published).toBe(false);
   });
 
+  it("tells that a change is lost when the server is busy", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    await page.route("**/v1/rules/draft", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({ status: 503, json: { error: "The service is busy. Try again later." } })
+        : route.continue(),
+    );
+    await ruleOf(HAT).selectOption("Pin");
+    await told("alert", "The service is busy. Try again later. Your last changes can be lost.");
+    await waitForOrder(LINEN, COTTON, HAT, BELT, COAT);
+    // The person makes the change again, and the text goes away.
+    await page.unroute("**/v1/rules/draft");
+    await ruleOf(HAT).selectOption("Pin");
+    await waitForOrder(HAT, LINEN, COTTON, BELT, COAT);
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
   it("does not publish the change of a different person that this page did not show", async () => {
     const shop = await newShop();
     await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);

@@ -296,6 +296,63 @@ it("publishes nothing when the save before it failed", async () => {
   });
 });
 
+it.each([
+  ["is busy", { status: 503, json: { error: "The service is busy. Try again later." } }],
+  ["has too many requests", { status: 429, json: { error: "Too many requests" } }],
+])("tells that a change is lost when the server %s", async (_, refusal) => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.route("**/v1/rules/draft", (route) =>
+    route.request().method() === "PUT" ? route.fulfill(refusal) : route.continue(),
+  );
+  await button("Remove: sofa = couch").click();
+  // The server gives some reasons without a full stop.
+  await told("alert", `${refusal.json.error.replace(/\.$/, "")}. Your last changes can be lost.`);
+  await waitForRows("Synonyms", "sofa = couch");
+});
+
+it("tells that a change can be lost when the answer is broken", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.route("**/v1/rules/draft", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 200, contentType: "application/json", body: '{"version":' })
+      : route.continue(),
+  );
+  await button("Remove: sofa = couch").click();
+  await told("alert", "The server gave no answer. Your last changes can be lost.");
+});
+
+it("does not speak about lost changes after a publication that failed", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.route("**/v1/rules/publish", (route) =>
+    route.fulfill({ status: 503, json: { error: "The service is busy. Try again later." } }),
+  );
+  await button("Publish").click();
+  await told("alert", /^The service is busy\. Try again later\.$/);
+});
+
+it("does not speak about lost changes when the server refuses only the text", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.route("**/v1/rules/draft", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 400, json: { error: "synonyms.0: This is not correct" } })
+      : route.continue(),
+  );
+  await button("Remove: sofa = couch").click();
+  await told("alert", /^This is not correct$/);
+});
+
 it("saves and publishes nothing over the change of a different person", async () => {
   const shop = await newShop();
   await shop.save({});

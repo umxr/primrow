@@ -8,8 +8,10 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the old run. Each merge to `main` keeps its own run, so that a
+# failure shows which merge caused it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

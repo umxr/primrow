@@ -437,6 +437,20 @@ it("adds nothing over the change of a different person, and examines the file ag
   expect(await page.getByRole("alert").count()).toBe(0);
 });
 
+it("does not speak about lost changes when the page itself adds nothing", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  await section("Synonyms").waitFor();
+  const theirs = { words: ["shoe", "boot"] };
+  await shop.save({ synonyms: [theirs] });
+  await select("Synonyms", "Search texts,Also finds\nsofa,couch\n");
+  await waitForResult("Synonyms", { new: 1, known: 0, faults: 0 });
+  await addButton("Synonyms").click();
+  await told("alert", /^The draft changed .* Look at the new numbers, then add the rows again\.$/);
+  expect((await shop.draft()).synonyms).toEqual([theirs]);
+});
+
 it("examines the file again when the person asks for it after a failure", async () => {
   const shop = await newShop();
   await shop.save({});
