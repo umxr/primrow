@@ -14,7 +14,7 @@ const WAIT = { timeout: 5000 };
 const IN_TIME = { timeout: 15_000, interval: 200 };
 const VIEWER = "2";
 const [SALE, NEW] = [gid("Collection", 1), gid("Collection", 2)];
-const PATH = `collections/${encodeURIComponent(SALE)}/products`;
+const pathOf = (id: number) => `collections/${encodeURIComponent(gid("Collection", id))}/products`;
 const [LINEN, HAT, BELT] = ["Linen shirt", "Wool hat", "Leather belt"] as [string, string, string];
 const inside = (...values: string[]) => ({ filter: "collection", values });
 const COLLECTIONS: TestCollection[] = [
@@ -86,7 +86,10 @@ async function newShop(collections = COLLECTIONS) {
     products: [LINEN, HAT, BELT].map((title, index) => ({ id: index + 1, title })),
     collections,
   });
-  await vi.waitFor(async () => expect((await shop.get(PATH)).total).toBe(3), IN_TIME);
+  /** The page reads its list from the search index, which gets each change after the database. */
+  const waitForIndex = (id: number, total: number) =>
+    vi.waitFor(async () => expect((await shop.get(pathOf(id))).total).toBe(total), IN_TIME);
+  for (const { id, productIds } of collections) await waitForIndex(id, productIds.length);
   const known = async () =>
     ((await (await shop.send("GET", "collections")).json()) as { total: number }).total;
   await vi.waitFor(async () => expect(await known()).toBe(collections.length), IN_TIME);
@@ -105,6 +108,7 @@ async function newShop(collections = COLLECTIONS) {
     };
     await server.sendWebhook(shop.domain, "collections/delete", { id });
     await vi.waitFor(async () => expect(await known()).toBe(collections.length - 1), IN_TIME);
+    await waitForIndex(id, 0);
   }
   return { ...shop, save, waitForRules, removeCollection };
 }
