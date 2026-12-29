@@ -12,6 +12,8 @@ const CLICK_MS = 300;
 const [MIN_WIDTH, EDGE] = [320, 8];
 /** With less space below the field, the list can be above it. */
 const MIN_HEIGHT = 240;
+/** Safari ends a Japanese or Chinese word before it sends the key, and only this old code tells it. */
+const IME_KEY = 229;
 
 /** @param {EventTarget | null} target @returns {target is HTMLInputElement} */
 function isSearch(target) {
@@ -247,7 +249,7 @@ export class PrimrowSuggestions extends HTMLElement {
   /** @param {KeyboardEvent} event */
   #press = (event) => {
     // The key can also select a word of a Japanese or Chinese text.
-    if (event.isComposing || !this.#use(event.target)) return;
+    if (event.isComposing || event.keyCode === IME_KEY || !this.#use(event.target)) return;
     const { key } = event;
     // The shopper goes to a different part. The theme possibly uses this key for its own suggestions, so
     // the shopper must see them again.
@@ -274,7 +276,7 @@ export class PrimrowSuggestions extends HTMLElement {
     } else if (key === "Escape") {
       this.close();
       this.#isHidden = true;
-    } else if (key === "Enter" && (this.#active >= 0 || !isForTab)) {
+    } else if (key === "Enter") {
       // Without an active suggestion, this shows all results. Horizon opens the product of its own list,
       // which the shopper does not see.
       this.#open(options[this.#active], isForTab);
