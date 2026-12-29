@@ -441,6 +441,14 @@ one_at_a_time() {
 }
 
 # Bash reads this block before it starts, because an update replaces this file.
+# Docker gives 1 when the server does not run, and our programs use 1 for a different thing.
+need_program() { # file, result
+  if ! docker compose exec -T server test -e "apps/server/src/$1"; then
+    echo "The server does not run, or its version does not have this command, so $2" >&2
+    exit 2
+  fi
+}
+
 main() {
   file=""
   case "${1:-} $#" in
@@ -456,15 +464,12 @@ main() {
   # These do not wait for a copy or an update.
   case "$1" in
     stores)
-      # Docker also gives 1 when the server does not run, and 1 means that a store has a problem.
-      if ! docker compose exec -T server test -e apps/server/src/stores.ts; then
-        echo "The server does not run, so nobody can know the state of the stores" >&2
-        exit 2
-      fi
+      need_program stores.ts "nobody can know the state of the stores"
       docker compose exec -T server node apps/server/src/stores.ts
       exit
       ;;
     stop-store | start-store)
+      need_program switch-store.ts "nothing changed"
       docker compose exec -T server node apps/server/src/switch-store.ts "${1%-store}" "$2"
       exit
       ;;

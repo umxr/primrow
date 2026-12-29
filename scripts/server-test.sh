@@ -169,6 +169,8 @@ if [ "$part" = data ]; then
   scripts/server.sh start-store "$store"
   expect "the operator can start Primrow for this store again" "$products_before" "$(products)"
   expect "an ID that is wrong is an error" no "$(yes_if scripts/server.sh stop-store "$leaver")"
+  expect "a server that does not run is a different error" 2 \
+    "$(COMPOSE_PROJECT_NAME=none scripts/server.sh stop-store "$store" >/dev/null 2>&1 || echo $?)"
   add_merchants
   expect "an uninstall is no problem" "good: app removed" "$(state_of_leaver)"
   data_before="$(data)"

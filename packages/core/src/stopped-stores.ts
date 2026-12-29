@@ -4,7 +4,7 @@ import type { StoreId } from "./model.ts";
 /** Gives false when the store does not exist. */
 export async function setStopped(pool: Pool, id: StoreId, isStopped: boolean): Promise<boolean> {
   const { rowCount } = await pool.query(
-    "update store set stopped_at = case when $2 then coalesce(stopped_at, now()) end where id = $1",
+    "update store set stopped_at = case when $2 then now() end where id = $1",
     [id, isStopped],
   );
   return rowCount === 1;

@@ -29,7 +29,9 @@ const config = (() => {
 const database = connectDatabase(config.DATABASE_URL, {
   max: 1,
   connectionTimeoutMillis: 5000,
-  query_timeout: 20_000,
+  // PostgreSQL then also ends the change, so that it cannot come after we tell of a failure.
+  statement_timeout: 5000,
+  query_timeout: 10_000,
 });
 const isKnown =
   UUID.test(id) &&

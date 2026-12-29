@@ -117,10 +117,15 @@ export const forgetMerchantOrder = (database: Database, shop: string, id: string
     id,
   ]);
 
-/** The end of our order removes the row only with the lock, so this stays true during a write. */
+/**
+ * The end of our order removes the row only with the lock, so the row stays during a write. A write
+ * also continues after a stop of the store, because half of an order is worse than an old one.
+ */
 async function isWanted(database: Database, shop: string, id: string) {
   const { rowCount } = await database.query(
-    "select from shopify_collection_order where shop = $1 and collection_id = $2 and is_wanted",
+    `select from shopify_collection_order join shopify_shop on domain = shop
+     join store on store.id = store_id
+     where shop = $1 and collection_id = $2 and is_wanted and stopped_at is null`,
     [shop, id],
   );
   return rowCount === 1;
@@ -263,8 +268,8 @@ export interface CollectionOrders {
   /**
    * Gives a collection on Shopify this order. The products that are not in the list go to the end.
    * Before the first change, it saves the order of the merchant, and the import continues to use that
-   * one. Gives false when a different process changes the order of this collection now, or when the
-   * merchant does not want our order.
+   * one. Gives false when a different process changes the order of this collection now, when the
+   * merchant does not want our order, or when the operator stopped the store.
    */
   orderCollection(
     installation: Installation,
@@ -359,7 +364,8 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       withLock(installation, id, signal, async (tools) => {
         const { client, writer } = tools;
         const { shop } = installation;
-        // The merchant can turn our order off while the caller calculates it.
+        // The merchant can turn our order off, or the operator stop the store, while the caller
+        // calculates it.
         if (!(await isWanted(client, shop, id))) return false;
         let isFirst = false;
         /** The first change is the one that takes the order of the merchant away. */

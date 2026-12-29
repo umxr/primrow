@@ -330,6 +330,27 @@ it.concurrent("saves the order of the merchant at the first write, and not befor
   expect(shopify.mistakes).toEqual([]);
 }, 60_000);
 
+it.concurrent("does not start to write an order after the operator stopped the store", async () => {
+  const merchant = await installShop(
+    [product(1, 10), product(2, 20)],
+    [{ id: 1, title: "By hand", productIds: [2, 1] }],
+  );
+  const setStoppedAt = (value: string) =>
+    pool.query(
+      `update store set stopped_at = ${value} from shopify_shop
+       where store_id = store.id and domain = $1`,
+      [merchant.domain],
+    );
+  // The server calculated the order before the stop.
+  await merchant.want(1);
+  await setStoppedAt("now()");
+  expect(await merchant.write(1, toIds([1, 2]))).toBe(false);
+  expect(merchant.shown(1)).toEqual(toIds([2, 1]));
+  await setStoppedAt("null");
+  expect(await merchant.write(1, toIds([1, 2]))).toBe(true);
+  expect(merchant.shown(1)).toEqual(toIds([1, 2]));
+}, 60_000);
+
 it.concurrent("does not write an order that the merchant turned off", async () => {
   const merchant = await installShop(
     [product(1, 10), product(2, 20), product(3, 30)],
