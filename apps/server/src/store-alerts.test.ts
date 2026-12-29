@@ -121,12 +121,14 @@ it("does not take one missing check for a stop of the server", () => {
 });
 
 it("remembers a problem while an import runs, so it does not start again after it", () => {
-  const checks = [
-    ...every5(1, [store("a", [LATE])], 5),
-    ...every5(3, [store("a", [], "running")], 10),
-    ...every5(1, [store("a", [LATE])], 25),
-  ];
-  expect(run(checks, running).news).toEqual(["25: Store a has a problem. changes_late."]);
+  for (const hidden of [LATE, FAILED, problem("comparison_late", { isDelay: true })]) {
+    const checks = [
+      ...every5(1, [store("a", [hidden])], 5),
+      ...every5(3, [store("a", [], "running")], 10),
+      ...every5(1, [store("a", [hidden])], 25),
+    ];
+    expect(run(checks, running).news).toEqual([`25: Store a has a problem. ${hidden.code}.`]);
+  }
 });
 
 it("does not add two short problems during an import, which hides neither of them", () => {

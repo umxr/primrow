@@ -55,6 +55,7 @@ async function stateOf({ import: job, installations = [{}], change }: Facts) {
   const state = (await readShopStates(pool)).get(storeId);
   return { ...state, problem: state?.problem?.code, isDelay: state?.problem?.isDelay ?? false };
 }
+const REMOVED = { tokens: "null", opened_at: "null", removed_at: "now()" };
 const ago = (time: string) => `now() - interval '${time}'`;
 /** The merchant changed it 5 hours ago. A large one is due only at its turn. */
 const collection = ({ unread_since = "now()", ...change }: Record<string, string>) => ({
@@ -167,7 +168,7 @@ it.each<[string, Facts, string | undefined]>([
   [
     "a removed app",
     {
-      installations: [{ tokens: "null", opened_at: "null" }],
+      installations: [REMOVED],
       import: { ...failed("no_access"), compared_at: ago("40 hours") },
       change: { unread_since: ago("40 hours") },
     },
@@ -178,10 +179,22 @@ it.each<[string, Facts, string | undefined]>([
     { installations: [{ tokens: "null" }], import: { compared_at: ago("40 hours") } },
     "no_access",
   ],
+  ["a second app that has access", { installations: [REMOVED, {}] }, undefined],
+  ["two removed apps", { installations: [REMOVED, REMOVED] }, undefined],
   [
-    "a second app that has access",
-    { installations: [{ tokens: "null", opened_at: "null" }, {}] },
-    undefined,
+    "an uninstall without its time",
+    { installations: [REMOVED, { ...REMOVED, removed_at: "null" }] },
+    "no_access",
+  ],
+  [
+    "an uninstall from before the last tokens",
+    { installations: [{ ...REMOVED, removed_at: ago("1 minute") }] },
+    "no_access",
+  ],
+  [
+    "an opening after the uninstall, as after a restore",
+    { installations: [{ ...REMOVED, opened_at: "now()" }] },
+    "no_access",
   ],
 ])("%s", async (_name, facts, problem) => {
   expect((await stateOf(facts)).problem).toBe(problem);

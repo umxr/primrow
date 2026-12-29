@@ -96,7 +96,9 @@ add_merchants() {
       (shop, client_id, tokens, access_expires_at, scopes, scopes_at, confirmed_at, opened_at, removed_at)
     values
       ('leaver.myshopify.com', 'app', null, null, '{}', now(), now() - interval '10 days', null, now() - interval '9 days'),
-      ('user.myshopify.com', 'app', '\\x00', now(), '{}', now(), now() - interval '4 days', now() - interval '4 days', null)"
+      ('user.myshopify.com', 'app', '\\x00', now(), '{}', now(), now() - interval '4 days', now() - interval '4 days', null);
+    insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
+    values ('leaver.myshopify.com', 'app', gen_random_uuid(), now(), 0, '{\"step\": \"done\"}')"
 }
 webhook() { # shop, topic, age
   local at sign
@@ -106,6 +108,8 @@ webhook() { # shop, topic, age
     -H "x-shopify-shop-domain: $1.myshopify.com" -H "x-shopify-topic: $2" -H "x-shopify-triggered-at: $at" \
     -H "x-shopify-hmac-sha256: $sign" "http://$(docker compose port server 3000)/shopify/webhooks"
 }
+# The operator reads this about the first merchant.
+state_of_leaver() { { scripts/server.sh stores || true; } | sed -nE "s/^([a-z]+) +$leaver +[^ ]+ +([a-z]+ [a-z]+) .*/\1: \2/p"; }
 # The messages about an uninstall one hour ago. The second one comes 48 hours after the uninstall, but
 # the server uses only its time, so it can come now.
 old_messages() {
@@ -140,6 +144,7 @@ if [ "$part" = data ]; then
   expect "the operator sees that the store is good" "good" "$(scripts/server.sh stores | sed -n 2p | cut -d' ' -f1)"
   expect "a check needs no AWS, and is silent without a problem" "" "$(scripts/server.sh watch 2>&1)"
   add_merchants
+  expect "an uninstall is no problem" "good: app removed" "$(state_of_leaver)"
   data_before="$(data)"
   scripts/server.sh copy
   copy="$(copies)"
@@ -204,6 +209,7 @@ if [ "$part" = data ]; then
   expect "the store finds the same products" "$products_before" "$(products)"
   expect "the server gets old messages after a restore" "200 200" "$(old_messages)"
   expect "they delete no store of the copy" "leaver user" "$(after_a_week $leaver $user)"
+  expect "the operator must decide about a merchant who left before the copy" "problem: no access" "$(state_of_leaver)"
   expect "no second database stays" primrow "$(databases)"
 
   # Each restore also saves the data that it replaces.

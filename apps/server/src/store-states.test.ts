@@ -85,13 +85,20 @@ const product = (id: string): Product => ({
 });
 
 it("finds no problem in a store whose app is removed, also without an index", async () => {
-  const removed = await newStore();
-  await pool.query("insert into shopify_shop values ('b.myshopify.com', $1)", [removed]);
+  const [removed, unknown] = [await newStore(), await newStore()];
+  await pool.query("insert into shopify_shop values ('b', $1), ('c', $2)", [removed, unknown]);
   await pool.query(
     `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
-     values ('b.myshopify.com', 'app', gen_random_uuid(), now(), 0, '{"step": "done"}')`,
+     select domain, 'app', gen_random_uuid(), now(), 0, '{"step": "done"}' from shopify_shop`,
   );
-  expect((await read(new Map()))(removed)).toBeUndefined();
+  expect((await read(new Map()))(removed), "no app is known").toBeUndefined();
+  await pool.query(
+    `insert into shopify_installation (shop, client_id, scopes, scopes_at, confirmed_at, removed_at)
+     select domain, 'app', '{}', now(), now(), case domain when 'b' then now() end from shopify_shop`,
+  );
+  const problemOf = await read(new Map());
+  expect(problemOf(removed)).toBeUndefined();
+  expect(problemOf(unknown)).toEqual(["no_access", undefined]);
 });
 
 it("tells the age of the oldest change, and not of the newest one", async () => {
