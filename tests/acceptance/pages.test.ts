@@ -185,8 +185,8 @@ async function signIn(email: string) {
 }
 
 /**
- * The page of an owner reads the webhooks last, after it shows the people. When the session ends before
- * that, this read gets a refusal, and the page goes to the sign-in without an action of the test.
+ * The page of an owner reads the webhooks last, after it shows the people. When the person loses the
+ * access before that, this read gets a refusal, and the page changes without an action of the test.
  */
 const lastRead = () => page.waitForResponse("**/v1/webhooks");
 
@@ -613,8 +613,10 @@ describe("the sign-in page", () => {
   it("tells that the merchant removed the app, and signs in again when the app is back", async () => {
     const { domain, address, change } = await newShop();
     await change("Olive", { signIn: true });
+    const isRead = lastRead();
     await signIn(address("olive"));
     await row("Olive Example").waitFor();
+    await isRead;
     expect((await server.uninstall(domain)).status).toBe(200);
 
     // The page is still open.
@@ -795,8 +797,10 @@ describe("the people", () => {
   it("show the new state after a refusal", async () => {
     const { domain, change } = await newShop();
     await change("Eda", { role: "owner" });
+    const isRead = lastRead();
     await openInShopify(domain, EDA);
     await page.getByLabel("Role of Vic Example").selectOption("editor");
+    await isRead;
     await change("Eda", { role: "viewer" });
     await button("Save Vic Example").click();
     await told("alert", "Your role does not permit this");
