@@ -50,8 +50,13 @@ const Event = z.discriminatedUnion("type", [
     type: z.literal("order"),
     currency: z
       .string()
-      .regex(/^[A-Z]{3}$/)
-      .openapi({ example: "GBP" }),
+      // A platform can have its own code, such as USDC.
+      .regex(/^[A-Z]{3,4}$/)
+      .openapi({
+        description:
+          'The code of ISO 4217. Primrow keeps an order in a currency that it does not know as "XXX"',
+        example: "GBP",
+      }),
     products: z
       .array(
         z.strictObject({

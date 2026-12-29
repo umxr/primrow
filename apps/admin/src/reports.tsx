@@ -18,6 +18,10 @@ interface Report {
   texts: (Numbers & { text: string })[];
 }
 
+/**
+ * Not more than 90 days. For older days, the server also removes rare texts and texts with few uses, and
+ * this page tells only that a text can contain personal data.
+ */
 const TIMES = [7, 30, 90];
 const DAY_MS = 86_400_000;
 
