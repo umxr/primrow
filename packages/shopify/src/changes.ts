@@ -91,23 +91,28 @@ const MARK_FOUND = mark(`
 /** The collections of a move that the server reads immediately can have this many pages together. */
 const FREE_PAGES = 25;
 /**
- * Marks the collections with a move, if they do not wait already. Many products can move one after the
- * other, and a product can move in many collections. So a collection waits for the pages of the smaller
- * ones, and all of them together use 10 % of the queries of the shop when the moves continue.
+ * Marks the collections with a move. Many products can move one after the other, and a product can
+ * move in many collections. So a collection waits for the time of its own pages and of the smaller
+ * ones, and one page never waits longer than for the next comparison. This is also the longest wait
+ * that a comparison gives, so a move is not later than without the questions. An active read keeps its
+ * time, or the next one starts immediately after it. A failed one keeps its time for the next try.
  */
 const MARK_MOVED = mark(`
   select $1, id, greatest(
-    clock_timestamp() + greatest(0, before - ${FREE_PAGES}) * ${SECONDS_FOR_PAGE} * interval '1 second',
-    read_at + total * ${SECONDS_FOR_PAGE} * interval '1 second'
+    now() + greatest(0, seconds - (pages + ${FREE_PAGES}) * ${SECONDS_FOR_PAGE}) * interval '1 second',
+    read_at + seconds * interval '1 second'
   )
   from (
-    select id, due_at, read_at, sum(pages) over () as total,
-      sum(pages) over (order by pages, id) - pages as before
+    select id, pages, due_at, read_at, coalesce(attempts, 0) as attempts,
+      least(
+        sum(pages) over (order by pages, id) * ${SECONDS_FOR_PAGE},
+        case when pages = 1 then ${SECONDS_BETWEEN_COMPARISONS} end
+      ) as seconds
     from unnest($2::text[], $3::timestamptz[], $4::integer[]) as found (id, changed_at, pages)
     left join shopify_change on shop = $1 and item_id = id
     where updated_at is distinct from changed_at
   ) queue
-  where due_at is null
+  where due_at is null or (attempts = 0 and due_at > now() + seconds * interval '1 second')
   order by id`);
 
 const TOPIC = /^(products|collections)\/(create|update|delete)$/;
