@@ -145,7 +145,10 @@ The disk needs space for the database three more times: one for the copy, one fo
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:
   - `scripts/server.sh back` brings back the old version and its data from before the update. It saves the present data first.
   - `scripts/server.sh keep` keeps the present version and the present data.
-- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then [go back to the copy](#6-save-your-data) from before the update that you do not want. It is not the newest copy, because each `update` makes one. The changes since that update get lost. `git reflog` shows the IDs, and the name of a copy has its time.
+- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then immediately [go back to the copy](#6-save-your-data) that the bad update made. Look at a shop only after that, because the old version first uses the present data. The changes since the bad update get lost.
+  - `git reflog --date=iso` shows the ID and the time of each update, the newest first. The line below the bad update has the ID of the old version.
+  - The correct copy is the first one after the time of the bad update, because the script builds the new version before it saves the data. The newest copy is not correct, because each `update` makes one.
+  - The server keeps only 14 copies, so do not wait for weeks.
 - **Is the disk almost full?** `docker image prune` removes the images of old versions.
 
 ## Watch it
@@ -236,15 +239,15 @@ docker compose stop server
 
 Correct the fault, then start the server. The command depends on the correction:
 
-| What you changed or want                                | How to start                                                                                                                                                                                                              |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Nothing                                                 | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env`                                                                                                                 |
-| The settings in `.env`                                  | `docker compose up --detach --wait`                                                                                                                                                                                       |
-| You want a newer version, which has the correction      | `scripts/server.sh update`                                                                                                                                                                                                |
-| You want the version before the last update             | `scripts/server.sh update <ID>`, and then `scripts/server.sh restore <file>` with the copy from before the bad update. The changes since that update get lost. [Update](#update) tells where you find the ID and the copy |
-| You want [an older copy](#6-save-your-data) of the data | `scripts/server.sh restore <file>`                                                                                                                                                                                        |
+| What you changed or want                                | How to start                                                                                                                                                                                                                     |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing                                                 | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env`                                                                                                                        |
+| The settings in `.env`                                  | `docker compose up --detach --wait`                                                                                                                                                                                              |
+| You want a newer version, which has the correction      | `scripts/server.sh update`                                                                                                                                                                                                       |
+| You want the version before the last update             | `scripts/server.sh update <ID>`, and then immediately `scripts/server.sh restore <file>` with the copy that the bad update made. The changes since that update get lost. [Update](#update) tells how to find the ID and the copy |
+| You want [an older copy](#6-save-your-data) of the data | `scripts/server.sh restore <file>`                                                                                                                                                                                               |
 
-`update` and `restore` start the server themselves. After an update that caused the fault, `update` without an ID builds the same version again.
+`update` and `restore` start the server themselves. When there is no newer version, `update` without an ID builds the bad version again.
 
 **All shops show Primrow again as soon as the server answers.** Look at one shop immediately. If the products are still wrong, stop the server again.
 
