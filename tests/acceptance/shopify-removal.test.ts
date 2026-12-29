@@ -77,6 +77,9 @@ async function installShop() {
 
 const linesAbout = (storeId: string, log: string) =>
   log.split("\n").filter((line) => line.includes(storeId));
+/** The lines that tell when the server deletes this store. The indexer also writes lines about it. */
+const timesAbout = (storeId: string, log: string) =>
+  linesAbout(storeId, log).filter((line) => TIME.test(line));
 const deletionOf = (storeId: string) => `Store ${storeId} is deleted, 7 days after the uninstall`;
 
 /** Starts servers together, waits until one tells the deletion of this store, and gives the logs. */
@@ -169,7 +172,7 @@ it("deletes the data without a new start of the server", async () => {
   const quick = await newServer({ NODE_OPTIONS: `--import=${module}` });
   await quick.start();
   try {
-    await vi.waitUntil(() => linesAbout(storeId, quick.log).length > 0, { timeout: 10_000 });
+    await vi.waitUntil(() => timesAbout(storeId, quick.log).length > 0, { timeout: 10_000 });
     expect(await isStored()).toBe(true);
     await pass(7 * DAY);
     await vi.waitUntil(() => quick.log.includes(deletionOf(storeId)), { timeout: 10_000 });
@@ -183,9 +186,7 @@ it("does not delete the data at shop/redact, and does not start the 7 days again
   const { domain, storeId, pass, isStored } = await installShop();
   const { length } = server.log;
   expect((await server.uninstall(domain)).status).toBe(200);
-  // The indexer can also tell now that the index of this store is new, but without a time.
-  const readLines = () =>
-    linesAbout(storeId, server.log.slice(length)).filter((line) => TIME.test(line));
+  const readLines = () => timesAbout(storeId, server.log.slice(length));
   // The operator can then stop a wrong deletion.
   await vi.waitUntil(() => readLines().length > 0, { timeout: 2000 });
   const [time = ""] = readLines()[0]?.match(TIME) ?? [];
@@ -243,7 +244,7 @@ it("ends the access only when Shopify does not accept the tokens now", async () 
   const { length } = server.log;
   expect((await send()).status).toBe(200);
   expect(await statusOf(domain)).toBe(404);
-  await vi.waitFor(() => expect(linesAbout(storeId, server.log.slice(length))[0]).toMatch(TIME));
+  await vi.waitFor(() => expect(timesAbout(storeId, server.log.slice(length))).toHaveLength(1));
 });
 
 it("does not lose an uninstall when the clock of the server is one minute ahead", async () => {
@@ -254,5 +255,5 @@ it("does not lose an uninstall when the clock of the server is one minute ahead"
   const message = uninstallOf(domain);
   expect((await server.sendWebhook(domain, "app/uninstalled", message, time)).status).toBe(200);
   expect(await statusOf(domain)).toBe(404);
-  await vi.waitFor(() => expect(linesAbout(storeId, server.log.slice(length))[0]).toMatch(TIME));
+  await vi.waitFor(() => expect(timesAbout(storeId, server.log.slice(length))).toHaveLength(1));
 });
