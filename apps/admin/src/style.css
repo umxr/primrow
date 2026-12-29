@@ -62,8 +62,9 @@ select {
   font: inherit;
 }
 select {
-  /* Safari ignores the padding and "min-height", and a finger needs 24 pixels. */
-  height: 2.3rem;
+  /* Safari ignores the padding and "min-height", and a finger needs 24 pixels. A person can also set
+     a minimum size for the text in the browser, so the height must follow the text. */
+  height: calc(1lh + 0.7rem + 2px);
 }
 button,
 .button {
