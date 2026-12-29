@@ -44,4 +44,20 @@ curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&on
 - **Large shops:** for each store, the server keeps 2 million lines with a text for the last 3 to 4 months together, and 100,000 for each older month. A line has the numbers, or the revenue in one currency, of one text on one day in one market. The texts with the most uses stay. But a text with more than half of these lines goes first, because only a false program makes so many. When a store is above its maximum, a text that is new and has few uses can lose its older days again and again, until it has more uses than the others. The numbers of the removed texts go to the searches without a text, so the totals of the store, of each day and of each market stay correct. The server does this at the start and then each day, and does not change the last 2 days. A very large number of lines can need more than one run. The 2 million are ten times [the maximum number of events](self-hosting.md#limit-the-events) for a day, and change with it.
 - **Old texts in a report:** a text can stay in one month and go in the next one. A report of both months then shows a number for this text that is too small. To compare the texts of old months, read each month alone. The reports in the app are not longer than 90 days, so they have this problem only for a store with more than 2 million lines, and only for its little used texts.
 - **Days that are not complete:** `incomplete` is `true` for a day on which the store reached its maximum number of events. The true numbers of this day are higher.
+- **False numbers:** all people can see the public key of your storefront, so a person can send false events. The limits for one day and one address make this difficult, but not impossible. A sign is a text or a day with many searches and no clicks, while Shopify shows no more visitors. Then do not use the numbers of this text or day. A new public key does not help, because the page of the shop shows it too. Primrow never uses the events for the order of the products, so false ones cannot change your search.
 - **Missing shoppers:** the numbers have only the shoppers who permit the analytics. Compare the days with each other, and not with the orders of Shopify.
+
+## See how much your store uses Primrow
+
+**Use of your store** at the end of **Reports** shows, for each of the last 12 months, how many pages Primrow gave to your shoppers. It also shows the number of your products, with the ones that shoppers cannot see, such as drafts. A program can read the same numbers with a secret key:
+
+```sh
+curl "http://localhost:3000/v1/usage" -H "Authorization: Bearer sk_..."
+```
+
+- **What counts:** each correct answer of `/v1/search` is in `searches`, of `/v1/collections/{id}/products` in `collections`, and of `/v1/autocomplete` in `suggestions`. The next page of a list, a page with a filter and a page without products count too.
+- **What does not count:** a preview, the draft of the rules, a request that the server refuses, and a request that the client cancels before the answer. A theme cancels its request for suggestions when the shopper continues to write.
+- **All shoppers** are in these numbers, also the ones who do not permit the analytics. So the numbers are usually higher than the searches of the report. Primrow keeps only the numbers, and nothing about a shopper.
+- **Programs:** all people can see the public key of your storefront, so a search by a program with this key counts too.
+- **Time:** a month is a month in UTC. The count starts when your server gets the first version with it, so the first month can have too few searches. The server saves the numbers every 10 seconds. When it stops, or loses the connection to its database, some searches of these seconds can be missing. It never counts a search two times.
+- **No limit:** these numbers stop nothing. Primrow has no maximum number of searches or products.

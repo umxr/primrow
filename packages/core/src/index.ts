@@ -104,6 +104,7 @@ export {
 } from "./store-filters.ts";
 export type { StoreProblem } from "./store-problem.ts";
 export { inTransaction, inTransactionOf } from "./transaction.ts";
+export { createUsage, type StoreUsage, type Usage, type Use } from "./usage.ts";
 export { createVault, type Vault } from "./vault.ts";
 export {
   createWebhooks,
