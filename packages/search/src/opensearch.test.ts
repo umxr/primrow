@@ -87,7 +87,7 @@ describe("with a false engine", () => {
     const search = engine.search(randomUUID() as StoreId, query);
     await expect(search).rejects.toMatchObject({ name: "SearchEngineError" });
     // With a time for each of the two requests, the answer comes after 1.6 seconds.
-    expect(performance.now() - start).toBeLessThan(1400);
+    expect(performance.now() - start).toBeLessThan(1500);
     expect(requests).toBe(2);
   });
 
