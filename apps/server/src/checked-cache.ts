@@ -11,10 +11,22 @@ const MAX_KNOWN = 10_000;
 const MAX_WRONG = 1000;
 /** For what this process does not know, so that random API keys cannot fill the database. */
 const NEW_KEYS = { perSecond: 200, burst: 400 };
+/** For one client, so that it cannot use up the limit of all. */
+const WRONG_KEYS = { perSecond: 10, burst: 100 };
 
 /** Nobody knows the value now. */
 export class CheckError extends Error {
   override name = "CheckError";
+}
+
+/** This client sent too many wrong keys, and the cache does not know this one. */
+export class WrongKeysError extends Error {
+  override name = "WrongKeysError";
+  readonly waitS: number;
+  constructor(waitS: number) {
+    super("too many wrong keys");
+    this.waitS = waitS;
+  }
 }
 
 interface Known<T> {
@@ -36,17 +48,18 @@ type Find<T> = (key: string, known?: T) => Promise<T | undefined>;
 
 /**
  * Keeps the values of a database for the searches of the shoppers. Throws a CheckError when the
- * database must answer and does not.
+ * database must answer and does not. With a client, it also limits the wrong keys of this client.
  */
 export function createCheckedCache<T extends object>(
   find: Find<T>,
   isPossible: (key: string) => boolean = () => true,
-): (key: string) => Promise<T | undefined> {
+): (key: string, client?: string) => Promise<T | undefined> {
   const known = new Map<string, Known<T>>();
   /** The time of the check. */
   const wrong = new Map<string, number>();
   const checks = new Map<string, Promise<T | undefined>>();
   const limitNewKeys = createRateLimiter(NEW_KEYS);
+  const limitWrongKeys = createRateLimiter(WRONG_KEYS);
 
   async function check(key: string) {
     const checkedAt = performance.now();
@@ -68,17 +81,30 @@ export function createCheckedCache<T extends object>(
     }
   }
 
+  async function checkNew(key: string, client: string | undefined) {
+    if (client !== undefined) {
+      // Many wrong keys can arrive before the first answer, so each key counts until it is correct.
+      const waitS = limitWrongKeys(client);
+      if (waitS > 0) throw new WrongKeysError(waitS);
+    }
+    if (limitNewKeys("") > 0) throw new CheckError("too many new keys");
+    const value = await check(key);
+    if (value && client !== undefined) limitWrongKeys.giveBack(client);
+    return value;
+  }
+
   /** Many requests with the same key wait for one query. */
-  function checkOnce(key: string) {
+  function checkOnce(key: string, client: string | undefined) {
     const active = checks.get(key);
     if (active) return active;
-    if (!known.has(key) && limitNewKeys("") > 0) throw new CheckError("too many new keys");
-    const next = check(key).finally(() => checks.delete(key));
+    const next = (known.has(key) ? check(key) : checkNew(key, client)).finally(() =>
+      checks.delete(key),
+    );
     checks.set(key, next);
     return next;
   }
 
-  return async (key) => {
+  return async (key, client) => {
     if (!isPossible(key)) return undefined;
     const now = performance.now();
     const isRecent = (time: number | undefined, ms: number) =>
@@ -87,7 +113,7 @@ export function createCheckedCache<T extends object>(
     const entry = known.get(key);
     if (entry && now < entry.checkAgainAt) return entry.value;
 
-    const next = checkOnce(key);
+    const next = checkOnce(key, client);
     const oldValue = isRecent(entry?.checkedAt, MAX_OFFLINE_MS) ? entry?.value : undefined;
     // A database that does not answer needs seconds to fail, and the shoppers must not wait for it
     // again and again.

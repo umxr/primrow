@@ -115,7 +115,7 @@ export interface Shopify extends CollectionOrders {
   collectionOrders: KeptOrders;
   /** Absent when the server does not know its public address, because the pixel needs it. */
   orderTracking: OrderTracking | undefined;
-  /** Gives undefined when the shop never had an import. */
+  /** Gives undefined when the shop never had an import, or when the app is not installed on it. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
    * Tells if the blocks of the theme can use this server. Asks Shopify each time. Gives undefined
@@ -183,6 +183,10 @@ const isFresh = ({ expiresAt }: StoredAccess) =>
 /** The encrypted tokens decrypt only for this installation. */
 const ownerOf = ({ clientId, shop }: Installation) => JSON.stringify([clientId, shop]);
 
+/**
+ * Also use it before work for a shop. The owner of a custom app has its secret, and can sign a token
+ * or a webhook for the shop of a different app.
+ */
 async function readAccess(
   database: Pool | PoolClient,
   { clientId, shop }: Installation,
@@ -560,6 +564,7 @@ export function createShopify({
       case "app/scopes_update":
         return withShopLock(shop, async (client) => {
           await saveScopes(client, webhook, payload.current as string[], triggeredAt);
+          if (!(await readAccess(client, webhook))) return;
           // The merchant can give or take the permission to change the order of a collection.
           await client.query(
             `update shopify_collection_order set due_at = now(), attempts = 0
@@ -613,7 +618,8 @@ export function createShopify({
       return installation;
     },
     async needsSteps(idToken) {
-      const { shop, userId } = verifyIdToken(idToken, apps);
+      const { app, shop, userId } = verifyIdToken(idToken, apps);
+      if (!(await readAccess(pool, { clientId: app.clientId, shop }))) return false;
       const { rows } = await pool.query<{ storeId: StoreId }>(
         `select store_id as "storeId" from shopify_shop
          where domain = $1 and not exists (
@@ -630,7 +636,8 @@ export function createShopify({
       return !isLive || versions.length === 0;
     },
     async closeSteps(idToken) {
-      const { shop, userId } = verifyIdToken(idToken, apps);
+      const { app, shop, userId } = verifyIdToken(idToken, apps);
+      if (!(await readAccess(pool, { clientId: app.clientId, shop }))) return;
       await pool.query(
         "update shopify_staff set has_closed_steps = true where shop = $1 and user_id = $2",
         [shop, userId],
@@ -653,7 +660,10 @@ export function createShopify({
     ...orders,
     collectionOrders: createKeptOrders(webhookPool, readScopes),
     orderTracking: publicUrl ? createOrderTracking(publicUrl) : undefined,
-    readImport: ({ shop }) => imports.readStatus(shop),
+    async readImport(installation) {
+      const access = await readAccess(pool, installation);
+      return access && imports.readStatus(installation.shop);
+    },
     async readThemeState(installation) {
       const { rows } = await pool.query<{ storeId: StoreId }>(
         'select store_id as "storeId" from shopify_shop where domain = $1',

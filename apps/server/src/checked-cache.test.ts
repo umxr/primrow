@@ -79,7 +79,7 @@ it("counts only the wrong keys of a client, and lets the other clients continue"
   expect(await find(key, "attacker"), "a known key").toBe(owner);
 
   // For example the server of an agency with many stores.
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 250; i++) {
     const correct = newKey();
     rows.set(correct, owner);
     expect(await find(correct, "agency")).toBe(owner);

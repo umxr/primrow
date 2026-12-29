@@ -24,16 +24,26 @@ export function createRateLimiter({ perSecond, burst }: Rate) {
     }
   }
 
+  function tokensOf(name: string, now: number): number {
+    const last = buckets.get(name);
+    return last ? Math.min(burst, last.tokens + ((now - last.at) / 1000) * perSecond) : burst;
+  }
+
   const limit = (name: string, cost = 1): number => {
     const at = performance.now();
     forgetFull(at);
-    const last = buckets.get(name) ?? { tokens: burst, at };
-    const tokens = Math.min(burst, last.tokens + ((at - last.at) / 1000) * perSecond);
+    const tokens = tokensOf(name, at);
     const isAllowed = tokens >= cost;
     buckets.delete(name);
     buckets.set(name, { tokens: isAllowed ? tokens - cost : tokens, at });
     if (buckets.size > MAX_BUCKETS) buckets.delete(buckets.keys().next().value as string);
     return isAllowed ? 0 : (cost - tokens) / perSecond;
   };
-  return Object.assign(limit, { countNames: () => buckets.size });
+  return Object.assign(limit, {
+    countNames: () => buckets.size,
+    /** Tells the result for one token, and takes none. */
+    waitS: (name: string) => Math.max(0, 1 - tokensOf(name, performance.now())) / perSecond,
+    /** For a token that the request did not need. */
+    giveBack: (name: string) => void limit(name, -1),
+  });
 }
