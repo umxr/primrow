@@ -99,12 +99,12 @@ export const sessionLogin = ({
 const problemPage = (problem: "failed" | "stopped" | "no-proof" | "no-access" | "busy") =>
   `/#sign-in-problem=${problem}`;
 
-const emailText = (link: string) => `Use this link to sign in to Primrow:
+const emailText = (link: string, minutes: number) => `Use this link to sign in to Primrow:
 
 ${link}
 
-The link operates one time, for ${LINK_MINUTES} minutes. If you did not ask for it, ignore this email. Do not send the link to a different person.
-`;
+The link operates one time, for ${minutes} minutes. If you did not ask for it, ignore this email. Do not send the link to a different person.
+${minutes > LINK_MINUTES ? "\nThis address got many emails today. So the next one can come only after an hour.\n" : ""}`;
 
 export function addSignInRoutes(
   app: OpenAPIHono,
@@ -150,7 +150,7 @@ export function addSignInRoutes(
       if (!link) return;
       token = link.token;
       // A browser does not send the part after "#" to a server, so the token is in no log.
-      const text = emailText(`${publicUrl}/#sign-in=${token}`);
+      const text = emailText(`${publicUrl}/#sign-in=${token}`, link.minutes);
       await sendEmail({ to: link.email, subject: "Sign in to Primrow", text });
     } catch (error) {
       const { code, name } = error as Error & { code?: string };

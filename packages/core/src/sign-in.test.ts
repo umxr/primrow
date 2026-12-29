@@ -122,23 +122,71 @@ it("does not count an email that the server did not send", async () => {
   }
 });
 
-it("sends emails to 100 addresses of one merchant on one day, but a different merchant helps", async () => {
-  const { store, owner } = await storeWithGuest("guest0@example.com");
-  const other = await storeWithGuest("other@example.com");
-  const make = (index: number) => signIn.createLink(`guest${index}@example.com`);
-  const addresses = Array.from({ length: 101 }, (_, index) => `guest${index}@example.com`);
+it("always leaves a link that operates, also when a stranger asks for the links of a person", async () => {
+  await storeWithGuest("target@example.com");
+  let sent = 0;
+  // Two days with a request each 5 minutes.
+  for (let minute = 0; minute < 2 * 24 * 60; minute += 5) {
+    if (await signIn.createLink("target@example.com")) sent++;
+    const { rows } = await pool.query(
+      "select from sign_in_link where email = 'target@example.com' and expires_at > now()",
+    );
+    expect(rows.length, `after ${minute} minutes`).toBeGreaterThan(0);
+    await pool.query("update sign_in_link set expires_at = expires_at - interval '5 minutes'");
+    await pool.query("update sign_in_email set sent_at = sent_at - interval '5 minutes'");
+  }
+  expect(sent).toBeLessThan(2 * (20 + 24));
+});
+
+/** Invites people who never signed in. */
+async function storeWithNewPeople(name: string, count: number) {
+  const { store, owner } = await storeWithGuest(`${name}0@example.com`);
+  const addresses = Array.from({ length: count }, (_, index) => `${name}${index}@example.com`);
   for (const email of addresses.slice(1)) {
     await people.invite(store, { email, role: "viewer" }, inApp(owner));
   }
-  const links = await Promise.all(addresses.map((_, index) => make(index)));
-  expect(links.filter(Boolean)).toHaveLength(100);
-  const last = links.findIndex((link) => !link);
-  expect(await make((last + 1) % 101), "an address that got one today").toBeDefined();
+  return { store, owner, addresses };
+}
+const linksFor = async (addresses: string[]) => {
+  const links = await Promise.all(addresses.map((email) => signIn.createLink(email)));
+  return links.filter(Boolean).length;
+};
+
+it("sends 100 emails on one day to the new people of a merchant, who can be strangers", async () => {
+  const { addresses } = await storeWithNewPeople("new", 40);
+  const other = await storeWithGuest("other@example.com");
+  expect(await linksFor([...addresses, ...addresses, ...addresses])).toBe(100);
+  await pool.query("delete from sign_in_link");
+  expect(await linksFor(addresses)).toBe(0);
   expect(await signIn.createLink("other@example.com")).toBeDefined();
 
-  const email = addresses[last] ?? "";
+  // A different merchant invites the same person.
+  const email = addresses[0] ?? "";
   await people.invite(other.store, { email, role: "viewer" }, inApp(other.owner));
-  expect(await make(last)).toBeDefined();
+  expect(await signIn.createLink(email)).toBeDefined();
+  await pool.query("update sign_in_email set sent_at = sent_at - interval '1 day'");
+  expect(await linksFor(addresses)).toBe(40);
+});
+
+it("does not count the people who proved their address for the limit of the merchant", async () => {
+  const { store, owner, addresses } = await storeWithNewPeople("proof", 40);
+  const byLink = addresses[0] ?? "";
+  const byGoogle = addresses[1] ?? "";
+  await start(byLink);
+  await signIn.start(byGoogle);
+  // The platform verified this address.
+  const platform = await add(store, "Pat", "pat@example.com");
+  await people.change(store, platform, { signIn: true }, inApp(owner));
+  // An address that somebody only invited stays new.
+  const guests = addresses.slice(2);
+  expect(await linksFor([...guests, ...guests, ...guests])).toBe(99);
+  expect(await linksFor([byLink, byGoogle, "pat@example.com"])).toBe(3);
+
+  // A new invitation of an old person needs a new proof.
+  const old = (await people.list(store)).find((person) => person.email === byLink);
+  await people.remove(store, old?.id ?? "", inApp(owner));
+  await people.invite(store, { email: byLink, role: "viewer" }, inApp(owner));
+  expect(await signIn.createLink(byLink)).toBeUndefined();
 });
 
 it("does not mix two people who have the same address", async () => {

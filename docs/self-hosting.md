@@ -196,7 +196,7 @@ Does your clone not have this file? Then run `git pull` first.
 
 This command gets the newest version, saves your data and starts the new version. The old version answers while the new one is built. Then the search does not answer until the copy is complete and the server has started. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time.
 
-When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. Changes that people made while the new version started are then only in the newest copy, or in `primrow_replaced` if the script cannot save them. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
+When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. The search then has no results until the server has made the indexes again. Changes that people made while the new version started are then only in the newest copy, or in `primrow_replaced` if the script cannot save them. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
 
 The disk needs space for the database three more times: one for the copy, one for the way back, and one for the changes from the time of the start.
 
