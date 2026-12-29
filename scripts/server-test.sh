@@ -74,10 +74,11 @@ products() {
   done
   echo "$found"
 }
-# All rows of the store. The server itself writes into the other tables while it operates.
+# All rows of the store. The server itself writes into the other tables while it operates, and it counts
+# the searches of this test in store_usage.
 data() {
   docker compose exec -T postgres pg_dump -U primrow --data-only --inserts --restrict-key=test \
-    --table='store*' --table=market --table='product_p*' --table=product --table='variant*' \
+    --table='store*' --exclude-table=store_usage --table=market --table='product_p*' --table=product --table='variant*' \
     --table='collection*' --table=api_key --table=rule_version --table=migration primrow | sort | cksum
 }
 started() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q server)"; }
