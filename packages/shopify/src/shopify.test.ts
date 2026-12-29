@@ -434,6 +434,17 @@ it("keeps a merchant who came back in the 2 minutes before a late message, also 
   expect(await storesOfShop()).toHaveLength(1);
 });
 
+it("ends the access after an uninstall when Shopify tells that the shop is closed", async () => {
+  for (const status of [402, 403, 404, 423]) {
+    const installation = await server.openApp(idToken(publicApp));
+    shopify.graphqlFailures = [status];
+    await sendWebhook(publicApp, "app/uninstalled");
+    await expect(server.accessToken(installation), `${status}`).rejects.toThrow(NoAccessError);
+  }
+  await deleteAfter(7.1);
+  expect(await storesOfShop()).toEqual([]);
+});
+
 it("does not lose an uninstall after the clock of the server went back", async () => {
   await server.openApp(idToken(publicApp));
   await pool.query(
