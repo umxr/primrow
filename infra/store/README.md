@@ -9,6 +9,7 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | `terragrunt.hcl`   | The settings                                                                  |
 | `../modules/store` | The server, its fixed address, its firewall, the copies and the alerts        |
 | `start.sh`         | Starts Primrow, PostgreSQL, OpenSearch and Caddy on the server                |
+| `protect.sh`       | Prepares the updates of Ubuntu, the log, and a rule for the containers        |
 | `test.sh`          | Tests `start.sh` and the copies. It needs Docker and Node, but no AWS account |
 
 ## What it costs
@@ -86,6 +87,24 @@ sudo /opt/primrow/scripts/server.sh update
 ```
 
 [The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
+
+**Keep the server up to date.** Ubuntu installs its security updates each day. It restarts the server at 04:00 (UTC) when an update needs it, and shoppers then get the products of Shopify for some minutes. The other parts need you, so do this each month, but not near 04:00:
+
+```sh
+cd /opt/primrow
+sudo scripts/server.sh update &&
+  sudo docker compose pull postgres &&
+  sudo docker compose up --detach --wait &&
+  sudo apt-get update &&
+  sudo apt-get upgrade
+```
+
+When one command fails, the next ones do not run. Correct the cause before you continue: a start after a failed `update` can write wrong data.
+
+- `update` saves the data, and also gets the newest images of Node and Caddy.
+- `pull` gets the corrections of PostgreSQL 18, but no new Debian, because that can change the order of texts and break the indexes. The database stops for some seconds.
+- `upgrade` also updates Docker, which stops Primrow for a moment.
+- OpenSearch changes only with a new version of Primrow.
 
 **Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
 
@@ -170,6 +189,8 @@ sudo ls /root/primrow-copies
 sudo /opt/primrow/scripts/server.sh restore /root/primrow-copies/2027-01-31-030000.dump
 ```
 
+An older copy also [brings back old access](../../docs/self-hosting.md#6-save-your-data).
+
 **When the server is lost,** make a new one and use the copies in S3. We did not try this with a real account yet.
 
 1. If the broken server still exists, delete it in the Lightsail console. Terraform refuses to do it. The fixed address and the copies stay.
@@ -210,6 +231,6 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 - Nobody gets the messages about emails that did not arrive, because `mail.example.com` has no mailbox. The SES console shows their number.
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
-- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you.
+- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you. The containers cannot read this start script.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
 - One server is one point of failure. Themes show the products of Shopify when it stops.

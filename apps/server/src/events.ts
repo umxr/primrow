@@ -6,7 +6,7 @@ import { isOnePlace, NOT_ONE_PLACE, placeFields } from "./place.ts";
 const MAX_EVENTS = 20;
 /** The products of an order. Together with the other events, they stay below the limit of a shopper. */
 const MAX_ORDERED = 100;
-const MAX_LINES = 200;
+export const MAX_LINES = 200;
 const MAX_COUNT = 1_000_000;
 
 /** Without a space and "@", so that it is not a name or an address. */
@@ -50,8 +50,13 @@ const Event = z.discriminatedUnion("type", [
     type: z.literal("order"),
     currency: z
       .string()
-      .regex(/^[A-Z]{3}$/)
-      .openapi({ example: "GBP" }),
+      // A platform can have its own code, such as USDC.
+      .regex(/^[A-Z]{3,4}$/)
+      .openapi({
+        description:
+          'The code of ISO 4217. Primrow keeps an order in a currency that it does not know as "XXX"',
+        example: "GBP",
+      }),
     products: z
       .array(
         z.strictObject({

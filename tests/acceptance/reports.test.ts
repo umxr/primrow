@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { writeText } from "./letters.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
@@ -425,6 +426,65 @@ it("shows each day also when the clock of the database changes", async () => {
   expect(total.searches).toBe(days.reduce((all, day) => all + day.searches, 0));
 });
 
+it("keeps only the most used texts of a month after its events are away", async () => {
+  await database.run("delete from search_total");
+  // The month before the last 90 days is complete, and the one 60 days ago is not.
+  const [old, recent] = [125, 60].map(
+    (days) => `date_trunc('month', (${TODAY} - ${days})::timestamp)::date`,
+  );
+  /** Text 1 has the most uses. Each text has 28 lines, and one more for its revenue. */
+  const addMonth = async (domain: string, month: string | undefined, texts: number) => {
+    const lines = `from shopify_shop, generate_series(1, ${texts}) as n
+      cross join lateral (select 'text ' || lpad(n::text, 5, '0') as text) as named`;
+    const market = `'${gid("Market", 1)}'`;
+    await database.run(
+      `insert into search_total (store_id, day, market_id, text, searches, without_results, clicked)
+       select store_id, ${month} + d, ${market}, text, 5 + ${texts} - n, 1, 2
+       ${lines} cross join generate_series(0, 27) as d where domain = '${domain}';
+       insert into search_revenue (store_id, day, market_id, text, currency, amount)
+       select store_id, ${month}, ${market}, text, 'GBP', 1.5 ${lines} where domain = '${domain}'`,
+    );
+  };
+  await addMonth("reports.myshopify.com", old, 4000);
+  await addMonth("reports.myshopify.com", recent, 4000);
+  await addMonth("reports-other.myshopify.com", old, 10);
+  const day = async (month: string | undefined, plus: number) =>
+    (await database.run(`select to_char(${month} + ${plus}, 'YYYY-MM-DD')`)).trim();
+  const month = { from: await day(old, 0), to: await day(old, 27), limit: "1000" };
+  const all = { from: dayBefore(200), limit: "1000" };
+  const readAll = () => Promise.all([read(month), read(all), read(all, other)]);
+  const before = await readAll();
+  expect(before[0].total.revenue).toEqual([{ currency: "GBP", amount: "6000.0" }]);
+
+  const countTexts = async (start: string | undefined) =>
+    Number(
+      await database.run(
+        `select count(distinct text) from search_total
+         where store_id = (select store_id from shopify_shop where domain = 'reports.myshopify.com')
+           and day between ${start} and ${start} + 27 and text <> ''`,
+      ),
+    );
+  const restart = async () => {
+    await server.stop();
+    await server.start();
+  };
+  await restart();
+  // A store can have 100,000 lines with a text for one month, and each text here has 29.
+  const kept = Math.floor(100_000 / 29);
+  await expect.poll(() => countTexts(old), { timeout: 30_000 }).toBe(kept);
+  expect(await countTexts(recent)).toBe(4000);
+  expect(await readAll(), "all numbers and the most used texts").toEqual(before);
+  const last = await database.run(`select max(text) from search_total where day < ${recent}`);
+  expect(last.trim()).toBe(`text 0${kept}`);
+
+  // A second run changes nothing.
+  await database.run(`delete from search_total where day >= ${TODAY}`);
+  await restart();
+  await sleep(2000);
+  expect(await countTexts(old)).toBe(kept);
+  expect(await readAll()).toEqual(before);
+}, 120_000);
+
 it("forgets a rare text after its events are away, but keeps its numbers", async () => {
   await database.run("delete from search_total");
   const [britain, france] = [gid("Market", 1), gid("Market", 2)];
@@ -499,3 +559,38 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
   expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
 });
+
+it("counts texts in all scripts as fast as English ones", async () => {
+  // This also waits for the markets of the store.
+  const words = ["zebra", "english", "ärmel"];
+  await visit(
+    0,
+    words.map((search) => ({ search, as: search, total: 1 })),
+    { store: other },
+  );
+  const session = randomUUID();
+  for (let first = 0; first < 300; first += 10) {
+    const events = Array.from({ length: 10 }, (_, at) => {
+      const [id, product] = [randomUUID(), writeText(1000 + first + at)];
+      return [
+        { id, type: "search", text: writeText(first + at), locale: "en", total: 1 },
+        { id: randomUUID(), type: "click", search: id, product, position: 1 },
+      ];
+    }).flat();
+    const answer = await fetch(`${server.url}/v1/events?key=${other.publicKey}`, {
+      method: "POST",
+      headers: { "x-forwarded-for": `10.3.0.${++shoppers}` },
+      body: JSON.stringify({ consent: true, session, country: "GB", events }),
+    });
+    expect(answer.status).toBe(204);
+  }
+  await server.stop();
+  await server.start();
+  const today = { from: dayBefore(0), limit: "1000" };
+  const isCounted = async () => (await read(today, other)).total.clicked;
+  await expect.poll(isCounted, { timeout: 10_000 }).toBe(300);
+  const texts = (await read(today, other)).texts.map(({ text }) => text);
+  expect(texts).toHaveLength(303);
+  // A person reads this list, so equal numbers have the order of a dictionary.
+  expect(texts.filter((text) => words.includes(text))).toEqual(["ärmel", "english", "zebra"]);
+}, 40_000);

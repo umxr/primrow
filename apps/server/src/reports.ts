@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { type SearchNumbers, type SearchReport, TOTAL_MONTHS } from "@primrow/core";
+import { EVENT_DAYS, type SearchNumbers, type SearchReport, TOTAL_MONTHS } from "@primrow/core";
 import { storable } from "./http.ts";
 
 const DAY_MS = 86_400_000;
@@ -38,7 +38,15 @@ export const Report = z
     from: day,
     to: day,
     total: Numbers.openapi("SearchNumbers"),
-    days: z.array(Numbers.extend({ day })),
+    days: z.array(
+      Numbers.extend({
+        day,
+        incomplete: z.boolean().openapi({
+          description:
+            "The store had its maximum number of events on this day, so the numbers are too small",
+        }),
+      }),
+    ),
     texts: z.array(Numbers.extend({ text: z.string() })),
   })
   .openapi("SearchReport");
@@ -70,7 +78,7 @@ export const ReportParameters = z
     message: `A report has ${MAX_DAYS} days at most`,
   });
 
-export const REPORT_DESCRIPTION = `The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for ${TOTAL_MONTHS} months. An order goes to the last click on the same product in the same visit, and to the day of its search. \`texts\` does not have the texts that can contain personal data, but \`total\` and \`days\` count them.`;
+export const REPORT_DESCRIPTION = `The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for ${TOTAL_MONTHS} months. An order goes to the last click on the same product in the same visit, and to the day of its search. \`texts\` does not have the texts that can contain personal data, but \`total\` and \`days\` count them. For days that are more than ${EVENT_DAYS} days old, the numbers of a text can be too small, because the server then removes texts with few uses, and a text with very many lines.`;
 
 function withRates<Row extends SearchNumbers>(numbers: Row) {
   const { searches, clicked, carted, ordered } = numbers;

@@ -115,6 +115,22 @@ describe("an event with consent", () => {
     ]);
   });
 
+  it("keeps an order in a currency that it does not know, but not the name of the currency", async () => {
+    const body = visit();
+    const order = (currency: string) => {
+      const products = [{ product: gid("Product", 1), quantity: 1, amount: "20.00" }];
+      return { id: randomUUID(), type: "order", currency, products };
+    };
+    // Shopify has a code with 4 letters. The other one does not exist.
+    for (const currency of ["USDC", "QQQ"]) {
+      expect(await statusOf({ ...body, events: [order(currency)] }), currency).toBe(204);
+    }
+    const unknown = { type: "order", amount: 20, currency: "XXX" };
+    expect(await eventsOf(body.session)).toMatchObject([unknown, unknown]);
+    // This is a fault in a program.
+    expect(await statusOf({ ...body, events: [order("gbp")] })).toBe(400);
+  });
+
   it("counts a second attempt only one time", async () => {
     const body = { ...visit(), events: [searched()] };
     expect([await statusOf(body), await statusOf(body)]).toEqual([204, 204]);

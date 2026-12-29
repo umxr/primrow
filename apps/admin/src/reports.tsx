@@ -11,13 +11,17 @@ interface Numbers {
   conversionRate: number | null;
   revenue: { currency: string; amount: string }[];
 }
-type Day = Numbers & { day: string };
+type Day = Numbers & { day: string; incomplete: boolean };
 interface Report {
   total: Numbers & { suggestions: number };
   days: Day[];
   texts: (Numbers & { text: string })[];
 }
 
+/**
+ * Not more than 90 days. For older days, the server also removes rare texts and texts with few uses, and
+ * this page tells only that a text can contain personal data.
+ */
 const TIMES = [7, 30, 90];
 const DAY_MS = 86_400_000;
 
@@ -57,7 +61,7 @@ function Chart({ days }: { days: Day[] }) {
         Searches of each day{" "}
         <span className="detail">
           {shown &&
-            `${dayOf(shown.day)}: ${searchesOf(shown.searches)}, ${numberOf(shown.withoutResults)} without results`}
+            `${dayOf(shown.day)}: ${searchesOf(shown.searches)}, ${numberOf(shown.withoutResults)} without results${shown.incomplete ? ", not complete" : ""}`}
         </span>
       </figcaption>
       <div className="plot">
@@ -134,6 +138,23 @@ function Table<Row extends Numbers>({ name, first, rows, nameOf }: TableProps<Ro
   );
 }
 
+/** The operator of the server can permit more events. A merchant can only know that some are missing. */
+function MissingEvents({ days }: { days: Day[] }) {
+  const incomplete = days.filter((day) => day.incomplete);
+  const last = incomplete.at(-1);
+  if (!last) return null;
+  const when =
+    incomplete.length === 1
+      ? `on ${dayOf(last.day)}`
+      : `on ${incomplete.length} days, most recently on ${dayOf(last.day)}`;
+  return (
+    <p>
+      Primrow did not count all searches, clicks and orders {when}. The store reached its maximum
+      number of events for one day, so the true numbers are higher.
+    </p>
+  );
+}
+
 function Results({ report, only }: { report: Report; only: boolean }) {
   const { total, days, texts } = report;
   if (total.searches + total.suggestions === 0) return <p>There are no searches in these days.</p>;
@@ -166,7 +187,7 @@ function Results({ report, only }: { report: Report; only: boolean }) {
           name="Searches of each day"
           first="Day"
           rows={days.toReversed()}
-          nameOf={({ day }) => dayOf(day)}
+          nameOf={({ day, incomplete }) => dayOf(day) + (incomplete ? " (not complete)" : "")}
         />
       </details>
       <h3>{only ? "Texts without results" : "Most frequent texts"}</h3>
@@ -249,6 +270,7 @@ export function Reports(props: OrderTrackingProps) {
         <span role="status">{isReading && "Reading the numbers…"}</span>
       </div>
       {problem && <p role="alert">{problem}</p>}
+      {data && <MissingEvents days={data.days} />}
       {data && <Results report={data} only={path?.includes("only=") ?? false} />}
       <p className="detail">
         The numbers have only the shoppers who permit the analytics. Primrow counts new searches

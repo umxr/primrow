@@ -20,6 +20,19 @@ export async function lockInTransaction(
   await client.query(`select ${lock}(hashtextextended($1, $2))`, [key, TYPES[type]]);
 }
 
+/** Tells if the transaction has the lock now, and does not wait for it. No other transaction has it then. */
+export async function tryLockInTransaction(
+  client: PoolClient,
+  type: keyof typeof TYPES,
+  key: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ locked: boolean }>(
+    "select pg_try_advisory_xact_lock(hashtextextended($1, $2)) as locked",
+    [key, TYPES[type]],
+  );
+  return rows[0]?.locked === true;
+}
+
 /** This connection has the lock, so a process that lost the lock cannot use it to change data. */
 export interface Lock {
   client: PoolClient;

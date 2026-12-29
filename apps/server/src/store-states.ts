@@ -1,4 +1,10 @@
-import { type Catalog, createCatalog, type StoreId, type StoreProblem } from "@primrow/core";
+import {
+  type Catalog,
+  createCatalog,
+  findFullStores,
+  type StoreId,
+  type StoreProblem,
+} from "@primrow/core";
 import { type IndexState, readIndexStates } from "@primrow/search";
 import { readShopStates, type ShopState } from "@primrow/shopify";
 import type { Pool } from "pg";
@@ -51,6 +57,14 @@ const INDEX_PROBLEMS: Record<Exclude<IndexState, "ready">, [text: string, step: 
   ],
 };
 
+/** It stays until the end of the next day. A store that is full on each day thus gives one alert. */
+const EVENTS_PROBLEM: StoreProblem = {
+  code: "events_full",
+  text: "The store had its maximum number of events today or yesterday, so its reports are not complete.",
+  firstStep:
+    "Compare the number of events with the visits of the shop. If the events are real, increase MAX_EVENTS_PER_DAY, as docs/self-hosting.md tells.",
+};
+
 function findIndexProblem(
   index: IndexState | undefined,
   { delay, isBuilding, isImporting }: { delay: number; isBuilding: boolean; isImporting: boolean },
@@ -93,7 +107,11 @@ export async function readStoreStates(
 ): Promise<{ stores: StoreState[]; engineError?: Error }> {
   const catalog: Pick<Catalog, "readIndexDelays"> = createCatalog(database);
   // The indexes come last, because the server can make a store and its index after the first read.
-  const [delays, shops] = await Promise.all([catalog.readIndexDelays(), readShopStates(database)]);
+  const [delays, shops, fullStores] = await Promise.all([
+    catalog.readIndexDelays(),
+    readShopStates(database),
+    findFullStores(database),
+  ]);
   const ids = [...delays.keys()];
   let engineError: Error | undefined;
   const indexes = await readIndexStates(engine, ids).catch((error: Error) => {
@@ -107,12 +125,15 @@ export async function readStoreStates(
     const delay = delays.get(id) ?? null;
     const isImporting = shop?.import === "running";
     const isBuilding = indexes?.isBuilding ?? false;
-    // Nobody searches in a store that waits for its deletion.
-    const indexProblem =
+    // Nobody searches in a store that waits for its deletion, or reads its reports.
+    const ownProblems =
       shop?.import === "app removed"
-        ? undefined
-        : findIndexProblem(index, { delay: delay ?? 0, isBuilding, isImporting });
-    const problems = [shop?.problem, indexProblem].filter((problem) => problem !== undefined);
+        ? []
+        : [
+            findIndexProblem(index, { delay: delay ?? 0, isBuilding, isImporting }),
+            fullStores.has(id) ? EVENTS_PROBLEM : undefined,
+          ];
+    const problems = [shop?.problem, ...ownProblems].filter((problem) => problem !== undefined);
     const ages = [delay, shop?.oldestChange ?? null].filter((age) => age !== null);
     return {
       id,
