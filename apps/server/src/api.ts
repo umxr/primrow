@@ -24,6 +24,8 @@ import {
   type StoreFilters,
   type StoreId,
   UnknownStoreError,
+  type Usage,
+  type Use,
   type Webhook,
   WebhookLimitError,
   type Webhooks,
@@ -89,6 +91,7 @@ import {
 } from "./rules.ts";
 import { shareReads } from "./shared-reads.ts";
 import { createTurns, NoTurnError, type Turns } from "./turns.ts";
+import { StoreUsage, USAGE_DESCRIPTION } from "./usage.ts";
 import { refuseWebhookUrl } from "./webhooks.ts";
 
 const RATE = { perSecond: 100, burst: 200 };
@@ -150,6 +153,7 @@ export interface ApiDependencies {
   ruleSets: RuleSets;
   events: Events;
   reports: Pick<Reports, "read">;
+  usage: Pick<Usage, "count" | "read">;
   engine: Pick<
     SearchEngine,
     "search" | "complete" | "listCollection" | "markRules" | "listFilters"
@@ -596,6 +600,10 @@ const PersonAnswer = z
       description:
         "The IDs of the people who led to the invitation. The last one invited this person, the one before invited that one, and so on. The IDs stay after the removal of these people. Absent when nobody invited the person, and for an invitation from before the server recorded this",
     }),
+    raisedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to a higher role or to the sign-in of this person. The last one gave it, and the others led to the access of these people. The IDs stay after the removal of these people. Absent when nobody did this, after the person is a viewer without a sign-in again, and for a change from before the server recorded this",
+    }),
   })
   .openapi("Person");
 /** The largest number that the database accepts. */
@@ -684,7 +692,7 @@ const Key = z
     }),
     invitedBy: z.array(z.string()).optional().openapi({
       description:
-        "The IDs of the people who led to the invitation of this person, as in the list of the people",
+        "The IDs of the people who led to the access of this person, as `invitedBy` and `raisedBy` in the list of the people",
     }),
   })
   .openapi("ApiKey");
@@ -707,7 +715,7 @@ const WebhookAnswer = z
     }),
     ledBy: z.array(z.string()).optional().openapi({
       description:
-        "The IDs of the people who led to this webhook. The last one made it, or made its key. The one before invited this person, and so on. Absent when the server does not know them",
+        "The IDs of the people who led to this webhook. The last one made it, or made its key. The others led to the access of this person. Absent when the server does not know them",
     }),
     lastAttempt: z
       .object({
@@ -757,6 +765,7 @@ export function addApi(
     ruleSets,
     events,
     reports,
+    usage,
     engine,
     turns,
     collectionOrders,
@@ -1075,14 +1084,29 @@ export function addApi(
     });
   }
 
+  /**
+   * The work of the merchant with the draft is no use by a shopper. A theme cancels its request when
+   * the shopper continues to write.
+   */
+  function countUse(
+    { req, var: { caller } }: { req: { method: string; raw: Request }; var: { caller: Caller } },
+    use: Use,
+    rules: Wanted["rules"],
+  ) {
+    if (rules || req.method === "HEAD" || req.raw.signal.aborted) return;
+    usage.count(caller.storeId, use);
+  }
+
   const answerPage = (
     c: PageContext,
     { page, rules, country, market, live }: Wanted & { page: number; live?: "true" | undefined },
+    use: Use,
     list: List,
   ) =>
     answer(c, c.var.caller, { rules, country, market }, async (visit) => {
       const { result } = await readPage(c.var, list, visit, { countGroups: true });
       if (live && result.total > 0) markLive(c.var.caller);
+      countUse(c, use, rules);
       return { ...result, page };
     });
 
@@ -1178,7 +1202,7 @@ export function addApi(
     }),
     (c) => {
       const query = c.req.valid("query");
-      return answerPage(c, query, searchOf(c.var.caller, query));
+      return answerPage(c, query, "searches", searchOf(c.var.caller, query));
     },
   );
 
@@ -1200,7 +1224,9 @@ export function addApi(
       return answer(c, c.var.caller, query, async ({ market, rules: active, at, inTurn }) => {
         const rules = active?.forText(text, query.locale, at);
         const all = { ...query, market, text, rules, synonyms: active?.synonyms };
-        return { products: await engine.complete(c.var.caller.storeId, all, inTurn) };
+        const products = await engine.complete(c.var.caller.storeId, all, inTurn);
+        countUse(c, "suggestions", query.rules);
+        return { products };
       });
     },
   );
@@ -1219,7 +1245,8 @@ export function addApi(
     }),
     (c) => {
       const query = c.req.valid("query");
-      return answerPage(c, query, collectionOf(c.var.caller, c.req.valid("param").id, query));
+      const list = collectionOf(c.var.caller, c.req.valid("param").id, query);
+      return answerPage(c, query, "collections", list);
     },
   );
 
@@ -1672,6 +1699,27 @@ export function addApi(
       try {
         const report = await reports.read(c.var.caller.storeId, options);
         return c.json({ from: options.from, to: options.to, ...toReportAnswer(report) }, 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/usage",
+      summary: "Read how much the store uses Primrow",
+      description: USAGE_DESCRIPTION,
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The numbers of the last 12 months", content: content(StoreUsage) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      try {
+        return c.json(await usage.read(c.var.caller.storeId), 200);
       } catch (error) {
         return databaseFailed(c, error);
       }
@@ -2209,7 +2257,7 @@ export function addApi(
         400: failure("The request is not valid. The old role stays"),
         404: failure("The store has no person with this ID"),
         409: failure(
-          "The person is the last owner who was not invited, or has no verified email address for the sign-in",
+          "The person is the last owner who was not invited, has no verified email address for the sign-in, or too many people would lead to the access of the person",
         ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
@@ -2255,7 +2303,7 @@ export function addApi(
         201: { description: "The person", content: content(PersonAnswer) },
         400: failure("The request is not valid"),
         409: failure(
-          "The address is already in the list, the list is full, or too many people led to the invitation of the person who asks",
+          "The address is already in the list, the list is full, or too many people led to the access of the person who asks",
         ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),

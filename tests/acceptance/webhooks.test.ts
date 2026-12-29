@@ -323,18 +323,18 @@ it("tells who made each webhook, also after the key and the person are gone", as
 
   const byPerson = (await ask("POST", "webhooks", { url: address })) as Webhook;
   expect(byPerson).toMatchObject({ madeBy: { type: "person", id: owner }, ledBy: [owner] });
-  // The key hides the person, so the answer must also tell who made the key.
+  // The key hides the person, so the answer must also tell who made the key, and who gave them the role.
   const newKey = { type: "secret", name: "Second" };
   const key = (await ask("POST", "keys", newKey, EDITOR)) as { id: string; key: string };
   const response = await shop.send("POST", "webhooks", { url: address }, key.key);
   const byKey = (await response.json()) as Webhook;
-  expect(byKey).toMatchObject({ madeBy: { type: "key", id: key.id }, ledBy: [second] });
+  expect(byKey).toMatchObject({ madeBy: { type: "key", id: key.id }, ledBy: [owner, second] });
 
   await ask("DELETE", `keys/${key.id}`);
   await ask("PUT", `people/${second}`, { role: "viewer" });
   expect((await list()).map(({ id, madeBy, ledBy }) => ({ id, madeBy, ledBy }))).toEqual([
     { id: byPerson.id, madeBy: { type: "person", id: owner }, ledBy: [owner] },
-    { id: byKey.id, madeBy: { type: "key", id: key.id }, ledBy: [second] },
+    { id: byKey.id, madeBy: { type: "key", id: key.id }, ledBy: [owner, second] },
   ]);
 });
 

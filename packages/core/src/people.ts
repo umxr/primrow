@@ -24,6 +24,11 @@ export interface Person {
    * invited that one, and so on. They can be gone now. Absent when the server knows no such person.
    */
   invitedBy?: string[];
+  /**
+   * The IDs of the people who led to a higher role or to the sign-in of this person. The last one gave
+   * it. Absent when nobody did, and after an owner took all of it away.
+   */
+  raisedBy?: string[];
 }
 
 /** A person who sends a request. An owner must permit each login outside of the platform. */
@@ -87,17 +92,24 @@ export class PeopleConflictError extends Error {
   override name = "PeopleConflictError";
 }
 
-type PersonRow = Omit<Person, "email" | "invitedBy"> & {
+type PersonRow = Omit<Person, "email" | "invitedBy" | "raisedBy"> & {
   email: string | null;
   invitedBy: string[] | null;
+  raisedBy: string[] | null;
 };
-const toPerson = ({ email, invitedBy, ...person }: PersonRow): Person => ({
+const toPerson = ({ email, invitedBy, raisedBy, ...person }: PersonRow): Person => ({
   ...person,
   ...(email !== null && { email }),
   ...(invitedBy && { invitedBy }),
+  ...(raisedBy && { raisedBy }),
 });
+
+/** All who led to the access of a person. An owner can remove them later, so the others copy it. */
+const leadersOf = ({ invitedBy, raisedBy }: Pick<PersonRow, "invitedBy" | "raisedBy">) => [
+  ...new Set([...(invitedBy ?? []), ...(raisedBy ?? [])]),
+];
 const COLUMNS = `person.id, name, email, role, signs_in as "signIn", is_invited as "isInvited",
-  invited_by as "invitedBy"`;
+  invited_by as "invitedBy", raised_by as "raisedBy"`;
 /**
  * Makes small letters of A to Z only. With other letters, the address of a different person could
  * look the same. In SQL, use `lower(email collate "C")`.
@@ -109,22 +121,22 @@ const isSameAddress = (one: string | null, other: string) =>
 
 /**
  * A person can hold a request until an owner takes the role or the login away. The lock makes such a
- * change wait for the end of this transaction. Gives the people who led to the invitation.
+ * change wait for the end of this transaction. Gives the people who led to the access of this person.
  */
 export async function requireOwner(
   client: PoolClient,
   storeId: StoreId,
   { id, isOutsidePlatform }: Login,
 ) {
-  const { rows } = await client.query<Pick<PersonRow, "invitedBy">>(
-    `select invited_by as "invitedBy" from person
+  const { rows } = await client.query<Pick<PersonRow, "invitedBy" | "raisedBy">>(
+    `select invited_by as "invitedBy", raised_by as "raisedBy" from person
      where id = $2 and role = 'owner' and (signs_in or not $3)
        and organization_id = (select organization_id from store where id = $1)
      for share`,
     [storeId, id, isOutsidePlatform],
   );
   if (!rows[0]) throw new NotOwnerError("Only an owner can do this");
-  return rows[0];
+  return leadersOf(rows[0]);
 }
 
 export function createPeople(pool: Pool): People {
@@ -147,16 +159,22 @@ export function createPeople(pool: Pool): People {
   const inOrganization = <T>(
     storeId: StoreId,
     changedBy: Login,
-    work: (people: PersonRow[], client: PoolClient, organizationId: string | null) => Promise<T>,
+    work: (
+      people: PersonRow[],
+      client: PoolClient,
+      /** The people who led to the access of the owner. */
+      leaders: string[],
+      organizationId: string | null,
+    ) => Promise<T>,
   ) =>
     inTransaction(pool, async (client) => {
       const organizationId = await lockOrganization(client, storeId);
-      await requireOwner(client, storeId, changedBy);
+      const leaders = await requireOwner(client, storeId, changedBy);
       const { rows } = await client.query<PersonRow>(
         `select ${COLUMNS} from person where organization_id = $1`,
         [organizationId],
       );
-      return work(rows, client, organizationId);
+      return work(rows, client, leaders, organizationId);
     });
 
   return {
@@ -210,22 +228,20 @@ export function createPeople(pool: Pool): People {
     },
 
     invite: (storeId, { email, role }, changedBy) =>
-      inOrganization(storeId, changedBy, async (all, client, organizationId) => {
+      inOrganization(storeId, changedBy, async (all, client, leaders, organizationId) => {
         if (all.some((each) => isSameAddress(each.email, email))) {
           throw new PeopleConflictError("A person with this email address is already in the list");
         }
         if (all.length >= MAX_PEOPLE) {
           throw new PeopleConflictError(`The list can have ${MAX_PEOPLE} people at most`);
         }
-        // An owner can remove these people later, so the new person has a copy of all IDs.
-        const before = all.find((each) => each.id === changedBy.id)?.invitedBy ?? [];
-        if (before.length >= MAX_INVITERS) {
+        if (leaders.length >= MAX_INVITERS) {
           throw new PeopleConflictError(
-            `You cannot invite a person, because ${MAX_INVITERS} people led to your own invitation. Ask an owner who came from your e-commerce platform to invite this person`,
+            `You cannot invite a person, because ${MAX_INVITERS} people led to your own access. Ask an owner who came from your e-commerce platform to invite this person`,
           );
         }
         const id = randomUUID();
-        const invitedBy = [...before, changedBy.id];
+        const invitedBy = [...leaders, changedBy.id];
         // The person has no name until a platform tells it.
         await client.query(
           `insert into person
@@ -237,11 +253,12 @@ export function createPeople(pool: Pool): People {
       }),
 
     change: (storeId, personId, changes, changedBy) =>
-      inOrganization(storeId, changedBy, async (all, client) => {
+      inOrganization(storeId, changedBy, async (all, client, leaders) => {
         const person = all.find(({ id }) => id === personId.toLowerCase());
         if (!person) return undefined;
         const { email } = person;
         const { role = person.role, signIn = person.signIn } = changes;
+        const isRaised = !hasRole(person.role, role) || (signIn && !person.signIn);
         const next = { ...person, role, signIn };
         // An invited address can have a typing error, and then no owner could come.
         const isSafeOwner = (each: PersonRow) => each.role === "owner" && !each.isInvited;
@@ -257,11 +274,22 @@ export function createPeople(pool: Pool): People {
             throw new PeopleConflictError("A different person signs in with this email address");
           }
         }
-        await client.query("update person set role = $2, signs_in = $3 where id = $1", [
-          person.id,
-          role,
-          signIn,
-        ]);
+        if (role === "viewer" && !signIn) next.raisedBy = null;
+        else if (isRaised && person.id !== changedBy.id) {
+          const before = [...(person.raisedBy ?? []), ...leaders];
+          // Two people can give a role to each other.
+          const others = new Set(before.filter((id) => id !== person.id && id !== changedBy.id));
+          if (others.size >= MAX_INVITERS) {
+            throw new PeopleConflictError(
+              `More than ${MAX_INVITERS} people would lead to the access of this person. First make this person a viewer without a sign-in, or ask an owner without so many people`,
+            );
+          }
+          next.raisedBy = [...others, changedBy.id];
+        }
+        await client.query(
+          "update person set role = $2, signs_in = $3, raised_by = $4 where id = $1",
+          [person.id, role, signIn, next.raisedBy],
+        );
         return toPerson(next);
       }),
 

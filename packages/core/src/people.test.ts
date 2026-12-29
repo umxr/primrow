@@ -196,6 +196,67 @@ it("keeps all who led to an invitation, also when the invited person comes from 
   ]);
 });
 
+it("keeps the last giver of a higher role at the end, and never the person", async () => {
+  const store = await newStore();
+  const [first, second, third] = [
+    await add(store, "First"),
+    await add(store, "Second"),
+    await add(store, "Third"),
+  ];
+  const raise = async (id: string, by: string, changes: Parameters<People["change"]>[2]) =>
+    (await people.change(store, id, changes, inApp(by)))?.raisedBy;
+  expect(await raise(second, first, { role: "owner" })).toEqual([first]);
+  expect(await raise(third, second, { role: "owner" })).toEqual([first, second]);
+  // The first person gets the role back from a person to whom it gave the role.
+  expect(await raise(first, third, { role: "editor" })).toBeUndefined();
+  expect(await raise(first, third, { role: "owner" })).toEqual([second, third]);
+  expect(await raise(third, second, { role: "viewer" })).toBeUndefined();
+  expect(await raise(third, second, { role: "editor" })).toEqual([first, second]);
+  expect(await raise(third, first, { role: "owner" })).toEqual([second, first]);
+  expect(await raise(third, first, { role: "owner" }), "no change").toEqual([second, first]);
+  // This person had the role already, and gives the sign-in to nobody else.
+  await pool.query("update person set email = 'second@example.com' where id = $1", [second]);
+  expect(await raise(second, second, { signIn: true })).toEqual([first]);
+});
+
+it("keeps the giver of the role and the giver of the sign-in", async () => {
+  const store = await newStore();
+  const [first, second] = [await add(store, "First"), await add(store, "Second")];
+  const third = await add(store, "Third");
+  await pool.query("update person set role = 'owner' where id = $1", [second]);
+  await pool.query("update person set email = 'third@example.com' where id = $1", [third]);
+  const change = async (changes: Parameters<People["change"]>[2], by: string) =>
+    (await people.change(store, third, changes, inApp(by)))?.raisedBy;
+  await change({ role: "viewer" }, first);
+  expect(await change({ role: "editor" }, first)).toEqual([first]);
+  expect(await change({ signIn: true }, second)).toEqual([first, second]);
+  expect(await change({ signIn: false }, first), "less access").toEqual([first, second]);
+});
+
+it("refuses a higher role when more than 100 people would lead to it", async () => {
+  const store = await newStore();
+  const [first, second] = [await add(store, "First"), await add(store, "Second")];
+  const setCount = (count: number) =>
+    pool.query(
+      `update person set raised_by = array(select gen_random_uuid() from generate_series(1, $2))
+       where id = $1`,
+      [first, count],
+    );
+  await setCount(100);
+  await expect(people.change(store, second, { role: "owner" }, inApp(first))).rejects.toThrow(
+    PeopleConflictError,
+  );
+  await expect(
+    people.invite(store, { email: "guest@example.com", role: "viewer" }, inApp(first)),
+  ).rejects.toThrow(PeopleConflictError);
+  expect(await people.change(store, second, { role: "viewer" }, inApp(first))).toMatchObject({
+    role: "viewer",
+  });
+  await setCount(99);
+  const raised = await people.change(store, second, { role: "owner" }, inApp(first));
+  expect(raised?.raisedBy).toHaveLength(100);
+});
+
 it("makes one owner and one organization when two people come at the same time", async () => {
   const store = await newStore();
   let second: Promise<string> | undefined;
