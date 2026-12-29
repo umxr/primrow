@@ -8,16 +8,18 @@ import {
   InvalidWebhookError,
   type Shopify,
   THEME_STATES,
+  WrongSignatureError,
 } from "@primrow/shopify";
 import type { Context } from "hono";
 import type { PersonLogin } from "./api.ts";
 import { createBodyReader, readBody } from "./body-reader.ts";
+import { clientOfRequest, siteOf } from "./client-address.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
+import { createWrongLimiter } from "./wrong-limiter.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 /** All webhooks together. The signature is of the full body, so the server must read it first. */
 export const MAX_WEBHOOKS_BYTES = 40 * MAX_WEBHOOK_BYTES;
-
 const Session = z
   .object({
     shop: z.string(),
@@ -125,8 +127,15 @@ function refuseIdToken(c: Context, error: unknown) {
 export function addShopifyRoutes(
   app: OpenAPIHono,
   shopify: Shopify,
-  log: (message: string) => void = () => {},
+  {
+    trustedProxies,
+    log = () => {},
+  }: { trustedProxies?: number | undefined; log?: ((message: string) => void) | undefined } = {},
 ) {
+  app.use("/shopify/*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    await next();
+  });
   app.openAPIRegistry.registerComponent("securitySchemes", ID_TOKEN, {
     type: "http",
     scheme: "bearer",
@@ -170,19 +179,48 @@ export function addShopifyRoutes(
   });
 
   const webhooks = createBodyReader({ total: MAX_WEBHOOKS_BYTES, perOwner: Infinity });
+  /**
+   * Each wrong signature needs one calculation for each app. All shops share the addresses of Shopify,
+   * also those of the apps of other companies. Thus this never refuses a webhook with the correct
+   * signature of an app that is on its shop.
+   */
+  const limitWrongSignatures = createWrongLimiter();
   // Not in the API description, because only Shopify can sign a request to this route.
   app.post("/shopify/webhooks", async (c) => {
+    const client = clientOfRequest(c, trustedProxies);
+    const readWaitS = () => (client === undefined ? 0 : limitWrongSignatures.waitS(client));
+    const refuse = (waitS: number) => {
+      c.header("Retry-After", String(Math.ceil(waitS)));
+      return c.json({ error: "Too many webhooks with a wrong signature" }, 429);
+    };
+    const first = await shopify.findWebhookApps(c.req.raw.headers);
+    const earlyWaitS = readWaitS();
+    if (first.length === 0 && earlyWaitS > 0) return refuse(earlyWaitS);
     // Shopify sends a refused webhook again.
-    const read = await readBody(c, webhooks, { owner: "", maxSize: MAX_WEBHOOK_BYTES });
+    const read = await readBody(c, webhooks, {
+      owner: siteOf(client ?? ""),
+      maxSize: MAX_WEBHOOK_BYTES,
+    });
     if ("refusal" in read) return read.refusal;
+    let waitS = 0;
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
-      const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);
+      // Many can arrive together, so look again immediately before the calculations.
+      waitS = readWaitS();
+      const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body, {
+        first,
+        onlyFirst: waitS > 0,
+      });
       // The webhooks for products and collections have no ID of the shop, and there are very many.
       if (shopId) log(`Shopify webhook ${topic} for shop ${shopId}`);
       return c.body(null, 200);
     } catch (error) {
       if (!(error instanceof InvalidWebhookError)) throw error;
+      if (error instanceof WrongSignatureError && client !== undefined) {
+        // It can be correct for an app that is not on this shop. Shopify then sends it again.
+        if (waitS > 0) return refuse(waitS);
+        limitWrongSignatures(client);
+      }
       return c.json({ error: error.message }, 401);
     } finally {
       read.end();

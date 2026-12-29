@@ -50,3 +50,15 @@ it("takes more from a request that costs more", () => {
   expect(Math.ceil(limit("a", 5))).toBe(5);
   expect(limit("b", 10)).toBe(0);
 });
+
+it("tells the time to wait without a use of the bucket, and takes tokens back", () => {
+  const limit = createRateLimiter({ perSecond: 1, burst: 2 });
+  for (let i = 0; i < 10; i++) expect(limit.waitS("a")).toBe(0);
+  expect(limit.countNames()).toBe(0);
+  expect([limit("a"), limit("a")]).toEqual([0, 0]);
+  expect(limit.waitS("a")).toBeCloseTo(1);
+  limit.giveBack("a");
+  expect(limit.waitS("a")).toBe(0);
+  for (let i = 0; i < 10; i++) limit.giveBack("a");
+  expect(countAllowed(limit, "a", 100), "never more than one burst").toBe(2);
+});

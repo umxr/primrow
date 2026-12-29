@@ -12,6 +12,7 @@ import { isNotSent, type SendEmail } from "./email.ts";
 import { CALLBACK_PATH, codeOf, type Google, isStoppedByPerson } from "./google.ts";
 import { content, failure, refuseAfterRemoval } from "./http.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
+import type { SessionLimit } from "./session-limit.ts";
 
 export interface SignInDependencies {
   signIn: SignIn;
@@ -20,6 +21,8 @@ export interface SignInDependencies {
   google?: Google | undefined;
   /** The origin that people write in their browser. */
   publicUrl: string;
+  /** All uses of the sessions must share one. */
+  sessionLimit: SessionLimit;
   /** Tells the names of the stores that a platform knows. */
   nameStores: (ids: StoreId[]) => Promise<Map<StoreId, string>>;
   trustedProxies?: number | undefined;
@@ -78,7 +81,8 @@ const readCookie = (c: Context, publicUrl: string, name = COOKIE) =>
 export const sessionLogin = ({
   signIn,
   publicUrl,
-}: Pick<SignInDependencies, "signIn" | "publicUrl">): PersonLogin => ({
+  sessionLimit,
+}: Pick<SignInDependencies, "signIn" | "publicUrl" | "sessionLimit">): PersonLogin => ({
   scheme: SESSION,
   isOutsidePlatform: true,
   async findPerson(c) {
@@ -86,7 +90,8 @@ export const sessionLogin = ({
     // The page in the admin of a platform sends its own token, and a browser can add the cookie.
     if (!session || c.req.header("authorization")) return undefined;
     requireOrigin(c, publicUrl);
-    return signIn.findPerson(session, c.req.header(STORE_HEADER) ?? "");
+    const store = c.req.header(STORE_HEADER) ?? "";
+    return sessionLimit.use(c, session, () => signIn.findPerson(session, store));
   },
 });
 
@@ -108,6 +113,7 @@ export function addSignInRoutes(
     sendEmail,
     google,
     publicUrl,
+    sessionLimit,
     nameStores,
     trustedProxies = 0,
     log = () => {},
@@ -123,8 +129,10 @@ export function addSignInRoutes(
     ...(isSecure(publicUrl) && { secure: true, prefix: "host" as const }),
   };
 
-  const startSession = (c: Context, session: string) =>
+  const startSession = (c: Context, session: string) => {
+    sessionLimit.remember(session);
     setCookie(c, COOKIE, session, { ...cookie, maxAge: SESSION_DAYS * 86_400 });
+  };
 
   async function describe(session: string) {
     const found = await signIn.read(session);
@@ -338,11 +346,12 @@ export function addSignInRoutes(
         200: { description: "The session", content: content(SessionAnswer) },
         401: noSession,
         403: noStore,
+        429: refusals[429],
       },
     }),
     async (c) => {
       const session = readCookie(c, publicUrl);
-      const answer = session && (await describe(session));
+      const answer = session && (await sessionLimit.use(c, session, () => describe(session)));
       if (!answer) return c.json({ error: "Sign in again" }, 401);
       return answer.stores.length > 0 ? c.json(answer, 200) : refuseAfterRemoval(c);
     },
@@ -353,11 +362,17 @@ export function addSignInRoutes(
       method: "delete",
       path: "/auth/session",
       summary: "Sign out on this device",
-      responses: { 204: { description: "The session does not exist now" }, 403: refusals[403] },
+      responses: {
+        204: { description: "The session does not exist now" },
+        403: refusals[403],
+        429: refusals[429],
+      },
     }),
     async (c) => {
       const session = readCookie(c, publicUrl);
-      if (session) await signIn.end(session);
+      if (session) {
+        await sessionLimit.use(c, session, async () => (await signIn.end(session)) || undefined);
+      }
       deleteCookie(c, COOKIE, cookie);
       return c.body(null, 204);
     },

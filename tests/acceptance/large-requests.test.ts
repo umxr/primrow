@@ -1,4 +1,5 @@
 // UMA-382: large requests cannot fill the memory of the server, because it has the data of many stores.
+import { createHmac } from "node:crypto";
 import { Agent, type ClientRequest, request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -154,7 +155,7 @@ it("reads no body before the key is correct", async () => {
 it("receives the webhooks while other clients hold many", async () => {
   // A stranger cannot sign a webhook, but the signature is of the full body.
   const addressOf = (attempt: number) => ({ "x-forwarded-for": `203.0.113.${attempt}` });
-  // The limit of all together refuses with 503.
+  // The limit of all together refuses with 503, and it takes the space from the client that uses most.
   const statuses = await holdUntilRefused(
     503,
     (attempt) => stall(80, WEBHOOK, "x".repeat(MB), () => addressOf(attempt)),
@@ -166,6 +167,32 @@ it("receives the webhooks while other clients hold many", async () => {
     },
   );
   expect(countOf(statuses, 401) + countOf(statuses, 503)).toBe(80);
+});
+
+it("receives a slow webhook while a different client holds many newer ones", async () => {
+  const body = JSON.stringify({ id: 1, text: "x".repeat(0.5 * MB) });
+  const headers = {
+    "x-shopify-topic": "products/update",
+    "x-shopify-shop-domain": shop.domain,
+    "x-shopify-triggered-at": new Date().toISOString(),
+    "x-shopify-hmac-sha256": createHmac("sha256", "app-secret").update(body).digest("base64"),
+  };
+  const slow: (() => Promise<number[]>)[] = [];
+  let id = 0;
+  await holdUntilRefused(
+    503,
+    async () => {
+      const address = { "x-forwarded-for": `203.0.113.${100 + ++id}` };
+      slow.push(await stall(1, WEBHOOK, body, () => ({ ...headers, ...address })));
+      await sleep(200);
+      // Each network of this customer is a different client.
+      return stall(80, WEBHOOK, "x".repeat(MB), (at) => ({
+        "x-forwarded-for": `2001:db8:2:${at.toString(16)}::1`,
+      }));
+    },
+    async () => {},
+  );
+  for (const finish of slow) expect(await finish()).toEqual([200]);
 });
 
 it("gives the memory back after each request", async () => {

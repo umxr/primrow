@@ -40,7 +40,8 @@ export interface SignIn {
     session: string,
     storeId: string,
   ): Promise<{ id: string; storeId: StoreId; hasLeft?: true } | undefined>;
-  end(session: string): Promise<void>;
+  /** Tells if the session existed. */
+  end(session: string): Promise<boolean>;
   /** Deletes the addresses that are too old, and the ones that no owner permits now. */
   forgetExpired(): Promise<void>;
 }
@@ -144,7 +145,10 @@ export function createSignIn(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT):
     },
 
     async end(session) {
-      await pool.query("delete from session where hash = $1", [hashOf(session)]);
+      const { rowCount } = await pool.query("delete from session where hash = $1", [
+        hashOf(session),
+      ]);
+      return rowCount === 1;
     },
 
     async forgetExpired() {

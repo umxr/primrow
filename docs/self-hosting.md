@@ -152,15 +152,31 @@ A merchant who still uses Primrow opens the app, and this stops the deletion. Yo
 
 ### Delete the store of a merchant who left
 
-Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. It is 14 days if the merchant also opened [a different app of yours](shopify.md#when-a-store-leaves) and Shopify gave no answer. The log has the correct time. The server keeps a store that has access to Shopify, also after this command.
+Ask the merchant first, and let the server run for one hour. Then find the store in the table of `scripts/server.sh stores`, and compare its ID and its domain with the shop of this merchant. Use this command with the ID. The server deletes the store 7 days later, if the merchant does not open the app before that. It is 14 days if the merchant also opened [a different app of yours](shopify.md#when-a-store-leaves) and Shopify gave no answer. The log has the correct time.
 
 ```sh
-docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
+docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and not exists (select from shopify_installation where shop = domain and access_expires_at > now() - interval '2 days')) and (access_expires_at is null or access_expires_at <= now() - interval '2 days')"
 ```
 
-The answer `UPDATE 0` means that nothing changed. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+The answer `UPDATE 0` means that nothing changed. The command does nothing when an app of the store had access to Shopify in the last 2 days, because a store in use gets new access each hour. It cannot protect a store that had no access in these 2 days, so a wrong ID can still delete such a store.
 
-**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above. This does not give the access back to the people and the secret keys. For that, the merchant must open the app.
+**The command also ends the access at once.** The sessions of the people outside of Shopify and all secret keys get status 403, so a storefront that uses a secret key stops. With a wrong ID, this occurs to a different merchant. Only an opening of the app that Shopify confirms gives the access back.
+
+Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+
+**Did Shopify close or freeze the shop?** Shopify can then refuse each question, also the one about the access. The store does not get `no access`, but has the problem that Primrow cannot compare it with Shopify. If the merchant left, use the same command 2 days after the last comparison. Do other stores have the same problem? Then the cause is probably your server and not the shop, so do not use the command.
+
+**Does the command answer `UPDATE 0` for a closed shop?** Shopify can continue to give access to a closed shop that still has the app. Then use this second command, with the ID and the domain of the shop from the table of `scripts/server.sh stores`.
+
+**The second command does not protect a store in use.** Use it only after the merchant confirmed in writing that this shop is closed, and only after the first command answered `UPDATE 0`:
+
+```sh
+docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and domain = 'DOMAIN-OF-THE-SHOP')"
+```
+
+If the ID and the domain are not from the same store, the answer is `UPDATE 0`, and nothing changes. After that, look at the table again. The store must have `app removed`. If it does not, the server got new access at the same moment, so use the command again.
+
+**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you delete the store with a command above. After an uninstall and after a command above, this does not give the access back to the people and the secret keys. For that, the merchant must open the app, and Shopify must confirm it. This is also necessary when a closed shop opens again.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = 'ID-OF-THE-STORE'"
@@ -232,7 +248,7 @@ These stores are good: a new store whose first import runs, a store without the 
 **When a store lost its app,** use this command together with the log:
 
 - `app removed`: the server deletes the store [7 days after the uninstall, or 14 days in one case](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
-- `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
+- `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`. Shopify gives 30 days after the uninstall, so do not wait too long.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
 
@@ -240,7 +256,7 @@ These stores are good: a new store whose first import runs, a store without the 
 */5 * * * * ~/primrow/scripts/server.sh watch
 ```
 
-It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. It also writes one text when a store gets `app removed`, with the time of the deletion. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
+It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. It also writes one text when a store gets `app removed`, with the time of the deletion. It writes one more when this time becomes later, or one day or more earlier. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
 
 **Is an index damaged?** Start the search engine again with `docker compose restart opensearch`. If the index stays damaged, delete it with the ID of the store. The server then makes a new one from the database:
 
@@ -254,9 +270,9 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 
 - `0`: shoppers connect directly to the server.
 - `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
-- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
+- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits. The server also cannot limit an address that sends many wrong keys, wrong sessions or false webhooks. When a request with `X-Forwarded-For` arrives, the server tells it one time in its log.
 
-A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds, and for up to 24 hours after an [event](reports.md#tell-primrow-what-the-shoppers-do). The next request of the same type removes the older addresses. The server does not write them to its log or its database.
+A number that is too low makes all shoppers one client with a small limit. After a restart, one client can then also stop the keys and the sessions that the server does not know again yet. It can also stop the webhooks of a shop that has no installation. For a shop that uses Primrow, the limit for false webhooks does not refuse the correct ones. The server keeps an address only in memory. It does this while it counts the searches of the last 2 seconds, and the wrong keys, the wrong sessions and the false webhooks of the last 10 seconds, and for up to 24 hours after an [event](reports.md#tell-primrow-what-the-shoppers-do). The next request of the same type removes the older addresses. The server does not write them to its log or its database.
 
 ## Limit the events of a store
 

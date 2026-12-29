@@ -21,8 +21,14 @@ export class InvalidWebhookError extends Error {
   override name = "InvalidWebhookError";
 }
 
+/** No app of ours has the secret that made the signature. */
+export class WrongSignatureError extends InvalidWebhookError {
+  override name = "WrongSignatureError";
+}
+
 const CLOCK_DIFFERENCE_S = 10;
 const COMPACT_JWS = /^(([\w-]+)\.([\w-]+))\.([\w-]+)$/;
+const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const SHOP_ORIGIN = /^https:\/\/([a-z0-9][a-z0-9-]*\.myshopify\.com)$/;
 
 function isSignature(
@@ -88,6 +94,16 @@ export interface Webhook {
   payload: Record<string, unknown>;
 }
 
+/**
+ * The shop in the header of a webhook, which Shopify does not sign. Use it only to select the secrets
+ * that come first.
+ */
+export function claimedShopOf(headers: Headers): string | undefined {
+  const shop = headers.get("x-shopify-shop-domain")?.toLowerCase() ?? "";
+  return SHOP_DOMAIN.test(shop) ? shop : undefined;
+}
+
+/** Each wrong secret needs one calculation with the full body, so the sequence is important. */
 export function verifyWebhook(
   headers: Headers,
   body: Uint8Array,
@@ -96,7 +112,7 @@ export function verifyWebhook(
   const signature = headers.get("x-shopify-hmac-sha256") ?? "";
   // No header has the client ID, but only one app has the secret that made the signature.
   const app = apps.find(({ secret }) => isSignature(signature, body, secret, "base64"));
-  if (!app) throw new InvalidWebhookError("The webhook has no valid signature");
+  if (!app) throw new WrongSignatureError("The webhook has no valid signature");
   const text = Buffer.from(body).toString();
   const payload = text.startsWith("{") ? parseObject(text) : undefined;
   if (!payload) throw new InvalidWebhookError("The webhook is not a JSON object");
