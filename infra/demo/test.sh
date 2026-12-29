@@ -11,7 +11,7 @@ cleanup() {
   cd "$copy"
   if [ "$code" -ne 0 ] && [ -e .env ]; then docker compose logs --tail 30 || true; fi
   if [ -e .env ]; then docker compose down --volumes --rmi local --timeout 5 >/dev/null 2>&1 || true; fi
-  cd / && rm -rf "$copy"
+  cd / && rm -rf "$copy" "$copy.log"
   exit "$code"
 }
 trap cleanup EXIT
@@ -42,7 +42,8 @@ infra/demo/start.sh 2>/dev/null && refused=no || refused=yes
 expect "a start with the settings of an older version stops" yes "$refused"
 rm .env
 
-infra/demo/start.sh
+infra/demo/start.sh | tee "$copy.log"
+expect "the search is fast before the demo opens" 1 "$(grep -c '^The search is fast after' "$copy.log")"
 # The demo reads the certificate of Caddy only at its start.
 docker compose restart --timeout 5 demo
 # The content, the status, or the address of a redirect.

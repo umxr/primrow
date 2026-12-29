@@ -46,7 +46,7 @@ We measured this for 18 seconds to 2 minutes, with 110 products and a search fro
 - On the demo server, all visitors of the test had one address, and Primrow limits each address. Real visitors have different addresses.
 - Primrow refuses a search that waits for more than 1 second, and stops one that needs more than 2 seconds with this wait. These are the errors.
 
-A new search engine is slow in its first minutes, and the reserve needs hours to grow. So release some hours before you expect many visitors. We did not prove that a small reserve was a part of the errors after the start. In the Lightsail console, **Metrics** shows the reserve as **CPU burst capacity**.
+A new search engine is slow in its first minutes, and the reserve needs hours to grow. Before `start.sh` opens the site for the first time, it searches until the answers are fast, for 60 seconds at most. This helps the first visitor, but it is not sufficient for many visitors. So release some hours before you expect many visitors. We did not prove that a small reserve was a part of the errors after the start. In the Lightsail console, **Metrics** shows the reserve as **CPU burst capacity**.
 
 ## Release it
 

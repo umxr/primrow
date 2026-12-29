@@ -59,4 +59,9 @@ export DATABASE_URL
   # A second start gives the ID of the same store again. A file of a person can end without a new line.
   while read -r setting; do grep -qxF "$setting" .env || printf '\n%s\n' "$setting" >>.env; done
 
+# The pages now get the key. On a new server, the first visitor comes only after Caddy starts, so the
+# first slow searches are not theirs. The site must also open when this step fails.
+docker compose build demo
+docker compose run --rm --no-deps -T demo node apps/demo/warm.ts http://server:3000 </dev/null ||
+  echo "The searches before the start failed. The demo opens without them." >&2
 docker compose up --build --detach --wait
