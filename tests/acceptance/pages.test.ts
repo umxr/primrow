@@ -887,8 +887,9 @@ describe("the people", () => {
     await change("Eda", { role: "owner", signIn: true });
     await change("Vic", { signIn: true });
     const key = { type: "secret", name: "Server" };
-    expect((await ask("POST", "/v1/keys", key, EDA)).status).toBe(201);
     await openInShopify(domain, OLIVE);
+    // The page read its list before this key.
+    expect((await ask("POST", "/v1/keys", key, EDA)).status).toBe(201);
     const status = section("People").getByRole("status");
     for (const name of ["Vic Example", "Eda Example"]) {
       await page.getByLabel(`${name} can sign in without Shopify`).uncheck();
