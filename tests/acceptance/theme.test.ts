@@ -1021,6 +1021,40 @@ it("shows the next page of Shopify when Primrow stops while the shopper is on th
   await waitForTitles(shopify(1), { timeout: 10_000 });
 });
 
+it("shows the products of Shopify while the operator stops Primrow for the store", async () => {
+  const { rows } = await pool.query<{ id: string }>("select id from store");
+  const [{ id } = { id: "" }] = rows;
+  const command = async (name: "stop" | "start", status: number) => {
+    expect((await server.switchStore(name, id)).code).toBe(0);
+    const query = new URLSearchParams({ key: connection.key, market: MARKET, locale: "en" });
+    await vi.waitFor(
+      async () => expect((await fetch(`${server.url}/v1/search?${query}`)).status).toBe(status),
+      { timeout: 10_000, interval: 200 },
+    );
+  };
+  withSearch();
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+  try {
+    await command("stop", 503);
+    // The shopper has the page from before the stop.
+    await link("Page suivante").click();
+    await waitForTitles(shopify(2));
+    await go("/search?q=linen");
+    await waitForTitles(FROM_SHOPIFY.slice(1));
+    const refused = page.waitForResponse(/autocomplete/);
+    await field().fill("linen");
+    expect((await refused).status()).toBe(503);
+    await waitForOptions([]);
+    await field().press("Enter");
+    await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  } finally {
+    await command("start", 200);
+  }
+  await go("/collections/socks");
+  await waitForTitles(socks(1));
+}, 60_000);
+
 it("loads the page one time when the script is late and Primrow does not answer", async () => {
   await context.route(`${server.url}/**`, () => {});
   await context.route("**/assets/primrow-results.js", async (route) => {
