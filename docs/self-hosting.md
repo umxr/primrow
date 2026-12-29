@@ -187,7 +187,7 @@ These stores are good: a new store whose first import runs, a store without the 
 */5 * * * * ~/primrow/scripts/server.sh watch
 ```
 
-It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
+It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
 
 **Is an index damaged?** Start the search engine again with `docker compose restart opensearch`. If the index stays damaged, delete it with the ID of the store. The server then makes a new one from the database:
 

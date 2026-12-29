@@ -35,6 +35,8 @@ const PATIENCE_FOR_END = 10 * MINUTE - SOME_SECONDS;
 /** After more than one missing check, the server was stopped, and all its work is late. */
 const GAP = 12 * MINUTE;
 const PATIENCE_AFTER_START = 15 * MINUTE - SOME_SECONDS;
+/** `readShopStates` finds these only after the end of an import. It finds all others also during one. */
+const HIDDEN_BY_IMPORT = new Set(["import_failed", "changes_late", "comparison_late"]);
 
 /** Reads only the first line. Nobody can repair the memory, so a damaged one is the same as none. */
 export function parseMemory(text: string): Memory | undefined {
@@ -76,12 +78,15 @@ export function findNews(
     const state = byId.get(id);
     const known = last?.stores[id] ?? { since: {}, told: [] };
     const problems = state?.problems ?? [];
-    // A failed import tries again. While it runs, nobody knows if the problem is gone.
+    // A failed import tries again. While it runs, nobody knows if a problem that it hides is gone.
     const isOpen = state !== undefined && isImporting(state);
 
-    const since: KnownStore["since"] = isOpen ? { ...known.since } : {};
+    const hidden = isOpen
+      ? Object.entries(known.since).filter(([code]) => HIDDEN_BY_IMPORT.has(code))
+      : [];
+    const since: KnownStore["since"] = Object.fromEntries(hidden);
     const told = [...known.told];
-    const isBad = problems.some(isPresent) || (isOpen && known.badSince !== undefined);
+    const isBad = problems.some(isPresent) || hidden.length > 0;
     const badSince = isBad ? orNow(known.badSince) : undefined;
     for (const problem of problems) {
       const { code, text, firstStep } = problem;
