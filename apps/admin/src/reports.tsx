@@ -205,6 +205,60 @@ function Results({ report, only }: { report: Report; only: boolean }) {
   );
 }
 
+interface StoreUsage {
+  products: number;
+  months: { month: string; searches: number; collections: number; suggestions: number }[];
+}
+const monthOf = (month: string) =>
+  new Date(month).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** All shoppers are in these numbers, so they are higher than the ones of the report. */
+function StoreUse({ callServer }: Pick<OrderTrackingProps, "callServer">) {
+  const { data, error } = useAnswer<StoreUsage>(callServer, "/v1/usage");
+  return (
+    <>
+      <h3>Use of your store</h3>
+      {error && <p role="alert">{error}</p>}
+      {data && (
+        <p>
+          Your store has {numberOf(data.products)} {data.products === 1 ? "product" : "products"} in
+          Primrow. This number also has the products that shoppers cannot see, such as drafts.
+        </p>
+      )}
+      {data?.months.length === 0 && <p>Primrow has not counted a search yet.</p>}
+      {data && data.months.length > 0 && (
+        <div className="wide">
+          <table className="numbers" aria-label="Use of each month">
+            <thead>
+              <tr>
+                <th scope="col">Month</th>
+                <th scope="col">Search pages</th>
+                <th scope="col">Collection pages</th>
+                <th scope="col">Suggestions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.months.map(({ month, searches, collections, suggestions }) => (
+                <tr key={month}>
+                  <th scope="row">{monthOf(month)}</th>
+                  <td>{numberOf(searches)}</td>
+                  <td>{numberOf(collections)}</td>
+                  <td>{numberOf(suggestions)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="detail">
+        This table has all shoppers, also the ones who do not permit the analytics. Each page that
+        Primrow gives counts, also the next page of a list or a page with a filter. So these numbers
+        are not the searches of the report, and are usually higher. A month is a month in UTC.
+      </p>
+    </>
+  );
+}
+
 /** Here a person sees what the shoppers search, and what each search brings. */
 export function Reports(props: OrderTrackingProps) {
   const { callServer } = props;
@@ -279,6 +333,7 @@ export function Reports(props: OrderTrackingProps) {
         opened from a search or a suggestion. A text with 0 searches is a suggestion that a shopper
         opened.
       </p>
+      <StoreUse callServer={callServer} />
       <OrderTracking {...props} />
     </section>
   );

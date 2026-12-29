@@ -1,3 +1,4 @@
+import type { Server, ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import {
@@ -10,6 +11,7 @@ import {
   createRuleSets,
   createSignIn,
   createStoreFilters,
+  createUsage,
   createVault,
   createWebhooks,
   limitKeptEvents,
@@ -93,6 +95,7 @@ const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = conf
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database, hasLeft);
 const events = createEvents(eventDatabase, config.MAX_EVENTS_PER_DAY);
+const usage = createUsage(eventDatabase);
 
 const app = createApp({
   checks: {
@@ -126,6 +129,7 @@ const app = createApp({
     },
     events,
     reports: createReports(database),
+    usage: { count: usage.count, read: createUsage(database).read },
     turns,
     webhooks,
     collectionOrders: shopify?.collectionOrders,
@@ -206,6 +210,8 @@ repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
 );
 repeat(10, "count the searches", createReports(eventDatabase, { log }).refresh);
+/** A server that stops without a warning loses the searches of 10 seconds from the count. */
+repeat(1 / 6, "save the number of searches", usage.save);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;
@@ -213,11 +219,23 @@ const MAX_STOP_MS = 5000;
 async function stop() {
   if (stopping.signal.aborted) return;
   stopping.abort();
+  // Else a client that sends its next request immediately, such as a proxy, keeps its connection until
+  // the end, and the server then cuts its requests.
+  server.prependListener("request", (_: unknown, response: ServerResponse) => {
+    response.setHeader("connection", "close");
+  });
+  // A request from before the stop has no such header, so its client keeps the connection for a next one.
+  setInterval(() => (server as Server).closeIdleConnections(), 100).unref();
   // An import can wait for a long statement, and the indexer for the search engine. The next server
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
+  // The other parts must stop also when this fails.
+  const saveUse = () =>
+    usage.save().catch(() => log("The server did not save the number of the last searches"));
   await Promise.all([
-    new Promise((resolve) => server.close(resolve)),
+    // One client can hold its connection until the end, so the first save does not wait for it.
+    saveUse(),
+    new Promise((resolve) => server.close(resolve)).then(saveUse),
     shopifyJobs,
     indexer,
     webhookJobs,

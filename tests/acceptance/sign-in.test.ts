@@ -279,8 +279,8 @@ describe("a link by email", () => {
     mail.refuses = true;
     const before = server.log.length;
     expect((await askForLink(olive)).status).toBe(202);
-    await vi.waitUntil(() => server.log.length > before, { timeout: 5000 });
-    expect(server.log.slice(before)).toMatch(/email/i);
+    // The import of the shop can write its line first.
+    await vi.waitUntil(() => /email/i.test(server.log.slice(before)), { timeout: 5000 });
     expect(server.log.slice(before)).not.toContain("example.com");
 
     // An email that did not go away does not count for the limit.
