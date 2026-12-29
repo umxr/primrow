@@ -241,11 +241,25 @@ it("keeps the access of a store without access to Shopify and without an uninsta
   timeout: TEST_MS,
 }, async () => {
   const { domain, secret, session, bearer } = await newStore();
+  // The server does this when Shopify refuses the tokens.
+  await database.run(
+    `update shopify_installation set tokens = null, access_expires_at = null where shop = '${domain}'`,
+  );
+  expect((await send("/v1/keys", session)).status).toBe(200);
+  expect((await send("/v1/keys", bearer(secret))).status).toBe(200);
+});
+
+it("gives the access back only when the merchant opens the app, also after a restore", {
+  timeout: TEST_MS,
+}, async () => {
+  const { domain, secret, session, bearer, id } = await newStore();
   expect((await server.uninstall(domain)).status).toBe(200);
   // scripts/server.sh does this after a restore, because the merchant possibly came back.
   await database.run(`update shopify_installation set opened_at = now() where shop = '${domain}'`);
+  await expectRemoved(await send("/v1/keys", session), id, domain);
+  await expectRemoved(await send("/v1/keys", bearer(secret)), id, domain);
+  expect((await server.openApp(domain)).status).toBe(200);
   expect((await send("/v1/keys", session)).status).toBe(200);
-  expect((await send("/v1/keys", bearer(secret))).status).toBe(200);
 });
 
 it("deletes nothing before the 7 days end", { timeout: TEST_MS }, async () => {
