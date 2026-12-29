@@ -26,7 +26,9 @@ Open **Primrow in your Shopify theme**. Each link opens the theme editor for the
 4. Do the same with **Add the products to the collection pages**.
 5. Click **Turn on the search suggestions**, and save. If the theme has its own suggestions, turn them off.
 
-Click each link for the products only one time, because each click adds one more block. If the app shows a problem with the connection, its message tells what to do.
+Click each link for the products only one time, because each click adds one more block.
+
+Does the app show **not connected yet**? This is usual after the installation. The connection comes approximately 5 minutes after the import, and the blocks show the products of Shopify until then. If a different problem occurs, the message tells what to do.
 
 ## Merchandising
 
@@ -48,7 +50,7 @@ A rule for a search operates only for this text. The rule for "shirt" does not c
 
 **The draft.** The app saves each change immediately, but shoppers do not see this draft. Your store has only one draft. So **Publish** also sends the changes of other people, of other lists, and of **Synonyms and redirects**.
 
-**To undo a rule,** select **No rule** below the product. For a hidden product, click **Show** in **Hidden products**. For a rule for many products, click **Remove**. Then click **Publish**.
+**To undo a rule,** select **No rule** below the product. For a hidden product, click **Show** in **Hidden products**. For a rule for many products, click **Remove**. For a rule of a sale, first select its plan in **Time of the rule**. Then click **Publish**.
 
 **Market.** You see this field when your store has more than one market. It selects the prices and the products of the preview. A rule always operates in all markets.
 
@@ -89,7 +91,7 @@ A rule cannot select the products of a collection, but it can select a tag. In S
 
 The plan starts and ends without you. **Time of the rule** shows which rule you change: **Always**, or a plan.
 
-To change or stop a sale, select its plan in **Time of the rule**. Click **Change the times**, or click **Remove the plan** and then **Confirm: remove the plan**. Then click **Publish**.
+To change or stop a sale, select its plan in **Time of the rule**. Click **Change the times**, write the new times, and click **Save the times**. Or click **Remove the plan** and then **Confirm: remove the plan**. Then click **Publish**.
 
 ## Synonyms and redirects
 
@@ -160,11 +162,11 @@ Primrow keeps 100 versions. A saved draft also uses a number, so the list does n
 
 ## People and keys
 
-| Role       | What the person can do                                                                                              |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **viewer** | Read all views                                                                                                      |
-| **editor** | Also change the rules, the synonyms, the redirects, the filters, the order in the theme and the count of the orders |
-| **owner**  | Also change the roles, invite people, and make and delete keys                                                      |
+| Role       | What the person can do                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **viewer** | Read all views                                                                                                                                |
+| **editor** | Also change and publish the rules, the synonyms, the redirects and the filters, and change the order in the theme and the count of the orders |
+| **owner**  | Also change the roles, invite people, and make and delete keys                                                                                |
 
 The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor. To change this, an owner selects a different **Role**, and clicks **Save**.
 
