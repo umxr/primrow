@@ -75,12 +75,16 @@ async function installShop() {
   };
 }
 
-/** Starts servers together, waits until one tells about this store, and gives the logs. */
+const linesAbout = (storeId: string, log: string) =>
+  log.split("\n").filter((line) => line.includes(storeId));
+const deletionOf = (storeId: string) => `Store ${storeId} is deleted, 7 days after the uninstall`;
+
+/** Starts servers together, waits until one tells the deletion of this store, and gives the logs. */
 async function startUntilDeleted(storeId: string, servers: PrimrowServer[]) {
   await Promise.all(servers.map((each) => each.start()));
   const readLog = () => servers.map(({ log }) => log).join("");
   try {
-    await vi.waitFor(() => expect(readLog()).toContain(storeId), { timeout: 10_000 });
+    await vi.waitFor(() => expect(readLog()).toContain(deletionOf(storeId)), { timeout: 10_000 });
     // A second server must also have the time to try it.
     await sleep(1000);
   } finally {
@@ -148,19 +152,22 @@ it("deletes the data one time when two servers start together", async () => {
   await pass(7 * DAY);
   const log = await startUntilDeleted(storeId, [await newServer(), await newServer()]);
   expect(await isStored()).toBe(false);
-  expect(log.split(storeId)).toHaveLength(2);
+  const lines = linesAbout(storeId, log);
+  expect(lines.filter((line) => line === deletionOf(storeId))).toHaveLength(1);
+  // The indexer of one of the servers can also delete the index. Each other line is an error.
+  const others = lines.filter((line) => line !== deletionOf(storeId));
+  expect(
+    others.filter((line) => line !== `Store ${storeId} is deleted, and its index too`),
+  ).toEqual([]);
 });
 
 it("does not delete the data at shop/redact, and does not start the 7 days again", async () => {
   const { domain, storeId, pass, isStored } = await installShop();
   const { length } = server.log;
   expect((await server.uninstall(domain)).status).toBe(200);
-  // The background work can also write a line about this store, but without a time.
+  // The indexer can also tell now that the index of this store is new, but without a time.
   const readLines = () =>
-    server.log
-      .slice(length)
-      .split("\n")
-      .filter((line) => line.includes(storeId) && TIME.test(line));
+    linesAbout(storeId, server.log.slice(length)).filter((line) => TIME.test(line));
   // The operator can then stop a wrong deletion.
   await vi.waitUntil(() => readLines().length > 0, { timeout: 2000 });
   const [time = ""] = readLines()[0]?.match(TIME) ?? [];
