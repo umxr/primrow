@@ -204,8 +204,7 @@ it("does not delete the data at shop/redact, and does not start the 7 days again
 });
 
 /** The status of a request of the admin page. Without access to Shopify, it is 404. */
-const statusOf = async (domain: string) =>
-  (await server.asMerchant(domain, "/shopify/theme")).status;
+const statusOf = async (domain: string) => (await server.readImport(domain)).status;
 
 it("takes the shop of an uninstall only from the part of the message that Shopify signs", async () => {
   const [leaver, user] = [await installShop(), await installShop()];
