@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useFilters } from "./filters.ts";
 import { Filters } from "./filters-page.tsx";
 import { History } from "./history.tsx";
 import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
-import { People, type Person } from "./people.tsx";
+import { People, type Person, type Role } from "./people.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import type { AskPermission } from "./theme-order.tsx";
@@ -18,7 +18,7 @@ const VIEWS = {
   history: "History",
   people: "People and keys",
 };
-type ViewName = keyof typeof VIEWS;
+export type ViewName = keyof typeof VIEWS;
 /** The browser remembers the view that the person used last. */
 const SELECTED_VIEW = "primrow-view";
 
@@ -44,10 +44,12 @@ interface StoreProps {
   hasSignIn: boolean;
   /** Only in the Shopify admin. */
   askPermission?: AskPermission;
+  /** The part above the views. The role is absent until the server tells it. */
+  top?: (parts: { role: Role | undefined; open: (view: ViewName) => void }) => ReactNode;
 }
 
 /** What a person sees of a store, in the Shopify admin and outside of it. */
-export function Store({ callServer, hasSignIn, askPermission }: StoreProps) {
+export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps) {
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [error, setError] = useState<string>();
@@ -69,20 +71,30 @@ export function Store({ callServer, hasSignIn, askPermission }: StoreProps) {
   const canEdit = isOwner || role === "editor";
   const textOfLost = (view: ViewName, message: string) =>
     `Your last work in “${VIEWS[view]}” is not complete. ${message}`;
+  function select(name: ViewName) {
+    remember(name);
+    setView(name);
+    setLost(undefined);
+  }
+  const nav = useRef<HTMLElement>(null);
+  /** From a button outside of the views. The person then continues at the view. */
+  function open(name: ViewName) {
+    select(name);
+    nav.current?.scrollIntoView();
+    const buttons = nav.current?.querySelectorAll("button");
+    buttons?.[Object.keys(VIEWS).indexOf(name)]?.focus({ preventScroll: true });
+  }
   const onLostIn = (view: ViewName) => (message: string) => setLost(textOfLost(view, message));
   return (
     <>
-      <nav aria-label="Primrow">
+      {top?.({ role, open })}
+      <nav aria-label="Primrow" ref={nav}>
         {(Object.keys(VIEWS) as ViewName[]).map((name) => (
           <button
             key={name}
             type="button"
             aria-current={name === view ? "page" : undefined}
-            onClick={() => {
-              remember(name);
-              setView(name);
-              setLost(undefined);
-            }}
+            onClick={() => select(name)}
           >
             {VIEWS[name]}
           </button>

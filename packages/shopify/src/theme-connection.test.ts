@@ -47,13 +47,17 @@ describe("the state of the connection", () => {
   const theme = { type: "public", name: "Theme", key: "pk_1" };
   it.each([
     ["connected", { url, key: "pk_1" }, [...others, theme]],
+    ["live", { url, key: "pk_live" }, [...others, { ...theme, key: "pk_live" }]],
+    // The shoppers do not get the products from the new address yet.
+    ["waiting", { url: "https://old.example.com", key: "pk_live" }, [{ ...theme, key: "pk_live" }]],
     ["waiting", { url: "https://old.example.com", key: "pk_1" }, [...others, theme]],
     ["waiting", { url, key: "pk_deleted" }, others],
     ["too_many_keys", { url, key: "pk_deleted" }, [...others, { ...theme, name: "Website" }]],
   ])("is %s for %j", async (state, value, keys) => {
     const metafield = { value: JSON.stringify(value) };
     const graphql = (async () => ({ currentAppInstallation: { id: "1", metafield } })) as Graphql;
-    const store = { list: async () => keys } as unknown as Keys;
+    const findOwner = async (key: string) => ({ isLive: key === "pk_live" });
+    const store = { list: async () => keys, findOwner } as unknown as Keys;
     expect(await readThemeState(graphql, { keys: store, storeId, url })).toBe(state);
   });
 });

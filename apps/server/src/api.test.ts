@@ -23,8 +23,8 @@ const storeId = "store" as StoreId;
 const publicKey = `pk_${"a".repeat(32)}`;
 const secretKey = `sk_${"b".repeat(32)}`;
 const owners: Record<string, KeyOwner> = {
-  [publicKey]: { id: "1", type: "public", storeId },
-  [secretKey]: { id: "2", type: "secret", storeId },
+  [publicKey]: { id: "1", type: "public", storeId, isLive: false },
+  [secretKey]: { id: "2", type: "secret", storeId, isLive: false },
 };
 
 const noProducts = async () => ({ products: [], total: 0 });
@@ -61,6 +61,7 @@ function start({
     list: async () => [],
     create: async (_, key) => ({ ...key, id: "3", key: "sk_new", createdAt: new Date(0) }),
     remove: async () => true,
+    markLive: async () => {},
     ...changes,
   };
   const engine = { search, complete, listCollection, markRules, listFilters };
@@ -790,5 +791,56 @@ describe("the events of a shopper", () => {
       { session: id, market: "uk" },
       sent.events,
     );
+  });
+});
+
+describe("the first use of a key by the shoppers", () => {
+  const collection = "/v1/collections/1/products";
+  const live = { live: "true" };
+  const search = async () => ({ products: [], total: 1 });
+
+  it("is one write, although the cache does not know it yet", async () => {
+    const markLive = vi.fn(async () => {});
+    const listCollection = search;
+    const { read } = start({ markLive, search, listCollection });
+    await Promise.all(Array.from({ length: 20 }, () => read(live)));
+    await read(live, collection);
+    expect(markLive.mock.calls).toEqual([["1"]]);
+  });
+
+  it("is not in a search that does not tell it, finds nothing, fails, or has a known key", async () => {
+    const markLive = vi.fn(async () => {});
+    await start({ markLive, search }).read();
+    expect((await start({ markLive }).read(live)).status).toBe(200);
+    const fail = async () => {
+      throw new SearchEngineError("no_answer");
+    };
+    expect((await start({ markLive, search: fail }).read(live)).status).toBe(503);
+    const findOwner = async () => ({ id: "1", type: "public", storeId, isLive: true }) as const;
+    expect((await start({ markLive, search, findOwner }).read(live)).status).toBe(200);
+    const { app } = start({ markLive, search });
+    const headers = { authorization: `Bearer ${secretKey}` };
+    const query = "market=uk&locale=en&live=true";
+    expect((await app.request(`/v1/search?${query}`, { headers })).status).toBe(200);
+    expect(markLive).not.toHaveBeenCalled();
+  });
+
+  it("never delays or stops the search", async () => {
+    const silent = start({ search, markLive: () => new Promise(() => {}) });
+    expect((await silent.read(live)).status).toBe(200);
+
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const markLive = vi.fn(async () => {
+      throw Object.assign(new Error("secret"), { code: "57P01" });
+    });
+    const { read, log } = start({ markLive, search });
+    expect((await read(live)).status).toBe(200);
+    await setTimeout(1);
+    expect(log.mock.calls).toEqual([[expect.stringContaining("57P01")]]);
+    expect((await read(live)).status).toBe(200);
+    expect(markLive).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(11_000);
+    expect((await read(live)).status).toBe(200);
+    expect(markLive, "again after a failure").toHaveBeenCalledTimes(2);
   });
 });

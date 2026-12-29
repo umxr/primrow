@@ -195,6 +195,8 @@ it("tells a person outside of the Shopify admin where to give the permission", a
 
 it("shows nothing when the server cannot make a pixel", async () => {
   const shop = await newShop();
+  // The list of the first steps reads the same address, and the test waits for the reports.
+  await server.asMerchant(shop.domain, "/shopify/first-steps", { method: "DELETE" });
   const isRead = page.waitForResponse("**/v1/order-tracking");
   await open(shop, undefined, undefined, withoutAddress);
   expect((await isRead).status()).toBe(501);

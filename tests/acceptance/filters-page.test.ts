@@ -380,6 +380,25 @@ it("removes one filter, group or value with a double click", async () => {
   await waitForNames("Color", "Price");
 });
 
+it("does not save or discard with the end of a double click on a different button", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  const { version } = await shop.saved();
+  await open(shop);
+  await button("Remove Vendor").click();
+  await waitForNames("Price");
+  // The page becomes shorter after the first click, and these buttons can come below the mouse.
+  for (const name of ["Discard", "Save"]) {
+    await button(name).dispatchEvent("click", { detail: 2 });
+    await sleep(200);
+    expect(await names(), name).toEqual(["Price"]);
+    expect((await shop.saved()).version, name).toBe(version);
+  }
+  await button("Save").dblclick();
+  await told("status", /^Saved/);
+  expect((await shop.saved()).filters).toEqual([{ name: "price" }]);
+});
+
 it("keeps a text in its own group when the person removes the group before it", async () => {
   const shop = await newShop();
   const red = { value: "Red", labels: { fr: "Rouge" }, values: ["Red"] };

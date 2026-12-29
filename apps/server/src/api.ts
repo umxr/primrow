@@ -96,6 +96,8 @@ const RATE = { perSecond: 100, burst: 200 };
 const EVENT_RATE = { perSecond: 5, burst: 300 };
 /** For all shoppers together, when the server does not know their addresses. */
 const STORE_EVENT_RATE = { perSecond: 100, burst: 2000 };
+/** For one key. The cache of the keys knows the mark before the next attempt. */
+const LIVE_MARK_RATE = { perSecond: 0.1, burst: 1 };
 const RETRY_AFTER_S = 5;
 const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
@@ -204,8 +206,10 @@ interface OrderTracking {
 }
 
 /** A person can do what the role permits, but cannot search. */
-type Caller = Omit<KeyOwner, "type"> & {
+type Caller = Omit<KeyOwner, "type" | "isLive"> & {
   type: KeyOwner["type"] | "person";
+  /** Only a key has it. */
+  isLive?: boolean;
   /** Only a person has a role. */
   role?: Role;
   isOutsidePlatform?: boolean;
@@ -229,6 +233,12 @@ const draftParameter = {
   rules: z.enum(["draft"]).optional().openapi({
     description:
       "Shows the draft of the rules and not the published version. Only for a secret key",
+  }),
+};
+const liveParameter = {
+  live: z.enum(["true"]).optional().openapi({
+    description:
+      "Tells that all shoppers can see this page, so it is not in an editor or a preview. Primrow remembers the first good answer of a public key to such a page, and nothing about the shopper",
   }),
 };
 const previewParameter = {
@@ -270,7 +280,7 @@ const SearchOfList = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
-const SearchParameters = SearchOfList.safeExtend(draftParameter);
+const SearchParameters = SearchOfList.safeExtend({ ...draftParameter, ...liveParameter });
 const SearchPreviewParameters = SearchOfList.safeExtend(previewParameter);
 
 const CompletionParameters = z
@@ -295,7 +305,7 @@ const PageOfCollection = z
   })
   .refine(isOnePlace, NOT_ONE_PLACE)
   .refine(isInResults, NOT_IN_RESULTS);
-const CollectionParameters = PageOfCollection.safeExtend(draftParameter);
+const CollectionParameters = PageOfCollection.safeExtend({ ...draftParameter, ...liveParameter });
 const CollectionPreviewParameters = PageOfCollection.safeExtend(previewParameter);
 const CollectionId = z.object({
   id: z.string().min(1).max(200).openapi({
@@ -745,6 +755,7 @@ export function addApi(
   const limitEventRequests = createRateLimiter(RATE);
   const limitEvents = createRateLimiter(EVENT_RATE);
   const limitStoreEvents = createRateLimiter(STORE_EVENT_RATE);
+  const limitLiveMarks = createRateLimiter(LIVE_MARK_RATE);
 
   let logAgainAt = 0;
   /** A failure of the engine or the database stops each request, and one line tells it. */
@@ -1001,13 +1012,22 @@ export function addApi(
     return { rules, result: { ...result, ...(names.length > 0 && { filters: counted }) } };
   }
 
+  /** The shopper does not wait for this, and gets the products also when it fails. */
+  function markLive({ id, type, isLive }: Caller) {
+    if (type !== "public" || isLive || limitLiveMarks(id) > 0) return;
+    keys.markLive(id).catch((error: Error & { code?: string }) => {
+      logFailure(`The server did not save the first use of key ${id}: ${error.code ?? error.name}`);
+    });
+  }
+
   const answerPage = (
     c: PageContext,
-    { page, rules, country, market }: Wanted & { page: number },
+    { page, rules, country, market, live }: Wanted & { page: number; live?: "true" | undefined },
     list: List,
   ) =>
     answer(c, c.var.caller, { rules, country, market }, async (visit) => {
       const { result } = await readPage(c.var, list, visit, { countGroups: true });
+      if (live && result.total > 0) markLive(c.var.caller);
       return { ...result, page };
     });
 

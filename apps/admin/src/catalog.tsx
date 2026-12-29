@@ -39,8 +39,11 @@ function describeCount({ imported, skipped }: ImportCount) {
   return skipped === 0 ? count : `${count} (${skipped.toLocaleString("en")} skipped)`;
 }
 
-export function CatalogImport({ callServer }: { callServer: CallServer }) {
-  const [status, setStatus] = useState<ImportStatus | "loading" | "unreachable">("loading");
+type CatalogStatus = ImportStatus | "loading" | "unreachable";
+
+/** Asks again until the import ends. */
+export function useCatalog(callServer: CallServer) {
+  const [status, setStatus] = useState<CatalogStatus>("loading");
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -61,6 +64,10 @@ export function CatalogImport({ callServer }: { callServer: CallServer }) {
     };
   }, [callServer]);
 
+  return status;
+}
+
+export function CatalogImport({ status }: { status: CatalogStatus }) {
   if (status === "loading") return <p>Checking the import…</p>;
   if (status === "unreachable") {
     return <p role="alert">The progress of the import is not available now.</p>;

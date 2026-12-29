@@ -261,6 +261,9 @@ it("tells the reason when there are no numbers, and shows an error", async () =>
     ...{ first_name: "Vic", last_name: "Example", email: "vic@example.com" },
     ...{ email_verified: true, account_owner: false },
   };
+  // The list of the first steps has pictures, and its own test.
+  expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);
+  await server.asMerchant(shop.domain, "/shopify/first-steps", { method: "DELETE" }, VIEWER);
   await open(shop, VIEWER);
   await page.getByText("There are no searches in these days.").waitFor();
   await page.getByText("only the shoppers who permit the analytics").waitFor();

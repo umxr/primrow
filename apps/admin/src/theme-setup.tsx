@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { CallServer } from "./server.ts";
 
-type State = "connected" | "waiting" | "no_address" | "too_many_keys";
+type State = "live" | "connected" | "waiting" | "no_address" | "too_many_keys";
 
 const READ_AGAIN_MS = 10_000;
 
 const STATES: Record<State, string> = {
+  live: "connected",
   connected: "connected",
   waiting: "not connected yet",
   no_address: "problem",
@@ -48,18 +49,26 @@ function EditorLink({ href, children }: { href: string; children: string }) {
   );
 }
 
-/** Tells if the theme can use Primrow, and opens the theme editor at the correct place. */
-export function ThemeSetup({ callServer, shop }: { callServer: CallServer; shop: string }) {
+/** Reads the state of the theme until the shoppers get products from Primrow. */
+export function useTheme(callServer: CallServer) {
   const [state, setState] = useState<State>();
   const [error, setError] = useState<string>();
+  /** The merchant sees the links. */
   const [isOpen, setIsOpen] = useState(false);
 
-  const isDone = state === "connected";
+  const isDone = state === "live";
   useEffect(() => {
     if (isDone) return;
     let timer: ReturnType<typeof setTimeout>;
     let isActive = true;
+    let isReading = false;
+    let isOld = false;
     const update = async () => {
+      // An old answer must not replace a newer one, so only one request is open.
+      isOld = isReading;
+      if (isReading) return;
+      isReading = true;
+      clearTimeout(timer);
       try {
         const answer = await callServer<{ state: State }>("GET", "/shopify/theme");
         if (!isActive) return;
@@ -70,21 +79,42 @@ export function ThemeSetup({ callServer, shop }: { callServer: CallServer; shop:
         setState(undefined);
         setError((error as Error).message);
       }
+      isReading = false;
+      // The merchant came back while the server answered.
+      if (isOld) return update();
       // Each read is also a request to Shopify, so only a person who looks at it needs a new one.
       if (isOpen) timer = setTimeout(update, READ_AGAIN_MS);
     };
+    /** The merchant comes back from the theme editor or from the shop. */
+    const comeBack = () => {
+      if (document.visibilityState === "visible") update();
+    };
     update();
+    document.addEventListener("visibilitychange", comeBack);
     return () => {
       isActive = false;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", comeBack);
     };
   }, [callServer, isOpen, isDone]);
 
+  return { state, error, isOpen, setIsOpen };
+}
+
+interface ThemeSetupProps {
+  theme: ReturnType<typeof useTheme>;
+  shop: string;
+}
+
+/** Tells if the theme can use Primrow, and opens the theme editor at the correct place. */
+export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
+  const { state, error, isOpen, setIsOpen } = theme;
   const problem = error ?? (state && PROBLEMS[state]);
   const links = editorLinks(shop);
   return (
     <details
       aria-labelledby="theme-setup"
+      open={isOpen}
       onToggle={({ currentTarget }) => setIsOpen(currentTarget.open)}
     >
       <summary id="theme-setup">
@@ -93,7 +123,7 @@ export function ThemeSetup({ callServer, shop }: { callServer: CallServer; shop:
       </summary>
       {problem && <p role="alert">{problem}</p>}
       <p role="status">
-        {state === "connected" && "Your theme can use Primrow."}
+        {(state === "connected" || state === "live") && "Your theme can use Primrow."}
         {state === "waiting" &&
           "Primrow connects your theme approximately 5 minutes after the import of the catalog. You can add the blocks now. Until then, they show the products of Shopify."}
       </p>
