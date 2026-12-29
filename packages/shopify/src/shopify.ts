@@ -27,7 +27,13 @@ import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
 import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
-import { describeWait, findShopsWithoutAccess, IS_UNCONFIRMED, lockShop } from "./removal.ts";
+import {
+  describeWait,
+  findShopsWithoutAccess,
+  IS_UNCONFIRMED,
+  isUndecided,
+  lockShop,
+} from "./removal.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
@@ -299,7 +305,7 @@ export function createShopify({
     );
   }
 
-  /** Does nothing when we have newer ones. */
+  /** Does nothing when we have newer ones, or before Shopify confirms the app. */
   const saveScopes = (
     database: Pool | PoolClient,
     { clientId, shop }: Installation,
@@ -308,7 +314,7 @@ export function createShopify({
   ) =>
     database.query(
       `update shopify_installation set scopes = $3, scopes_at = $4
-       where shop = $1 and client_id = $2 and scopes_at <= $4`,
+       where shop = $1 and client_id = $2 and scopes_at <= $4 and not ${IS_UNCONFIRMED}`,
       [shop, clientId, scopes, changedAt],
     );
 
@@ -375,7 +381,8 @@ export function createShopify({
       client.query(
         `insert into shopify_installation
            (shop, client_id, scopes, scopes_at, confirmed_at, opened_at)
-         select domain, $2, '{}', $3, '-infinity', $3 from shopify_shop where domain = $1
+         select domain, $2, '{}', clock_timestamp(), '-infinity', $3
+         from shopify_shop where domain = $1
          on conflict (shop, client_id) do update set
            opened_at = greatest(shopify_installation.opened_at, excluded.opened_at),
            removed_at = null`,
@@ -383,7 +390,7 @@ export function createShopify({
       ),
     );
 
-    const refusal = await withShopLock(shop, async (client) => {
+    const failure = await withShopLock(shop, async (client) => {
       // A different request can complete the work while this one waits.
       const stored = await readAccess(client, installation);
       if (isCurrent(stored)) return undefined;
@@ -399,15 +406,24 @@ export function createShopify({
         const isRefusal =
           error instanceof InvalidIdTokenError ||
           (error instanceof ShopifyError && error.isRefusal);
-        if (!isRefusal) throw error;
-        // A later opening waits for its own answer, so its row stays.
-        await client.query(
-          `delete from shopify_installation
-           where shop = $1 and client_id = $2 and opened_at <= $3 and ${IS_UNCONFIRMED}`,
-          [shop, installation.clientId, openedAt],
-        );
-        // An error from here would take the deletion back.
-        return error;
+        if (isRefusal) {
+          // A later opening waits for its own answer, so its row stays. The row of an earlier one
+          // without an answer also stays.
+          await client.query(
+            `delete from shopify_installation
+             where shop = $1 and client_id = $2 and opened_at <= $3
+               and ${isUndecided("clock_timestamp()")}`,
+            [shop, installation.clientId, openedAt],
+          );
+        } else {
+          await client.query(
+            `update shopify_installation set scopes_at = '-infinity'
+             where shop = $1 and client_id = $2 and ${IS_UNCONFIRMED}`,
+            [shop, installation.clientId],
+          );
+        }
+        // An error from here would take these changes back.
+        return { error };
       }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
@@ -416,7 +432,7 @@ export function createShopify({
       if (isNewInstallation) await queueImport(client, installation);
       return undefined;
     });
-    if (refusal) throw refusal;
+    if (failure) throw failure.error;
     return installation;
   }
 

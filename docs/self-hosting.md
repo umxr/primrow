@@ -146,7 +146,7 @@ A merchant who still uses Primrow opens the app, and this stops the deletion. Yo
 
 ### Delete the store of a merchant who left
 
-Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
+Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. It is 14 days if the merchant also opened [a different app of yours](shopify.md#when-a-store-leaves) and Shopify gave no answer. The log has the correct time. The server keeps a store that has access to Shopify, also after this command.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
