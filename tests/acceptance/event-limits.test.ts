@@ -129,6 +129,11 @@ it("deletes a store with many events while more events arrive", { timeout: TEST_
      select '${shop.id}', gen_random_uuid(), 0, gen_random_uuid(), 'uk', 'cart'
      from generate_series(1, 300000)`,
   );
+  expect((await server.uninstall(shop.domain)).status).toBe(200);
+  await database.run(
+    `update shopify_installation set removed_at = now() - interval '8 days',
+       confirmed_at = now() - interval '9 days' where shop = '${shop.domain}'`,
+  );
   const statuses = new Set<number>();
   let isDeleted = false;
   const keepSending = async () => {
@@ -139,13 +144,17 @@ it("deletes a store with many events while more events arrive", { timeout: TEST_
   };
   const sending = Promise.all([keepSending(), keepSending()]);
   await vi.waitFor(() => expect(statuses).toContain(204));
-  expect((await server.uninstall(shop.domain)).status).toBe(200);
-  const deletion = await server.sendWebhook(shop.domain, "shop/redact", {
-    shop_domain: shop.domain,
-  });
-  isDeleted = true;
-  await sending;
-  expect(deletion.status).toBe(200);
+  // The server deletes the removed stores at its start, and then each hour. The first one continues.
+  const next = await createPrimrowServer(database.url, shopify.url);
+  try {
+    await next.start();
+    await vi.waitFor(() => expect(next.log).toMatch(`Store ${shop.id} is `), 30_000);
+  } finally {
+    isDeleted = true;
+    await sending;
+    await next.crash();
+  }
+  expect(next.log).toMatch(`Store ${shop.id} is deleted`);
   expect(await countEvents(shop.id)).toBe(0);
   // PostgreSQL stops one of two transactions that wait for each other. It counts this after one second.
   await sleep(1000);
