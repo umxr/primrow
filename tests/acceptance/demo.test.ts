@@ -516,15 +516,26 @@ it("is usable on a phone and without a mouse", async () => {
 
 it("has the fonts of Primrow, and asks no other company for them", async () => {
   const hosts = new Set<string>();
+  // This failed two times in CI, and the list of fonts was empty. So a failure must also tell the cause.
+  const problems: string[] = [];
   page.on("request", (request) => hosts.add(new URL(request.url()).origin));
+  page.on("requestfailed", (request) => {
+    problems.push(`${request.url()} ${request.failure()?.errorText}`);
+  });
+  page.on("response", (response) => {
+    if (!response.ok()) problems.push(`${response.url()} ${response.status()}`);
+  });
   await go("/search?q=coffee");
   const fonts = await page.evaluate(async () => {
     await document.fonts.ready;
-    return [...document.fonts]
-      .filter(({ status }) => status === "loaded")
-      .map(({ family }) => family.replaceAll('"', ""));
+    return [...document.fonts].map(
+      ({ family, status }) => `${family.replaceAll('"', "")} ${status}`,
+    );
   });
-  expect(fonts.toSorted()).toEqual(["Funnel Display", "Funnel Sans"]);
+  expect({ fonts: fonts.toSorted(), problems }).toEqual({
+    fonts: ["Funnel Display loaded", "Funnel Sans loaded"],
+    problems: [],
+  });
   expect([...hosts]).toEqual([new URL(url).origin]);
 });
 
