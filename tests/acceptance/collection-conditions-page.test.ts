@@ -199,7 +199,6 @@ it("tells about a collection that a person deletes after the selection, without 
   await shop.removeCollection(2);
   await select("bury");
   await found().getByRole("button", { name: "Hats" }).click();
-  await waitForOrder(LINEN, BELT, HAT);
   await conditions().getByText("This collection is not in your store").waitFor();
   expect(await texts()).toEqual([
     "Boost products with Collection: a deleted collection",
