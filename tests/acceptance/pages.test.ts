@@ -1,6 +1,7 @@
 // UMA-307: the pages for the sign-in and for the people, in a real browser.
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { driver as shopifyDriver } from "../../packages/shopify/src/acceptance-driver.ts";
 import { buildPages, clickAsSafari, startBrowser } from "./browser.ts";
 import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
 import { type MailServer, startMailServer } from "./mail-server.ts";
@@ -245,6 +246,21 @@ it("tells only a problem of the system, and what it means for the shop", async (
   await page.route("**/readyz", (route) => route.abort());
   await page.reload();
   await waitForProblems(/^The server does not answer\. .* products of Shopify/);
+});
+
+it("tells the merchant that the operator stopped Primrow for the store", async () => {
+  const { domain } = await newShop();
+  const id = await shopifyDriver.findStoreId(database.url, domain);
+  expect((await server.switchStore("stop", id)).code).toBe(0);
+  await openInShopify(domain, VIC);
+  await told("alert", /Primrow is stopped for your store.*products of Shopify.*change the rules/);
+
+  expect((await server.switchStore("start", id)).code).toBe(0);
+  const isRead = page.waitForResponse("**/v1/store");
+  await page.reload();
+  await isRead;
+  await section("People").getByRole("table").waitFor();
+  expect(await page.getByRole("alert").count()).toBe(0);
 });
 
 it("takes the message about a problem away when the problem is gone, and then asks no more", async () => {

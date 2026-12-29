@@ -103,6 +103,8 @@ it("stops one store and starts it again, and all others continue", {
   const visit = { consent: true, session: randomUUID(), country: "GB", events: [event] };
   const saved = await bad.send("POST", "events", visit, bad.publicKey);
   expect(saved.status, await saved.text()).toBe(204);
+  expect(await bad.get("store", {}, bad.secretKey)).toMatchObject({ isStopped: true });
+  expect(await good.get("store", {}, good.secretKey)).toMatchObject({ isStopped: false });
   // The merchant can correct the rules. They come to the shoppers only after the start.
   await Promise.all([pin(bad, 3), pin(good, 3)]);
   const path = "preview/search?q=shirt&country=GB&locale=en";
