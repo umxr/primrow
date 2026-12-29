@@ -125,6 +125,8 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
+**An older copy also brings back what somebody deleted after it:** people and their sessions, roles, keys and webhooks. The server keeps no list of these changes. So tell the owner of each store the time of the copy, and ask them to look at [the people](people.md) and the keys immediately.
+
 **After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it does not count an uninstall that is in the copy, and each store stays. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. When the server finds that such a store has no access, this command shows it as a problem with `no access`, with its ID and its shop:
 
 ```sh
