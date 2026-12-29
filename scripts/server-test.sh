@@ -80,14 +80,18 @@ data() {
     --table='store*' --table=market --table='product_p*' --table=product --table='variant*' \
     --table='collection*' --table=api_key --table=rule_version --table=migration primrow | sort | cksum
 }
-# Stops a service, and waits until the list of Docker tells it too. On GitHub, this list was late some
-# times, and "docker compose up" then did not start the service again.
+# Stops a service, and waits until the list of Docker tells it too. Before Docker 28.3, this list can be
+# late, and "docker compose up" then does not start the service again.
 halt() {
+  local running
   docker compose stop --timeout 5 "$1" 2>/dev/null
   for _ in $(seq 20); do
-    if ! docker compose ps --services --status running | grep -x "$1" >/dev/null; then return; fi
+    if running="$(docker compose ps --services --status running)" && ! grep -x "$1" <<<"$running" >/dev/null; then
+      return
+    fi
     sleep 0.5
   done
+  echo "Docker still lists $1 after its stop"
 }
 started() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q server)"; }
 copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
@@ -280,10 +284,17 @@ echo "create table new_in_second (id int);" >"$migrations/9001_second.sql"
 edit "s/^volumes:/  extra:\\n    build: { dockerfile_inline: 'FROM node:24-slim' }\\n    command: sleep 1d\\n    init: true\\n\\nvolumes:/" compose.yaml
 second="$(publish second)"
 expect "the server has the first version" "$first" "$(version)"
-# This Docker writes which services run while the script saves the data.
+# This Docker writes which services run while the script saves the data. It asks for each container,
+# because the list of Docker can be late after a stop.
 real="$(command -v docker)"
-printf '#!/bin/sh\ncase "$*" in *pg_dump*) %s compose ps --services --status running >"%s" </dev/null ;; esac\nexec %s "$@"\n' \
-  "$real" "$place/running" "$real" >"$place/bin/docker"
+cat >"$place/bin/docker" <<EOT
+#!/bin/sh
+case "\$*" in *pg_dump*)
+  $real inspect --format '{{.State.Running}} {{index .Config.Labels "com.docker.compose.service"}}' \
+    \$($real compose ps --all --quiet) </dev/null | sed -n 's/^true //p' | sort >"$place/running" ;;
+esac
+exec $real "\$@"
+EOT
 chmod +x "$place/bin/docker"
 # The tools of Shopify write into files of the clone.
 echo "own change" >>README.md
