@@ -66,10 +66,27 @@ class FakeShopify {
   userRequests = 0;
   user: object = { id: 1, first_name: "Olive", last_name: "Owner" };
   graphqlRequests = 0;
-  #valid = new Set<string>();
+  /** The tokens that operate, with their app, their shop and their time. */
+  #valid = new Map<string, { owner: string; givenAt: number }>();
 
   uninstall() {
     this.#valid.clear();
+  }
+
+  /** The time that the clock of Shopify is ahead of ours. */
+  aheadMs = 0;
+
+  passDays(days: number) {
+    for (const token of this.#valid.values()) token.givenAt -= days * 86_400_000;
+  }
+
+  /** Shopify ends the tokens that this app got before the uninstall. */
+  endTokens({ clientId }: App, shop: string, uninstalledAt: Date) {
+    for (const [token, { owner, givenAt }] of this.#valid) {
+      if (owner === `${clientId} ${shop}` && givenAt <= uninstalledAt.getTime()) {
+        this.#valid.delete(token);
+      }
+    }
   }
 
   fetch = async (url: string, init: { body: string | URLSearchParams; headers: object }) => {
@@ -101,7 +118,9 @@ class FakeShopify {
       return Response.json({ error: "invalid_grant" }, { status: 401 });
     }
     const [access, refresh] = [randomBytes(8).toString("hex"), randomBytes(8).toString("hex")];
-    this.#valid.add(access).add(refresh);
+    const owner = `${parameters.client_id} ${new URL(url).hostname}`;
+    const givenAt = Date.now() + this.aheadMs;
+    for (const token of [access, refresh]) this.#valid.set(token, { owner, givenAt });
     return Response.json({
       access_token: access,
       refresh_token: refresh,
@@ -161,7 +180,13 @@ function sendWebhook(
   payload: object = {},
   receiver = server,
 ) {
-  const body = JSON.stringify(payload);
+  if (topic === "app/uninstalled") shopify.endTokens(app, shop, triggeredAt);
+  // The payload of these two has the domain of the shop, and Shopify signs it.
+  const domain = {
+    "app/uninstalled": { myshopify_domain: shop },
+    "shop/redact": { shop_domain: shop },
+  }[topic];
+  const body = JSON.stringify({ ...domain, ...payload });
   const headers = new Headers({
     "x-shopify-topic": topic,
     "x-shopify-shop-domain": shop,
@@ -381,8 +406,29 @@ it("does not ignore an uninstall because of a refresh at almost the same time", 
   const installation = await openWithOldToken();
   const uninstalledAt = new Date();
   await server.accessToken(installation);
+  shopify.uninstall();
   await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
   await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
+});
+
+it("does not lose an uninstall when Shopify gives no answer about the app", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  shopify.graphqlFailures = ["no answer"];
+  await expect(sendWebhook(publicApp, "app/uninstalled")).rejects.toThrow(ShopifyError);
+  // Shopify sends the webhook again after an error.
+  await sendWebhook(publicApp, "app/uninstalled");
+  await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
+  expect(webhookLog).toHaveLength(1);
+});
+
+it("does not let the time of a webhook refuse the later openings", async () => {
+  await server.openApp(idToken(publicApp));
+  await sendWebhook(publicApp, "app/uninstalled", inHours(365 * 24));
+  await passDays(1);
+  shopify.tokenFailures = [500, 500, 500, 500];
+  await expect(server.openApp(idToken(publicApp))).rejects.toThrow(ShopifyError);
+  await deleteAfter(30);
+  expect(await storesOfShop(), "the merchant came back").toHaveLength(1);
 });
 
 it("asks Shopify when shop/redact comes for a store that looks installed", async () => {
@@ -639,8 +685,9 @@ it("keeps the store until the last app registration is gone", async () => {
 });
 
 /** Makes each saved time of the shop older, as if these days passed. */
-const passDays = (days: number) =>
-  pool.query(
+const passDays = (days: number) => {
+  shopify.passDays(days);
+  return pool.query(
     `update shopify_installation set
        confirmed_at = confirmed_at - $2 * interval '1 day',
        opened_at = opened_at - $2 * interval '1 day',
@@ -650,6 +697,7 @@ const passDays = (days: number) =>
      where shop = $1`,
     [shop, days],
   );
+};
 
 /** Gives the log. The other shops of this file have no removal that is 7 days old. */
 async function deleteRemoved(database = pool, signal = new AbortController().signal) {
@@ -1649,6 +1697,7 @@ it("keeps a store when the clock of Shopify is some seconds ahead", async () => 
   const seconds = Math.floor(Date.now() / 1000);
   const ahead = { nbf: seconds + 6, exp: seconds + 66 };
   const beforeOpening = new Date((seconds + 4) * 1000);
+  shopify.aheadMs = 6000;
   const installation = await server.openApp(idToken(publicApp, ahead));
   await sendWebhook(publicApp, "app/uninstalled", beforeOpening);
   await expect(server.accessToken(installation)).resolves.toBeTruthy();
@@ -1669,6 +1718,7 @@ it("keeps the time of a refused opening when it refreshes the tokens after that"
   shopify.tokenFailures = [403];
   await expect(server.openApp(idToken(publicApp))).rejects.toThrow(ShopifyError);
   await server.accessToken(installation);
+  shopify.uninstall();
   await sendWebhook(publicApp, "app/uninstalled", inHours(-1));
   await deleteAfter(7);
   expect(await storesOfShop()).toHaveLength(1);
