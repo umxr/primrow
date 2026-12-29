@@ -2,6 +2,7 @@
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { avoidMidnight } from "./midnight.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
@@ -258,7 +259,8 @@ it("does not call it empty when the shoppers only opened suggestions", async () 
   expect(await page.getByText("There are no searches").count()).toBe(0);
 });
 
-it("tells which days are not complete", async () => {
+it("tells which days are not complete", { timeout: 120_000 }, async () => {
+  await avoidMidnight(60_000);
   const shop = await newShop([
     ...TOTALS,
     { daysAgo: 0, text: "hat", numbers: [1, 0, 0, 0, 0, 0, 0] },
