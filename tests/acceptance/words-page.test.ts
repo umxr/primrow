@@ -308,8 +308,8 @@ it.each([
     route.request().method() === "PUT" ? route.fulfill(refusal) : route.continue(),
   );
   await button("Remove: sofa = couch").click();
-  await told("alert", `${refusal.json.error}`);
-  await told("alert", "Your last changes can be lost.");
+  // The server gives some reasons without a full stop.
+  await told("alert", `${refusal.json.error.replace(/\.$/, "")}. Your last changes can be lost.`);
   await waitForRows("Synonyms", "sofa = couch");
 });
 
