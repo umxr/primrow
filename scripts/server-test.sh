@@ -80,6 +80,15 @@ data() {
     --table='store*' --table=market --table='product_p*' --table=product --table='variant*' \
     --table='collection*' --table=api_key --table=rule_version --table=migration primrow | sort | cksum
 }
+# Stops a service, and waits until the list of Docker tells it too. On GitHub, this list was late some
+# times, and "docker compose up" then did not start the service again.
+halt() {
+  docker compose stop --timeout 5 "$1" 2>/dev/null
+  for _ in $(seq 20); do
+    if ! docker compose ps --services --status running | grep -x "$1" >/dev/null; then return; fi
+    sleep 0.5
+  done
+}
 started() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q server)"; }
 copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
 count() { wc -l | tr -d ' '; }
@@ -158,7 +167,7 @@ if [ "$part" = data ]; then
   chmod +x "$place/bin/docker"
   expect "a copy that is not complete is an error" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh copy)"
   expect "a copy that is not complete leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
-  docker compose stop --timeout 5 postgres 2>/dev/null
+  halt postgres
   expect "a copy fails when the database does not answer" no "$(yes_if scripts/server.sh copy)"
   expect "it leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
   docker compose up --detach --wait 2>/dev/null
@@ -166,7 +175,7 @@ if [ "$part" = data ]; then
   # The index of one store is damaged. The engine finds no place for this index, so it is also red.
   docker compose exec -T opensearch curl -s -XPUT 'http://127.0.0.1:9200/damaged?wait_for_active_shards=0&timeout=1s' \
     -H 'content-type: application/json' -d '{"settings":{"index.routing.allocation.require._name":"none"}}' >/dev/null
-  docker compose stop --timeout 5 opensearch 2>/dev/null
+  halt opensearch
   docker compose up --detach --wait --wait-timeout 60 2>/dev/null || true
   expect "one damaged index does not stop the search engine" healthy "$(docker compose ps opensearch --format '{{.Health}}')"
   expect "the other stores have their products" "$products_before" "$(products)"
@@ -204,7 +213,7 @@ if [ "$part" = data ]; then
   # earlier restore.
   docker compose run --no-deps --entrypoint true server 2>/dev/null
   sql "create database primrow_new"
-  docker compose stop --timeout 5 postgres 2>/dev/null
+  halt postgres
   scripts/server.sh restore "$copy"
   expect "the store has its data again" "$data_before" "$(data)"
   expect "the store finds the same products" "$products_before" "$(products)"
@@ -258,7 +267,7 @@ if [ "$part" = data ]; then
   for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2099-01-$day-030000.dump"; done
   made="$(scripts/server.sh copy | sed -n 's/^Saved //p')"
   expect "a new copy stays when the clock was wrong" yes "$(yes_if [ -s "$made" ])"
-  docker compose stop --timeout 5 postgres 2>/dev/null
+  halt postgres
   expect "the next copy fails without PostgreSQL" no "$(yes_if scripts/server.sh copy)"
   expect "the last correct copy stays" yes "$(yes_if [ -s "$made" ])"
   exit
