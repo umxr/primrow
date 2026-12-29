@@ -10,7 +10,8 @@ Primrow is open source search and merchandising for e-commerce. It is in early d
 
 ## For merchants
 
-- [Pin, boost, bury and hide products](rules.md), plan a sale, and add synonyms and redirects.
+- [Use the app](app.md), from the first steps to a sale, a synonym and a report. You need no code. Start here.
+- [Pin, boost, bury and hide products](rules.md): how the rules, the synonyms and the redirects operate, with their limits.
 - [Count what the shoppers do](reports.md), and see the searches that find nothing.
 - [Give each person a role](people.md), also without Shopify.
 

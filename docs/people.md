@@ -9,7 +9,7 @@ Each person who opens the app in the Shopify admin gets a role:
 | Owner  | Also make and delete API keys, and change the role of each other person |
 
 - The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor.
-- An owner changes a role on the page of the app, or with `PUT /v1/people/{id}` and `{ "role": "viewer" }`. `GET /v1/people` lists the people.
+- An owner changes a role [in the app](app.md#people-and-keys), or with `PUT /v1/people/{id}` and `{ "role": "viewer" }`. `GET /v1/people` lists the people.
 - A store always keeps one owner who came from Shopify.
 - Primrow asks Shopify for the name and the email address of a person one time, when the person opens the app for the first time. It deletes them together with the data of the store.
 - A secret key has no role. It can do all that an owner can do, but it cannot read or change the people.

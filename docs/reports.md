@@ -27,7 +27,7 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 
 ## See what the shoppers search
 
-In the app, **Reports** shows the numbers of all searches, of each day and of the 100 most frequent texts. A program can read them with a secret key:
+In the app, [**Reports**](app.md#reports) shows the numbers of all searches, of each day and of the 100 most frequent texts. A program can read them with a secret key:
 
 ```sh
 curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&only=withoutResults" -H "Authorization: Bearer sk_..."
