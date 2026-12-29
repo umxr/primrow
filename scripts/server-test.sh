@@ -85,7 +85,7 @@ copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
 count() { wc -l | tr -d ' '; }
 databases() { sql "select string_agg(datname, ' ' order by datname) from pg_database where datname like 'primrow%'"; }
 
-# In this data, the first merchant removed the app 9 days ago, and the second one has the app. Each of them
+# In this data, the first merchant removed the app 7 days and 1 hour ago, and the second one has the app. Each of them
 # possibly removed the app after that, and came back.
 leaver=00000000-0000-4000-8000-000000000001
 user=00000000-0000-4000-8000-000000000002
@@ -95,7 +95,7 @@ add_merchants() {
     insert into shopify_installation
       (shop, client_id, tokens, access_expires_at, scopes, scopes_at, confirmed_at, opened_at, removed_at)
     values
-      ('leaver.myshopify.com', 'app', null, null, '{}', now(), now() - interval '10 days', null, now() - interval '9 days'),
+      ('leaver.myshopify.com', 'app', null, null, '{}', now(), now() - interval '10 days', null, now() - interval '7 days 1 hour'),
       ('user.myshopify.com', 'app', '\\x00', now(), '{}', now(), now() - interval '4 days', now() - interval '4 days', null);
     insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
     values ('leaver.myshopify.com', 'app', gen_random_uuid(), now(), 0, '{\"step\": \"done\"}')"
