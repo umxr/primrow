@@ -922,14 +922,27 @@ it.each([
   expect(await storesOfShop()).toEqual([]);
 });
 
-/** Runs the command that the guide gives to the operator, and gives the number of the changed rows. */
-async function deleteAsInGuide(storeId = "") {
+/** Runs a command that the guide gives to the operator, and gives the number of the changed rows. */
+async function runFromGuide(name: RegExp, values: Record<string, string>) {
   const guide = readFileSync(new URL("../../../docs/self-hosting.md", import.meta.url), "utf8");
-  const [, command = ""] =
-    guide.match(/psql -U primrow -c "(update [^"]* removed_at = now[^"]*)"/) ?? [];
-  expect(command).toContain("ID-OF-THE-STORE");
-  return (await pool.query(command.replaceAll("ID-OF-THE-STORE", storeId))).rowCount;
+  const commands = [...guide.matchAll(/psql -U primrow -c "(update [^"]*)"/g)].map(
+    ([, command = ""]) => command,
+  );
+  const [command = "", ...others] = commands.filter((each) => name.test(each));
+  expect([command === "", others.length], "the guide has it one time").toEqual([false, 0]);
+  const sql = Object.entries(values).reduce((text, [key, value]) => {
+    expect(text).toContain(key);
+    return text.replaceAll(key, value);
+  }, command);
+  return (await pool.query(sql)).rowCount;
 }
+const deleteAsInGuide = (storeId = "") =>
+  runFromGuide(/removed_at = now\(\)(?!.*DOMAIN)/, { "ID-OF-THE-STORE": storeId });
+const deleteClosedShop = (storeId = "", domain = shop) =>
+  runFromGuide(/removed_at = now\(\).*DOMAIN/, {
+    "ID-OF-THE-STORE": storeId,
+    "DOMAIN-OF-THE-SHOP": domain,
+  });
 const setTokenEnd = (app: App, days: number) =>
   pool.query(
     `update shopify_installation set access_expires_at = now() - $3 * interval '1 day'
@@ -957,20 +970,22 @@ it.each([402, 403, 404, 423])(
   },
 );
 
-it("lets the operator delete a closed store with good tokens after its app left the settings", async () => {
+it("lets the operator delete a closed shop that still gets access, only with its ID and its domain", async () => {
   const installation = await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
-  await setTokenEnd(publicApp, 2.9);
-  await server.accessToken(installation);
-  expect(await deleteAsInGuide(storeId), "Shopify gave new access").toBe(0);
+  expect(await deleteAsInGuide(storeId)).toBe(0);
 
-  const without = startServer({ apps: [customApp] });
-  await setTokenEnd(publicApp, 2.9);
-  await expect(without.accessToken(installation)).rejects.toThrow("no app registration");
-  expect(await deleteAsInGuide(storeId)).toBe(1);
-  // The app is in the settings again, but only an opening gives new access.
+  expect(await deleteClosedShop(storeId, "other.myshopify.com"), "a wrong domain").toBe(0);
+  expect(await deleteClosedShop(randomUUID()), "a wrong ID").toBe(0);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+  expect(await server.accessToken(installation)).toBeTruthy();
+
+  expect(await deleteClosedShop(storeId)).toBe(1);
   await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
-  await deleteAfter(7);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await deleteAfter(0.1);
   expect(await storesOfShop()).toEqual([]);
 });
 
@@ -980,6 +995,8 @@ it("does not let the operator delete a store when one of its two apps has access
   const [storeId] = await storesOfShop();
   await setTokenEnd(publicApp, 30);
   expect(await deleteAsInGuide(storeId)).toBe(0);
+  await setTokenEnd(customApp, 1.9);
+  expect(await deleteAsInGuide(storeId), "the second app had access 1.9 days ago").toBe(0);
   await sendWebhook(publicApp, "app/uninstalled");
   expect(await deleteAsInGuide(storeId)).toBe(0);
   await setTokenEnd(customApp, 30);

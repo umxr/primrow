@@ -330,11 +330,14 @@ it("forgets the earlier problems of a store that lost its app", () => {
   ]);
 });
 
-it("tells the new time when the merchant came back and left again between two checks", () => {
-  const later = removed("a", [], new Date("2027-01-31T03:04:00Z"));
-  const checks = [...every5(3, [removed("a")]), ...every5(20, [later], 20)];
-  expect(run(checks, running).news).toEqual([
-    `5: ${removedLine("a")}`,
-    `20: ${removedLine("a", "2027-01-31T03:04:00.000Z")}`,
-  ]);
-});
+it.each(["2027-01-31T03:04:00.000Z", "2027-01-29T03:00:00.000Z"])(
+  "tells the new time %s when the merchant came back and left again between two checks",
+  (time) => {
+    const again = removed("a", [], new Date(time));
+    const checks = [...every5(3, [removed("a")]), ...every5(20, [again], 20)];
+    expect(run(checks, running).news).toEqual([
+      `5: ${removedLine("a")}`,
+      `20: ${removedLine("a", time)}`,
+    ]);
+  },
+);
