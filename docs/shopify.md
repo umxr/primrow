@@ -121,6 +121,8 @@ A store can change from one of your apps to a different one on the same server, 
 
 Keep the old app in `SHOPIFY_APPS` for some days after that, so that the server accepts the messages of Shopify about the uninstall. They do not delete the store, because it has the new app.
 
+**Did you remove the old app from `SHOPIFY_APPS` too early?** Then **Stop the count** tells that Primrow has no access to one app, also after the merchant removed that app. Put the old app back into `SHOPIFY_APPS`, start the server again, and click **Stop the count** again. If the merchant already removed the app, the first click can show an error of Shopify. Click a second time.
+
 We tested this move with a copy of the functions of Shopify, but not with a real store yet.
 
 ## Test on a development store

@@ -1915,7 +1915,7 @@ export function addApi(
       if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
       if (await orderTracking.stop(c.var.caller.storeId)) return c.body(null, 204);
       const error =
-        "Primrow has no access to one app of this store, and that app possibly still counts. In the Shopify admin, remove the Primrow app that you do not use.";
+        "Primrow has no access to one app of this store, and that app possibly still counts. In the Shopify admin, open the Primrow app that you use, and remove each other one.";
       return c.json({ error }, 409);
     },
   );

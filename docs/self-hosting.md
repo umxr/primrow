@@ -241,7 +241,7 @@ A store has a problem in these cases:
 - The import failed, failed 10 times without progress, or is more than 1 hour late.
 - Shopify does not accept the access of the app now, but sent no message about an uninstall.
 - Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
-- The server could not compare the store with Shopify for 30 minutes. Search the ID of the store in the log, which has the reason each time.
+- The server could not compare the store with Shopify for 30 minutes. Search the ID of the store in the log, which usually has the reason.
 - The store reached [its maximum number of events](#limit-the-events) today or yesterday, so its reports are not complete. The search operates.
 - The server did not count the new events of a store for 1 hour, so its reports are old. Search the ID of the store in the log, which has the reason every 10 minutes. The next count that is good has all these events.
 - The server did not delete a store with `app removed` one day after its time. Search the ID of the store in the log, which has the reason each hour. Shopify gives 30 days after the uninstall.

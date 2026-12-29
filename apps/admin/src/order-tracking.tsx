@@ -31,7 +31,8 @@ export function OrderTracking({ callServer, canEdit, askPermission, onLost }: Or
       setState((await callServer<{ state: State }>("GET", PATH)).state);
     } catch (error) {
       if (error instanceof ServerError && error.status === 501) setState("none");
-      else setError((error as Error).message);
+      // The reason why the click did nothing is more important.
+      else setError((earlier) => earlier ?? (error as Error).message);
     }
   }, [callServer]);
   useEffect(() => {
