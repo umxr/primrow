@@ -543,7 +543,8 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   const texts = async (store = shop) => (await read({ from }, store)).texts.map(({ text }) => text);
   const left = ["linen", "silk", "wool", "carol smith", "new again"];
   await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
-  expect(await texts(other)).toEqual([]);
+  // The server cleans one store after the other.
+  await expect.poll(() => texts(other), { timeout: 10_000 }).toEqual([]);
   const { texts: _, ...after } = await read({ from });
   expect(after).toMatchObject({ total: before.total, days: before.days });
   expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
