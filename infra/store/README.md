@@ -208,6 +208,12 @@ When AWS refuses an email, the server keeps the news and sends it again with eac
 
 An update stops the server while it copies and changes the database. In our test with little data, this needs 2 seconds. One check that fails gives no alert. When the stop is longer than 5 minutes, because the database is large, `does-not-answer` and `does-not-check-stores` can come. Both end after the update.
 
+## Space for the events
+
+This server keeps 20,000 events at most for each store and day, and not the usual 200,000, because its disk has only 80 GB. This is sufficient for a store with approximately 20,000 visits each day. A store that reaches the maximum on each day needs approximately 2 GB of the disk for usual events, together with the 14 copies. False events with the longest possible text need up to 30 GB.
+
+The number is for each store, so [calculate the space again](../../docs/self-hosting.md#limit-the-events-of-a-store) before you add a store. For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and start Primrow again as in the release step 6. The new number is for all stores of the server.
+
 ## Go back to a copy
 
 The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
