@@ -29,8 +29,11 @@ const noAnswer = () =>
     setTimeout(() => reject(error), LONGEST_READ_MS);
   });
 
-/** Reads the state again and again while this collection has our order, or gets it. */
-function useOrder(callServer: CallServer, collectionId: string) {
+/**
+ * Reads the state again and again while this collection has our order, or gets it. The list of a search
+ * has no collection.
+ */
+export function useOrder(callServer: CallServer, collectionId: string | undefined) {
   const [orders, setOrders] = useState<CollectionOrders | "none">();
   const [error, setError] = useState<string>();
   /** Each answer starts the next wait, also one that failed. */
@@ -58,11 +61,12 @@ function useOrder(callServer: CallServer, collectionId: string) {
   }, [callServer]);
 
   useEffect(() => {
+    if (!collectionId) return;
     void read();
     return () => {
       newest.current++;
     };
-  }, [read]);
+  }, [read, collectionId]);
   const order =
     orders !== "none" ? orders?.collections.find(({ id }) => id === collectionId) : undefined;
   const isMoving = order !== undefined && order.state !== "written" && !order.failure;
@@ -79,7 +83,8 @@ function useOrder(callServer: CallServer, collectionId: string) {
     return () => clearTimeout(timer);
   }, [isDone, answers, read, pause]);
 
-  return { orders, order, error, read };
+  const isOn = order !== undefined && order.state !== "ending";
+  return { orders, order, isOn, error, read };
 }
 
 const STATES = { waiting: "starts…", written: "on", failed: "problem", ending: "stops…" };
@@ -97,14 +102,15 @@ interface ThemeOrderProps {
   /** Absent outside of the Shopify admin, because only Shopify can ask the merchant. */
   askPermission: AskPermission | undefined;
   collectionId: string;
+  theme: ReturnType<typeof useOrder>;
   /** Tells about work that failed after the person selected a different list. */
   onLost: (message: string) => void;
 }
 
 /** Gives the collection page of the Shopify theme the order of the published rules, or stops it. */
 export function ThemeOrder(props: ThemeOrderProps) {
-  const { callServer, canEdit, askPermission, collectionId, onLost } = props;
-  const { orders, order, error: readError, read } = useOrder(callServer, collectionId);
+  const { callServer, canEdit, askPermission, collectionId, theme, onLost } = props;
+  const { orders, order, isOn, error: readError, read } = theme;
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   /** The person opens and closes it. Before that, only a problem opens it. */
@@ -115,7 +121,6 @@ export function ThemeOrder(props: ThemeOrderProps) {
   if (orders === "none") return null;
   const { state, failure } = order ?? {};
   const isPermitted = orders?.permitted && failure !== "not_permitted";
-  const isOn = state !== undefined && state !== "ending";
 
   async function run(work: () => Promise<void>) {
     if (isBusy) return;
@@ -203,12 +208,18 @@ export function ThemeOrder(props: ThemeOrderProps) {
         </p>
       ) : (
         !state && (
-          <p className="detail">
-            You need this only when your collection pages use the usual product list of your theme.
-            Your theme shows the order that you selected in Shopify. Primrow can write the order of
-            the published rules there. Shopify has one order for all markets, and it shows hidden
-            products at the end.
-          </p>
+          <>
+            <p className="detail">
+              You need this only when your collection pages use the usual product list of your
+              theme. Your theme shows the order that you selected in Shopify. Primrow can write the
+              order of the published rules there. Shopify has one order for all markets, and it
+              shows hidden products at the end.
+            </p>
+            <p className="detail">
+              Before you uninstall the app, give the old order back, because Primrow cannot do it
+              after that.
+            </p>
+          </>
         )
       )}
       {canEdit && orders && !mayAsk && (
