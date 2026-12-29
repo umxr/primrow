@@ -22,12 +22,15 @@ export type KeptOrders = CollectionOrders | "none" | "unknown";
 
 /** When shoppers get a change of the rules. Primrow writes the order for a theme to Shopify later. */
 export function timeOfChange(orders: KeptOrders | undefined): string {
-  const kept = typeof orders === "object" ? orders.collections.filter(isOn) : [];
-  const isLate = orders === "unknown" || kept.some(({ failure }) => !failure);
+  const { permitted = true, collections = [] } = typeof orders === "object" ? orders : {};
+  // The server knows a failure only after it tried to write, but it knows the permission before.
+  const hasProblem = ({ failure }: CollectionOrder) => !permitted || failure !== undefined;
+  const isLate =
+    orders === "unknown" || collections.some((order) => isOn(order) && !hasProblem(order));
   return [
     "after 10 seconds at most.",
     isLate && "A collection with its order in your theme usually needs less than a minute.",
-    kept.some(({ failure }) => failure) &&
+    collections.some(hasProblem) &&
       "Primrow cannot write the order of a collection to your theme now, so this collection does not change there until the problem is gone.",
   ]
     .filter(Boolean)
@@ -234,7 +237,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
       </p>
       {isInTheme ? (
         <>
-          {!failure && (
+          {isPermitted && !failure && (
             <p className="detail">
               Primrow writes each change usually in less than a minute. It also puts products back
               that you move in Shopify.
