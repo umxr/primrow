@@ -11,11 +11,14 @@ import type { RunOptions } from "./repeat.ts";
  */
 const DAYS_AFTER_UNINSTALL = 7;
 /**
- * For a shop with an opening of a new app that Shopify did not confirm, because it gave no answer. The
- * merchant then has 7 days or more to open the app again. This limit does not move with a later opening,
- * so that no data stays for longer than Shopify permits.
+ * For a shop with an opening of a new app that got no answer of Shopify. The merchant then has 7 days or
+ * more to open the app again. This limit does not move with a later opening, so that no data stays for
+ * longer than Shopify permits. A later refusal does not take it back, because the operator already knows
+ * this time, and Shopify can also refuse an app that is there.
  */
 const DAYS_WITH_UNCONFIRMED_APP = 14;
+/** An opening needs less than 20 seconds. After this time, the server stopped before the answer. */
+const MINUTES_TO_DECIDE = 2;
 
 /** Only one process at a time changes a shop, until the end of its transaction. */
 export const lockShop = (client: PoolClient, shop: string) =>
@@ -23,6 +26,15 @@ export const lockShop = (client: PoolClient, shop: string) =>
 
 /** SQL: Shopify never gave tokens to this app for this shop. An opening makes such a row. */
 export const IS_UNCONFIRMED = "(tokens is null and confirmed_at = '-infinity')";
+
+/**
+ * SQL: the first opening of such an app waits for Shopify. Until then, the time of the deletion stays,
+ * and the server does not delete the store. For this row, `scopes_at` is the time of the first opening,
+ * or '-infinity' after an opening without an answer.
+ */
+export const isUndecided = (now: "now()" | "clock_timestamp()") =>
+  `(${IS_UNCONFIRMED} and scopes_at > ${now} - interval '${MINUTES_TO_DECIDE} minutes')`;
+const IS_UNDECIDED = isUndecided("now()");
 
 /**
  * SQL: this app has a saved uninstall, and Shopify gave no tokens after it. Tokens can be newer than
@@ -37,7 +49,7 @@ const IS_UNINSTALLED = "(tokens is null and coalesce(removed_at >= confirmed_at,
 export const IS_REMOVED = `(${IS_UNCONFIRMED} or ${IS_UNINSTALLED} and opened_at is null)`;
 
 /** SQL for all apps of a shop: the days from the last uninstall to the deletion. */
-const DAYS = `case when bool_or(${IS_UNCONFIRMED})
+const DAYS = `case when bool_or(${IS_UNCONFIRMED} and not ${IS_UNDECIDED})
   then ${DAYS_WITH_UNCONFIRMED_APP} else ${DAYS_AFTER_UNINSTALL} end`;
 
 /** SQL for all apps of a shop. Null when an app is not removed, or when nobody knows it. */
@@ -68,10 +80,10 @@ interface ShopWithoutAccess {
 /** Gives all shops without tokens, or only this one. The oldest removal is first. */
 export async function findShopsWithoutAccess(database: Pool | PoolClient, shop?: string) {
   const { rows } = await database.query<ShopWithoutAccess>(
-    `select *, "deletionAt" <= now() as "isDue"
+    `select *, "deletionAt" <= now() and not "isUndecided" as "isDue"
      from (
        select domain as shop, store_id as "storeId", ${DELETION_AT} as "deletionAt",
-         ${DAYS} as days
+         ${DAYS} as days, bool_or(${IS_UNDECIDED}) as "isUndecided"
        from shopify_shop join shopify_installation on shop = domain
        where $1::text is null or domain = $1
        group by domain

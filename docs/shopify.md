@@ -81,7 +81,7 @@ The server deletes the data of the store itself, 7 days after Shopify told it ab
 
 - When the 7 days start, the log has the ID of the store and the time of the deletion. You can [stop a wrong deletion](self-hosting.md#delete-the-store-of-a-merchant-who-left).
 - A merchant who opens the app, or a different app of yours, before the deletion keeps all data.
-- **A different app counts only after Shopify confirms it for this store.** If Shopify refuses it, the opening changes nothing. If Shopify gives no answer, the server deletes the data 14 days after the uninstall in place of 7, so the merchant has time to open the app again.
+- **A different app counts only after Shopify confirms it for this store.** If Shopify refuses it, the opening changes nothing. If Shopify gives no answer, the server deletes the data 14 days after the uninstall in place of 7, so the merchant has time to open the app again. A later refusal does not make this time shorter.
 - For an app that Shopify confirmed before, an opening after the uninstall also stops the deletion when Shopify refuses the connection at that time. There is one exception: Shopify refuses it, and also sends `shop/redact` more than 6 hours late. The server can then take this message for a new uninstall. You see the store as `app removed`, and have 7 days to stop the deletion.
 - When Shopify sends only `shop/redact`, and the merchant left in the first 6 hours after they opened the app, the server does not know that they left. The store then has the state `no access`, and [you decide](self-hosting.md#see-which-store-has-a-problem).
 - A store with two of your apps keeps its data until 7 days after the last uninstall.
