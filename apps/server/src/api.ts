@@ -2257,7 +2257,7 @@ export function addApi(
         400: failure("The request is not valid. The old role stays"),
         404: failure("The store has no person with this ID"),
         409: failure(
-          "The person is the last owner who was not invited, or has no verified email address for the sign-in",
+          "The person is the last owner who was not invited, has no verified email address for the sign-in, or too many people would lead to the access of the person",
         ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
@@ -2303,7 +2303,7 @@ export function addApi(
         201: { description: "The person", content: content(PersonAnswer) },
         400: failure("The request is not valid"),
         409: failure(
-          "The address is already in the list, the list is full, or too many people led to the invitation of the person who asks",
+          "The address is already in the list, the list is full, or too many people led to the access of the person who asks",
         ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),

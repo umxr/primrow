@@ -281,7 +281,7 @@ export function createPeople(pool: Pool): People {
           const others = new Set(before.filter((id) => id !== person.id && id !== changedBy.id));
           if (others.size >= MAX_INVITERS) {
             throw new PeopleConflictError(
-              `More than ${MAX_INVITERS} people would lead to the access of this person. Ask a different owner to do this`,
+              `More than ${MAX_INVITERS} people would lead to the access of this person. First make this person a viewer without a sign-in, or ask an owner without so many people`,
             );
           }
           next.raisedBy = [...others, changedBy.id];

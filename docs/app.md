@@ -189,17 +189,19 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 
 - Remove the check mark in **Sign-in without Shopify**, and click **Save**.
 - For a person with the mark **Invited**, click **Remove**, and then **Confirm: remove**.
-- If the check mark is already off, select the role **viewer**, and click **Save**. If the person is a viewer already, there is nothing to save, and the page shows no message. Then look for the name after "invited by" and "made by" in the two lists.
+- If the check mark is already off, select the role **viewer**, and click **Save**. If the person is a viewer already, there is nothing to save, and the page shows no message. Then look for the name after "invited by", "access from" and "made by" in the lists.
 
 The page then tells you which people, which API keys and which webhooks this person leaves. **The message stays while something is left,** also when you change a different person, permit the sign-in of this person again, or open a different view. It goes when nothing is left, when the person is an owner again, when you click **Close the message**, or when you load the page again.
 
-**The people who got access from this person keep it,** because they can work for you. These are the people whom this person invited, and the people from Shopify to whom this person gave a higher role or the sign-in. The page names them with their roles. It also names the people who got access from these people. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer.
+**The people who got access from this person keep it,** because they can work for you. These are the people whom this person invited, and the people to whom this person gave a higher role or the sign-in. The page names them with their roles. It also names the people who got access from these people. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer.
 
-**Examine also the role and the sign-in of each other person in the list.** Do this also when the page names no person, no key and no webhook, because Primrow does not know who changed a role before it recorded this. It forgets the change when the person is a viewer without a sign-in again.
+**Examine also the role and the sign-in of each other person in the list.** Do this also when the page names no person, no key and no webhook, because Primrow does not know who changed a role before it recorded this.
 
-After the message is gone, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
+**The list also shows where the access comes from,** such as "invited by Olive Example" or "access from Olive Example". The second one is the last person who gave a higher role or the sign-in. When this person has no access now, the list shows "a person without access now", also when they removed their own entry. It does not show the people before that one.
 
-An owner cannot invite a person, or give a higher role, when 100 people led to their own access. Then an owner who came from Shopify does this.
+"Access from" stays also when somebody takes a part of the access away, so the page can name a person who has nothing from the removed person now. It goes when the person is a viewer without a sign-in. The next change of the role starts a new record.
+
+At most 100 people can lead to the access of one person. The page tells you what to do then.
 
 **The API keys of this person continue to operate,** because a website can use them. The page tells which keys the person made. It also names the keys of the people who got access from this person. It names them also when these people have no access now. Primrow deletes none of them:
 

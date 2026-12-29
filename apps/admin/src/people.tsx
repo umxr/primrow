@@ -66,7 +66,11 @@ function PersonRow(props: RowProps) {
   const { name, email, role, signIn } = { ...person, ...(isOwner && changes) };
   const change = (next: Changes) => setChanges(onlyNew(person, { ...changes, ...next }));
   const isChanged = Object.keys(changes).length > 0;
-  const inviter = person.invitedBy?.at(-1);
+  /** The person who sent the invitation, and the one who gave a higher role or the sign-in last. */
+  const givers = [
+    ["invited by", person.invitedBy?.at(-1)],
+    ["access from", person.raisedBy?.at(-1)],
+  ] as const;
 
   return (
     <tr>
@@ -74,10 +78,13 @@ function PersonRow(props: RowProps) {
         {name} {person.isYou && <span className="tag">You</span>}
         {person.isInvited && <span className="tag">Invited</span>}
         {email !== name && <div className="detail">{email ?? "No verified email address"}</div>}
-        {inviter && (
-          <div className="detail">
-            invited by {nameOfAuthor({ type: "person", id: inviter }, people, undefined)}
-          </div>
+        {givers.map(
+          ([what, id]) =>
+            id && (
+              <div className="detail" key={what}>
+                {what} {nameOfAuthor({ type: "person", id }, people, undefined)}
+              </div>
+            ),
         )}
       </th>
       <td>
