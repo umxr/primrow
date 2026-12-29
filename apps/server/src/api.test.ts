@@ -35,6 +35,8 @@ function start({
   readStoreFilters = async () => ({ version: 0, filters: [] }),
   readRules = async () => ({ version: 0, content: { rules: [] } }),
   readDraft = async () => ({ version: 0, published: true, rules: [] }),
+  saveDraft = async () => ({ version: 1, published: false, rules: [] }),
+  saveStoreFilters = async () => ({ version: 1, filters: [] }),
   readMarkets = async () => ({ byCountry: new Map() }),
   listMarkets = async () => [],
   markRules = async () => new Map(),
@@ -50,6 +52,8 @@ function start({
     readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
     readDraft?: RuleSets["readDraft"];
+    saveDraft?: RuleSets["saveDraft"];
+    saveStoreFilters?: StoreFilters["save"];
     readMarkets?: Markets["read"];
     listMarkets?: Markets["list"];
     saveEvents?: Events["save"];
@@ -67,8 +71,8 @@ function start({
   const engine = { search, complete, listCollection, markRules, listFilters };
   const catalog = { forStore: () => store as StoreCatalog };
   const turns = createTurns(limitsFor(4), 50);
-  const storeFilters = { read: readStoreFilters, save: async () => ({ version: 1, filters: [] }) };
-  const ruleSets = { readNewer: readRules, readDraft } as Partial<RuleSets> as RuleSets;
+  const storeFilters = { read: readStoreFilters, save: saveStoreFilters };
+  const ruleSets = { readNewer: readRules, readDraft, saveDraft } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets, list: listMarkets };
   // Without a platform, the server has no people.
   const people = {} as People;
@@ -219,6 +223,40 @@ it("activates only some unsaved rules at the same time, also for small requests"
   expect(answers.map(({ status }) => status)).toEqual(Array(40).fill(200));
   expect(most).toBeGreaterThan(1);
   expect(most).toBeLessThanOrEqual(4);
+});
+
+it("saves only some changes of a store at the same time, also small ones", async () => {
+  let running = 0;
+  let most = 0;
+  const save = async <T>(saved: T) => {
+    most = Math.max(most, ++running);
+    await setTimeout(1);
+    running--;
+    return saved;
+  };
+  const { app } = start({
+    saveDraft: () => save({ version: 1, published: false, rules: [] }),
+    saveStoreFilters: () => save({ version: 1, filters: [] }),
+  });
+  for (const [path, change] of [
+    ["/v1/rules/draft", { rules: [] }],
+    ["/v1/filters", { filters: [] }],
+  ] as const) {
+    most = 0;
+    const send = () =>
+      app.request(path, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
+        body: JSON.stringify(change),
+      });
+    const answers = await Promise.all(Array.from({ length: 40 }, send));
+    expect(
+      answers.map(({ status }) => status),
+      path,
+    ).toEqual(Array(40).fill(200));
+    expect(most, path).toBeGreaterThan(1);
+    expect(most, path).toBeLessThanOrEqual(4);
+  }
 });
 
 it("gives the list of the possible filters its turns, and refuses too many of them", async () => {
