@@ -16,6 +16,14 @@
   color: var(--primrow-color);
   list-style: none;
 }
+/* The suggestions of Horizon and of Dawn. They help only while Primrow has none, and Horizon has no
+   setting that turns them off. A different theme can use the same names for a part with its field. */
+body:has(.primrow-suggestions [role="listbox"]:popover-open)
+  :is(.predictive-search-form__content-wrapper, .predictive-search[data-predictive-search]):not(
+    :has([name="q"])
+  ) {
+  display: none;
+}
 .primrow-suggestions [role="option"] {
   position: relative;
   display: flex;

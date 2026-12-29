@@ -8,7 +8,14 @@ primrow-results {
 }
 /* Some themes, such as Horizon, make each block only as wide as its content. */
 .shopify-app-block:has(> primrow-results) {
+  box-sizing: border-box;
   width: 100%;
+}
+/* The usual width does not contain a margin of the theme. */
+@supports (width: stretch) {
+  .shopify-app-block:has(> primrow-results) {
+    width: stretch;
+  }
 }
 primrow-results [hidden],
 primrow-results[data-state="loading"] [data-part="shop"],
@@ -38,6 +45,10 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   align-items: center;
   justify-content: space-between;
   gap: var(--primrow-gap);
+}
+/* A long name of a sort order must not make the page wider. */
+.primrow-bar label {
+  min-width: 0;
 }
 .primrow-filters {
   margin: var(--primrow-gap) 0;
@@ -92,7 +103,10 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
 /* Horizon changes only the color of the border of the browser, and Dawn does not give the fields its font. */
 .primrow-bar select,
 .primrow-filters input[type="number"] {
-  padding: 0.4em 0.5em;
+  max-width: 100%;
+  /* A theme can need the space at the end for its own arrow. */
+  padding-block: 0.4em;
+  padding-inline-start: 0.5em;
   font: inherit;
   border-width: 1px;
   border-style: solid;

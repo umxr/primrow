@@ -683,6 +683,40 @@ it("uses the full width in a theme that makes each block as small as its content
   }
 });
 
+it("does not make the page wider than the screen in a theme with its own spaces", async () => {
+  const widths = () =>
+    page.evaluate(() => {
+      const { scrollWidth, clientWidth } = document.documentElement;
+      return { scrollWidth, clientWidth };
+    });
+  for (const space of ["margin: 0 20px", "padding: 0 20px"]) {
+    theme.layout = usual.layout
+      .replace("</head>", `<style>.shopify-app-block { ${space}; }</style></head>`)
+      .replace("{block}", `<div class="shopify-app-block">{block}</div>`);
+    await go("/search?q=linen");
+    await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+    const { scrollWidth, clientWidth } = await widths();
+    expect(scrollWidth, space).toBe(clientWidth);
+  }
+
+  // Some languages have long names for the sort orders. A theme can also draw its own arrow in a list.
+  theme.layout = usual.layout.replace(
+    "</head>",
+    "<style>select { padding-right: 32px; }</style></head>",
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  await go("/search?q=linen");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  const sort = page.getByLabel("Trier");
+  await sort.evaluate((list) => {
+    const [first] = (list as HTMLSelectElement).options;
+    if (first) first.text = "Preço: do mais alto para o mais baixo, com os produtos novos";
+  });
+  const { scrollWidth, clientWidth } = await widths();
+  expect(scrollWidth).toBe(clientWidth);
+  expect(await sort.evaluate((list) => getComputedStyle(list).paddingRight)).toBe("32px");
+});
+
 it("keeps the place of a filter that goes away and comes back", async () => {
   const shown = async () =>
     (await page.locator("legend:visible").allTextContents()).map((text) => text.trim());
@@ -1203,6 +1237,94 @@ it("suggests products in a dialog, and before a theme that also uses the keys", 
   await waitForOptions([...LINEN, SHOW_ALL]);
   await options().first().click();
   await page.waitForURL(`${shop.url}/products/linen-shirt`);
+});
+
+it("takes the place of the suggestions of Dawn and Horizon only while it has some", async () => {
+  // Horizon has no setting that turns its suggestions off.
+  const lists = {
+    Dawn: `<div class="predictive-search" data-predictive-search>Thème</div>`,
+    Horizon: `<div class="predictive-search-form__content-wrapper">Thème</div>`,
+  };
+  for (const [name, list] of Object.entries(lists)) {
+    withSearch();
+    theme.layout = theme.layout
+      .replace("height: 3em", "")
+      .replace("</form>", `${list}</form>`)
+      .replace(
+        "</head>",
+        `<style>form .predictive-search { display: block; }</style>
+      <script>
+        // Horizon selects a product of its list with "Tab", and opens its only product with "Enter".
+        addEventListener("keydown", (event) => {
+          if (event.key !== "Tab" && event.key !== "Enter") return;
+          event.preventDefault();
+          document.title += " " + event.key;
+        });
+      </script></head>`,
+      );
+    const own = page.getByText("Thème");
+    await go("/collections/socks");
+    expect(await own.isVisible(), name).toBe(true);
+    await field().fill("linen");
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    expect(await own.isVisible(), name).toBe(false);
+
+    // The shopper cannot see the list of the theme, so a key must not use it.
+    await field().press("Tab");
+    await waitForOptions([]);
+    expect(await own.isVisible(), name).toBe(true);
+    await field().fill("qqqqqqqq");
+    await pause(300);
+    expect(await own.isVisible(), name).toBe(true);
+
+    await field().fill("linen");
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    await field().press("Enter");
+    await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  }
+});
+
+it("never hides the search field, also when a theme gives it the name of its list", async () => {
+  // The theme Kalles has the attribute of Dawn around its form. A different theme can also have its class.
+  for (const at of [/<div style[^>]*>/, /<form /]) {
+    withSearch();
+    theme.layout = theme.layout.replace(at, (tag) =>
+      tag.replace(/^<\w+/, '$& class="predictive-search" data-predictive-search'),
+    );
+    await go("/collections/socks");
+    await field().pressSequentially("linen", { delay: 150 });
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    expect(await field().inputValue(), String(at)).toBe("linen");
+  }
+});
+
+it("starts a search with each Enter that is not a part of a word", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // Safari ends a Japanese word before it sends this key, and only the old code 229 tells it.
+  await field().evaluate((one) => {
+    const init = { key: "Enter", keyCode: 229, bubbles: true, cancelable: true };
+    one.dispatchEvent(new KeyboardEvent("keydown", init));
+  });
+  await pause(500);
+  expect(new URL(page.url()).pathname).toBe("/collections/socks");
+  expect(await options().count()).toBe(3);
+
+  for (const key of ["Enter", "Control+Enter", "Meta+Enter", "Shift+Enter"]) {
+    await go("/collections/socks");
+    await page.evaluate(() => {
+      // Horizon opens the only product of its list, which the shopper does not see.
+      addEventListener("keydown", ({ key }) => {
+        if (key === "Enter") location.assign("/products/hidden");
+      });
+    });
+    await field().fill("linen");
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    await field().press(key);
+    await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  }
 });
 
 it("uses a key one time, and a text that is already there", async () => {

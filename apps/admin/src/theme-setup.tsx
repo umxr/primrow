@@ -124,7 +124,7 @@ export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
       </summary>
       {problem && <p role="alert">{problem}</p>}
       <p role="status">
-        {(state === "connected" || state === "live") && "Your theme can use Primrow."}
+        {(state === "connected" || state === "live") && "The connection is ready."}
         {state === "waiting" &&
           "Primrow connects your theme approximately 5 minutes after the import of the catalog. You can add the blocks now. Until then, they show the products of Shopify."}
       </p>
@@ -143,13 +143,14 @@ export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
           Then hide the product list of the theme here also.
         </li>
         <li>
-          <EditorLink href={links.suggestions}>Turn on the search suggestions</EditorLink>. If the
-          theme has its own suggestions, turn them off.
+          <EditorLink href={links.suggestions}>Turn on the search suggestions</EditorLink>. If
+          shoppers then see two lists below the search field, turn off the suggestions of the theme.
         </li>
       </ul>
       <p>
-        If the editor does not show “Products and filters” after the first link, your theme is too
-        old for it. <HelpLink about="Your theme is too old" part="app/#your-theme-is-too-old" />
+        If the editor does not show “Products and filters” after the first link, your theme is
+        probably too old for it.{" "}
+        <HelpLink about="Your theme is too old" part="app/#your-theme-is-too-old" />
       </p>
     </details>
   );
