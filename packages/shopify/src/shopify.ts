@@ -27,7 +27,7 @@ import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
 import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
-import { deleteStore, lockShop } from "./removal.ts";
+import { findShopsWithoutAccess, lockShop } from "./removal.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
@@ -66,6 +66,8 @@ export interface ShopifyOptions {
   publicUrl?: string | undefined;
   /** Without it, the server does not keep the order of the collections on Shopify. */
   orderOf?: OrderOf | undefined;
+  /** Gets only IDs and times. */
+  log: (message: string) => void;
 }
 
 export interface Shopify extends CollectionOrders {
@@ -204,6 +206,7 @@ export function createShopify({
   encryptionKey,
   publicUrl,
   orderOf,
+  log,
 }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
   const people = createPeople(pool);
@@ -257,15 +260,15 @@ export function createShopify({
   }
 
   /**
-   * `requestedAt` is before the request, so that an uninstall after the answer is never late. A
-   * refresh keeps `confirmedAt`, because it cannot start a new installation.
+   * Both times are before the request, so that an uninstall after the answer is never late. A refresh
+   * keeps `confirmedAt`, because it cannot start a new installation.
    */
   async function saveGrant(
     client: PoolClient,
     installation: Installation,
     { accessToken, refreshToken, expiresInMs, scopes }: Grant,
     requestedAt: Date,
-    confirmedAt = requestedAt,
+    confirmedAt: Date,
   ) {
     const tokens: Tokens = { accessToken, refreshToken };
     await client.query(
@@ -319,21 +322,26 @@ export function createShopify({
   }
 
   /**
-   * Only for a message of Shopify about an uninstall, after `removeTokens`. Does nothing when the
-   * merchant opened the app after that time, or when an earlier message did it. The time of the
-   * removal is the present: a late message then deletes nothing immediately, and Shopify does not
-   * sign the time in the header.
+   * Only for a message of Shopify about an uninstall. Does nothing when the merchant opened the app
+   * after that time, or when an earlier message did it. The time of the removal is the present: a
+   * late message then deletes nothing immediately, and Shopify does not sign the time in the header.
    */
-  async function markRemoved(
-    client: PoolClient,
-    { clientId, shop }: Installation,
-    uninstalledAt: Date,
-  ) {
-    await client.query(
-      `update shopify_installation set opened_at = null, removed_at = now()
-       where shop = $1 and client_id = $2 and opened_at <= $3 and tokens is null`,
-      [shop, clientId, uninstalledAt],
-    );
+  async function markRemoved(installation: Installation, uninstalledAt: Date) {
+    const { clientId, shop } = installation;
+    const found = await withShopLock(shop, async (client) => {
+      await removeTokens(client, installation, uninstalledAt);
+      const { rowCount } = await client.query(
+        `update shopify_installation set opened_at = null, removed_at = now()
+         where shop = $1 and client_id = $2 and opened_at <= $3 and tokens is null`,
+        [shop, clientId, uninstalledAt],
+      );
+      return rowCount ? findShopsWithoutAccess(client, shop) : [];
+    });
+    for (const { storeId, deletionAt } of found) {
+      if (!deletionAt) continue;
+      const time = deletionAt.toISOString();
+      log(`Store ${storeId} has no app now. If no merchant opens one, its data goes after ${time}`);
+    }
   }
 
   async function createStoreFor(client: PoolClient, shop: ShopDomain, accessToken: string) {
@@ -355,43 +363,44 @@ export function createShopify({
       isUsable(installation, access) && access !== undefined && access.confirmedAt >= issuedAt;
     if (isCurrent(await readAccess(pool, installation))) return installation;
 
-    const failure = await withShopLock(shop, async (client) => {
+    // The clock of Shopify can be some seconds ahead, and its webhooks have the time of that clock.
+    const now = () => new Date(Math.max(Date.now(), issuedAt.getTime()));
+    // The ID token proves that the app is installed. This has its own transaction, so that the proof
+    // stays when Shopify gives no tokens or the server stops. An app without a row gets one, because
+    // the merchant can change from one of our apps to a different one.
+    await withShopLock(shop, (client) =>
+      client.query(
+        `insert into shopify_installation
+           (shop, client_id, scopes, scopes_at, confirmed_at, opened_at)
+         select domain, $2, '{}', $3, $3, $3 from shopify_shop where domain = $1
+         on conflict (shop, client_id) do update set
+           opened_at = greatest(shopify_installation.opened_at, excluded.opened_at),
+           removed_at = null`,
+        [shop, installation.clientId, now()],
+      ),
+    );
+
+    await withShopLock(shop, async (client) => {
       // A different request can complete the work while this one waits.
       const stored = await readAccess(client, installation);
-      if (isCurrent(stored)) return undefined;
+      if (isCurrent(stored)) return;
       const requestedAt = new Date();
+      const confirmedAt = now();
       let grant: Grant;
       try {
         grant = await exchangeIdToken(shop, app, idToken);
       } catch (error) {
-        if (!(error instanceof ShopifyError)) throw error;
-        // We have no new tokens, but the ID token proves that the app is installed. Shopify can also
-        // refuse them because of our settings, such as a wrong secret or IP address.
-        await client.query(
-          `update shopify_installation
-           set opened_at = greatest(opened_at, $3), removed_at = null
-           where shop = $1 and client_id = $2`,
-          [shop, installation.clientId, issuedAt],
-        );
-        // The merchant can change from one of our apps to a different one, which has no row yet. The
-        // others stay removed, but their time starts again.
-        await client.query(
-          `update shopify_installation set removed_at = now()
-           where shop = $1 and client_id <> $2 and removed_at is not null`,
-          [shop, installation.clientId],
-        );
-        // The merchant can continue to work while Shopify has a problem. An error that we throw
-        // here removes the proof from the database.
-        return error.isTransient && isUsable(installation, stored) ? undefined : error;
+        // The merchant can continue to work while Shopify has a problem.
+        const isTransient = error instanceof ShopifyError && error.isTransient;
+        if (isTransient && isUsable(installation, stored)) return;
+        throw error;
       }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
-      await saveGrant(client, installation, grant, requestedAt);
+      await saveGrant(client, installation, grant, requestedAt, confirmedAt);
       const isNewInstallation = !stored;
       if (isNewInstallation) await queueImport(client, installation);
-      return undefined;
     });
-    if (failure) throw failure;
     return installation;
   }
 
@@ -540,36 +549,11 @@ export function createShopify({
     };
   }
 
-  /**
-   * The data goes only when no app registration has access to the shop, and no merchant opened an
-   * app after the uninstall. The app of the webhook must know the shop, because the owner of a
-   * custom app can sign a webhook for the shop of another.
-   */
-  async function deleteStoreOf({ clientId, shop }: Installation, uninstalledAt: Date) {
-    await withShopLock(shop, async (client) => {
-      await markRemoved(client, { clientId, shop }, uninstalledAt);
-      const { rows } = await client.query<{ store_id: StoreId }>(
-        `select store_id from shopify_shop
-         join shopify_installation on shop = domain
-         where domain = $1
-         group by store_id
-         having bool_or(client_id = $2)
-           and bool_and(tokens is null and opened_at is null)`,
-        [shop, clientId],
-      );
-      if (!rows[0]) return;
-      await deleteStore(client, catalog, shop, rows[0].store_id);
-    });
-  }
-
   async function processWebhook(webhook: Webhook) {
     const { topic, shop, triggeredAt, payload } = webhook;
     switch (topic) {
       case "app/uninstalled":
-        return withShopLock(shop, async (client) => {
-          await removeTokens(client, webhook, triggeredAt);
-          await markRemoved(client, webhook, triggeredAt);
-        });
+        return markRemoved(webhook, triggeredAt);
 
       case "app/scopes_update":
         return withShopLock(shop, async (client) => {
@@ -583,19 +567,20 @@ export function createShopify({
         });
 
       case "shop/redact": {
-        const uninstalledAt = new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS);
         // The merchant can come back in the 48 hours before this webhook, and the webhook of the
         // uninstall can get lost. Thus only Shopify knows if the app is installed.
-        await graphql(webhook, "{ shop { id } }").catch((error) => {
-          if (error instanceof NoAccessError) return;
-          const isUnknown =
+        try {
+          await graphql(webhook, "{ shop { id } }");
+          return;
+        } catch (error) {
+          const hasNoAccess =
+            error instanceof NoAccessError ||
             error instanceof UnreadableTokensError ||
             (error instanceof ShopifyError && NO_ANSWER_ABOUT_ACCESS.includes(error.status ?? 0));
-          if (!isUnknown) throw error;
-          // Only the tokens of a merchant who came back are newer than the uninstall.
-          return withShopLock(shop, (client) => removeTokens(client, webhook, uninstalledAt));
-        });
-        return deleteStoreOf(webhook, uninstalledAt);
+          if (!hasNoAccess) throw error;
+        }
+        // Only the opening of a merchant who came back is newer than this time.
+        return markRemoved(webhook, new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS));
       }
 
       // customers/data_request and customers/redact need no work: we store no data of customers.

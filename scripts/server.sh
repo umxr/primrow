@@ -39,11 +39,11 @@ start() {
 }
 
 # Old data does not tell if a merchant came back after the uninstall, and the server deletes a store some
-# days after it. With a time of the opening, the server keeps the store and writes it to the log. A copy
-# from before the column removed_at also needs this, because the migration would mark the store again.
+# days after it. With the present as the time of the opening, the server keeps the store and writes it to
+# the log, and an old message of Shopify does not change that.
 keep_stores() {
   database psql -U primrow -d "$1" -qv ON_ERROR_STOP=1 -c "do \$\$ begin
-    update shopify_installation set opened_at = confirmed_at where tokens is null and opened_at is null;
+    update shopify_installation set opened_at = now() where tokens is null and opened_at is null;
   exception when undefined_table then null; end \$\$"
 }
 

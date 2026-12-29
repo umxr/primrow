@@ -92,13 +92,15 @@ leave() {
     insert into shopify_installation (shop, client_id, scopes, scopes_at, confirmed_at, removed_at)
     values ('leaver.myshopify.com', 'app', '{}', now(), now() - interval '10 days', now() - interval '9 days')"
 }
-# Waits until the server that started now tells what it does with the store, and counts the store.
+# Waits until the server that started now tells what it does with the store. Then counts the store, but
+# only with a new time of its opening, because an old message of Shopify can remove it with an old time.
 leavers() {
   for _ in $(seq 60); do
     if docker compose logs --since "$(started)" server | grep -E "$leaver (has no access|is deleted, 7)" >/dev/null; then break; fi
     sleep 1
   done
-  sql "select count(*) from store where id = '$leaver'"
+  sql "select count(*) from store join shopify_shop on store_id = id join shopify_installation on shop = domain
+    where id = '$leaver' and opened_at > now() - interval '1 hour'"
 }
 
 # The root of a disk has a folder that only the system can read.
@@ -197,12 +199,21 @@ if [ "$part" = data ]; then
   expect "a new server has all data of the copy" "$data_before" "$(data)"
   expect "a new server finds the same products" "$products_before" "$(products)"
 
-  # docs/self-hosting.md has this command for a merchant who really left.
-  sql "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop
-    where shop = domain and tokens is null and store_id = '$leaver'"
-  sql "update shopify_installation set removed_at = removed_at - interval '7 days'"
+  # docs/self-hosting.md has these two commands: one for a merchant who really left, and one to stop it.
+  remove_store() {
+    sql "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop
+      where shop = domain and tokens is null and store_id = '$leaver'"
+    sql "update shopify_installation set removed_at = removed_at - interval '7 days'"
+  }
+  remove_store
+  sql "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = '$leaver'"
   docker compose restart server 2>/dev/null
-  expect "the operator can delete the store of a merchant who really left" 0 "$(leavers)"
+  expect "the operator can stop the deletion of a store" 1 "$(leavers)"
+  remove_store
+  docker compose restart server 2>/dev/null
+  leavers >/dev/null
+  expect "the operator can delete the store of a merchant who really left" 0 \
+    "$(sql "select count(*) from store where id = '$leaver'")"
 
   # Old copies, in a folder that has a second name.
   for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
