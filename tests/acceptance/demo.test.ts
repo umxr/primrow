@@ -327,12 +327,34 @@ it("tells the truth while the rule is on its way, and in an order by price", asy
 });
 
 it("shows that a slow search is on its way, also from an error page", async () => {
+  // In CI, the opacity stayed 1 for 5 seconds two times. A page without its style and a page that makes
+  // no new pictures both give this. So this goes to the end of each transition itself, and a failure
+  // tells the number of the styles.
   const main = page.getByRole("main");
   const look = () =>
-    main.evaluate((one) => [one.getAttribute("aria-busy"), getComputedStyle(one).opacity]);
+    main.evaluate((one) => {
+      const start = getComputedStyle(one).opacity;
+      const transitions = one.getAnimations().map((transition) => {
+        const at = `${transition.playState} at ${transition.currentTime}`;
+        transition.finish();
+        return at;
+      });
+      return {
+        isBusy: one.getAttribute("aria-busy"),
+        opacity: getComputedStyle(one).opacity,
+        styles: document.styleSheets.length,
+        facts: { start, transitions, visible: document.visibilityState },
+      };
+    });
+  const state = (isBusy: string, opacity: string) => ({
+    isBusy,
+    opacity,
+    styles: 2,
+    facts: expect.anything(),
+  });
   for (const path of ["/search?q=coffee", "/unknown"]) {
     await go(path);
-    expect(await look(), path).toEqual(["false", "1"]);
+    expect(await look(), path).toEqual(state("false", "1"));
     const isFree = Promise.withResolvers<void>();
     await page.route("**/v1/search?*", async (route) => {
       await isFree.promise;
@@ -340,10 +362,10 @@ it("shows that a slow search is on its way, also from an error page", async () =
     });
     await page.getByRole("combobox", { name: "Search" }).fill("couch");
     await page.getByRole("combobox", { name: "Search" }).press("Enter");
-    await vi.waitFor(async () => expect(await look(), path).toEqual(["true", "0.5"]), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(state("true", "0.5")), WAIT);
     isFree.resolve();
     await vi.waitFor(async () => expect(await titlesOf(page)).toContain("Corner Sofa Bed"), WAIT);
-    await vi.waitFor(async () => expect(await look(), path).toEqual(["false", "1"]), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(state("false", "1")), WAIT);
     await page.unroute("**/v1/search?*");
   }
 });
