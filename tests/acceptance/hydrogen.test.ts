@@ -211,10 +211,9 @@ it("has an index and the filters of the store", { timeout: 60_000 }, async () =>
     );
   await expect.poll(totals, { timeout: 30_000 }).toEqual([33, 30]);
   const filters = [{ name: "option.Color" }, { name: "price" }, { name: "number.custom.warmth" }];
-  expect((await shop.send("PUT", "filters", { filters })).status).toBe(200);
   const rules = [{ name: "Summer", collections: [gid("Collection", 1)], pin: [gid("Product", 3)] }];
   const redirects = [{ queries: ["delivery"], url: "/collections/collection-2" }];
-  const draft = await shop.send("PUT", "rules/draft", { rules, redirects });
+  const draft = await shop.send("PUT", "rules/draft", { rules, redirects, filters });
   const { version } = (await draft.json()) as { version: number };
   expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
   const filterNames = async () =>

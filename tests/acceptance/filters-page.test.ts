@@ -8,6 +8,7 @@ import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
+import { gid } from "./shopify-store.ts";
 
 const WAIT = { timeout: 5000 };
 /** Shoppers get a change in less than 10 seconds. */
@@ -64,15 +65,26 @@ const waitForNames = (...expected: string[]) =>
 const another = () => page.getByRole("combobox", { name: "Add a filter" });
 const groupsOf = (filter: string) => page.getByText(new RegExp(`^Groups of ${filter}`));
 const group = (name: string) => page.getByRole("group", { name, exact: true });
-const nameField = (inGroup = group("New group")) =>
-  inGroup.getByRole("textbox", { name: "Name", exact: true });
-const valueField = (inGroup: ReturnType<typeof group>) =>
-  inGroup.getByRole("combobox", { name: "Value" });
+const form = (name: string) => page.getByRole("form", { name, exact: true });
+type Part = ReturnType<typeof form>;
+const nameField = (part: Part) => part.getByRole("textbox", { name: "Name", exact: true });
+const valueField = (part: Part) => part.getByRole("combobox", { name: "Value" });
+const NEW_GROUP = "Add a group to Color";
 /** The values that the browser proposes. */
-const proposed = (inGroup: ReturnType<typeof group>) =>
-  valueField(inGroup).evaluate((field) =>
+const proposed = (part: Part) =>
+  valueField(part).evaluate((field) =>
     [...((field as HTMLInputElement).list?.options ?? [])].map(({ value }) => value).sort(),
   );
+/** What the page shows of the answer that shoppers get after the publication. */
+const waitForPreview = (filter: string, ...expected: string[]) =>
+  vi.waitFor(async () => {
+    const values = page.getByRole("list", { name: `Preview of ${filter}`, exact: true });
+    expect((await values.getByRole("listitem").allTextContents()).toSorted()).toEqual(expected);
+  }, IN_TIME);
+const add = async (name: string) => {
+  await another().selectOption(name);
+  await button("Add the filter").click();
+};
 
 async function newShop() {
   const color = { name: "Color" };
@@ -106,10 +118,21 @@ async function newShop() {
     collections: [],
   });
   await vi.waitFor(async () => expect((await shop.get("search")).total).toBe(3), IN_TIME);
-  const saved = async () =>
-    (await (await shop.send("GET", "filters")).json()) as { version: number; filters: object[] };
-  const save = async (...filters: object[]) =>
-    expect((await shop.send("PUT", "filters", { filters })).status).toBe(200);
+  const draft = async () =>
+    (await (await shop.send("GET", "rules/draft")).json()) as {
+      version: number;
+      published: boolean;
+      rules: object[];
+      synonyms?: object[];
+      filters?: object[];
+    };
+  /** Saves as a different person, who changes only the filters. */
+  const save = async (...filters: object[]) => {
+    const { version: _, published: __, ...others } = await draft();
+    expect((await shop.send("PUT", "rules/draft", { ...others, filters })).status).toBe(200);
+  };
+  const waitForFilters = (...filters: object[]) =>
+    vi.waitFor(async () => expect((await draft()).filters).toEqual(filters), WAIT);
   /** The filters that a shopper gets, with their values. */
   const forShopper = async () =>
     ((await shop.get("search", { count: "store" })).filters ?? []).map(
@@ -118,48 +141,39 @@ async function newShop() {
         ...values.map(({ value }) => value).sort(),
       ],
     );
-  return { ...shop, saved, save, forShopper };
+  return { ...shop, draft, save, waitForFilters, forShopper };
 }
 async function open({ domain }: Shop, user?: string) {
   await openInShopify(page, server, domain, user);
   await button("Filters").click();
   await page.getByRole("region", { name: "Filters" }).waitFor();
 }
-/** Holds the requests of the page for the filters until the test releases them. */
+/** Holds the requests of the page for the draft until the test releases them. */
 async function hold(method: "GET" | "PUT") {
   let release = () => {};
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/v1/filters", async (route) => {
+  await page.route("**/v1/rules/draft", async (route) => {
     if (route.request().method() === method) await released;
     await route.continue();
   });
   return release;
-}
-function countQuestions() {
-  const questions: string[] = [];
-  page.on("dialog", async (dialog) => {
-    questions.push(dialog.type());
-    await dialog.dismiss();
-  });
-  return questions;
 }
 
 it("selects filters and their order with the keyboard only, and shoppers get them", async () => {
   const shop = await newShop();
   await open(shop);
   await page.getByText("Your store has no filters.").waitFor();
-  const add = async (label: string) => {
+  const addWithKeys = async (label: string) => {
     await another().focus();
     // The browser selects the entry that starts with these letters.
     await page.keyboard.type(label);
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: label, exact: true }).waitFor();
   };
-  await add("Vendor");
-  await add("Price");
-  await add("Color");
+  for (const label of ["Vendor", "Price", "Color"]) await addWithKeys(label);
   await waitForNames("Vendor", "Price", "Color");
   // A filter can be there only one time.
   expect(await another().locator("option").allTextContents()).not.toContain("Vendor");
@@ -167,24 +181,45 @@ it("selects filters and their order with the keyboard only, and shoppers get the
   await button("Move Color earlier").focus();
   await page.keyboard.press("Enter");
   await waitForNames("Vendor", "Color", "Price");
+  // The button keeps the focus, so the person can use it again.
   await page.keyboard.press("Enter");
   await waitForNames("Color", "Vendor", "Price");
   await button("Move Color later").focus();
   await page.keyboard.press("Enter");
   await waitForNames("Vendor", "Color", "Price");
-  // The button keeps the focus, so the person can use it again.
   await page.keyboard.press("Enter");
   await waitForNames("Vendor", "Price", "Color");
 
-  await told("status", "not saved");
-  expect((await shop.saved()).filters).toEqual([]);
-  await button("Save").focus();
+  await told("status", "changes that shoppers do not see");
+  expect(await shop.forShopper()).toEqual([]);
+  await button("Publish").focus();
   await page.keyboard.press("Enter");
-  await told("status", /^Saved/);
+  await told("status", /^Published/);
   await vi.waitFor(async () => {
     const filters = (await shop.forShopper()).map(([name]) => name);
     expect(filters).toEqual(["vendor", "price", COLOR]);
   }, IN_TIME);
+});
+
+it("shows what shoppers get after the publication", async () => {
+  const shop = await newShop();
+  await shop.save({ name: COLOR }, { name: "price" });
+  await open(shop);
+  await waitForPreview("Color", "Navy (1)", "Red (1)", "Sky (1)");
+  await page.getByText("From 10 to 10", { exact: true }).waitFor();
+  await groupsOf("Color").click();
+  await nameField(form(NEW_GROUP)).fill("Blue");
+  await valueField(form(NEW_GROUP)).fill("Navy");
+  await page.keyboard.press("Enter");
+  await valueField(group("Blue")).fill("Sky");
+  await page.keyboard.press("Enter");
+  await waitForPreview("Color", "Blue (2)", "Red (1)");
+  expect(await shop.forShopper()).toEqual([]);
+  // This change comes from a different page of the same draft.
+  await shop.save({ name: "vendor" });
+  await button("Merchandising").click();
+  await button("Filters").click();
+  await waitForPreview("Vendor", "Marlow (2)", "Northfell (1)");
 });
 
 it("puts values into a group, and proposes only the values without a group", async () => {
@@ -192,29 +227,32 @@ it("puts values into a group, and proposes only the values without a group", asy
   await shop.save({ name: COLOR });
   await open(shop);
   await groupsOf("Color").click();
-  await button("Add a group to Color").click();
-  // The person can write the name immediately.
-  await page.keyboard.type("Blue");
-  const blue = group("Blue");
-  await vi.waitFor(async () => expect(await proposed(blue)).toEqual(["Navy", "Red", "Sky"]), WAIT);
-  await valueField(blue).fill("Navy");
+  const next = form(NEW_GROUP);
+  await vi.waitFor(async () => expect(await proposed(next)).toEqual(["Navy", "Red", "Sky"]), WAIT);
+  await nameField(next).fill("Blue");
+  await valueField(next).fill("Navy");
   await page.keyboard.press("Enter");
-  // The field is ready for the next value.
-  await page.keyboard.type("Sky");
+  const blue = group("Blue");
+  await valueField(blue).fill("Sky");
   await page.keyboard.press("Enter");
   await button("Remove Sky from Blue").waitFor();
-  await button("Add a group to Color").click();
-  expect(await proposed(group("New group"))).toEqual(["Red"]);
+  // The field is ready for the next value.
+  await page.keyboard.type("Teal");
+  await page.keyboard.press("Enter");
+  await button("Remove Teal from Blue").waitFor();
+  expect(await proposed(next)).toEqual(["Red"]);
   // A product with the name of the group as its value is already in the group.
-  await nameField().fill("Red");
-  expect(await proposed(group("Red"))).toEqual([]);
+  await nameField(next).fill("Red");
+  await valueField(next).fill("Crimson");
+  await page.keyboard.press("Enter");
+  await group("Red").waitFor();
+  expect(await proposed(next)).toEqual([]);
   await button("Remove the group Red").click();
-
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([
-    { name: COLOR, groups: [{ value: "Blue", values: ["Navy", "Sky"] }] },
-  ]);
+  await shop.waitForFilters({
+    name: COLOR,
+    groups: [{ value: "Blue", values: ["Navy", "Sky", "Teal"] }],
+  });
+  await button("Publish").click();
   await vi.waitFor(
     async () => expect(await shop.forShopper()).toEqual([[COLOR, "Blue", "Red"]]),
     IN_TIME,
@@ -229,6 +267,7 @@ it("changes and removes groups, and keeps the names in other languages", async (
   await groupsOf("Color").click();
   await button("Remove Sky from Blue").click();
   await nameField(group("Blue")).fill("Dark blue");
+  await button("Rename Blue").click();
   const blue = group("Dark blue");
   await blue.getByRole("textbox", { name: "Language", exact: true }).fill("de");
   await blue.getByRole("textbox", { name: "Name in this language" }).fill("Dunkelblau");
@@ -237,130 +276,117 @@ it("changes and removes groups, and keeps the names in other languages", async (
   await button("Remove the group Red").click();
   await button("Remove Vendor").click();
   await waitForNames("Color");
-  await button("Save").click();
-  await told("status", /^Saved/);
   const labels = { fr: "Bleu", de: "Dunkelblau" };
-  expect((await shop.saved()).filters).toEqual([
-    { name: COLOR, groups: [{ value: "Dark blue", labels, values: ["Navy"] }] },
-  ]);
+  await shop.waitForFilters({
+    name: COLOR,
+    groups: [{ value: "Dark blue", labels, values: ["Navy"] }],
+  });
+  // The server refuses a group without a value.
+  await button("Remove Navy from Dark blue").click();
+  await told("alert", "A group must have one value or more.");
+  await button("Remove Navy from Dark blue").waitFor();
   await button("Remove fr: Bleu from Dark blue").click();
   await button("Remove de: Dunkelblau from Dark blue").click();
+  await shop.waitForFilters({ name: COLOR, groups: [{ value: "Dark blue", values: ["Navy"] }] });
   await button("Remove the group Dark blue").click();
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([{ name: COLOR }]);
+  await shop.waitForFilters({ name: COLOR });
+  expect(await page.getByRole("alert").count()).toBe(0);
 });
 
-it("does not save a group that is not complete, and tells which one", async () => {
+it("does not lose the changes of the other pages, and they do not lose the filters", async () => {
   const shop = await newShop();
-  await shop.save({ name: COLOR });
+  const rules = [{ name: "Sale", queries: ["shirt"], pin: [gid("Product", 1)] }];
+  const others = { rules, synonyms: [{ words: ["tee", "shirt"] }] };
+  await shop.send("PUT", "rules/draft", { ...others, filters: [{ name: "vendor" }] });
+  await open(shop);
+  await waitForNames("Vendor");
+  await add("Price");
+  await waitForNames("Vendor", "Price");
+  // The next page waits for this save, and does not call it a different person.
+  const release = await hold("PUT");
+  await button("Move Price earlier").click();
+  await button("Synonyms and redirects").click();
+  release();
+  await button("Remove: tee = shirt").click();
+  await vi.waitFor(async () => expect((await shop.draft()).synonyms).toEqual([]), WAIT);
+  const filters = [{ name: "price" }, { name: "vendor" }];
+  expect(await shop.draft()).toMatchObject({ rules, filters });
+
+  await button("Merchandising").click();
+  await page.getByRole("searchbox", { name: "Search text" }).fill("hat");
+  await page.keyboard.press("Enter");
+  await page.getByRole("combobox", { name: "Rule for Hat" }).selectOption("Pin");
+  await vi.waitFor(async () => expect((await shop.draft()).rules).toHaveLength(2), WAIT);
+  expect(await shop.draft()).toMatchObject({ filters });
+  // One button gives all of it to the shoppers.
+  await button("Publish").click();
+  await told("status", /^Published/);
+  await button("Filters").click();
+  await told("status", /^Published/);
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
+it("saves and publishes nothing over the change of a different person", async () => {
+  const shop = await newShop();
+  await shop.save({ name: COLOR, groups: [BLUE] });
   await open(shop);
   await groupsOf("Color").click();
-  await button("Add a group to Color").click();
-  await button("Save").click();
-  await told("alert", "A group of “Color” has no name.");
-  await nameField().fill("Blue");
-  await button("Save").click();
-  await told("alert", "The group “Blue” of “Color” has no value.");
-  expect(await shop.saved()).toEqual({ version: 1, filters: [{ name: COLOR }] });
-  // The person wrote a value, but did not add it. The alert goes away, and the click must operate.
-  await valueField(group("Blue")).fill("Navy");
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([
-    { name: COLOR, groups: [{ value: "Blue", values: ["Navy"] }] },
-  ]);
-});
-
-it("keeps the work of the person when a different person saved, and overwrites nothing", async () => {
-  const shop = await newShop();
-  await open(shop);
-  await another().selectOption("Price");
-  await button("Add").click();
-  await shop.save({ name: "vendor" });
-  // Also when the page reads the filters again.
-  await button("People and keys").click();
-  await button("Filters").click();
-  await button("Save").click();
-  await told("alert", "different person");
-  await waitForNames("Price");
-  expect((await shop.saved()).filters).toEqual([{ name: "vendor" }]);
-  await button("Discard").click();
-  await waitForNames("Vendor");
-  expect(await page.getByRole("alert").count()).toBe(0);
-  await another().selectOption("Price");
-  await button("Add").click();
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([{ name: "vendor" }, { name: "price" }]);
-});
-
-it("keeps the changes on a different view, and asks before the page closes", async () => {
-  const shop = await newShop();
-  await open(shop);
-  const questions = countQuestions();
-  await another().selectOption("Price");
-  await button("Add").click();
-  await button("People and keys").click();
-  await page.evaluate(() => location.reload());
-  await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
-  // These changes wait for the person, so the other views must not wait for them.
-  await button("Synonyms and redirects").click();
-  await page.getByRole("textbox", { name: "Texts that mean the same" }).waitFor();
-  await button("Merchandising").click();
-  await page.getByRole("searchbox", { name: "Find a collection" }).waitFor();
-  await page.getByRole("searchbox", { name: "Search text" }).fill("shirt");
+  await shop.save({ name: "vendor" }, { name: COLOR, groups: [BLUE] });
+  await valueField(group("Blue")).fill("Teal");
   await page.keyboard.press("Enter");
-  await page.getByRole("list", { name: "Products" }).getByRole("listitem").waitFor();
-  await button("Filters").click();
-  await waitForNames("Price");
-  await button("Discard").click();
-  await page.getByText("Your store has no filters.").waitFor();
-  await page.reload();
-  await page.getByText("Your store has no filters.").waitFor();
-  expect(questions).toHaveLength(1);
-});
-
-it("saves again after a failure, and keeps a change that the person makes during a save", async () => {
-  const shop = await newShop();
-  await open(shop);
-  await another().selectOption("Price");
-  await button("Add").click();
-  await page.route("**/v1/filters", (route) => route.abort());
-  await button("Save").click();
-  await told("alert", "The server does not answer");
-  await waitForNames("Price");
-  await page.unroute("**/v1/filters");
-
-  const release = await hold("PUT");
-  await button("Save").click();
-  await another().selectOption("Vendor");
-  await button("Add").click();
-  release();
-  await vi.waitFor(async () => expect((await shop.saved()).version).toBe(1), WAIT);
-  expect((await shop.saved()).filters).toEqual([{ name: "price" }]);
-  await waitForNames("Price", "Vendor");
-  await told("status", "not saved");
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
+  await told("alert", "different person");
+  await waitForNames("Vendor", "Color");
+  // The text is still in the field, so the person can do it again.
+  expect(await valueField(group("Blue")).inputValue()).toBe("Teal");
+  await page.keyboard.press("Enter");
+  const changed = { ...BLUE, values: ["Navy", "Sky", "Teal"] };
+  await shop.waitForFilters({ name: "vendor" }, { name: COLOR, groups: [changed] });
   expect(await page.getByRole("alert").count()).toBe(0);
+
+  await shop.save({ name: "tag" });
+  await button("Publish").click();
+  await told("alert", "different person");
+  await waitForNames("Tag");
+  expect((await shop.draft()).published).toBe(false);
 });
 
-it("tells on a different view that the filters are not saved", async () => {
+it("tells on a different view that a change of the filters failed", async () => {
   const shop = await newShop();
   await open(shop);
-  await another().selectOption("Price");
-  await button("Add").click();
   const release = await hold("PUT");
-  await button("Save").click();
+  await add("Price");
   await shop.save({ name: "vendor" });
   await button("People and keys").click();
   release();
   await told("alert", /“Filters”.*different person/);
   await button("Filters").click();
-  await waitForNames("Price");
-  await vi.waitFor(async () => expect(await page.getByRole("alert").count()).toBe(1), WAIT);
+  await waitForNames("Vendor");
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
+it("shows the draft of the server again after a save that failed", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await waitForNames("Vendor", "Price");
+  await page.route("**/v1/rules/draft", (route) =>
+    route.request().method() === "PUT" ? route.abort() : route.continue(),
+  );
+  await button("Move Vendor later").click();
+  await told("alert", "The server does not answer");
+  await waitForNames("Vendor", "Price");
+  await page.unroute("**/v1/rules/draft");
+  await page.route("**/v1/rules/draft", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 413, json: { error: "The request is too large" } })
+      : route.continue(),
+  );
+  await button("Move Vendor later").click();
+  await told("alert", /too large/);
+  await page.unroute("**/v1/rules/draft");
+  await button("Move Vendor later").click();
+  await waitForNames("Price", "Vendor");
+  expect(await page.getByRole("alert").count()).toBe(0);
 });
 
 it("removes one filter, group or value with a double click", async () => {
@@ -372,31 +398,13 @@ it("removes one filter, group or value with a double click", async () => {
   await waitForNames("Color", "Price");
   await groupsOf("Color").click();
   await button("Remove Olive from Green").dblclick();
-  await group("Green").getByText("Mint", { exact: true }).waitFor();
-  expect(await group("Green").getByRole("listitem").allTextContents()).toHaveLength(2);
+  await button("Remove Olive from Green").waitFor({ state: "detached" });
   await button("Remove the group Blue").dblclick();
   await group("Blue").waitFor({ state: "detached" });
-  await group("Green").waitFor();
-  await waitForNames("Color", "Price");
-});
-
-it("does not save or discard with the end of a double click on a different button", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  const { version } = await shop.saved();
-  await open(shop);
-  await button("Remove Vendor").click();
-  await waitForNames("Price");
-  // The page becomes shorter after the first click, and these buttons can come below the mouse.
-  for (const name of ["Discard", "Save"]) {
-    await button(name).dispatchEvent("click", { detail: 2 });
-    await sleep(200);
-    expect(await names(), name).toEqual(["Price"]);
-    expect((await shop.saved()).version, name).toBe(version);
-  }
-  await button("Save").dblclick();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([{ name: "price" }]);
+  // Time for a change that must not occur.
+  await sleep(300);
+  const left = { value: "Green", values: ["Mint", "Lime"] };
+  await shop.waitForFilters({ name: COLOR, groups: [left] }, { name: "price" });
 });
 
 it("keeps a text in its own group when the person removes the group before it", async () => {
@@ -405,341 +413,50 @@ it("keeps a text in its own group when the person removes the group before it", 
   await shop.save({ name: COLOR, groups: [BLUE, red] });
   await open(shop);
   await groupsOf("Color").click();
-  await valueField(group("Blue")).fill("Crimson");
   await valueField(group("Red")).fill("Ruby");
   await button("Remove the group Blue").click();
   await group("Blue").waitFor({ state: "detached" });
   expect(await valueField(group("Red")).inputValue()).toBe("Ruby");
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([
-    { name: COLOR, groups: [{ ...red, values: ["Red", "Ruby"] }] },
-  ]);
+  await valueField(group("Red")).press("Enter");
+  await shop.waitForFilters({ name: COLOR, groups: [{ ...red, values: ["Red", "Ruby"] }] });
 });
 
-it("protects a text that the person did not add", async () => {
-  const shop = await newShop();
-  await shop.save({ name: COLOR, groups: [BLUE] });
-  await open(shop);
-  const questions = countQuestions();
-  await groupsOf("Color").click();
-  await valueField(group("Blue")).fill("Red");
-  await told("status", "not saved");
-  expect(await button("Save").getAttribute("aria-disabled")).toBe("false");
-  await page.evaluate(() => location.reload());
-  await vi.waitFor(() => expect(questions).toEqual(["beforeunload"]), WAIT);
-  await button("Discard").click();
-  await told("status", /^Saved/);
-  expect(await valueField(group("Blue")).inputValue()).toBe("");
-  await valueField(group("Blue")).fill("Red");
-  await page.keyboard.press("Enter");
-  await button("Remove Red from Blue").waitFor();
-  await button("Save").click();
-  await told("status", /^Saved/);
-  // The browser does not ask now.
-  await page.reload();
-  await waitForNames("Color");
-  expect(questions).toHaveLength(1);
-});
-
-it("discards only the changes before the button, also with a slow or no answer", async () => {
-  const shop = await newShop();
-  await shop.save({ name: COLOR });
-  await open(shop);
-  await waitForNames("Color");
-  await button("Remove Color").click();
-  await waitForNames();
-  const release = await hold("GET");
-  await button("Discard").click();
-  await waitForNames("Color");
-  await another().selectOption("Price");
-  await button("Add").click();
-  await waitForNames("Color", "Price");
-  release();
-  await sleep(300);
-  await waitForNames("Color", "Price");
-  await told("status", "not saved");
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([{ name: COLOR }, { name: "price" }]);
-});
-
-it("saves one time, and does not discard what it already sends", async () => {
-  const shop = await newShop();
-  await open(shop);
-  await another().selectOption("Price");
-  await button("Add").click();
-  let saves = 0;
-  page.on("request", (request) => {
-    if (request.method() === "PUT") saves++;
-  });
-  const release = await hold("PUT");
-  await button("Save").click();
-  await told("status", "Saving");
-  for (const name of ["Save", "Discard"]) {
-    expect(await button(name).getAttribute("aria-disabled"), name).toBe("true");
-    await button(name).click({ force: true });
-  }
-  await waitForNames("Price");
-  release();
-  await told("status", /^Saved/);
-  expect(saves).toBe(1);
-  await waitForNames("Price");
-  expect((await shop.saved()).filters).toEqual([{ name: "price" }]);
-  expect(await page.getByRole("alert").count()).toBe(0);
-});
-
-it("does not lose a change during a save that brings the old filters back", async () => {
-  const shop = await newShop();
-  const filters = [{ name: "vendor" }, { name: "price" }];
-  await shop.save(...filters);
-  await open(shop);
-  await button("Move Price earlier").click();
-  const release = await hold("PUT");
-  await button("Save").click();
-  await button("Move Price later").click();
-  release();
-  await told("status", "not saved");
-  await waitForNames("Vendor", "Price");
-  expect((await shop.saved()).filters).toEqual(filters.toReversed());
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual(filters);
-});
-
-it("does not tell that it is saved when a different person saved and the change goes back", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await button("Move Vendor later").click();
-  await shop.save({ name: "tag" });
-  // The page can also not read the newest filters after the refusal.
-  const release = await hold("GET");
-  await button("Save").click();
-  await told("alert", "different person");
-  await button("Move Vendor earlier").click();
-  await waitForNames("Vendor", "Price");
-  await told("status", "not saved");
-  expect(await button("Save").getAttribute("aria-disabled")).toBe("false");
-  await button("Discard").click();
-  await told("status", "Reading the newest filters");
-  release();
-  await waitForNames("Tag");
-  await told("status", /^Saved/);
-});
-
-it("does not tell that it is saved when the answer of a save is lost", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await button("Move Vendor later").click();
-  await page.route("**/v1/filters", async (route) => {
-    if (route.request().method() === "PUT") await route.fetch();
-    await route.abort();
-  });
-  await button("Save").click();
-  await told("alert", "The server does not answer");
-  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
-  await button("Move Vendor earlier").click();
-  await waitForNames("Vendor", "Price");
-  await told("status", "not saved");
-  await page.unroute("**/v1/filters");
-  await button("Discard").click();
-  await waitForNames("Price", "Vendor");
-  await told("status", /^Saved/);
-  // The page knows the state again, so a move and its opposite are no change.
-  await button("Move Vendor earlier").click();
-  await told("status", "not saved");
-  await button("Move Vendor later").click();
-  await told("status", /^Saved/);
-});
-
-it("tells what to do when the filters are too large for the server", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await button("Move Vendor later").click();
-  await page.route("**/v1/filters", (route) =>
-    route.request().method() === "PUT"
-      ? route.fulfill({ status: 413, json: { error: "The request is too large" } })
-      : route.continue(),
-  );
-  await button("Save").click();
-  await told("alert", /too large.*Remove some values, groups or names in other languages/);
-  await told("status", "not saved");
-});
-
-it("does not trust an answer from before the failure of a save", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await waitForNames("Vendor", "Price");
-  const late = Promise.withResolvers<void>();
-  await page.route("**/v1/filters", async (route) => {
-    const response = await route.fetch();
-    if (route.request().method() === "PUT") return route.abort();
-    await late.promise;
-    await route.fulfill({ response });
-  });
-  // The server answers this question before the save, but the answer comes after it.
-  await button("People and keys").click();
-  const isAsked = page.waitForRequest("**/v1/filters");
-  await button("Filters").click();
-  await isAsked;
-  await sleep(300);
-  await button("Move Vendor later").click();
-  await button("Save").click();
-  await told("alert", "The server does not answer");
-  late.resolve();
-  await sleep(300);
-  await button("Move Vendor earlier").click();
-  await told("status", "not saved");
-});
-
-it("reads the filters again after a read that failed, and then forgets the alert", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await waitForNames("Vendor", "Price");
-  const late = Promise.withResolvers<void>();
-  let reads = 0;
-  await page.route("**/v1/filters", async (route) => {
-    if (route.request().method() === "PUT" || ++reads > 1) return route.abort();
-    const response = await route.fetch();
-    await late.promise;
-    await route.fulfill({ response });
-  });
-  // This read starts before the failure of the save, and its answer comes after it.
-  await button("People and keys").click();
-  const isAsked = page.waitForRequest("**/v1/filters");
-  await button("Filters").click();
-  await isAsked;
-  await button("Move Vendor later").click();
-  await button("Save").click();
-  await told("alert", "The server does not answer");
-  await button("Discard").click();
-  await vi.waitFor(() => expect(reads).toBe(2), WAIT);
-  await told("alert", "The server does not answer");
-  late.resolve();
-  await sleep(300);
-  expect(await page.getByRole("alert").count()).toBe(1);
-  // The person can try again.
-  expect(await button("Discard").getAttribute("aria-disabled")).toBe("false");
-  expect(await button("Save").getAttribute("aria-disabled")).toBe("true");
-  await page.unroute("**/v1/filters");
-  await button("Discard").click();
-  await told("status", /^Saved/);
-  expect(await page.getByRole("alert").count()).toBe(0);
-});
-
-it("forgets the alert of a read after a good save", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await button("Move Vendor later").click();
-  await page.route("**/v1/filters", (route) => route.abort());
-  await button("Discard").click();
-  await told("alert", "The server does not answer");
-  await page.unroute("**/v1/filters");
-  await button("Move Vendor later").click();
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect(await page.getByRole("alert").count()).toBe(0);
-});
-
-it("has nothing to save when a different person saved the same filters", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await another().selectOption("Tag");
-  await button("Add").click();
-  await shop.save({ name: "price" }, { name: "vendor" }, { name: "tag" });
-  await button("People and keys").click();
-  const isRead = page.waitForResponse("**/v1/filters");
-  await button("Filters").click();
-  await isRead;
-  await told("status", "not saved");
-  await button("Move Vendor later").click();
-  await waitForNames("Price", "Vendor", "Tag");
-  await told("status", /^Saved/);
-  await button("Remove Tag").click();
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([{ name: "price" }, { name: "vendor" }]);
-});
-
-it("shows the newest filters after Discard", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" }, { name: "price" });
-  await open(shop);
-  await button("Move Vendor later").click();
-  await shop.save({ name: "tag" });
-  await button("Discard").click();
-  await waitForNames("Tag");
-});
-
-it("keeps a text that the person writes while an answer is on its way", async () => {
+it("keeps the next text when the person writes it during a save", async () => {
   const shop = await newShop();
   await shop.save({ name: COLOR, groups: [BLUE] });
   await open(shop);
   await groupsOf("Color").click();
-  await button("Remove Sky from Blue").click();
-  const releaseSave = await hold("PUT");
-  await button("Save").click();
-  await valueField(group("Blue")).fill("Red");
-  releaseSave();
-  await told("status", "not saved");
-  expect((await shop.saved()).version).toBe(2);
-  expect(await valueField(group("Blue")).inputValue()).toBe("Red");
-  await button("Discard").click();
-
-  // A different person changes the same group, and the page reads the filters slowly.
-  await button("People and keys").click();
-  const changed = { ...BLUE, values: ["Navy", "Teal"] };
-  const green = { value: "Green", values: ["Olive"] };
-  await shop.save({ name: COLOR, groups: [green, changed] });
-  const releaseRead = await hold("GET");
-  await button("Filters").click();
-  await groupsOf("Color").click();
-  await valueField(group("Blue")).fill("Mint");
-  releaseRead();
-  await group("Green").waitFor();
+  const release = await hold("PUT");
+  const field = valueField(group("Blue"));
+  await field.fill("Teal");
+  await field.press("Enter");
+  await field.fill("Mint");
+  release();
   await button("Remove Teal from Blue").waitFor();
-  expect(await valueField(group("Blue")).inputValue()).toBe("Mint");
-  expect(await valueField(group("Green")).inputValue()).toBe("");
-  await told("status", "not saved");
+  expect(await field.inputValue()).toBe("Mint");
+  await field.press("Enter");
+  await shop.waitForFilters({
+    name: COLOR,
+    groups: [{ ...BLUE, values: ["Navy", "Sky", "Teal", "Mint"] }],
+  });
 });
 
-it("does not show an old answer after a save", async () => {
+it("tells that a group is gone when the person changes it after its end", async () => {
   const shop = await newShop();
-  await shop.save({ name: "vendor" });
+  await shop.save({ name: COLOR, groups: [BLUE] });
   await open(shop);
-  await waitForNames("Vendor");
-  // The page reads the filters again, and this answer comes late.
-  let release = () => {};
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/v1/filters", async (route) => {
-    if (route.request().method() !== "GET") return route.continue();
-    const response = await route.fetch();
-    await released;
-    await route.fulfill({ response });
-  });
-  await button("People and keys").click();
-  await button("Filters").click();
-  await waitForNames("Vendor");
-  await another().selectOption("Price");
-  await button("Add").click();
-  await button("Save").click();
-  await told("status", /^Saved/);
+  await groupsOf("Color").click();
+  const release = await hold("PUT");
+  await button("Remove the group Blue").click();
+  await valueField(group("Blue")).fill("Teal");
+  await page.keyboard.press("Enter");
   release();
-  await sleep(300);
-  await waitForNames("Vendor", "Price");
+  await told("alert", "The group “Blue” is not there now, so nothing changed.");
+  await shop.waitForFilters({ name: COLOR });
 });
 
 it.each(["en-12", "aa-a1", "de-de-de", "french"])(
-  "refuses the language %s, and does not tell that it is saved",
+  "refuses the language %s, and keeps the text",
   async (locale) => {
     const shop = await newShop();
     await shop.save({ name: COLOR, groups: [BLUE] });
@@ -750,53 +467,27 @@ it.each(["en-12", "aa-a1", "de-de-de", "french"])(
     await language.fill(locale);
     await blue.getByRole("textbox", { name: "Name in this language" }).fill("Blau");
     await page.keyboard.press("Enter");
-    expect(await blue.getByText("Blau").count()).toBe(0);
-    // "Save" opens the part with the problem.
-    await groupsOf("Color").click();
-    await language.waitFor({ state: "hidden" });
-    // Without the name, the server must also not get the other changes.
-    await another().selectOption("Price");
-    await button("Add").last().click();
-    await button("Save").click();
-    await language.waitFor();
     expect(await language.evaluate((field) => field === document.activeElement)).toBe(true);
-    await told("status", "not saved");
-    expect((await shop.saved()).version).toBe(1);
+    expect((await shop.draft()).version).toBe(1);
     // The server and the browsers write a code in one form.
     await language.fill(" DE-at ");
-    await button("Save").click();
-    await told("status", /^Saved/);
-    expect((await shop.saved()).filters).toEqual([
-      { name: COLOR, groups: [{ ...BLUE, labels: { fr: "Bleu", "de-AT": "Blau" } }] },
-      { name: "price" },
-    ]);
+    await page.keyboard.press("Enter");
+    await button("Remove de-AT: Blau from Blue").waitFor();
+    await shop.waitForFilters({
+      name: COLOR,
+      groups: [{ ...BLUE, labels: { fr: "Bleu", "de-AT": "Blau" } }],
+    });
   },
 );
 
-it("moves a filter one time with a double click, and knows when nothing is different", async () => {
+it("moves a filter one time with a double click", async () => {
   const shop = await newShop();
   await shop.save({ name: "vendor" }, { name: "type" }, { name: "price" });
   await open(shop);
-  await button("Move Type earlier").dblclick();
-  await waitForNames("Type", "Vendor", "Price");
-  await told("status", "not saved");
-  await button("Move Type later").click();
-  await waitForNames("Vendor", "Type", "Price");
-  await told("status", /^Saved/);
-  expect(await button("Save").getAttribute("aria-disabled")).toBe("true");
-});
-
-it("forgets that the server gave no answer when the next answer comes", async () => {
-  const shop = await newShop();
-  await shop.save({ name: "vendor" });
-  await page.route("**/v1/filters", (route) => route.abort());
-  await open(shop);
-  await told("alert", "The server does not answer");
-  await button("People and keys").click();
-  await page.unroute("**/v1/filters");
-  await button("Filters").click();
-  await waitForNames("Vendor");
-  expect(await page.getByRole("alert").count()).toBe(0);
+  await button("Move Price earlier").dblclick();
+  await waitForNames("Vendor", "Price", "Type");
+  await sleep(300);
+  await waitForNames("Vendor", "Price", "Type");
 });
 
 it("keeps the spaces of a value that it proposes, and only those", async () => {
@@ -806,24 +497,24 @@ it("keeps the spaces of a value that it proposes, and only those", async () => {
     route.fulfill({
       json: {
         products: [],
-        filters: [{ filter: "filter.option.Color", values: [{ value: " Pad " }] }],
+        filters: [{ filter: "filter.option.Color", values: [{ value: " Pad ", label: " Pad " }] }],
+        draft: { version: 0, rules: [], otherTimes: [] },
       },
     }),
   );
   await open(shop);
   await groupsOf("Color").click();
-  await button("Add a group to Color").click();
-  await nameField().fill(" Blue ");
-  await vi.waitFor(async () => expect(await proposed(group("Blue"))).toEqual([" Pad "]), WAIT);
-  for (const value of [" Pad ", " Navy "]) {
-    await valueField(group("Blue")).fill(value);
-    await page.keyboard.press("Enter");
-  }
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([
-    { name: COLOR, groups: [{ value: "Blue", values: [" Pad ", "Navy"] }] },
-  ]);
+  const next = form(NEW_GROUP);
+  await vi.waitFor(async () => expect(await proposed(next)).toEqual([" Pad "]), WAIT);
+  await nameField(next).fill(" Blue ");
+  await valueField(next).fill(" Pad ");
+  await page.keyboard.press("Enter");
+  await valueField(group("Blue")).fill(" Navy ");
+  await page.keyboard.press("Enter");
+  await shop.waitForFilters({
+    name: COLOR,
+    groups: [{ value: "Blue", values: [" Pad ", "Navy"] }],
+  });
 });
 
 it("tells the limits in clear words", async () => {
@@ -835,19 +526,22 @@ it("tells the limits in clear words", async () => {
   const names = Array.from({ length: 23 }, (_, place) => ({ name: `option.Part ${place}` }));
   await shop.save({ name: COLOR, groups }, ...names);
   await open(shop);
-  await another().selectOption("Price");
-  await button("Add").click();
-  await another().selectOption("Vendor");
-  await button("Add").click();
+  await add("Price");
+  await button("Remove Price").waitFor();
+  await add("Vendor");
   await told("alert", "A store can have 25 filters at most.");
   await button("Move Price earlier").click();
-  expect(await page.getByRole("alert").count()).toBe(0);
+  await vi.waitFor(async () => expect(await page.getByRole("alert").count()).toBe(0), WAIT);
   await groupsOf("Color").click();
-  await button("Add a group to Color").click();
-  await nameField().fill("One more");
-  await valueField(group("One more")).fill("Navy");
-  await button("Save").click();
+  await nameField(form(NEW_GROUP)).fill("One more");
+  await valueField(form(NEW_GROUP)).fill("Navy");
+  await page.keyboard.press("Enter");
   await told("alert", /^A filter can have 50 groups at most$/);
+  expect(await nameField(form(NEW_GROUP)).inputValue()).toBe("One more");
+  // Two groups with one name would be the same group for a shopper.
+  await nameField(form(NEW_GROUP)).fill("Group 3");
+  await page.keyboard.press("Enter");
+  await told("alert", "“Color” already has the group “Group 3”.");
 });
 
 it("puts the focus near an entry that goes away, and a held key removes only one", async () => {
@@ -855,11 +549,17 @@ it("puts the focus near an entry that goes away, and a held key removes only one
   const green = { value: "Green", values: ["Olive", "Mint", "Lime"] };
   await shop.save({ name: "vendor" }, { name: COLOR, groups: [green] }, { name: "price" });
   await open(shop);
-  const focused = () =>
-    page.evaluate(() => {
-      const { activeElement: one } = document;
-      return one?.getAttribute("name") ?? one?.id;
-    });
+  const waitForFocus = (expected: string) =>
+    vi.waitFor(
+      async () =>
+        expect(
+          await page.evaluate(() => {
+            const { activeElement: one } = document;
+            return one?.getAttribute("name") ?? one?.textContent;
+          }),
+        ).toBe(expected),
+      WAIT,
+    );
   const holdEnter = async () => {
     for (let repeats = 0; repeats < 3; repeats++) await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
@@ -868,26 +568,32 @@ it("puts the focus near an entry that goes away, and a held key removes only one
   await button("Remove Olive from Green").focus();
   await holdEnter();
   await button("Remove Olive from Green").waitFor({ state: "detached" });
+  await waitForFocus("value");
   expect(await group("Green").getByRole("listitem").count()).toBe(2);
-  expect(await focused()).toBe("value");
+  await button("Remove the group Green").focus();
+  await holdEnter();
+  await waitForFocus("Groups of Color");
   await button("Remove Vendor").focus();
   await holdEnter();
   await waitForNames("Color", "Price");
-  expect(await focused()).toBe("filters");
+  await waitForFocus("Filters");
 });
 
-it("shows the saved filters when the search engine does not answer", async () => {
+it("shows the filters when the search engine does not answer", async () => {
   const shop = await newShop();
   await shop.save({ name: "option.Material" });
   await open(shop);
   await waitForNames("Material");
   await rows().getByText("No product has this now.").waitFor();
-  await page.route("**/v1/filters/available", (route) =>
-    route.fulfill({ status: 503, json: { error: "The service is not available now." } }),
-  );
+  const unavailable = { status: 503, json: { error: "The service is not available now." } };
+  await page.route("**/v1/filters/available", (route) => route.fulfill(unavailable));
+  await page.route("**/v1/preview/**", (route) => route.fulfill(unavailable));
   await page.reload();
   await told("alert", "not available now");
   await waitForNames("Material");
+  // One cause gives one alert.
+  await sleep(500);
+  expect(await page.getByRole("alert").count()).toBe(1);
   expect(await page.getByText("No product has this now.").count()).toBe(0);
   // The server does not tell all names, so the page cannot know if a product has this.
   await page.unroute("**/v1/filters/available");
@@ -898,9 +604,7 @@ it("shows the saved filters when the search engine does not answer", async () =>
   await page.getByText("more options than this page can show").waitFor();
   expect(await page.getByText("No product has this now.").count()).toBe(0);
   await button("Remove Material").click();
-  await button("Save").click();
-  await told("status", /^Saved/);
-  expect((await shop.saved()).filters).toEqual([]);
+  await shop.waitForFilters();
 });
 
 it("lets a viewer see all and change nothing", async () => {
@@ -918,6 +622,7 @@ it("lets a viewer see all and change nothing", async () => {
   await groupsOf("Color").click();
   for (const text of ["Navy", "Sky", "fr: Bleu"])
     await page.getByText(text, { exact: true }).waitFor();
+  await waitForPreview("Color", "Blue (2)", "Red (1)");
   const region = page.getByRole("region", { name: "Filters" });
   for (const role of ["button", "textbox", "combobox"] as const) {
     expect(await region.getByRole(role).count(), role).toBe(0);
@@ -930,7 +635,7 @@ it("operates on a phone", async () => {
   await page.setViewportSize({ width: 320, height: 640 });
   await open(shop);
   await groupsOf("Color").click();
-  await button("Add a group to Color").click();
+  await nameField(form(NEW_GROUP)).fill("Red");
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(320);
 });
@@ -941,20 +646,17 @@ it("removes the group that the person selected when a new order of the groups co
   await shop.save({ name: COLOR, groups: [BLUE, red] });
   const makeBusy = await prepareBusy(page);
   await open(shop);
-  await button("Merchandising").click();
-  // A different person changes the order, and the page reads the filters again.
-  await shop.save({ name: COLOR, groups: [red, BLUE] });
-  const release = await hold("GET");
-  await button("Filters").click();
   await groupsOf("Color").click();
   await button("Remove the group Blue").waitFor();
+  // A different person changes the order. The page learns it when its next save fails.
+  await shop.save({ name: COLOR, groups: [red, BLUE] });
   await makeBusy();
-  const answered = page.waitForResponse("**/v1/filters");
-  release();
+  const answered = page.waitForResponse(
+    (answer) => answer.url().endsWith("/rules/draft") && answer.request().method() === "GET",
+  );
+  await add("Price");
   await (await answered).finished();
   await sleep(200);
   await button("Remove the group Blue").evaluate((remove: HTMLElement) => remove.click());
-  await button("Save").click();
-  await vi.waitFor(async () => expect((await shop.saved()).version).toBe(3), WAIT);
-  expect((await shop.saved()).filters).toEqual([{ name: COLOR, groups: [red] }]);
+  await shop.waitForFilters({ name: COLOR, groups: [red] });
 });

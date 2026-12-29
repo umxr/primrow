@@ -344,8 +344,8 @@ it("tells a merchant which filters the products have", async () => {
     ...["number.custom.weight", "number.custom.widths"],
   ]);
   // The merchant can save each of them.
-  const init = { method: "PUT", body: JSON.stringify({ filters }) };
-  expect((await server.asMerchant(DOMAIN, "/v1/filters", init)).status).toBe(200);
+  const init = { method: "PUT", body: JSON.stringify({ rules: [], filters }) };
+  expect((await server.asMerchant(DOMAIN, "/v1/rules/draft", init)).status).toBe(200);
   const shopper = await fetch(server.url + path, { headers: { authorization: `Bearer ${key}` } });
   expect(shopper.status).toBe(403);
 });

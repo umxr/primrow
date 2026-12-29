@@ -108,8 +108,8 @@ beforeAll(async () => {
     return (await answer.json()) as { version: number };
   };
   const filters = ["option.Color", "available", "price", "vendor", "tag"].map((name) => ({ name }));
-  await send("PUT", "filters", { filters });
   const { version } = await send("PUT", "rules/draft", {
+    filters,
     rules: [{ collections: [collection(SUMMER)], pin: [idOf(ATTACK)] }],
     redirects: [
       { queries: ["delivery"], url: "/pages/delivery" },
