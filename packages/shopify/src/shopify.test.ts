@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createCatalog, migrate, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
@@ -869,6 +870,57 @@ it.each([
   await sendWebhook(publicApp, "app/uninstalled");
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
+});
+
+/** Runs the command that the guide gives to the operator, and gives the number of the changed rows. */
+async function deleteAsInGuide(storeId = "") {
+  const guide = readFileSync(new URL("../../../docs/self-hosting.md", import.meta.url), "utf8");
+  const [, command = ""] =
+    guide.match(/psql -U primrow -c "(update [^"]* removed_at = now[^"]*)"/) ?? [];
+  expect(command).toContain("ID-OF-THE-STORE");
+  return (await pool.query(command.replaceAll("ID-OF-THE-STORE", storeId))).rowCount;
+}
+const setTokenEnd = (app: App, days: number) =>
+  pool.query(
+    `update shopify_installation set access_expires_at = now() - $3 * interval '1 day'
+     where shop = $1 and client_id = $2`,
+    [shop, app.clientId, days],
+  );
+
+it.each([402, 403, 404, 423])(
+  "lets the operator delete a closed store that keeps its tokens because Shopify answers %i",
+  async (status) => {
+    await server.openApp(idToken(publicApp));
+    const [storeId] = await storesOfShop();
+    // The merchant left 3 hours after the opening, so the server does not know that they left.
+    shopify.graphqlFailures = [status];
+    await sendWebhook(publicApp, "shop/redact", inHours(51));
+    expect(await deleteAsInGuide(storeId), "its token was good some time ago").toBe(0);
+    await setTokenEnd(publicApp, 1.9);
+    expect(await deleteAsInGuide(storeId)).toBe(0);
+    await setTokenEnd(publicApp, 2.1);
+    expect(await deleteAsInGuide(storeId)).toBe(1);
+    await deleteAfter(6.9);
+    expect(await storesOfShop()).toEqual([storeId]);
+    await deleteAfter(0.1);
+    expect(await storesOfShop()).toEqual([]);
+  },
+);
+
+it("does not let the operator delete a store when one of its two apps has access", async () => {
+  await server.openApp(idToken(publicApp));
+  await server.openApp(idToken(customApp));
+  const [storeId] = await storesOfShop();
+  await setTokenEnd(publicApp, 30);
+  expect(await deleteAsInGuide(storeId)).toBe(0);
+  await sendWebhook(publicApp, "app/uninstalled");
+  expect(await deleteAsInGuide(storeId)).toBe(0);
+  await setTokenEnd(customApp, 30);
+  expect(await deleteAsInGuide(storeId)).toBe(2);
+  // The operator was wrong: the merchant opens the app.
+  await expect(server.openApp(idToken(customApp))).resolves.toBeTruthy();
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
 });
 
 it("does not use the time of a removal from before the last tokens", async () => {

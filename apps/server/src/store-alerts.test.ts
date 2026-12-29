@@ -19,15 +19,15 @@ const store = (id: string, problems: StoreProblem[] = [], step?: "running"): Sto
 
 const DELETION = new Date("2027-01-31T03:00:00Z");
 /** The merchant removed the last app. */
-const removed = (id: string, problems: StoreProblem[] = []): StoreState => ({
+const removed = (id: string, problems: StoreProblem[] = [], deletionAt = DELETION): StoreState => ({
   ...store(id, problems),
   shop: {
     ...{ domain: "private", import: "app removed", oldestChange: null, lastComparison: null },
-    deletionAt: DELETION,
+    deletionAt,
   },
 });
-const removedLine = (id: string) =>
-  `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after 2027-01-31T03:00:00.000Z.`;
+const removedLine = (id: string, time = "2027-01-31T03:00:00.000Z") =>
+  `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${time}.`;
 const NO_ACCESS = problem("no_access");
 const NOT_DELETED = problem("deletion_late", { isDelay: true });
 
@@ -285,5 +285,14 @@ it("forgets the earlier problems of a store that lost its app", () => {
   expect(run(every5(5, [], 35), start).news, "its deletion in time is no news").toEqual([]);
   expect(run(every5(5, [store("a", [NO_ACCESS])], 35), start).news).toEqual([
     "40: Store a has a problem. no_access.",
+  ]);
+});
+
+it("tells the new time when the merchant came back and left again between two checks", () => {
+  const later = removed("a", [], new Date("2027-01-31T03:04:00Z"));
+  const checks = [...every5(3, [removed("a")]), ...every5(20, [later], 20)];
+  expect(run(checks, running).news).toEqual([
+    `5: ${removedLine("a")}`,
+    `20: ${removedLine("a", "2027-01-31T03:04:00.000Z")}`,
   ]);
 });
