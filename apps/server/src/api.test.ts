@@ -91,8 +91,10 @@ function start({
   };
   const events = { save: saveEvents, forgetOld: async () => {} };
   const reports = { read: vi.fn() };
+  const usage = { count: vi.fn(), read: vi.fn() };
   const api = {
-    ...{ keys, people, markets, catalog, ruleSets, events, reports, engine, turns },
+    ...{ keys, people, markets, catalog, ruleSets, events, reports, usage },
+    ...{ engine, turns },
     maxEventsPerDay: 200_000,
   };
   const app = createApp({ checks: {}, api, signIn, log, onError });
@@ -107,7 +109,7 @@ function start({
       headers: { "content-type": "application/json", ...person, ...headers },
       body,
     });
-  return { app, read, post, log, onError };
+  return { app, read, post, log, onError, usage };
 }
 const failure = { error: expect.stringMatching(/./) };
 
@@ -930,4 +932,46 @@ describe("the first use of a key by the shoppers", () => {
     expect((await read(live)).status).toBe(200);
     expect(markLive, "again after a failure").toHaveBeenCalledTimes(2);
   });
+});
+
+it("counts only the answers that a shopper gets", async () => {
+  let fails = false;
+  let wait = Promise.resolve();
+  const answer = async () => {
+    await wait;
+    if (fails) throw new SearchEngineError("ConnectionError");
+    return { products: [], total: 0 };
+  };
+  const complete = async () => (await answer()).products;
+  const { app, read, usage } = start({ search: answer, listCollection: answer, complete });
+  const paths = [
+    ["/v1/search", "searches"],
+    ["/v1/collections/a/products", "collections"],
+    ["/v1/autocomplete", "suggestions"],
+  ] as const;
+  for (const [path, use] of paths) {
+    const parameters = { q: "hat", market: "uk", locale: "en" };
+    if (use === "collections") Reflect.deleteProperty(parameters, "q");
+    const url = `${path}?${new URLSearchParams(parameters)}`;
+    const headers = { authorization: `Bearer ${secretKey}` };
+    usage.count.mockClear();
+    fails = true;
+    expect((await app.request(url, { headers })).status, path).toBeGreaterThanOrEqual(500);
+    fails = false;
+    expect((await app.request(`${url}&rules=draft`, { headers })).status, path).toBe(200);
+    expect((await app.request(url, { headers, method: "HEAD" })).status, path).toBe(200);
+    // The shopper continues to write, so the theme cancels the request.
+    let finish = () => {};
+    wait = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const canceled = new AbortController();
+    const request = app.request(url, { headers, signal: canceled.signal });
+    canceled.abort();
+    finish();
+    await request;
+    expect(usage.count, path).not.toHaveBeenCalled();
+    expect((await read({ ...parameters }, path)).status, path).toBe(200);
+    expect(usage.count.mock.calls, path).toEqual([[storeId, use]]);
+  }
 });

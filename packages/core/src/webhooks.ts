@@ -99,8 +99,7 @@ export const queueMessages = (
  */
 async function peopleBehind(client: PoolClient, storeId: StoreId, maker: WebhookMaker) {
   if ("person" in maker) {
-    const { invitedBy } = await requireOwner(client, storeId, maker.person);
-    return [...(invitedBy ?? []), maker.person.id];
+    return [...(await requireOwner(client, storeId, maker.person)), maker.person.id];
   }
   const { rows } = await client.query<{ personId: string | null; invitedBy: string[] | null }>(
     `select person_id as "personId", invited_by as "invitedBy" from api_key

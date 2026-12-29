@@ -1,3 +1,4 @@
+import type { Server, ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import {
@@ -9,6 +10,7 @@ import {
   createReports,
   createRuleSets,
   createSignIn,
+  createUsage,
   createVault,
   createWebhooks,
   limitKeptEvents,
@@ -92,6 +94,7 @@ const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = conf
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database, hasLeft);
 const events = createEvents(eventDatabase, config.MAX_EVENTS_PER_DAY);
+const usage = createUsage(eventDatabase);
 
 const app = createApp({
   checks: {
@@ -121,6 +124,7 @@ const app = createApp({
     },
     events,
     reports: createReports(database),
+    usage: { count: usage.count, read: createUsage(database).read },
     turns,
     webhooks,
     collectionOrders: shopify?.collectionOrders,
@@ -150,6 +154,11 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
 );
 
 const stopping = new AbortController();
+// The answer to a request from before the stop does not tell the client to close its connection. A call of
+// `closeIdleConnections` also cuts an answer that a slow client still reads.
+(server as Server).on("request", ({ socket }, response) => {
+  response.once("finish", () => stopping.signal.aborted && socket.destroySoon());
+});
 const shopifyJobs = shopify?.runJobs({ signal: stopping.signal, log });
 const indexer = runIndexer({
   pool: indexerDatabase,
@@ -200,7 +209,14 @@ repeat(60, "delete the old events", async () => {
 repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
 );
-repeat(10, "count the searches", createReports(eventDatabase, { log }).refresh);
+const reports = createReports(eventDatabase, {
+  log,
+  // Ten full days in which each search has a different text.
+  maxRecentLines: 10 * config.MAX_EVENTS_PER_DAY,
+});
+repeat(10, "count the searches", reports.refresh);
+/** A server that stops without a warning loses the searches of 10 seconds from the count. */
+repeat(1 / 6, "save the number of searches", usage.save);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;
@@ -208,11 +224,21 @@ const MAX_STOP_MS = 5000;
 async function stop() {
   if (stopping.signal.aborted) return;
   stopping.abort();
+  // Else a client that sends its next request immediately, such as a proxy, keeps its connection until
+  // the end, and the server then cuts its requests.
+  server.prependListener("request", (_: unknown, response: ServerResponse) => {
+    response.setHeader("connection", "close");
+  });
   // An import can wait for a long statement, and the indexer for the search engine. The next server
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
+  // The other parts must stop also when this fails.
+  const saveUse = () =>
+    usage.save().catch(() => log("The server did not save the number of the last searches"));
   await Promise.all([
-    new Promise((resolve) => server.close(resolve)),
+    // One client can hold its connection until the end, so the first save does not wait for it.
+    saveUse(),
+    new Promise((resolve) => server.close(resolve)).then(saveUse),
     shopifyJobs,
     indexer,
     webhookJobs,

@@ -23,6 +23,8 @@ interface Person {
   isYou: boolean;
   /** The IDs of the people who led to the invitation. The last one invited this person. */
   invitedBy?: string[];
+  /** The IDs of the people who led to a higher role or to the sign-in. The last one gave it. */
+  raisedBy?: string[];
 }
 interface Session {
   email: string;
@@ -277,8 +279,8 @@ describe("a link by email", () => {
     mail.refuses = true;
     const before = server.log.length;
     expect((await askForLink(olive)).status).toBe(202);
-    await vi.waitUntil(() => server.log.length > before, { timeout: 5000 });
-    expect(server.log.slice(before)).toMatch(/email/i);
+    // The import of the shop can write its line first.
+    await vi.waitUntil(() => /email/i.test(server.log.slice(before)), { timeout: 5000 });
     expect(server.log.slice(before)).not.toContain("example.com");
 
     // An email that did not go away does not count for the limit.
@@ -678,6 +680,48 @@ describe("an invitation", () => {
       expect((await send("/v1/people", { ...request, authorization })).status).toBe(403);
     }
     expect(server.log).not.toContain("@example.com");
+  });
+
+  it("keeps also who gave a higher role or the sign-in to a person from Shopify", async () => {
+    const { address, invite, find, change, open, inShopify } = await newShop();
+    const guest = address("guest");
+    const eda = address("eda");
+    for (const user of [EDA, VIC]) expect(await open(user)).toBe(200);
+    expect((await invite(guest, "owner")).status).toBe(201);
+    const cookie = await signIn(guest);
+    const store = (await readSession(cookie)).stores[0]?.id as string;
+    const as = async (cookie: string, method: string, path: string, body: object) => {
+      const response = await send(path, { method, body, cookie, store });
+      expect(response.status, path).toBeLessThan(300);
+      return (await response.json()) as { id: string; raisedBy?: string[] };
+    };
+    const [olive, edaId, vic, guestId] = await Promise.all(
+      ["olive", "eda", "vic", "guest"].map(async (name) => (await find(address(name)))?.id),
+    );
+    const raised = await as(cookie, "PUT", `/v1/people/${edaId}`, { role: "owner", signIn: true });
+    expect(raised.raisedBy).toEqual([olive, guestId]);
+    expect(await find(eda)).not.toHaveProperty("invitedBy");
+    // A lower role gives nothing.
+    await as(cookie, "PUT", `/v1/people/${vic}`, { role: "viewer" });
+    expect(await find(address("vic"))).not.toHaveProperty("raisedBy");
+
+    // All that this person makes comes from the same people.
+    const ofEda = await signIn(eda);
+    await as(ofEda, "POST", "/v1/people", { email: address("late"), role: "viewer" });
+    await as(ofEda, "POST", "/v1/keys", { type: "secret", name: "Server" });
+    await as(ofEda, "POST", "/v1/webhooks", { url: "https://example.com/" });
+    expect((await inShopify(OWNER, "DELETE", `/v1/people/${guestId}`)).status).toBe(204);
+    const chain = [olive, guestId, edaId];
+    expect((await find(address("late")))?.invitedBy).toEqual(chain);
+    const read = async (path: string) => (await inShopify(OWNER, "GET", path)).json();
+    expect(await read("/v1/keys")).toMatchObject({ keys: [{ invitedBy: [olive, guestId] }] });
+    expect(await read("/v1/webhooks")).toMatchObject({ webhooks: [{ ledBy: chain }] });
+
+    // One step is not sufficient, because the other one also came from the guest.
+    expect(await change(eda, { role: "viewer" })).toBe(200);
+    expect((await find(eda))?.raisedBy).toEqual([olive, guestId]);
+    expect(await change(eda, { signIn: false })).toBe(200);
+    expect(await find(eda)).not.toHaveProperty("raisedBy");
   });
 
   it("has 100 people before it at most, and a key has the same limit", async () => {

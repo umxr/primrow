@@ -35,6 +35,7 @@ beforeAll(async () => {
   server = await createPrimrowServer(database.url, shopify.url, engine.url, {
     TRUSTED_PROXIES: "1",
     MAX_KEPT_EVENTS: String(MAX),
+    MAX_EVENTS_PER_DAY: "1000",
   });
   await server.start();
 }, 120_000);
@@ -121,5 +122,44 @@ it("deletes the oldest events of the largest store, and keeps all numbers of the
   const { days } = before[0] as unknown as { days: object[] };
   const after = (await reportOf(large)) as unknown as { days: object[] };
   expect(after.days.slice(0, -1)).toEqual(days.slice(0, -1));
+  expect(await reportOf(small)).toEqual(before[1]);
+});
+
+it("keeps the lines of ten full days for the reports of a store, and keeps the totals", {
+  timeout: TEST_MS,
+}, async () => {
+  const [large, small] = await Promise.all([newShop(), newShop()]);
+  // Each search has a different text. The even numbers have more searches than the others.
+  const addLines = (shop: { id: string }, lines: number) =>
+    database.run(
+      `insert into search_total (store_id, day, market_id, text, searches)
+       select '${shop.id}', (now() at time zone 'UTC')::date - day, 'uk',
+              'text ' || day || '/' || number, 2 - number % 2
+       from generate_series(2, 4) as day, generate_series(1, ${lines}) as number;
+       insert into search_total (store_id, day, market_id, text, searches)
+       select '${shop.id}', (now() at time zone 'UTC')::date, 'uk', 'today', 1`,
+    );
+  await Promise.all([addLines(large, 6000), addLines(small, 100)]);
+  const before = [await reportOf(large), await reportOf(small)];
+  expect(before.map(({ total }) => total.searches)).toEqual([27_001, 451]);
+
+  await restart();
+  const linesOf = async (shop: { id: string }) => {
+    const lines = await database.run(
+      `select count(*), count(*) filter (where searches = 2) from search_total
+       where store_id = '${shop.id}' and text <> ''`,
+    );
+    return lines.trim();
+  };
+  await vi.waitFor(async () => expect(await linesOf(large)).toBe("10001|9000"), {
+    timeout: 15_000,
+    interval: 100,
+  });
+  expect(await linesOf(small)).toBe("301|150");
+  const after = await reportOf(large);
+  expect(after.total).toEqual(before[0]?.total);
+  expect((after as unknown as { days: object[] }).days).toEqual(
+    (before[0] as unknown as { days: object[] }).days,
+  );
   expect(await reportOf(small)).toEqual(before[1]);
 });

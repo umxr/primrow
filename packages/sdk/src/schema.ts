@@ -2645,6 +2645,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how much the store uses Primrow
+         * @description Each correct answer for a shopper counts, also the next page of a list and a page with a filter. A preview, the draft of the rules, a refused request and a request that the client cancels do not count. The numbers have all shoppers, and a new search is in them after some seconds.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The numbers of the last 12 months */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StoreUsage"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks": {
         parameters: {
             query?: never;
@@ -2913,7 +2988,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             id: string;
-            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
+            /** @description The IDs of the people who led to the access of this person, as `invitedBy` and `raisedBy` in the list of the people */
             invitedBy?: string[];
             /** @description Only the answer to a new key contains a secret key */
             key?: string;
@@ -3526,6 +3601,24 @@ export interface components {
              */
             name: string;
         };
+        StoreUsage: {
+            /** @description The newest one is first. A month without a use is not in the list */
+            months: {
+                /** @description The pages of a collection */
+                collections: number;
+                /**
+                 * @description A month in UTC
+                 * @example 2027-01
+                 */
+                month: string;
+                /** @description The pages of a search */
+                searches: number;
+                /** @description The answers with suggestions while a shopper writes */
+                suggestions: number;
+            }[];
+            /** @description The products of the store now, also the ones that shoppers cannot see */
+            products: number;
+        };
         Synonym: {
             /**
              * @description A search for one of these texts also finds the products of the others
@@ -3571,7 +3664,7 @@ export interface components {
                 /** @description The status of the answer */
                 status?: number;
             };
-            /** @description The IDs of the people who led to this webhook. The last one made it, or made its key. The one before invited this person, and so on. Absent when the server does not know them */
+            /** @description The IDs of the people who led to this webhook. The last one made it, or made its key. The others led to the access of this person. Absent when the server does not know them */
             ledBy?: string[];
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             url: string;
