@@ -407,11 +407,6 @@ fieldset {
 .actions button + button {
   margin-left: 0.4rem;
 }
-.facts {
-  display: flex;
-  gap: 1.25rem;
-  color: #616161;
-}
 code {
   padding: 0.1rem 0.3rem;
   background: #f1f1f1;

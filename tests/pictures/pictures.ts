@@ -207,7 +207,7 @@ async function run() {
   await page.addStyleTag({
     content: "[aria-labelledby=reports] > :is(p, [role=group]) { display: none }",
   });
-  await save("reports", page.getByRole("region", { name: "Searches" }));
+  await save("reports", page.getByRole("region", { name: "Reports" }));
 
   await openView(page, "History");
   await page.getByText("Changes", { exact: true }).first().click();

@@ -192,7 +192,9 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
         History
       </h2>
       <p className="detail">
-        Each publication of the rules, the synonyms and the redirects. The filters have no history.
+        Each publication of the rules, the synonyms and the redirects. A change that nobody
+        published also uses a number, so some numbers are not in this list. The filters have no
+        history.
       </p>
       {error && <p role="alert">{error}</p>}
       {!versions && !error && <p>Reading the history…</p>}

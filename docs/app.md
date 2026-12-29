@@ -52,7 +52,7 @@ The rule also operates for a product that is sold out later. **Vendor**, **Tag**
 A rule cannot select the products of a collection, but it can select a tag. In Shopify, give the products of the new collection one tag, such as `new-in`. Then plan the sale:
 
 1. Select the list that must show them first, such as the collection "Sale". The products must be in this list.
-2. Open **Plan a sale**. Write the **Start** and the **End** in the time of your computer. Click **Add the plan**.
+2. Open **Plan a sale**. Write the **Start** and the **End** in the time of your computer. Click **Add the plan**. Primrow saves the plan only after step 3, with its rule.
 3. Go to **Rules for many products**. Select **Boost**, then **Tag**, and write `new-in` exactly as in Shopify. Click **Add**.
 4. Look at the list. It shows the order at the start of the sale.
 5. Click **Publish** before the start.
@@ -122,7 +122,7 @@ To go back to an old version:
 2. Read the message. It tells if you lose changes that nobody published.
 3. Click **Confirm: bring version … back**. To stop, click **Keep the rules**.
 
-Primrow keeps 100 versions. A saved draft also uses a number, so the list does not have all numbers. The filters have no history.
+Primrow keeps 100 versions. A change that nobody published also uses a number, so some numbers are not in the list. The filters have no history.
 
 ## People and keys
 
@@ -149,4 +149,6 @@ When a person leaves your company, remove the check mark in **Sign-in without Sh
 - **A product is not in the list.** Look at **Hidden products** and **Pinned, but not in this list**, below the products. In Shopify, the product must be active, in the Online Store, and in the market.
 - **"A different person changed the rules at the same time."** Your last change is not saved. Look at the new list, then make the change again.
 - **The report is empty.** Complete the [first steps](#first-steps). Without the consent in your cookie banner, Primrow does not count a shopper.
+- **"The search engine of Primrow does not operate."** Your theme shows the products of Shopify in that time. Tell the person who operates the server.
+- **"The database of Primrow does not operate."** You cannot save your work. Shoppers can search for one hour at most, so tell the person who operates the server immediately.
 - **"The server does not answer."** Your theme then shows the products of Shopify. Load the page again after some minutes. If the message stays, tell the person who operates the server.

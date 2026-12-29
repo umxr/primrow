@@ -16,7 +16,7 @@ You need Docker.
 docker compose up --build
 ```
 
-Open http://localhost:3000. The page shows the status of the database and the search engine. Before you store real data, set `POSTGRES_PASSWORD` in a `.env` file. See `.env.example`.
+Open http://localhost:3000. The page shows a message when the database or the search engine does not operate. Before you store real data, set `POSTGRES_PASSWORD` in a `.env` file. See `.env.example`.
 
 ## Documentation
 

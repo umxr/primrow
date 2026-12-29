@@ -204,6 +204,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
       ) : (
         !state && (
           <p className="detail">
+            You need this only when your collection pages use the usual product list of your theme.
             Your theme shows the order that you selected in Shopify. Primrow can write the order of
             the published rules there. Shopify has one order for all markets, and it shows hidden
             products at the end.

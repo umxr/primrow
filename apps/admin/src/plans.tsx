@@ -183,7 +183,10 @@ export function Plans({ view: { wanted, plans, rules }, canEdit, change, onSelec
         </p>
       )}
       {plan && !hasAction(rules.own) && (
-        <p className="note">This plan has no rule yet. Pin, boost, bury or hide a product.</p>
+        <p className="note">
+          This plan has no rule yet, and Primrow saves it only with a rule. Pin, boost, bury or hide
+          products below. Then click “Publish”.
+        </p>
       )}
       {canEdit && !plan && <TimesForm title="Plan a sale" action="Add the plan" onSave={select} />}
       {canEdit && plan && (
