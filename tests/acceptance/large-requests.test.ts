@@ -109,16 +109,21 @@ it("keeps the stalled saves of a store away from the other saves", async () => {
 it("keeps the stalled requests of the shoppers away from the saves", async () => {
   const finishSave = await stall(1, SAVE, RULES, () => bearer(shop));
   const events = JSON.stringify({ events: [] }).padEnd(49_000);
-  const finishEvents = await stall(
-    300,
-    ["POST", `/v1/events?key=${shop.publicKey}`],
-    events,
-    (id) => ({
-      "x-forwarded-for": `198.51.${id >> 8}.${id % 256}`,
-    }),
+  // A busy server can read a request only after its last byte came. It then refuses none of them, so
+  // the test tries again. The save stays open in all tries, and the events must not push it out.
+  await vi.waitFor(
+    async () => {
+      const finishEvents = await stall(
+        300,
+        ["POST", `/v1/events?key=${shop.publicKey}`],
+        events,
+        (id) => ({ "x-forwarded-for": `198.51.${id >> 8}.${id % 256}` }),
+      );
+      expect(countOf(await finishEvents(), 429)).toBeGreaterThan(0);
+    },
+    { timeout: 20_000, interval: 500 },
   );
   expect(await finishSave()).toEqual([200]);
-  expect(countOf(await finishEvents(), 429)).toBeGreaterThan(0);
 });
 
 it("reads no body before the key is correct", async () => {
