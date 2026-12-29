@@ -12,3 +12,17 @@ output "alerts_topic" {
   description = "The place that the server sends its news about the stores to."
   value       = aws_sns_topic.alerts.arn
 }
+
+output "mail_records" {
+  description = "The DNS records of the emails. Terraform makes them when dns_zone has a value."
+  value       = { for record in concat(local.mail_records, var.mail_domain == "" ? [] : [local.dmarc]) : "${record.name} ${record.type}" => record.value }
+}
+
+output "smtp_url" {
+  description = "Write this into SMTP_URL in /opt/primrow/.env on the server. It has a password."
+  sensitive   = true
+  value = var.mail_domain == "" ? "" : join("", [
+    "smtps://${aws_iam_access_key.mail[0].id}:${urlencode(aws_iam_access_key.mail[0].ses_smtp_password_v4)}",
+    "@email-smtp.${aws_sesv2_email_identity.mail[0].region}.amazonaws.com:465",
+  ])
+}

@@ -58,3 +58,23 @@ variable "alert_dollars" {
   type        = number
   default     = 50
 }
+
+variable "mail_domain" {
+  description = "Amazon SES sends the emails with the link to sign in from this domain, such as mail.example.com. Empty: Primrow sends no emails."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.mail_domain == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.mail_domain))
+    error_message = "Give a domain in small letters, such as example.com, and not an email address."
+  }
+  validation {
+    condition     = var.mail_domain == "" || var.dns_zone == "" || var.mail_domain == var.dns_zone || endswith(var.mail_domain, ".${var.dns_zone}")
+    error_message = "The mail domain must be in the DNS zone."
+  }
+}
+
+variable "dkim_zone" {
+  description = "The zone of Amazon SES with the keys of the emails. AWS can give a different one to a domain. The guide tells how to compare it."
+  type        = string
+  default     = "dkim.amazonses.com"
+}

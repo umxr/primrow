@@ -69,6 +69,8 @@ expect "no new version makes a new server" 1 \
   "$(grep -c 'ignore_changes *= \[user_data, blueprint_id, availability_zone\]' infra/modules/store/main.tf)"
 # A setting that the owner forgets must not remove the DNS record of a store.
 expect "the DNS zone has no default" 1 "$(grep -c 'get_env("PRIMROW_DNS_ZONE")$' infra/store/terragrunt.hcl)"
+expect "Terraform keeps the DMARC rule of the owner" 1 "$(grep -c 'ignore_changes *= \[records, ttl\]' infra/modules/store/mail.tf)"
+expect "the mail domain has no default" 1 "$(grep -c 'get_env("PRIMROW_MAIL_DOMAIN")$' infra/store/terragrunt.hcl)"
 
 (infra/store/start.sh) 2>/dev/null && refused=no || refused=yes
 expect "a start without a domain stops" yes "$refused"
