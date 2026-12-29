@@ -217,16 +217,14 @@ it("tells the operator one time about a problem, and one time about its end", {
 
 it("gives no alert for a store that is correct", { timeout: TEST_MS }, async () => {
   await startChecks();
-  const removed = await installGoodShop();
   const withoutChannel = await installGoodShop();
   const neverHadChannel = await installShop({ hasOnlineStore: false });
   await waitUntil("the import stops", neverHadChannel.isIn("failed"));
   const slow = await installShop({}, { isHeld: true });
   await waitUntil("a long first import", slow.isIn("running"));
-  expect((await server.uninstall(removed.domain)).status).toBe(200);
   withoutChannel.shop.store = { ...withoutChannel.shop.store, hasOnlineStore: false };
   const added = await catalog.createStore({ defaultLocale: "en" });
-  const stores = { removed, withoutChannel, neverHadChannel, slow, added: { id: added } };
+  const stores = { withoutChannel, neverHadChannel, slow, added: { id: added } };
 
   const messages: string[] = [];
   for (const minutes of [5, 60, 180]) {
@@ -264,6 +262,58 @@ it("asks the operator only about a store without access that the server does not
     `update shopify_installation set opened_at = null, removed_at = null where shop = '${unknown.domain}'`,
   );
   expect(await lineOf(unknown.id)).toMatch(/^problem .*no access/);
+});
+
+it("tells the operator one time that a store lost its app, and when its data goes", {
+  timeout: TEST_MS,
+}, async () => {
+  const [left, unknown] = [await installGoodShop(), await installGoodShop()];
+  await startChecks();
+  expect((await server.uninstall(unknown.domain)).status).toBe(200);
+  // scripts/server.sh does this after a restore.
+  await database.run(
+    `update shopify_installation set opened_at = now() where shop = '${unknown.domain}'`,
+  );
+  await check();
+  expect(linesAbout(await check(), unknown.id).join()).toMatch(/has a problem/);
+
+  // Now both have the same state. For the second one, the end of its problem is not good news.
+  for (const { domain } of [left, unknown]) {
+    expect((await server.uninstall(domain)).status).toBe(200);
+  }
+  const message = await check();
+  for (const { id } of [left, unknown]) {
+    const [line = "", ...others] = linesAbout(message, id);
+    expect(line).toContain("app removed");
+    const [time = ""] = line.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/) ?? [];
+    const days = (Date.parse(time) - Date.now()) / (24 * 60 * MINUTE);
+    expect(days, line).toBeCloseTo(7, 1);
+    expect(others).toEqual([]);
+  }
+  const later: string[] = [];
+  for (const minutes of [5, 5, 5, 60, 5, 5]) later.push(await check(minutes));
+  for (const { id } of [left, unknown]) expect(linesAbout(later.join("\n"), id)).toEqual([]);
+});
+
+it("finds a store that the server did not delete one day after its time", {
+  timeout: TEST_MS,
+}, async () => {
+  const { id, domain } = await installGoodShop();
+  await startChecks();
+  expect((await server.uninstall(domain)).status).toBe(200);
+  expect(linesAbout(await check(), id)).toHaveLength(1);
+  // The server looks for such stores at its start and then each hour, so it does not do it now.
+  await driver.passTime(database.url, domain, (7 * 24 + 23) * 60);
+  expect(await lineOf(id), "the next runs can delete it").toMatch(/^good .*app removed/);
+  await driver.passTime(database.url, domain, 2 * 60);
+  expect(await lineOf(id)).toMatch(/^problem .*app removed/);
+  const { code, output } = await server.listStores();
+  expect(code).toBe(1);
+  expect(output.split(`${id}: `)[1]?.split("\n")[1]).toMatch(/First step: .*log of the server/);
+  await check();
+  const lines = linesAbout(await check(), id);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/has a problem.*not deleted/);
 });
 
 it("finds a store whose changes do not arrive", { timeout: TEST_MS }, async () => {
