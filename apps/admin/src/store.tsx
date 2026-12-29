@@ -22,12 +22,12 @@ const VIEWS = {
 export type ViewName = keyof typeof VIEWS;
 /** The part of the documentation about each view. */
 const HELP: Record<ViewName, string> = {
-  merchandising: "rules/",
-  words: "rules/#synonyms",
-  filters: "filters/#select-the-filters-of-the-storefront-and-group-their-values",
-  reports: "reports/#see-what-the-shoppers-search",
-  history: "rules/#publish-the-draft",
-  people: "people/",
+  merchandising: "app/#merchandising",
+  words: "app/#synonyms-and-redirects",
+  filters: "app/#filters",
+  reports: "app/#reports",
+  history: "app/#history",
+  people: "app/#people-and-keys",
 };
 /** The browser remembers the view that the person used last. */
 const SELECTED_VIEW = "primrow-view";

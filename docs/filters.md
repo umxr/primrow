@@ -45,7 +45,7 @@ These parameters operate in the requests for [a search and a collection](api.md)
 
 ## Select the filters of the storefront, and group their values
 
-Save the filters that your storefront shows, in their order. A merchant does this in the app, on the page **Filters**. A program uses a [secret key](api.md). A filter can have groups. This group makes one value "Blue" of three colors:
+Save the filters that your storefront shows, in their order. A merchant does this in the app, on the page [**Filters**](app.md#filters). A program uses a [secret key](api.md). A filter can have groups. This group makes one value "Blue" of three colors:
 
 ```sh
 curl -X PUT http://localhost:3000/v1/filters \
