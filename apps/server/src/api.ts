@@ -686,6 +686,10 @@ const Key = z
       description:
         "The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person",
     }),
+    invitedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to the invitation of this person, as in the list of the people",
+    }),
   })
   .openapi("ApiKey");
 const toKeyAnswer = <T extends ApiKey>({ createdAt, ...key }: T) => ({
@@ -2234,7 +2238,9 @@ export function addApi(
       responses: {
         201: { description: "The person", content: content(PersonAnswer) },
         400: failure("The request is not valid"),
-        409: failure("The address is already in the list, or the list is full"),
+        409: failure(
+          "The address is already in the list, the list is full, or too many people led to the invitation of the person who asks",
+        ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
         ...peopleRefusals,

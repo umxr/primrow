@@ -127,6 +127,12 @@ it("keeps the person of a chain of keys after the keys before it and the person 
     { id: third.id, madeBy: { type: "key", id: second.id }, personId: guest.id },
     { id: fourth.id, madeBy: { type: "key", id: third.id }, personId: guest.id },
   ]);
+  const [ownerId] = guest.invitedBy ?? [];
+  expect((await keys.list(store)).map(({ invitedBy }) => invitedBy)).toEqual([
+    [ownerId],
+    [ownerId],
+  ]);
+  expect(ownerId).toBe(owner.id);
 });
 
 it("keeps all who led to an invitation, also when the invited person comes from the platform", async () => {

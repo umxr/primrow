@@ -76,6 +76,8 @@ export interface People {
 }
 
 export const MAX_PEOPLE = 500;
+/** Each person and each key has a copy of these IDs, so a list without a limit can fill the memory. */
+export const MAX_INVITERS = 100;
 
 export class NotOwnerError extends Error {
   override name = "NotOwnerError";
@@ -107,21 +109,22 @@ const isSameAddress = (one: string | null, other: string) =>
 
 /**
  * A person can hold a request until an owner takes the role or the login away. The lock makes such a
- * change wait for the end of this transaction.
+ * change wait for the end of this transaction. Gives the people who led to the invitation.
  */
 export async function requireOwner(
   client: PoolClient,
   storeId: StoreId,
   { id, isOutsidePlatform }: Login,
 ) {
-  const { rowCount } = await client.query(
-    `select from person
+  const { rows } = await client.query<Pick<PersonRow, "invitedBy">>(
+    `select invited_by as "invitedBy" from person
      where id = $2 and role = 'owner' and (signs_in or not $3)
        and organization_id = (select organization_id from store where id = $1)
      for share`,
     [storeId, id, isOutsidePlatform],
   );
-  if (rowCount === 0) throw new NotOwnerError("Only an owner can do this");
+  if (!rows[0]) throw new NotOwnerError("Only an owner can do this");
+  return rows[0];
 }
 
 export function createPeople(pool: Pool): People {
@@ -214,9 +217,14 @@ export function createPeople(pool: Pool): People {
         if (all.length >= MAX_PEOPLE) {
           throw new PeopleConflictError(`The list can have ${MAX_PEOPLE} people at most`);
         }
-        const id = randomUUID();
         // An owner can remove these people later, so the new person has a copy of all IDs.
         const before = all.find((each) => each.id === changedBy.id)?.invitedBy ?? [];
+        if (before.length >= MAX_INVITERS) {
+          throw new PeopleConflictError(
+            `You cannot invite a person, because ${MAX_INVITERS} people led to your own invitation. Ask an owner who came from your e-commerce platform to invite this person`,
+          );
+        }
+        const id = randomUUID();
         const invitedBy = [...before, changedBy.id];
         // The person has no name until a platform tells it.
         await client.query(

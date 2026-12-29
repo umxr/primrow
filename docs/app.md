@@ -178,12 +178,19 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 
 - Remove the check mark in **Sign-in without Shopify**, and click **Save**.
 - For a person with the mark **Invited**, click **Remove**, and then **Confirm: remove**.
+- If the check mark is already off, select the role **viewer**, and click **Save**. If the person is a viewer already, there is nothing to save, and the page shows no message. Then look for the name after "invited by" and "made by" in the two lists.
 
-**The people whom this person invited keep their access,** because they can work for you. The page names them with their roles. It also names the people whom these people invited. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer. If these people made API keys, the list of the keys shows their names.
+The page then tells you which people and which API keys this person leaves. **The message stays while something is left,** also when you change a different person or open a different view. It goes when nothing is left, when you click **Close the message**, or when you load the page again.
 
-The message stays until your next change of the people. After that, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
+**The people whom this person invited keep their access,** because they can work for you. The page names them with their roles. It also names the people whom these people invited. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer.
 
-**The API keys of this person continue to operate,** because a website can use them. The page tells which keys the person made. It also names the keys that these keys made. Primrow deletes none of them:
+Examine also the role and the sign-in of each other person in the list, because an owner can change them. The page does not show who did it.
+
+After the message is gone, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
+
+An owner cannot invite a person when 100 people led to their own invitation. Then an owner who came from Shopify sends the invitation.
+
+**The API keys of this person continue to operate,** because a website can use them. The page tells which keys the person made. It also names the keys that these keys made, and the keys of the people whom this person invited. It names them also when these people have no access now. Primrow deletes none of them:
 
 1. Find out which website or program uses each key.
 2. If one uses it, make a new key, and put it there.
@@ -195,7 +202,7 @@ A person can also use a secret key that a different person made. If this person 
 
 If you remove a person and they come back later, they get a new entry in the list. Their old keys then still show "a person without access now".
 
-**A lower role does not change the keys of a person.** A secret key can do more than an editor or a viewer. When you select one of these roles for a person, the page names the secret keys that come from them. If the person must not have this access, replace these keys as above. The page does not name public keys here, because they can only search and send events.
+**A lower role does not change the keys of a person.** A secret key can do more than an editor or a viewer. When you select one of these roles for a person, the page names the secret keys that come from them or from the people whom they invited. If the person must not have this access, replace these keys as above. The page does not name public keys here, because they can only search and send events. It names them when you took away the sign-in of this person before.
 
 **API keys** connect Primrow to a storefront or a program. For a Shopify theme, Primrow makes the key `Theme` itself. Do not delete it. When a developer asks you for a key, an owner writes a **Name**, selects the **Type**, and clicks **Create key**:
 

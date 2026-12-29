@@ -132,9 +132,16 @@ p[role="status"] {
   padding: 0;
   margin: 0;
 }
-.part:not(:empty) {
+:is(.message, .part) {
   display: block;
+}
+.part {
   margin-top: 0.5rem;
+}
+.message + .message {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid #a9d8b6;
 }
 
 .detail {
