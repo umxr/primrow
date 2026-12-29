@@ -326,6 +326,54 @@ it("counts an order that comes after the first count", async () => {
   }
 }, 40_000);
 
+it("gives a text its revenue in ten currencies each day, and the total in all of them", async () => {
+  const codes = [
+    "AUD",
+    "CAD",
+    "CHF",
+    "DKK",
+    "EUR",
+    "GBP",
+    "JPY",
+    "NOK",
+    "NZD",
+    "PLN",
+    "SEK",
+    "USD",
+  ];
+  const order = (currency: string): Action => ({ order: [[1, "2.00"]], currency });
+  const found: Action[] = [
+    { search: "world", as: "a", total: 1 },
+    { click: "a", product: 1 },
+  ];
+  await visit(1, [...found, ...codes.map(order)], { store: other, start: "20:00" });
+  // The last currency in the alphabet has the most orders.
+  await visit(1, [...found, order("USD"), order("USD")], { store: other, start: "21:00" });
+  const revenue = async () => {
+    const { total, texts } = await read({ from: dayBefore(1), to: dayBefore(1) }, other);
+    const today = await read({ from: dayBefore(0) }, other);
+    return {
+      total: total.revenue,
+      world: texts.find(({ text }) => text === "world")?.revenue,
+      today: today.total.searches,
+    };
+  };
+  const amounts = codes.map((currency) => ({
+    currency,
+    amount: currency === "USD" ? "6.00" : "2.00",
+  }));
+  const world = amounts.filter(({ currency }) => !["PLN", "SEK"].includes(currency));
+  for (const today of [0, 1]) {
+    // The next count also reads the day before again.
+    if (today) {
+      await visit(0, [{ search: "next", as: "a", total: 1 }], { store: other, start: "00:00" });
+    }
+    await server.stop();
+    await server.start();
+    await expect.poll(revenue, { timeout: 10_000 }).toEqual({ total: amounts, world, today });
+  }
+}, 40_000);
+
 it("gives the same numbers after each count, also with a visit of a robot", async () => {
   const count = async () => {
     await server.stop();
