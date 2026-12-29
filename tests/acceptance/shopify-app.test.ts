@@ -104,6 +104,7 @@ it.each([
   ["client ID", /^client_id = .*$/m, 'client_id = "x"'],
   ["address", /^application_url = .*$/m, 'application_url = "http://search.example.org"'],
   ["name", /^name = .*$/m, "name ="],
+  ["name of only spaces", /^name = .*$/m, "name =  "],
 ])("refuses an update of a file with a wrong %s", async (_, line, wrong) => {
   await make("shop-one", ID, "https://search.example.org");
   const before = (await read()).replace(line, wrong);

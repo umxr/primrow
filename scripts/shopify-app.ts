@@ -13,7 +13,7 @@ function stop(reason: string): never {
 }
 
 /** Each of these keys is one time in the file, at the start of a line. */
-const lineOf = (key: string) => new RegExp(`^${key}[ \\t]*=[ \\t]*(.+)$`, "m");
+const lineOf = (key: string) => new RegExp(`^${key}[ \\t]*=[ \\t]*(\\S.*)$`, "m");
 const read = (text: string, key: string) =>
   lineOf(key).exec(text)?.[1] ?? stop(`The file has no ${key}`);
 const readText = (text: string, key: string) =>
