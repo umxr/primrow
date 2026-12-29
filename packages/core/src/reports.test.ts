@@ -495,6 +495,85 @@ it("gives the same numbers after the change of the day as one count of all event
   expect(await countsOf(store)).toEqual(all);
 });
 
+/** A visit with one search, a click, and one order of 1.00 in each of these currencies. */
+async function buy(text: string, currencies: string[], { market = "uk", daysBack = 0 } = {}) {
+  const search = searchFor(text);
+  const products = [{ product: "1", quantity: 1, amount: "1.00" }];
+  const events = [
+    search,
+    { id: randomUUID(), type: "click", search: search.id, product: "1", position: 1 } as const,
+    ...currencies.map(
+      (currency) => ({ id: randomUUID(), type: "order", currency, products }) as const,
+    ),
+  ];
+  await createEvents(pool, 1000).save(store, { session: randomUUID(), market }, events);
+  for (const [at, { id }] of events.entries()) {
+    await pool.query(
+      `update event set at = now() - $2 * interval '1 day' - interval '1 minute' + $3 * interval '1 ms'
+       where id = $1`,
+      [id, daysBack, at],
+    );
+  }
+}
+/** The currencies of each text, and the sum of the revenue in each one. */
+async function revenueOf() {
+  const { rows } = await pool.query<{ line: string; currencies: string[] }>(
+    `select concat_ws(' ', (now() at time zone 'UTC')::date - day, market_id, text) as line,
+            array_agg(currency || ' ' || amount::int order by currency) as currencies
+     from search_revenue where store_id = $1 group by day, market_id, text`,
+    [store],
+  );
+  return Object.fromEntries(rows.map(({ line, currencies }) => [line.trim(), currencies]));
+}
+const [EARLY, LATE] = [
+  ["AUD", "CAD", "CHF", "DKK", "EUR", "GBP", "JPY", "NOK", "NZD", "PLN"],
+  ["SEK", "USD"],
+];
+const once = (currencies: string[]) => currencies.map((currency) => `${currency} 1`);
+
+it("keeps the revenue of a text in ten currencies for each day and market", async () => {
+  const all = [...EARLY, ...LATE];
+  await buy("world", all);
+  await buy("world", all, { market: "fr" });
+  await buy("world", all, { daysBack: 1 });
+  await buy("globe", all);
+  // The other numbers of the day without a text stay correct.
+  await buy("ann@example.com", ["USD"]);
+  for (let run = 0; run < 2; run++) {
+    await createReports(pool).refresh();
+    expect(await revenueOf()).toEqual({
+      ...{ "0 uk world": once(EARLY), "0 fr world": once(EARLY), "1 uk world": once(EARLY) },
+      ...{ "0 uk globe": once(EARLY), "0 uk": ["SEK 2", "USD 3"] },
+      ...{ "0 fr": once(LATE), "1 uk": once(LATE) },
+    });
+  }
+  const { rows } = await pool.query<{ line: string }>(
+    `select concat_ws(' ', (now() at time zone 'UTC')::date - day, market_id, searches, clicked, ordered) as line
+     from search_total where store_id = $1 and text = '' order by 1`,
+    [store],
+  );
+  expect(rows.map(({ line }) => line)).toEqual(["0 fr 0 0 0", "0 uk 1 1 1", "1 uk 0 0 0"]);
+});
+
+it("keeps a currency of a text that has a line, also when others have more orders later", async () => {
+  await buy("world", EARLY);
+  await createReports(pool).refresh();
+  for (let visit = 0; visit < 2; visit++) await buy("world", LATE);
+  await createReports(pool).refresh();
+  expect(await revenueOf()).toEqual({ "0 uk world": once(EARLY), "0 uk": ["SEK 2", "USD 2"] });
+});
+
+it("keeps all currencies that an older version of the server wrote", async () => {
+  await buy("world", [...EARLY, ...LATE]);
+  await add("(now() at time zone 'UTC')::date", ["world"]);
+  await addRevenue("(now() at time zone 'UTC')::date", "world", [...EARLY, ...LATE]);
+  await buy("world", ["ZAR"]);
+  await createReports(pool).refresh();
+  expect(await revenueOf()).toEqual({
+    ...{ "0 uk world": once([...EARLY, ...LATE]), "0 uk": ["ZAR 1"] },
+  });
+});
+
 it("lets the deletion of a store wait only for the count of the same store", async () => {
   const [counted, other] = [store, await newStore()];
   await save(counted, ["hat"]);

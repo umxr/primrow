@@ -116,6 +116,13 @@ const STORES = `
   ) nulls first`;
 
 /**
+ * For one text on one day in one market. A program can send an order in each currency of the world, and
+ * each of them is a line. A text could then push the texts of real shoppers out of the maximum of
+ * lines. Most markets have one currency, and a market with many countries can have more.
+ */
+const MAX_CURRENCIES = 10;
+
+/**
  * Counts each day of the store $2 again from its events, so that a second run gives the same numbers.
  * An order goes to the last click on the same product in the same visit, and to the day of the search
  * of this click.
@@ -123,6 +130,9 @@ const STORES = `
  * A program can send many thousands of events in one visit. A join of the clicks with the orders
  * would then need the square of this number, so "led" reads the actions one time in their order:
  * each click starts a new group, and the actions after it belong to it.
+ *
+ * The revenue in the currencies above the maximum goes to the line without a text. A currency that
+ * already has a line keeps it. Else an earlier line would stay, and its revenue would count two times.
  *
  * PostgreSQL expects one event for a store that it does not know yet. It can then compare each search
  * with each action, so `countStore` does not permit such a plan.
@@ -150,6 +160,17 @@ const COUNT = `
            outcome.search_id is not null as clicked, carted, ordered
     from event left join outcome on id = outcome.search_id
     where store_id = $2 and type = 'search' and at >= $1::timestamp at time zone 'UTC'
+  ), revenue as materialized (
+    select store_id, day, market_id, text, led.currency, sum(led.amount) as amount, count(*) as orders
+    from led join result on led.search_id = result.id
+    where led.type = 'order'
+    group by 1, 2, 3, 4, 5
+  ), placed as materialized (
+    select store_id, day, market_id, currency, revenue.amount,
+           case when old.amount is null and row_number() over (
+             partition by day, market_id, text order by old.amount is null, orders desc, currency
+           ) > ${MAX_CURRENCIES} then '' else text end as text
+    from revenue left join search_revenue as old using (store_id, day, market_id, text, currency)
   ), once as (
     select store_id, day, market_id, text, count(total) > 0 as searched,
            bool_or(total = 0) as without_results, bool_or(partial and total > 0) as partial,
@@ -158,6 +179,10 @@ const COUNT = `
            bool_or(carted and total is not null) as carted,
            bool_or(ordered and total is not null) as ordered
     from result group by 1, 2, 3, 4, visit
+    union all
+    -- A line of the revenue needs its line of the numbers.
+    select distinct store_id, day, market_id, '', false, false, false, false, false, false, false
+    from placed where text = ''
   ), counted as (
     insert into search_total as old
       (store_id, day, market_id, text, searches, without_results, partial, suggestions, clicked, carted, ordered)
@@ -173,10 +198,7 @@ const COUNT = `
     where old is distinct from excluded
   )
   insert into search_revenue as old (store_id, day, market_id, text, currency, amount)
-  select store_id, day, market_id, text, led.currency, sum(led.amount)
-  from led join result on led.search_id = result.id
-  where led.type = 'order'
-  group by 1, 2, 3, 4, 5
+  select store_id, day, market_id, text, currency, sum(amount) from placed group by 1, 2, 3, 4, 5
   on conflict (store_id, day, market_id, text, currency) do update set amount = excluded.amount
   where old.amount <> excluded.amount`;
 
@@ -278,10 +300,11 @@ const FULL_RECENT_DAYS = `
   where (select count(*) from (${linesBetween("recent.first", "recent.last")}) line) > $2`;
 
 /**
- * The texts of the store $1 between the days $2 and $3, from the line above the limit $4. A program can
- * make many thousands of lines for one text, one for each currency. Such a text must not push out all
- * others, so it goes first when it has more than half of the limit. A popular text also has many lines,
- * one for each day and market, but much fewer than that. One part has $5 lines.
+ * The texts of the store $1 between the days $2 and $3, from the line above the limit $4. An older
+ * version wrote a line for each currency, so a program could make many thousands of lines for one text.
+ * Such a text must not push out all others, so it goes first when it has more than half of the limit. A
+ * popular text also has many lines, one for each day and market, but much fewer than that. One part has
+ * $5 lines.
  */
 const LIST_LITTLE_USED = `
   insert into old_text
