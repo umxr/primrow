@@ -77,6 +77,26 @@ async function stall(
     return Promise.all(answers.map(({ answer }) => answer));
   };
 }
+/**
+ * Holds many requests open during `work`, until the server refused at least one with this status. On a
+ * busy computer, the last byte can come before the server read the first ones. It then needs no space
+ * for a long time and correctly refuses none, so each new try waits longer.
+ */
+async function holdUntilRefused(
+  status: number,
+  start: (attempt: number) => ReturnType<typeof stall>,
+  work: () => Promise<void>,
+) {
+  let statuses: number[] = [];
+  for (let attempt = 1; attempt <= 8 && countOf(statuses, status) === 0; attempt++) {
+    const finish = await start(attempt);
+    await sleep(200 * attempt);
+    await work();
+    statuses = await finish();
+  }
+  expect(countOf(statuses, status), `requests with ${status}`).toBeGreaterThan(0);
+  return statuses;
+}
 const countOf = (statuses: number[], status: number) =>
   statuses.filter((one) => one === status).length;
 const bearer = ({ secretKey }: Shop) => ({ authorization: `Bearer ${secretKey}` });
@@ -96,13 +116,16 @@ const sendLargeWebhook = () =>
   server.sendWebhook(shop.domain, "products/update", { id: 1, text: "x".repeat(0.5 * MB) });
 
 it("keeps the stalled saves of a store away from the other saves", async () => {
-  const finish = await stall(30, SAVE, RULES, () => bearer(shop));
-  expect((await saveLarge(other)).status, "a different store").toBe(200);
-  expect((await saveLarge(shop)).status, "the same store").toBe(200);
-  expect((await shop.search("search", { q: "shirt" })).status).toBe(200);
   // The server kept only a part of them, and it told the other clients to try again.
-  const statuses = await finish();
-  expect(countOf(statuses, 429)).toBeGreaterThan(0);
+  const statuses = await holdUntilRefused(
+    429,
+    () => stall(30, SAVE, RULES, () => bearer(shop)),
+    async () => {
+      expect((await saveLarge(other)).status, "a different store").toBe(200);
+      expect((await saveLarge(shop)).status, "the same store").toBe(200);
+      expect((await shop.search("search", { q: "shirt" })).status).toBe(200);
+    },
+  );
   expect(countOf(statuses, 200)).toBeGreaterThan(0);
   expect(countOf(statuses, 200) + countOf(statuses, 429)).toBe(30);
 });
@@ -110,21 +133,13 @@ it("keeps the stalled saves of a store away from the other saves", async () => {
 it("keeps the stalled requests of the shoppers away from the saves", async () => {
   const finishSave = await stall(1, SAVE, RULES, () => bearer(shop));
   const events = JSON.stringify({ events: [] }).padEnd(49_000);
-  // A server that stops for a moment refuses none of them, so the test tries again.
-  let refused = 0;
-  for (let tries = 0; refused === 0 && tries < 10; tries++) {
-    const finishEvents = await stall(
-      300,
-      ["POST", `/v1/events?key=${shop.publicKey}`],
-      events,
-      (id) => ({ "x-forwarded-for": `198.51.${id >> 8}.${id % 256}` }),
-    );
-    // Without this time, a fast computer sends the last byte before the server reads the first ones.
-    await sleep(200);
-    expect((await saveLarge(shop)).status, "while the shoppers hold their requests").toBe(200);
-    refused = countOf(await finishEvents(), 429);
-  }
-  expect(refused).toBeGreaterThan(0);
+  const path = `/v1/events?key=${shop.publicKey}`;
+  const addressOf = (id: number) => ({ "x-forwarded-for": `198.51.${id >> 8}.${id % 256}` });
+  await holdUntilRefused(
+    429,
+    () => stall(300, ["POST", path], events, addressOf),
+    async () => expect((await saveLarge(shop)).status).toBe(200),
+  );
   expect(await finishSave()).toEqual([200]);
 });
 
@@ -138,12 +153,18 @@ it("reads no body before the key is correct", async () => {
 
 it("receives the webhooks while other clients hold many", async () => {
   // A stranger cannot sign a webhook, but the signature is of the full body.
-  const finish = await stall(80, WEBHOOK, "x".repeat(MB), () => ({}));
-  expect((await sendLargeWebhook()).status, "a large one").toBe(200);
-  expect((await server.sendWebhook(shop.domain, "products/update", { id: 1 })).status).toBe(200);
-  expect((await saveLarge(shop)).status, "a merchant can still work").toBe(200);
-  const statuses = await finish();
-  expect(countOf(statuses, 503), "the limit of all together").toBeGreaterThan(0);
+  const addressOf = (attempt: number) => ({ "x-forwarded-for": `203.0.113.${attempt}` });
+  // The limit of all together refuses with 503.
+  const statuses = await holdUntilRefused(
+    503,
+    (attempt) => stall(80, WEBHOOK, "x".repeat(MB), () => addressOf(attempt)),
+    async () => {
+      expect((await sendLargeWebhook()).status, "a large one").toBe(200);
+      const small = await server.sendWebhook(shop.domain, "products/update", { id: 1 });
+      expect(small.status).toBe(200);
+      expect((await saveLarge(shop)).status, "a merchant can still work").toBe(200);
+    },
+  );
   expect(countOf(statuses, 401) + countOf(statuses, 503)).toBe(80);
 });
 
