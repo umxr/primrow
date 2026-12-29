@@ -373,6 +373,27 @@ it("forgets an old failure when the person selects something else", async () => 
   await waitForFacts({ Searches: "1,260" });
 });
 
+it("shows the searches of each month and the products, of all shoppers", async () => {
+  const shop = await newShop(TOTALS);
+  const store = `(select store_id from shopify_shop where domain = '${shop.domain}')`;
+  await database.run(
+    `insert into store_usage values
+       (${store}, '2026-11-01', 1204, 310, 56),
+       (${store}, '2026-12-01', 98, 1, 0)`,
+  );
+  await open(shop, VIEWER);
+  await page.getByRole("heading", { name: "Use of your store" }).waitFor();
+  await vi.waitFor(
+    async () =>
+      expect(await rows("Use of each month")).toEqual([
+        ["December 2026", "98", "1", "0"],
+        ["November 2026", "1,204", "310", "56"],
+      ]),
+    WAIT,
+  );
+  await page.getByText("Your store has 1 product in Primrow.").waitFor();
+});
+
 it("is usable on a phone, and shows a long text", async () => {
   await usePhone();
   const text = `<b>${"long".repeat(45)}</b>`;
