@@ -25,6 +25,18 @@ export const isStale = (error: unknown) => error instanceof ServerError && error
 export const withoutPlace = (text: string) =>
   text.replace(/^(rules|synonyms|redirects|filters)[^\s:]*: /, "");
 
+/**
+ * After a save that failed, the page shows the draft of the server again, without the last changes. The
+ * server tells only the reason when it refuses the content. A save without an answer can also be done.
+ */
+export function textOfFailedSave(error: unknown): string {
+  const text = withoutPlace((error as Error).message);
+  const isRefusal = error instanceof ServerError && error.status < 500 && error.status !== 429;
+  return isRefusal
+    ? text
+    : `${text} Your last changes can be lost. Look at the page, and make them again if they are not there.`;
+}
+
 /** The browser gives only a technical text when there is no connection. */
 const ask = (path: string, init?: RequestInit) =>
   fetch(path, init).catch(() => {

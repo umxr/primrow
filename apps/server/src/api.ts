@@ -700,7 +700,7 @@ const toWebhookAnswer = <T extends Webhook>({ createdAt, lastAttempt, ...webhook
 const refusals = {
   401: failure("The key is not valid, or a secret key is in the address"),
   429: failure(
-    "Too many requests, or too many searches or large requests at the same time. Wait for the seconds in Retry-After",
+    "Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After",
   ),
   503: failure("The service is not available now. Wait for the seconds in Retry-After"),
 };
