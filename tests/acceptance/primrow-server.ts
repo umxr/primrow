@@ -63,6 +63,8 @@ export interface PrimrowServer extends AppRequests {
    * different process, so it also operates while the server is stopped.
    */
   listStores(options?: string[], input?: string): Promise<CommandResult>;
+  /** Runs the command that stops Primrow for one store, or starts it again. */
+  switchStore(...options: string[]): Promise<CommandResult>;
   url: string;
 }
 
@@ -127,6 +129,23 @@ export async function createPrimrowServer(
     server.kill(signal);
     const [code] = await once(server, "exit");
     return code as number | null;
+  }
+
+  /** A command of the operator. */
+  async function run(name: string, options: string[], input = ""): Promise<CommandResult> {
+    const path = file(`../../apps/server/src/${name}`);
+    const command = spawn(process.execPath, [path, ...options], { env });
+    const result: CommandResult = { code: null, output: "", errors: "" };
+    command.stdout.on("data", (chunk) => {
+      result.output += chunk;
+    });
+    command.stderr.on("data", (chunk) => {
+      result.errors += chunk;
+    });
+    command.stdin.on("error", () => {}); // A command that stops early does not read it.
+    command.stdin.end(input);
+    [result.code] = await once(command, "close");
+    return result;
   }
 
   function idToken(shop: string, user = "1", { id, secret } = app) {
@@ -264,23 +283,7 @@ export async function createPrimrowServer(
     },
     readImport: (shop) =>
       fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
-    async listStores(options = [], input = "") {
-      const command = spawn(
-        process.execPath,
-        [file("../../apps/server/src/stores.ts"), ...options],
-        { env },
-      );
-      const result: CommandResult = { code: null, output: "", errors: "" };
-      command.stdout.on("data", (chunk) => {
-        result.output += chunk;
-      });
-      command.stderr.on("data", (chunk) => {
-        result.errors += chunk;
-      });
-      command.stdin.on("error", () => {}); // A command that stops early does not read it.
-      command.stdin.end(input);
-      [result.code] = await once(command, "close");
-      return result;
-    },
+    listStores: (options = [], input = "") => run("stores.ts", options, input),
+    switchStore: (...options) => run("switch-store.ts", options),
   };
 }

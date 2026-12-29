@@ -245,6 +245,7 @@ A store has a problem in these cases:
 - The store reached [its maximum number of events](#limit-the-events) today or yesterday, so its reports are not complete. The search operates.
 - The server did not count the new events of a store for 1 hour, so its reports are old. Search the ID of the store in the log, which has the reason every 10 minutes. The next count that is good has all these events.
 - The server did not delete a store with `app removed` one day after its time. Search the ID of the store in the log, which has the reason each hour. Shopify gives 30 days after the uninstall.
+- You [stopped Primrow for this store](#stop-primrow-for-one-shop).
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
 After a long stop of Shopify, a large collection can have late changes for some hours, although nothing is wrong.
@@ -316,6 +317,7 @@ First make the shop good again, then look for the cause. Wrong prices are wrong 
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------ |
 | Wrong products after a change of the rules          | [Bring the last good version back](app.md#history)                                                    | The merchant |
 | Wrong products in only one shop                     | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
+| The same, and the merchant does not answer          | [Stop Primrow for this shop](#stop-primrow-for-one-shop)                                              | You          |
 | Wrong products, or a very slow search, in all shops | [Stop the server](#stop-primrow-for-all-shops)                                                        | You          |
 | The products of Shopify                             | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
 
@@ -324,6 +326,27 @@ You cannot change the theme of a merchant, so agree with each merchant before th
 **Tell the merchant** four things: what shoppers saw and from when to when, what they see now, what the merchant must do, and when you write again. Write again at that time, also when you have no news. Do not send the log or the table of `stores`, because they can contain other shops.
 
 **After the correction of one shop,** let the merchant turn Primrow on again, and look at the search page and at one collection page together.
+
+### Stop Primrow for one shop
+
+Use this when the merchant does not answer, or when they ask you to do it. Find the ID of the store in the table of `scripts/server.sh stores`, and compare the domain with the shop.
+
+**Does the shop use its own storefront, without the blocks of a theme?** It gets no products from Primrow after the stop. Tell its developer first.
+
+```sh
+scripts/server.sh stop-store ID-OF-THE-STORE
+```
+
+- After 10 seconds at most, the theme shows the products of Shopify, without the filters and the search suggestions of Primrow. All other shops continue.
+- The app opens, so the merchant can correct the rules. The app does not tell that you stopped Primrow, so tell the merchant yourself.
+- An order that Primrow wrote to the theme stays as it is. Primrow starts no new order until the start, but it completes one that it writes at the moment of the stop. If the server also stops during this write, for example for an update, a part of the new order can stay until the start. The merchant can end the order in the app.
+- The stop stays after an update and after a restart of the server. The command `stores` shows it, and [the regular check](#see-which-store-has-a-problem) sends one message after 5 minutes, so that nobody forgets it. After you [go back to older data](#6-save-your-data), look at the table again, because a copy from before the stop does not know it. An older version of Primrow without this command ignores the stop.
+
+Correct the fault, then start Primrow for this shop, and look at the search page together with the merchant:
+
+```sh
+scripts/server.sh start-store ID-OF-THE-STORE
+```
 
 ### Stop Primrow for all shops
 

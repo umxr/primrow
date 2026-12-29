@@ -31,6 +31,8 @@ export interface KeyOwner {
   isLive: boolean;
   /** Refuse the key, because its merchant left the platform. Only a secret key can have it. */
   hasLeft?: true;
+  /** Give the shoppers no products, because the operator stopped Primrow for the store. */
+  isStopped?: true;
 }
 
 export interface Keys {
@@ -132,15 +134,17 @@ export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): K
     },
 
     async findOwner(key) {
-      const { rows } = await pool.query<Omit<KeyOwner, "hasLeft"> & { hasLeft: boolean }>(
+      type Row = Omit<KeyOwner, "hasLeft" | "isStopped"> & { hasLeft: boolean; isStopped: boolean };
+      const { rows } = await pool.query<Row>(
         `select id, type, store_id as "storeId", live_at is not null as "isLive",
-           case type when 'secret' then ${hasLeft("api_key.store_id")} else false end as "hasLeft"
+           case type when 'secret' then ${hasLeft("api_key.store_id")} else false end as "hasLeft",
+           (select stopped_at is not null from store where store.id = store_id) as "isStopped"
          from api_key where hash = $1`,
         [hashOf(key)],
       );
       if (!rows[0]) return undefined;
-      const { hasLeft: isLeft, ...owner } = rows[0];
-      return { ...owner, ...(isLeft && { hasLeft: true }) };
+      const { hasLeft: isLeft, isStopped, ...owner } = rows[0];
+      return { ...owner, ...(isLeft && { hasLeft: true }), ...(isStopped && { isStopped }) };
     },
 
     async markLive(id) {

@@ -4,6 +4,8 @@
 #   scripts/server.sh restore <file>     Replace the database with a copy
 #   scripts/server.sh update [version]   Save the database, and start the newest version of Primrow
 #   scripts/server.sh stores             Show the state of each store, with the problems first
+#   scripts/server.sh stop-store <ID>    Stop Primrow for one store only. Its theme then shows its own products
+#   scripts/server.sh start-store <ID>   Start Primrow for this store again
 #   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
@@ -438,27 +440,37 @@ one_at_a_time() {
   flock --timeout 1800 9 || stop "The different one did not end"
 }
 
+# Docker gives 1 when the server does not run, and our programs use 1 for a different thing.
+need_program() { # file, result
+  if ! docker compose exec -T server test -e "apps/server/src/$1"; then
+    echo "The server does not run, or its version does not have this command, so $2" >&2
+    exit 2
+  fi
+}
+
 # Bash reads this block before it starts, because an update replaces this file.
 main() {
   file=""
   case "${1:-} $#" in
     "copy 1" | "stores 1" | "watch 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "stop-store 2" | "start-store 2") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,10p' "$0"; exit 2 ;;
+    *) sed -n '3,12p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
-  # These two change nothing, so they do not wait for a copy or an update.
+  # These do not wait for a copy or an update.
   case "$1" in
     stores)
-      # Docker also gives 1 when the server does not run, and 1 means that a store has a problem.
-      if ! docker compose exec -T server test -e apps/server/src/stores.ts; then
-        echo "The server does not run, so nobody can know the state of the stores" >&2
-        exit 2
-      fi
+      need_program stores.ts "nobody can know the state of the stores"
       docker compose exec -T server node apps/server/src/stores.ts
+      exit
+      ;;
+    stop-store | start-store)
+      need_program switch-store.ts "nothing changed"
+      docker compose exec -T server node apps/server/src/switch-store.ts "${1%-store}" "$2"
       exit
       ;;
     watch)
