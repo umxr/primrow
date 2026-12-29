@@ -21,7 +21,6 @@ import {
   type Role,
   type RuleSets,
   StaleVersionError,
-  type StoreFilters,
   type StoreId,
   UnknownStoreError,
   type Webhook,
@@ -54,17 +53,18 @@ import {
   FILTER_RULES,
   FIXED_FILTERS,
   filterParameters,
-  needsStoreFilters,
+  MAX_FILTERS_BYTES,
+  OF_STORE,
+  OneStoreFilter,
   readFilters,
   refuseFilters,
-  toCountable,
+  sizeOfFilters,
   useStoreFilters,
 } from "./filters.ts";
 import {
   bearerTokenOf,
   content,
   failure,
-  isUnique,
   problemsOf,
   readJson,
   refuseAfterRemoval,
@@ -106,14 +106,15 @@ const LIVE_MARK_RATE = { perSecond: 0.1, burst: 1 };
 const RETRY_AFTER_S = 5;
 const LOG_AGAIN_MS = 10_000;
 const isLarge = (bytes: number) => bytes > MAX_SMALL_BODY_BYTES;
+/** All parts of a draft without the filters, which have their own limit. */
+const MAX_RULES_BYTES = 1_000_000;
 /** The body of each other endpoint is small. */
 const MAX_BODY_BYTES = new Map([
   ["/v1/events", 50_000],
   // Enough for all rules of one list. The server activates them again for each request.
   ["/v1/preview/search", 200_000],
-  ["/v1/filters", 200_000],
-  ["/v1/rules/draft", 1_000_000],
-  ["/v1/rules/draft/check", 1_000_000],
+  ["/v1/rules/draft", MAX_RULES_BYTES + MAX_FILTERS_BYTES],
+  ["/v1/rules/draft/check", MAX_RULES_BYTES],
 ]);
 /** The check of so many rules can need half a second, so a store has one such request at a time. */
 const MAX_LARGE_WAIT_MS = 5000;
@@ -121,12 +122,6 @@ const MAX_LARGE_WAIT_MS = 5000;
 export const MAX_LARGE_BYTES = { total: 60_000_000, perOwner: 10_000_000 };
 /** Only some merchants examine their draft at the same time. */
 const MAX_DRAFTS = 100;
-const MAX_STORE_FILTERS = 25;
-const MAX_GROUPS = 50;
-/** "count=store" can ask the engine for all of them in one request. */
-const MAX_STORE_GROUPS = 100;
-/** The groups of one filter have so many values together, because a search can select them all. */
-const MAX_GROUPED_VALUES = 500;
 
 /** One way to know which person sends a request, for example the token of a platform. */
 export interface PersonLogin {
@@ -144,7 +139,6 @@ export interface PersonLogin {
 export interface ApiDependencies {
   keys: Keys;
   people: People;
-  storeFilters: StoreFilters;
   markets: Markets;
   catalog: Pick<Catalog, "forStore">;
   ruleSets: RuleSets;
@@ -521,60 +515,6 @@ const NewKey = z
       .openapi({ description: "Only for you", example: "Storefront" }),
   })
   .openapi("NewApiKey");
-const filterText = wellFormed(1000);
-const Group = z
-  .strictObject({
-    value: filterText.openapi({
-      description:
-        "The name of the group, for the address and for the shopper. A product with this value is also in the group",
-      example: "Blue",
-    }),
-    labels: z
-      .record(z.string().min(1).max(35), filterText)
-      .optional()
-      .openapi({ description: "The names in other languages", example: { fr: "Bleu" } }),
-    values: z
-      .array(filterText)
-      .min(1)
-      .openapi({
-        description: "The exact values, in the default language of the store",
-        example: ["Navy", "Sky"],
-      }),
-  })
-  .openapi("FilterGroup");
-const OneStoreFilter = z
-  .strictObject({
-    name: wellFormed(300)
-      .refine((name) => toCountable(name) !== undefined, "This filter does not exist")
-      .openapi({
-        description:
-          "vendor, type, tag, available, price, option.<name>, metafield.<key> or number.<key>",
-        example: "option.Color",
-      }),
-    groups: z
-      .array(Group)
-      .max(MAX_GROUPS, `A filter can have ${MAX_GROUPS} groups at most`)
-      .refine((groups) => isUnique(groups.map(({ value }) => value)), "Two groups have one name")
-      .refine(
-        (groups) => groups.flatMap(({ values }) => values).length <= MAX_GROUPED_VALUES,
-        `The groups of a filter can have ${MAX_GROUPED_VALUES} values together at most`,
-      )
-      .optional(),
-  })
-  .refine(({ name, groups }) => !groups || !/^(available|price|number\..*)$/s.test(name), {
-    path: ["groups"],
-    message: "This filter has no values for a group",
-  })
-  .openapi("StoreFilter");
-const allStoreFilters = z
-  .array(OneStoreFilter)
-  .max(MAX_STORE_FILTERS)
-  .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
-  .refine(
-    (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
-    `A store can have ${MAX_STORE_GROUPS} groups at most`,
-  )
-  .openapi({ description: "The storefront gets them in this order" });
 const RoleName = z.enum(ROLES).openapi({
   description:
     "A viewer reads all. An editor also changes the filters and the rules. An owner also changes the keys and the roles",
@@ -600,25 +540,6 @@ const PersonAnswer = z
   .openapi("Person");
 /** The largest number that the database accepts. */
 const versionNumber = z.number().int().min(0).max(2_147_483_647);
-const NewStoreFilters = z
-  .strictObject({
-    filters: allStoreFilters,
-    basedOn: versionNumber.optional().openapi({
-      description:
-        "The version that you changed. When the filters have a different version now, the server refuses the request, and the changes of the other person stay",
-    }),
-    // A client can send the answer of the server back.
-    version: versionNumber
-      .optional()
-      .openapi({ description: "Has no function. Send it as `basedOn`" }),
-  })
-  .openapi("NewStoreFilters");
-const SavedStoreFilters = z
-  .object({
-    version: versionNumber.openapi({ description: "0 when the store saved no filters yet" }),
-    filters: allStoreFilters,
-  })
-  .openapi("StoreFilters");
 const AvailableFilters = z
   .object({
     filters: z.array(z.object({ name: z.string().openapi({ example: "option.Color" }) })),
@@ -660,7 +581,7 @@ const Published = z
         "All who changed the draft after the version before this one. Empty for a restored version, and for a version from before the server recorded this",
     }),
     restoredFrom: versionNumber.optional().openapi({
-      description: "The older version that has the same rules",
+      description: "The older version that has the same content",
     }),
   })
   .openapi("PublishedRules");
@@ -751,7 +672,6 @@ export function addApi(
   {
     keys,
     people,
-    storeFilters,
     markets,
     catalog,
     ruleSets,
@@ -770,9 +690,6 @@ export function addApi(
   }: ApiDependencies,
 ): void {
   const findOwner = createCheckedCache((key) => keys.findOwner(key), hasKeyFormat);
-  const findStoreFilters = createCheckedCache(
-    async (storeId) => (await storeFilters.read(storeId as StoreId)).filters,
-  );
   /** To activate the rules is slow for a large set, so the server does it only for a new version. */
   async function readRules(storeId: string, state: "draft" | "published", known?: ActiveRules) {
     const newer = await ruleSets.readNewer(storeId as StoreId, state, known?.version);
@@ -985,8 +902,10 @@ export function addApi(
     at: number;
     inTurn: InTurn;
   }
+  /** Gives rules that nobody saved. */
+  type Unsaved = () => Promise<ActiveRules>;
   /** The rules are the published ones, the draft, or some that nobody saved. */
-  type Wanted = Place & { rules?: "draft" | ActiveRules | undefined; at?: string | undefined };
+  type Wanted = Place & { rules?: "draft" | Unsaved | undefined; at?: string | undefined };
 
   function searchFailed(c: Context, storeId: StoreId, error: unknown) {
     if (error instanceof NoTurnError) return refuseTurn(c, error.isOwnFault, "searches");
@@ -1006,10 +925,11 @@ export function addApi(
       return c.json({ error: "rules: Only a secret key can use this parameter" }, 403);
     }
     try {
-      const [market, rules] = await Promise.all([
-        marketOf(storeId, place),
-        wanted === "draft" ? readDraftRules(storeId) : (wanted ?? findPublishedRules(storeId)),
-      ]);
+      const readWanted =
+        wanted === "draft"
+          ? () => readDraftRules(storeId)
+          : (wanted ?? (() => findPublishedRules(storeId)));
+      const [market, rules] = await Promise.all([marketOf(storeId, place), readWanted()]);
       if (market === undefined) {
         return c.json({ error: "country: The store has no market for this country" }, 400);
       }
@@ -1042,14 +962,12 @@ export function addApi(
 
   /** Reads one page with the filters of the request. */
   async function readPage(
-    { caller, filters, counts: names }: PageContext["var"],
+    { filters, counts: names }: PageContext["var"],
     { rulesOf, find }: List,
     visit: Visit,
     { countGroups }: { countGroups: boolean },
   ) {
-    const isNecessary = needsStoreFilters(filters, names);
-    const ofStore = isNecessary ? await findStoreFilters(caller.storeId) : undefined;
-    const { counts: named, groups } = useStoreFilters(names, ofStore ?? []);
+    const { counts: named, groups } = useStoreFilters(names, visit.rules?.filters ?? []);
     const rules = visit.rules && rulesOf(visit.rules, visit.at);
     const query = {
       market: visit.market,
@@ -1086,15 +1004,19 @@ export function addApi(
       return { ...result, page };
     });
 
-  /** Also tells what the rules do in the list. A rule selects exact values, so it counts no groups. */
+  /**
+   * Also tells what the rules do in the list. A rule selects exact values, so the count of a filter by
+   * its name has no groups. "store" gives what a shopper gets.
+   */
   const answerPreview = (
     c: PageContext,
     { page, country, market, at }: Omit<Wanted, "rules"> & { page: number },
     list: List,
-    unsaved?: ActiveRules,
+    unsaved?: Unsaved,
   ) =>
     answer(c, c.var.caller, { rules: unsaved ?? "draft", country, market, at }, async (visit) => {
-      const { rules, result } = await readPage(c.var, list, visit, { countGroups: false });
+      const countGroups = c.var.counts.includes(OF_STORE);
+      const { rules, result } = await readPage(c.var, list, visit, { countGroups });
       const ids = result.products.map(({ id }) => id);
       const marks =
         rules && (await engine.markRules(c.var.caller.storeId, { ids, rules }, visit.inTurn));
@@ -1280,6 +1202,8 @@ export function addApi(
   );
 
   // The shoppers never use the endpoints below, so a different site gets no answer from them.
+  const PREVIEW_COUNT =
+    'With "count=store", the values are those of a shopper, with the groups. A filter that `count` names has its exact values, because a rule needs these.';
   const previewed = {
     200: { description: "One page of products", content: content(Preview) },
     400: failure("A parameter is not valid"),
@@ -1292,7 +1216,7 @@ export function addApi(
       method: "get",
       path: "/v1/preview/search",
       summary: "Search with the draft of the rules",
-      description: `Shows what the shoppers get after the draft is published, and why. ${FILTER_RULES}`,
+      description: `Shows what the shoppers get after the draft is published, and why. ${PREVIEW_COUNT} ${FILTER_RULES}`,
       security: merchantSecurity,
       middleware: [allowMerchants, readFilters] as const,
       parameters: filterParameters,
@@ -1310,7 +1234,7 @@ export function addApi(
       method: "post",
       path: "/v1/preview/search",
       summary: "Search with rules that nobody saved",
-      description: `Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. ${FILTER_RULES}`,
+      description: `Shows what the shoppers would get with only the rules of this request. Without \`filters\`, the answer uses the filters of the draft. The server does not keep the rules, and the draft stays. ${FILTER_RULES}`,
       security: merchantSecurity,
       // Also a small set of rules needs much memory after its activation.
       middleware: [allowMerchants, takeTurnBySize, readFilters] as const,
@@ -1325,10 +1249,14 @@ export function addApi(
         415: failure("The content type is not application/json"),
       },
     }),
-    async (c) => {
+    (c) => {
       const query = c.req.valid("query");
-      const unsaved = await activate(0, c.req.valid("json"));
-      return answerPreview(c, query, searchOf(c.var.caller, query), unsaved);
+      const { filters, ...rules } = c.req.valid("json");
+      const { caller } = c.var;
+      return answerPreview(c, query, searchOf(caller, query), async () => {
+        const ofStore = filters ?? (await readDraftRules(caller.storeId))?.filters;
+        return activate(0, { ...rules, filters: ofStore });
+      });
     },
   );
 
@@ -1337,7 +1265,7 @@ export function addApi(
       method: "get",
       path: "/v1/preview/collections/{id}/products",
       summary: "List the products of a collection with the draft of the rules",
-      description: `Shows what the shoppers get after the draft is published, and why. ${FILTER_RULES}`,
+      description: `Shows what the shoppers get after the draft is published, and why. ${PREVIEW_COUNT} ${FILTER_RULES}`,
       security: merchantSecurity,
       middleware: [allowMerchants, readFilters] as const,
       parameters: filterParameters,
@@ -1429,26 +1357,6 @@ export function addApi(
   app.openapi(
     createRoute({
       method: "get",
-      path: "/v1/filters",
-      summary: "Read the filters of the storefront",
-      ...forMerchants("viewer"),
-      responses: {
-        200: { description: "The filters of the merchant", content: content(SavedStoreFilters) },
-        ...merchantRefusals,
-      },
-    }),
-    async (c) => {
-      try {
-        return c.json(await storeFilters.read(c.var.caller.storeId), 200);
-      } catch (error) {
-        return databaseFailed(c, error);
-      }
-    },
-  );
-
-  app.openapi(
-    createRoute({
-      method: "get",
       path: "/v1/filters/available",
       summary: "List the filters that the storefront can have",
       description:
@@ -1476,35 +1384,6 @@ export function addApi(
     },
   );
 
-  app.openapi(
-    createRoute({
-      method: "put",
-      path: "/v1/filters",
-      summary: "Replace the filters of the storefront",
-      description:
-        'A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.',
-      security: merchantSecurity,
-      middleware: [allow(["secret", "person"], "editor"), takeTurnBySize] as const,
-      request: { body: { content: content(NewStoreFilters), required: true } },
-      responses: {
-        200: { description: "The new filters", content: content(SavedStoreFilters) },
-        400: failure("The request is not valid. The old filters stay"),
-        409: failure("The filters now have a different version. Read them again"),
-        413: failure("The request is too large"),
-        415: failure("The content type is not application/json"),
-        ...merchantRefusals,
-      },
-    }),
-    async (c) => {
-      const { filters, basedOn } = c.req.valid("json");
-      try {
-        return c.json(await storeFilters.save(c.var.caller.storeId, filters, basedOn), 200);
-      } catch (error) {
-        return saveFailed(c, error);
-      }
-    },
-  );
-
   const bodyRefusals = {
     400: failure("The request is not valid. The old rules stay"),
     409: failure("The draft now has a different version. Read it again"),
@@ -1515,7 +1394,7 @@ export function addApi(
     type: type === "person" ? "person" : "key",
     id,
   });
-  /** Gives the answer for each error of a change of the rules or of the filters. */
+  /** Gives the answer for each error of a change of the rules. */
   function saveFailed(c: Context, error: unknown) {
     if (error instanceof StaleVersionError) return c.json({ error: error.message }, 409);
     // The store went away after the check of the key.
@@ -1548,7 +1427,7 @@ export function addApi(
       method: "put",
       path: "/v1/rules/draft",
       summary: "Replace the draft of the rules",
-      description: `The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. ${RULES_DESCRIPTION}`,
+      description: `The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. Without \`filters\`, the filters of the last version stay, and an empty list removes them. Without \`synonyms\` or \`redirects\`, the draft has none. The filters can have 200 kB, and all other parts together 1 MB. ${RULES_DESCRIPTION}`,
       security: merchantSecurity,
       middleware: [allow(["secret", "person"], "editor"), takeTurnBySize] as const,
       request: { body: { content: content(NewDraft), required: true } },
@@ -1560,6 +1439,11 @@ export function addApi(
     }),
     async (c) => {
       const { basedOn, ...rules } = c.req.valid("json");
+      const { byteLength } = await c.req.arrayBuffer();
+      // Without this, rules of 1.2 MB and the filters that stay would be too large to send back.
+      if (byteLength - (rules.filters ? sizeOfFilters(rules.filters) : 0) > MAX_RULES_BYTES) {
+        return c.json({ error: "The rules, synonyms and redirects can have 1 MB at most" }, 413);
+      }
       try {
         const { caller } = c.var;
         const options = { by: authorOf(caller), basedOn };

@@ -48,7 +48,7 @@ Does the app show **not connected yet**? This is usual after the installation. T
 
 A rule for a search operates only for this text. The rule for "shirt" does not change the search "linen shirt". A rule does not add products to a collection. For a search, **Pin another product** adds one.
 
-**The draft.** The app saves each change immediately, but shoppers do not see this draft. Your store has only one draft. So **Publish** also sends the changes of other people, of other lists, and of **Synonyms and redirects**.
+**The draft.** The app saves each change immediately, but shoppers do not see this draft. Your store has only one draft. So **Publish** also sends the changes of other people, of other lists, of **Synonyms and redirects**, and of **Filters**.
 
 **To undo a rule,** select **No rule** below the product. For a hidden product, click **Show** in **Hidden products**. For a rule for many products, click **Remove**. For a rule of a sale, first select its plan in **Time of the rule**. Then click **Publish**.
 
@@ -130,11 +130,10 @@ A file only adds entries. To remove an entry, click **Remove** in the list.
 
 1. Select a filter in **Add a filter**, and click **Add**.
 2. Use the arrows to change the order.
-3. Click **Save**.
+3. Look at the values below each filter. Shoppers get these values after the publication.
+4. Click **Publish**. Shoppers get the change after 10 seconds at most.
 
-**Filters have no draft.** Shoppers get them after 10 seconds at most.
-
-A group shows some values as one: "Blue" in place of "Navy" and "Light Blue". Open **Groups of Color**, click **Add a group**, write the **Name**, and add each **Value**. Then click **Save** again.
+A group shows some values as one: "Blue" in place of "Navy" and "Light Blue". Open **Groups of Color**, write the **Name** and the first **Value**, and click **Add group**. Then add each other **Value** to the group. Click **Publish** at the end.
 
 ## Reports
 
@@ -167,9 +166,9 @@ To go back to an old version:
 
 1. Find the version, and click **Bring version … back**.
 2. Read the message. It tells if you lose changes that nobody published.
-3. Click **Confirm: bring version … back**. Shoppers then get the old version without **Publish**. To stop, click **Keep the rules**.
+3. Click **Confirm: bring version … back**. Shoppers then get the rules, the synonyms, the redirects and the filters of the old version without **Publish**. To stop, click **Keep the rules**.
 
-Primrow keeps 100 versions. Each saved change uses a number, but only a publication is in this list. The filters have no history.
+Primrow keeps 100 versions. Each saved change uses a number, but only a publication is in this list.
 
 ## People and keys
 

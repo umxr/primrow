@@ -5,7 +5,7 @@ Each person who opens the app in the Shopify admin gets a role:
 | Role   | Permitted actions                                                                    |
 | ------ | ------------------------------------------------------------------------------------ |
 | Viewer | Read the reports, the filters, the rules, the API keys and the people                |
-| Editor | Also change the filters and the rules, and publish the rules                         |
+| Editor | Also change and publish the filters and the rules                                    |
 | Owner  | Also make and delete API keys and webhooks, and change the role of each other person |
 
 - The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor.

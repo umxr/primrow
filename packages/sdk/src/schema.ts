@@ -762,177 +762,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/filters": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read the filters of the storefront */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description The filters of the merchant */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["StoreFilters"];
-                    };
-                };
-                /** @description The key is not valid, or a secret key is in the address */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
-                429: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The service is not available now. Wait for the seconds in Retry-After */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-            };
-        };
-        /**
-         * Replace the filters of the storefront
-         * @description A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.
-         */
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["NewStoreFilters"];
-                };
-            };
-            responses: {
-                /** @description The new filters */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["StoreFilters"];
-                    };
-                };
-                /** @description The request is not valid. The old filters stay */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The key is not valid, or a secret key is in the address */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The filters now have a different version. Read them again */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The request is too large */
-                413: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The content type is not application/json */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
-                429: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The service is not available now. Wait for the seconds in Retry-After */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-            };
-        };
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/filters/available": {
         parameters: {
             query?: never;
@@ -1342,7 +1171,7 @@ export interface paths {
         };
         /**
          * List the products of a collection with the draft of the rules
-         * @description Shows what the shoppers get after the draft is published, and why. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. A filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         get: {
             parameters: {
@@ -1477,7 +1306,7 @@ export interface paths {
         };
         /**
          * Search with the draft of the rules
-         * @description Shows what the shoppers get after the draft is published, and why. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. A filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         get: {
             parameters: {
@@ -1597,7 +1426,7 @@ export interface paths {
         put?: never;
         /**
          * Search with rules that nobody saved
-         * @description Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers would get with only the rules of this request. Without `filters`, the answer uses the filters of the draft. The server does not keep the rules, and the draft stays. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         post: {
             parameters: {
@@ -1990,7 +1819,7 @@ export interface paths {
         };
         /**
          * Replace the draft of the rules
-         * @description The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. Pinned products are first, then boosted, then normal, then buried. In each group, the products keep their usual order. For a product with more than one action, the first of these wins: hide, pin, bury, boost. When two rules pin products, those of the first rule are first. A shopper who sorts by price gets the products of the rules, in the order of the price.
+         * @description The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. Without `filters`, the filters of the last version stay, and an empty list removes them. Without `synonyms` or `redirects`, the draft has none. The filters can have 200 kB, and all other parts together 1 MB. Pinned products are first, then boosted, then normal, then buried. In each group, the products keep their usual order. For a product with more than one action, the first of these wins: hide, pin, bury, boost. When two rules pin products, those of the first rule are first. A shopper who sorts by price gets the products of the rules, in the order of the price.
          */
         put: {
             parameters: {
@@ -3318,19 +3147,13 @@ export interface components {
         NewRuleDraft: {
             /** @description The version that you changed. When the draft has a different version now, the server refuses the request, and the changes of the other person stay */
             basedOn?: number;
+            /** @description The filters of the storefront, in this order. A search with "count=store" gives them, and their groups operate in each search. Without this list, the filters of the draft operate. An empty list means no filters */
+            filters?: components["schemas"]["StoreFilter"][];
             /** @description The pages that the storefront shows for some search texts */
             redirects?: components["schemas"]["Redirect"][];
             rules: components["schemas"]["Rule"][];
             /** @description Texts that mean the same, for all languages. A synonym of a synonym does not count */
             synonyms?: components["schemas"]["Synonym"][];
-        };
-        NewStoreFilters: {
-            /** @description The version that you changed. When the filters have a different version now, the server refuses the request, and the changes of the other person stay */
-            basedOn?: number;
-            /** @description The storefront gets them in this order */
-            filters: components["schemas"]["StoreFilter"][];
-            /** @description Has no function. Send it as `basedOn` */
-            version?: number;
         };
         NewWebhook: components["schemas"]["Webhook"] & {
             /**
@@ -3408,11 +3231,13 @@ export interface components {
             /** Format: date-time */
             publishedAt: string;
             publishedBy?: components["schemas"]["RuleAuthor"];
-            /** @description The older version that has the same rules */
+            /** @description The older version that has the same content */
             restoredFrom?: number;
             version: number;
         };
         PublishedRulesWithContent: components["schemas"]["PublishedRules"] & {
+            /** @description The filters of the storefront, in this order. A search with "count=store" gives them, and their groups operate in each search */
+            filters?: components["schemas"]["StoreFilter"][];
             /** @description The pages that the storefront shows for some search texts */
             redirects?: components["schemas"]["Redirect"][];
             rules: components["schemas"]["Rule"][];
@@ -3485,6 +3310,8 @@ export interface components {
             type: "person" | "key";
         };
         RuleDraft: {
+            /** @description The filters of the storefront, in this order. A search with "count=store" gives them, and their groups operate in each search */
+            filters?: components["schemas"]["StoreFilter"][];
             /** @description True when the shoppers have this version */
             published: boolean;
             /** @description The pages that the storefront shows for some search texts */
@@ -3699,12 +3526,6 @@ export interface components {
              */
             name: string;
         };
-        StoreFilters: {
-            /** @description The storefront gets them in this order */
-            filters: components["schemas"]["StoreFilter"][];
-            /** @description 0 when the store saved no filters yet */
-            version: number;
-        };
         Synonym: {
             /**
              * @description A search for one of these texts also finds the products of the others
@@ -3730,6 +3551,8 @@ export interface components {
             to: string[];
         };
         UnsavedRules: {
+            /** @description The filters of the storefront, in this order. A search with "count=store" gives them, and their groups operate in each search. Without this list, the filters of the draft operate. An empty list means no filters */
+            filters?: components["schemas"]["StoreFilter"][];
             /** @description The pages that the storefront shows for some search texts */
             redirects?: components["schemas"]["Redirect"][];
             rules: components["schemas"]["Rule"][];

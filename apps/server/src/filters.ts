@@ -1,12 +1,22 @@
+import { z } from "@hono/zod-openapi";
 import type { StoreFilter } from "@primrow/core";
 import type { Countable, Filter, FilterGroups, Range } from "@primrow/search";
 import { createMiddleware } from "hono/factory";
+import { isUnique, wellFormed } from "./http.ts";
 
 const MAX_FILTERS = 10;
 const MAX_VALUES = 50;
 const MAX_COUNTS = 10;
 /** The count of all filters that the merchant selected. */
-const OF_STORE = "store";
+export const OF_STORE = "store";
+
+const MAX_STORE_FILTERS = 25;
+const MAX_GROUPS = 50;
+/** "count=store" can ask the engine for all of them in one request. */
+const MAX_STORE_GROUPS = 100;
+/** The groups of one filter have so many values together, because a search can select them all. */
+const MAX_GROUPED_VALUES = 500;
+export const MAX_FILTERS_BYTES = 200_000;
 
 /** The message names the parameter, and does not repeat its value. */
 class FilterError extends Error {
@@ -105,6 +115,81 @@ export function toCountable(name: string): Countable | undefined {
   return pairName ? { by: by as "option", name: pairName } : undefined;
 }
 
+const FILTERS_DESCRIPTION =
+  'The filters of the storefront, in this order. A search with "count=store" gives them, and their groups operate in each search';
+const filterText = wellFormed(1000);
+const Group = z
+  .strictObject({
+    value: filterText.openapi({
+      description:
+        "The name of the group, for the address and for the shopper. A product with this value is also in the group",
+      example: "Blue",
+    }),
+    labels: z
+      .record(z.string().min(1).max(35), filterText)
+      .optional()
+      .openapi({ description: "The names in other languages", example: { fr: "Bleu" } }),
+    values: z
+      .array(filterText)
+      .min(1)
+      .openapi({
+        description: "The exact values, in the default language of the store",
+        example: ["Navy", "Sky"],
+      }),
+  })
+  .openapi("FilterGroup");
+export const OneStoreFilter = z
+  .strictObject({
+    name: wellFormed(300)
+      .refine((name) => toCountable(name) !== undefined, "This filter does not exist")
+      .openapi({
+        description:
+          "vendor, type, tag, available, price, option.<name>, metafield.<key> or number.<key>",
+        example: "option.Color",
+      }),
+    groups: z
+      .array(Group)
+      .max(MAX_GROUPS, `A filter can have ${MAX_GROUPS} groups at most`)
+      .refine((groups) => isUnique(groups.map(({ value }) => value)), "Two groups have one name")
+      .refine(
+        (groups) => groups.flatMap(({ values }) => values).length <= MAX_GROUPED_VALUES,
+        `The groups of a filter can have ${MAX_GROUPED_VALUES} values together at most`,
+      )
+      .optional(),
+  })
+  .refine(({ name, groups }) => !groups || !/^(available|price|number\..*)$/s.test(name), {
+    path: ["groups"],
+    message: "This filter has no values for a group",
+  })
+  .openapi("StoreFilter");
+/** For the answers. */
+export const allStoreFilters = z
+  .array(OneStoreFilter)
+  .max(MAX_STORE_FILTERS)
+  .refine((filters) => isUnique(filters.map(({ name }) => name)), "Two filters have one name")
+  .refine(
+    (filters) => filters.flatMap(({ groups = [] }) => groups).length <= MAX_STORE_GROUPS,
+    `A store can have ${MAX_STORE_GROUPS} groups at most`,
+  )
+  .openapi({ description: FILTERS_DESCRIPTION });
+
+export const sizeOfFilters = (filters: unknown) => Buffer.byteLength(JSON.stringify(filters));
+/** For the requests. */
+export const newStoreFilters = z
+  .array(z.unknown())
+  .max(MAX_STORE_FILTERS)
+  .refine(
+    (filters) => sizeOfFilters(filters) <= MAX_FILTERS_BYTES,
+    `The filters can have ${MAX_FILTERS_BYTES / 1000} kB at most`,
+  )
+  .pipe(allStoreFilters)
+  .openapi({
+    type: "array",
+    maxItems: MAX_STORE_FILTERS,
+    items: { $ref: "#/components/schemas/StoreFilter" },
+    description: `${FILTERS_DESCRIPTION}. Without this list, the filters of the draft operate. An empty list means no filters`,
+  });
+
 /** Checks the names. The filters of the store replace the name "store" later. */
 function readCounts(all: string[] = []): string[] {
   const names = [...new Set(all)];
@@ -116,10 +201,6 @@ function readCounts(all: string[] = []): string[] {
   }
   return names;
 }
-
-/** Only these searches need the filters of the store. */
-export const needsStoreFilters = (filters: Filter[], counts: string[]) =>
-  counts.length > 0 || filters.some((filter) => "values" in filter);
 
 /** Puts the filters of the store into the search. */
 export function useStoreFilters(counts: string[], ofStore: StoreFilter[]) {

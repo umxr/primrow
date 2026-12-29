@@ -13,7 +13,7 @@ These parameters operate in the requests for [a search and a collection](api.md)
 
 - Repeat a filter to accept more than one value: `filter.option.Color=Red&filter.option.Color=Blue`. A product must match all different filters.
 - One variant must match all filters for options, price and availability. With `Color=Red` and `Size=M`, a product with a red S and a blue M is not in the answer.
-- A value is the exact text in the default language of the store, also when `locale` is a different language. Thus one address operates in each language. When the merchant changes the default language of the store, the next import changes these values. Then change the filters in your links, in the rules, and in the list and the groups that you saved with `PUT /v1/filters`.
+- A value is the exact text in the default language of the store, also when `locale` is a different language. Thus one address operates in each language. When the merchant changes the default language of the store, the next import changes these values. Then change the filters in your links, in the rules, and in the filters and the groups of your draft.
 - A request can have 10 filters and 50 values. A filter that does not exist gives the status 400.
 - `sort` by price uses the lowest price of the product, not the price of the variant that the filters found.
 
@@ -45,25 +45,32 @@ These parameters operate in the requests for [a search and a collection](api.md)
 
 ## Select the filters of the storefront, and group their values
 
-Save the filters that your storefront shows, in their order. A merchant does this in the app, on the page [**Filters**](app.md#filters). A program uses a [secret key](api.md). A filter can have groups. This group makes one value "Blue" of three colors:
+The filters that your storefront shows are a part of [the same draft as the rules](rules.md#publish-the-draft). A merchant changes them in the app, on the page [**Filters**](app.md#filters). A program uses a [secret key](api.md). A filter can have groups. This group makes one value "Blue" of three colors:
 
 ```sh
-curl -X PUT http://localhost:3000/v1/filters \
+curl -X PUT http://localhost:3000/v1/rules/draft \
   -H "Authorization: Bearer sk_..." -H "Content-Type: application/json" \
-  -d '{ "filters": [
-    { "name": "option.Color", "groups": [
-      { "value": "Blue", "labels": { "fr": "Bleu" }, "values": ["Navy", "Sky"] }
-    ] },
-    { "name": "price" }
-  ] }'
+  -d '{
+    "rules": [],
+    "filters": [
+      { "name": "option.Color", "groups": [
+        { "value": "Blue", "labels": { "fr": "Bleu" }, "values": ["Navy", "Sky"] }
+      ] },
+      { "name": "price" }
+    ]
+  }'
 ```
+
+**A save replaces the rules, the synonyms and the redirects.** This example removes them from the draft. To change only the filters, read the draft with `GET /v1/rules/draft`, change `filters`, and send all parts back. Send its `version` as `basedOn`, and do not send `version` and `published`.
+
+Shoppers get the filters after you [publish the draft](rules.md#publish-the-draft). Before that, use `/v1/preview/search?count=store` to see them.
 
 - `count=store` then gives these filters in this order. You can change the filters without a change of the storefront.
 - The groups operate in each search and collection. `filter.option.Color=Blue` finds products with Navy, Sky or Blue. The counts have Blue and not its values, and a product with Navy and Sky counts one time.
 - A group always contains the products whose value is its name.
 - A price, a number and `available` cannot have groups.
 - A filter gives the 100 values with the most products, and a group is one of these values. Thus a group with few products can be absent.
-- A request replaces all filters. `GET /v1/filters` reads them. A change is visible in less than 10 seconds and needs no new index.
+- `filters` replaces all filters. Without `filters` in the request, the filters of the last version stay. An empty list removes them.
+- An old version that comes back brings its filters back.
 - `GET /v1/filters/available` lists the names that you can use, with the options and the metafields of your products. A metafield stays in this list for some time after its last product is gone. When your products can have more options than the list, the answer has `partial`, and you can also use names that are not in the list.
-- The answers have `version`. Send it as `basedOn` when you save, and the server refuses the request with status 409 if a different person changed the filters after you read them. The server ignores `version` in a request.
-- A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups.
+- A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups. All filters together can have 200 kB.

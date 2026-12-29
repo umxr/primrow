@@ -123,11 +123,13 @@ Shoppers do not see a draft. Do these steps to give it to them:
 - When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.
 - `GET /v1/rules/versions` lists the last 100 published versions, and `GET /v1/rules/versions/{version}` reads one. Each version has the IDs of those who changed and published it.
 - `POST /v1/rules/versions/{version}/restore` with the body `{}` gives an old version to the shoppers again. When the draft has changes that nobody published, also send its version as `basedOn`, because the request removes them. Send the version that shoppers have now as `replaces`, and the server refuses the request with status 409 if a different person published after that.
-- A save replaces the full set, so it removes the parts that you do not send.
+- A save replaces the full set, so it removes the synonyms and the redirects that you do not send. Only [the filters](filters.md#select-the-filters-of-the-storefront-and-group-their-values) stay without `filters` in the request, so a program that knows only rules does not remove them. An empty list removes them.
+- One publication gives the rules, the synonyms, the redirects and the filters to the shoppers together.
+- The filters of a draft can have 200 kB, and all its other parts together 1 MB.
 
 ## Get a message for each publication
 
-Your server can get a message when the rules change for the shoppers, for example to clear a cache. An owner or a secret key adds the address:
+Your server can get a message when the rules or the filters change for the shoppers, for example to clear a cache. An owner or a secret key adds the address:
 
 ```sh
 curl -X POST https://search.example.com/v1/webhooks \
@@ -156,8 +158,8 @@ The address must start with `https://` and be on the public internet. Thus a mer
 
 These endpoints give a screen what it needs. They accept a secret key, and each person who can open the page of the app. A public key gets status 403, and a page of a different site gets no access.
 
-- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. `draft` tells the version of the draft, and which of its rules operate in the list. `otherTimes` are the rules of the list that operate only at a different time.
-- `POST /v1/preview/search` tries rules that nobody saved. It has the same parameters, and the body has `rules`, and also `synonyms` and `redirects` if you want them. The answer uses only these rules and not the draft or the published ones. The server does not keep them, so many people can try different rules at the same time. The body can have 200 kB.
+- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. With `count=store`, you get the filters and the groups of the draft, as a shopper gets them after the publication. `draft` tells the version of the draft, and which of its rules operate in the list. `otherTimes` are the rules of the list that operate only at a different time.
+- `POST /v1/preview/search` tries rules that nobody saved. It has the same parameters, and the body has `rules`, and also `synonyms`, `redirects` and `filters` if you want them. The answer uses only these rules and not the draft or the published ones. Without `filters`, it uses the filters of the draft. The server does not keep them, so many people can try different rules at the same time. The body can have 200 kB.
 - `/v1/store` gives the default language and the markets. When there is a market for all other countries, it is the first one.
 - `/v1/collections` finds collections by a part of the title in `q`. It has `page` and `limit`, as a search.
 - `/v1/products?id=...&id=...` gives the titles of 100 products at most, also of drafts, because a rule contains only their IDs.

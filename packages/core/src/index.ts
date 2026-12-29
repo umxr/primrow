@@ -87,7 +87,9 @@ export {
   type RuleSet,
   type RuleSets,
   StaleVersionError,
+  type StoreFilter,
   type SynonymTexts,
+  type ValueGroup,
 } from "./rule-sets.ts";
 export {
   createSignIn,
@@ -96,12 +98,6 @@ export {
   type Session,
   type SignIn,
 } from "./sign-in.ts";
-export {
-  createStoreFilters,
-  type StoreFilter,
-  type StoreFilters,
-  type ValueGroup,
-} from "./store-filters.ts";
 export type { StoreProblem } from "./store-problem.ts";
 export { inTransaction, inTransactionOf } from "./transaction.ts";
 export { createVault, type Vault } from "./vault.ts";

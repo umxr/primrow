@@ -22,7 +22,6 @@ export interface AppDependencies {
     ApiDependencies,
     | "keys"
     | "people"
-    | "storeFilters"
     | "markets"
     | "catalog"
     | "ruleSets"

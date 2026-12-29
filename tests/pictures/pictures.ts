@@ -143,7 +143,6 @@ async function run() {
   await page.getByText("Buried").waitFor();
   await page.waitForLoadState("networkidle");
   await save("merchandising", page.locator('section[aria-labelledby="list"]'));
-  await publish();
 
   await openView(page, "Synonyms and redirects");
   await page.getByText("Add many synonyms from a file").click();
@@ -160,19 +159,22 @@ async function run() {
   await openView(page, "Filters");
   for (const name of ["Color", "Vendor", "Price"]) {
     await page.getByLabel("Add a filter").selectOption(name);
-    await page.getByRole("button", { name: "Add", exact: true }).last().click();
+    await page.getByRole("button", { name: "Add the filter" }).click();
     await page.getByRole("heading", { name, exact: true }).waitFor();
   }
   await page.getByText("Groups of Color").click();
-  await page.getByRole("button", { name: "Add a group to Color" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Blue");
-  for (const value of ["Navy", "Light Blue"]) {
-    await page.getByLabel("Value", { exact: true }).fill(value);
-    await page.getByLabel("Value", { exact: true }).press("Enter");
-  }
+  const newGroup = page.getByRole("form", { name: "Add a group to Color" });
+  await newGroup.getByRole("textbox", { name: "Name" }).fill("Blue");
+  await newGroup.getByRole("combobox", { name: "Value" }).fill("Navy");
+  await newGroup.getByRole("combobox", { name: "Value" }).press("Enter");
+  const blue = page.getByRole("group", { name: "Blue" });
+  await blue.getByRole("combobox", { name: "Value" }).fill("Light Blue");
+  await blue.getByRole("combobox", { name: "Value" }).press("Enter");
+  const preview = page.getByRole("list", { name: "Preview of Color" });
+  await preview.getByText(/^Blue \(/).waitFor();
+  await preview.getByText(/^Light Blue/).waitFor({ state: "detached" });
   await save("filters", page.getByRole("region", { name: "Filters" }));
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByText("Saved. Shoppers get a change").waitFor();
+  await publish();
 
   /** The searches, and those of them with a click, a product in the cart and an order. */
   const texts = [

@@ -1,8 +1,10 @@
-import { type FormEvent, type ReactNode, useId, useRef } from "react";
+import { type ReactNode, useId, useRef } from "react";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { useDraft } from "./draft.ts";
 import { DraftBar } from "./draft-bar.tsx";
+import { EntryForm } from "./entry-form.tsx";
 import { FileImport } from "./file-import.tsx";
+import { focusAfter } from "./focus.ts";
 import { type Draft, describeRedirect, describeSynonym, toTexts } from "./rules.ts";
 import { type CallServer, PageRefusal } from "./server.ts";
 import { useOrder } from "./theme-order.tsx";
@@ -39,11 +41,7 @@ function Entries<T>(props: EntriesProps<T>) {
       const place = all.findIndex((other) => JSON.stringify(other) === JSON.stringify(one));
       return place < 0 ? all : all.toSpliced(place, 1);
     });
-    // The button goes away. Without this, the next Tab key starts at the top of the page.
-    const { activeElement } = document;
-    if (isRemoved && (activeElement === button || activeElement === document.body)) {
-      heading.current?.focus({ preventScroll: true });
-    }
+    if (isRemoved) focusAfter(button, heading.current);
   }
 
   return (
@@ -88,34 +86,15 @@ interface NewEntryProps {
   onAdd: (read: (field: string) => string) => Promise<boolean>;
 }
 
-/** Keeps the texts of the person until the server has them. */
 function NewEntry({ name, fields, onAdd }: NewEntryProps) {
-  const sending = useRef(new Set<string>());
-  async function add(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const textOf = () => JSON.stringify([...new FormData(form)]);
-    const sent = textOf();
-    const data = new FormData(form);
-    // The person can select "Add" again before the server answers.
-    if (sending.current.has(sent)) return;
-    sending.current.add(sent);
-    const isAdded = await onAdd((field) => String(data.get(field)).trim());
-    sending.current.delete(sent);
-    // The person can already write the next entry.
-    if (!isAdded || textOf() !== sent) return;
-    form.reset();
-    if (form.contains(document.activeElement)) form.querySelector("input")?.focus();
-  }
   return (
-    <form aria-label={name} onSubmit={add}>
+    <EntryForm name={name} onAdd={(read) => onAdd((field) => read(field).trim())}>
       {Object.entries(fields).map(([field, { label, example }]) => (
         <label key={field}>
           {label} <input name={field} required autoComplete="off" placeholder={example} />
         </label>
       ))}
-      <button type="submit">Add</button>
-    </form>
+    </EntryForm>
   );
 }
 
