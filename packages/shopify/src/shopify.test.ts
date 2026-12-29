@@ -809,3 +809,69 @@ it("counts from the migration for an uninstall from before it", async () => {
   await deleteRemoved(old);
   expect(await listStores()).toEqual([...others].sort());
 });
+
+it.each([
+  { answer: "a refusal", failures: [403] },
+  { answer: "no answer", failures: ["no answer", "no answer", "no answer"] },
+] satisfies { answer: string; failures: Failure[] }[])(
+  "starts the 7 days again when the merchant changes to a different app and Shopify gives $answer",
+  async ({ failures }) => {
+    await server.openApp(idToken(publicApp));
+    await sendWebhook(publicApp, "app/uninstalled");
+    await passDays(6);
+    shopify.tokenFailures = [...failures];
+    await expect(server.openApp(idToken(customApp))).rejects.toThrow(ShopifyError);
+    await passDays(6.9);
+    await deleteRemoved();
+    expect(await storesOfShop()).toHaveLength(1);
+
+    // The first app is really removed, and the merchant did not try again.
+    await passDays(0.1);
+    await deleteRemoved();
+    expect(await storesOfShop()).toEqual([]);
+  },
+);
+
+it("keeps a store that loses its access after shop/redact came for the installed app", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  await sendWebhook(publicApp, "shop/redact", inHours(50));
+  shopify.uninstall();
+  await expect(server.graphql(installation, "{ shop { id } }")).rejects.toThrow(NoAccessError);
+  await passDays(8);
+  await deleteRemoved();
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
+it("keeps the store of an old copy until Shopify asks for the deletion", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await passDays(9);
+  // scripts/server.sh does this, because the merchant possibly came back after the copy.
+  await pool.query("update shopify_installation set opened_at = confirmed_at where shop = $1", [
+    shop,
+  ]);
+  expect(await deleteRemoved()).toContain(`Store ${storeId} has no access to Shopify`);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("writes no data from a message of the database to the log", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await passDays(7);
+  await pool.query(`
+    create function refuse() returns trigger language plpgsql
+      as $$ begin raise exception 'The row has jane@example.test'; end $$;
+    create trigger refuse before delete on store for each row
+      when (old.id = '${storeId}') execute function refuse()`);
+  try {
+    const log = await deleteRemoved();
+    expect(log).toContain(`Store ${storeId} is not deleted after the uninstall: P0001`);
+    expect(log).not.toContain("jane");
+  } finally {
+    await pool.query("drop function refuse cascade");
+  }
+});

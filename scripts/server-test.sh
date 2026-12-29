@@ -83,6 +83,24 @@ copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
 count() { wc -l | tr -d ' '; }
 databases() { sql "select string_agg(datname, ' ' order by datname) from pg_database where datname like 'primrow%'"; }
 
+# In this data, a merchant removed the app 9 days ago. They possibly came back after that. Without a
+# correction, the server deletes such a store as soon as it starts.
+leaver=00000000-0000-4000-8000-000000000001
+leave() {
+  sql "insert into store (id, default_locale) values ('$leaver', 'en');
+    insert into shopify_shop values ('leaver.myshopify.com', '$leaver');
+    insert into shopify_installation (shop, client_id, scopes, scopes_at, confirmed_at, removed_at)
+    values ('leaver.myshopify.com', 'app', '{}', now(), now() - interval '10 days', now() - interval '9 days')"
+}
+# Waits until the server that started now tells about the store, and counts the store.
+leavers() {
+  for _ in $(seq 60); do
+    if docker compose logs --since "$(started)" server | grep "$leaver" >/dev/null; then break; fi
+    sleep 1
+  done
+  sql "select count(*) from store where id = '$leaver'"
+}
+
 # The root of a disk has a folder that only the system can read.
 mkdir -p "$PRIMROW_COPIES/lost+found"
 chmod 000 "$PRIMROW_COPIES/lost+found"
@@ -92,6 +110,8 @@ expect "the store has products" yes "$(yes_if [ -n "$products_before" ])"
 data_before="$(data)"
 
 if [ "$part" = data ]; then
+  leave
+  data_before="$(data)"
   scripts/server.sh copy
   copy="$(copies)"
   expect "one command makes one copy" 1 "$(copies | count)"
@@ -153,6 +173,7 @@ if [ "$part" = data ]; then
   scripts/server.sh restore "$copy"
   expect "the store has its data again" "$data_before" "$(data)"
   expect "the store finds the same products" "$products_before" "$(products)"
+  expect "a restore does not delete the store of a merchant who left before the copy" 1 "$(leavers)"
   expect "no second database stays" primrow "$(databases)"
 
   # Each restore also saves the data that it replaces.
@@ -175,6 +196,13 @@ if [ "$part" = data ]; then
   (cd "$PRIMROW_COPIES" && "$place/server/scripts/server.sh" restore "$(basename "$copy")")
   expect "a new server has all data of the copy" "$data_before" "$(data)"
   expect "a new server finds the same products" "$products_before" "$(products)"
+
+  # docs/self-hosting.md has this command for a merchant who really left.
+  sql "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop
+    where shop = domain and tokens is null and store_id = '$leaver'"
+  sql "update shopify_installation set removed_at = removed_at - interval '7 days'"
+  docker compose restart server 2>/dev/null
+  expect "the operator can delete the store of a merchant who really left" 0 "$(leavers)"
 
   # Old copies, in a folder that has a second name.
   for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
@@ -252,6 +280,8 @@ expect "all files are as before" "$files_before" "$(files)"
 port="$(docker compose port server 3000)"
 export PRIMROW_PORT="${port##*:}"
 docker compose up --detach --wait 2>/dev/null
+leave
+data_second="$(data)"
 origin revert --no-edit HEAD >/dev/null
 good="$(origin rev-parse HEAD)"
 echo "delete from api_key;" >"$migrations/9002_third.sql"
@@ -287,6 +317,7 @@ back() {
   expect "the old version finds the same products" "$products_before" "$(products)"
 }
 back
+expect "the way back does not delete the store of a merchant who left before the update" 1 "$(leavers)"
 
 # The connection to the server closes while the new version waits after it changed the data.
 edit 's/^process.exit(1);$/await new Promise(() => setInterval(() => {}, 1000));/' apps/server/src/main.ts
