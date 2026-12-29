@@ -23,6 +23,8 @@ const MAX_READS = 20;
 const MAX_READS_OF_SHOP = 5;
 /** A large collection needs a place for a long time, and the changes of products must not wait for it. */
 const MAX_COLLECTIONS_OF_SHOP = 3;
+/** The same for all shops together: some busy shops could else take all places. */
+const MAX_COLLECTIONS = 15;
 /** After a crash, a different server can read the item after this time. */
 const CLAIM = "interval '5 seconds'";
 const RENEW_CLAIMS_MS = 1500;
@@ -182,12 +184,13 @@ const IS_COLLECTION = "like '%/Collection/%'";
 /**
  * Takes the next items and shares the places between the shops. $1 are the shops with active reads, $2
  * the numbers of these reads, and $4 how many of them are for collections. $3 is the number of free
- * places. In a shop, the newest change is first, because an import does the oldest ones when there are
- * too many.
+ * places, and $5 how many of them can go to collections. In a shop, the newest change is first, because
+ * an import does the oldest ones when there are too many.
  */
 const CLAIM_NEXT = `
-  with next as (
-    select change.shop, change.item_id, installation.client_id
+  with due as (
+    select change.shop, change.item_id, installation.client_id, place, marked_at,
+      row_number() over (partition by change.item_id ${IS_COLLECTION} order by place, marked_at) as turn
     from shopify_import import ${WITH_ACCESS}
     left join unnest($1::text[], $2::integer[], $4::integer[]) as active (shop, reads, collections)
       on active.shop = import.shop
@@ -196,12 +199,14 @@ const CLAIM_NEXT = `
       from (
         ${nextOf(`not ${IS_COLLECTION}`, FREE)}
         union all
-        ${nextOf(IS_COLLECTION, `least(${FREE}, ${MAX_COLLECTIONS_OF_SHOP} - coalesce(collections, 0))`)}
-      ) due
+        ${nextOf(IS_COLLECTION, `least(${FREE}, ${MAX_COLLECTIONS_OF_SHOP} - coalesce(collections, 0), $5)`)}
+      ) due_of_shop
       order by marked_at desc
       limit ${FREE}
     ) change
     where import.plan is not null
+  ), next as (
+    select * from due where item_id not ${IS_COLLECTION} or turn <= $5
     order by place, marked_at
     limit $3
   )
@@ -428,8 +433,9 @@ export async function runChanges(
     return reads;
   }
 
-  const countCollections = (shop: string) =>
-    [...active].filter((claim) => claim.shop === shop && !isProductId(claim.itemId)).length;
+  const countCollections = (shop?: string) =>
+    [...active].filter((claim) => (!shop || claim.shop === shop) && !isProductId(claim.itemId))
+      .length;
 
   await repeat({ signal, log }, "changes", async (track) => {
     if (active.size > 0 && Date.now() >= renewAt) {
@@ -444,7 +450,8 @@ export async function runChanges(
       [...reads.keys()],
       [...reads.values()],
       MAX_READS - active.size,
-      [...reads.keys()].map(countCollections),
+      [...reads.keys()].map((shop) => countCollections(shop)),
+      MAX_COLLECTIONS - countCollections(),
     ]);
     for (const claim of rows) {
       active.add(claim);

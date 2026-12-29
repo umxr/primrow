@@ -270,6 +270,32 @@ it("does not let a shop with many slow items delay a different shop", async () =
   release();
 });
 
+it("leaves places for products while the collections of many shops are slow", async () => {
+  const busy = await Promise.all(Array.from({ length: 7 }, () => new TestShop().install()));
+  const small = await new TestShop().install();
+  const releases = busy.map(holdFirstRead);
+  await Promise.all(
+    busy.flatMap((shop) => [1, 2, 3, 4, 5].map((id) => shop.mark(id, "collections/update"))),
+  );
+  startServer([...busy, small]);
+  await waitUntil(() => busy.flatMap(({ reads }) => reads).length >= 15);
+  for (const [index, shop] of [small, ...busy].entries()) {
+    // Only the collections wait.
+    shop.answer = async (answer) => answer;
+    shop.setProduct(1, `Lamp ${index}`);
+    await shop.mark();
+    await waitUntil(async () => (await shop.titleOf()) === `Lamp ${index}`, 3000);
+  }
+  const collections = busy.map(({ reads }) => reads.filter((id) => id.includes("/Collection/")));
+  expect(collections.flat()).toHaveLength(15);
+  expect(Math.max(...collections.map(({ length }) => length))).toBeLessThanOrEqual(3);
+  expect(Math.min(...collections.map(({ length }) => length))).toBeGreaterThan(0);
+  for (const release of releases) release();
+  await waitUntil(async () =>
+    (await Promise.all(busy.map((shop) => shop.areAllDone()))).every(Boolean),
+  );
+});
+
 it("gives an item back when the server stops", async () => {
   const shop = await new TestShop().install();
   holdFirstRead(shop);
