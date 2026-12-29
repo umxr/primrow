@@ -15,8 +15,9 @@ This guide goes from an empty server to a storefront that searches with Primrow.
 ```sh
 git clone https://github.com/umxr/primrow.git &&
   cd primrow &&
+  password="$(openssl rand -hex 24)" &&
   printf 'POSTGRES_PASSWORD=%s\nPUBLIC_URL=%s\nTRUSTED_PROXIES=1\n' \
-    "$(openssl rand -hex 24)" https://search.example.com > .env &&
+    "$password" https://search.example.com > .env &&
   chmod 600 .env
 ```
 
@@ -79,8 +80,9 @@ Then load the `Caddyfile` again with `sudo systemctl reload caddy`. We did not t
 - **With Shopify:** make your own app, as in [Use your own app](shopify.md#use-your-own-app). Then add the client ID and the secret of the app to the settings, together with a new key:
 
   ```sh
-  printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' clientId:secret "$(openssl rand -base64 32)" >> .env
-  docker compose up --detach --wait
+  key="$(openssl rand -base64 32)" &&
+    printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' clientId:secret "$key" >> .env &&
+    docker compose up --detach --wait
   ```
 
   Do this one time only, because it makes a new key each time. To correct a value later, edit `.env`. The key encrypts the tokens of the shops and the secrets of the webhooks. **Keep a copy of it in a different place,** and do not change it. After the installation of the app, the page in the Shopify admin shows the import of the catalog. Then [show the products in your theme](theme.md#show-the-products-in-your-theme), or use [the API](api.md) in your own storefront.

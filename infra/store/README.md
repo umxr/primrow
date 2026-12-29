@@ -112,7 +112,7 @@ Do this on the server, and not with Terraform:
 sudo /opt/primrow/scripts/server.sh update
 ```
 
-[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. Then also delete `SMTP_URL` and `EMAIL_FROM` from `/opt/primrow/.env`, because Primrow else offers a sign-in that sends no email. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
+[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. Then also delete `SMTP_URL`, `EMAIL_FROM`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from `/opt/primrow/.env`, and start Primrow again as in step 6. If not, Primrow offers a sign-in that sends no email. The sign-in with Google also needs the first two, and Primrow does not start when only they are absent. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
 
 **Do not change `PRIMROW_STORE_DOMAIN` alone.** Terraform changes the DNS record, but not the settings on the server, so the search stops. Write the new domain as `PRIMROW_DOMAIN` and in `PUBLIC_URL` into `/opt/primrow/.env`, and start Primrow again as in step 6. The themes of the merchants and your Shopify app also have the old address.
 
@@ -210,7 +210,7 @@ An update stops the server while it copies and changes the database. In our test
 
 ## Go back to a copy
 
-The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28.
+The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28, but only 14 when less than 20% of the disk is free.
 
 ```sh
 sudo ls /root/primrow-copies
@@ -231,7 +231,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
 2. Get the newest version in your clone. An older version cannot use the data of a newer one, and `restore` then refuses it.
 
    ```sh
-   git switch main && git pull
+   cd ~/primrow-release/infra/store && git switch main && git pull
    ```
 
 3. Give all settings of step 2 of the release again, and run `terragrunt apply`. Wait until the log of the new server has the word `Sent`.
@@ -256,7 +256,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
      sudo rm /root/old.dump
    ```
 
-   The last line deletes the file, because it has data about persons and nothing else deletes it. If a command fails, the file stays: correct the cause, and use all three lines again.
+   The last line deletes the file, because it has data about persons and nothing else deletes it. If a command fails, the file stays: correct the cause, make a new link, and use all three lines again.
 
 AWS lists a copy for 30 days, and deletes it 30 days later. So data about a person stays in the copies for 60 days after you delete it in Primrow. In the second 30 days, and when a different file replaced a copy, you find it with `aws s3api list-object-versions --bucket "$bucket"`.
 

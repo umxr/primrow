@@ -87,6 +87,7 @@ printf '#!/bin/sh\n' >"$place/away/sleep"
 chmod +x "$place/away/docker" "$place/away/sleep"
 touch "$place/no-hub"
 expect "a start without Docker Hub ends with an error" no "$(PATH="$place/away:$PATH" yes_if infra/store/start.sh)"
+expect "it tried 3 times" 3 "$(grep -c '^try$' "$place/tries")"
 rm "$place/tries" "$place/no-hub"
 PATH="$place/away:$PATH" infra/store/start.sh
 expect "the first start tries again" 2 "$(grep -c '^try$' "$place/tries")"
@@ -150,16 +151,44 @@ expect "no command shows the key" no "$(yes_if grep -q secret-of-copies <<<"$sho
 
 rm "$place/received/signal.body"
 sleep 1 # The name of a copy has its second.
-for day in $(seq 10 28); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump" "$PRIMROW_COPIES/2020-02-$day-030000.dump"; done
+# This `df` tells how much of the disk is in use, because the real one depends on the computer of the test.
+mkdir "$place/disk"
+disk_has() {
+  printf '#!/bin/sh\necho "Filesystem Blocks Used Available Capacity Mounted"\necho "/dev/disk 100 0 0 %s%% /"\n' "$1" >"$place/disk/df"
+  chmod +x "$place/disk/df"
+}
+cp "$place/away/sleep" "$place/disk"
+copy() { PATH="$place/disk:$PATH" scripts/server.sh copy; }
 kept() { find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' '; }
+disk_has 80
 touch "$place/received/broken"
-expect "a copy that AWS refuses is an error" no "$(yes_if scripts/server.sh copy)"
+expect "a copy that AWS refuses is an error" no "$(yes_if copy)"
 expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
-expect "this copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' -size +0 | wc -l | tr -d ' ')"
-expect "more of the older ones stay too, but they cannot fill the disk" 28 "$(kept)"
-rm "$place/received/broken"
+expect "the copy stays on the server" 2 "$(kept)"
+for day in $(seq 10 28); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump" "$PRIMROW_COPIES/2020-02-$day-030000.dump"; done
 sleep 1
-expect "the next copy arrives" yes "$(yes_if scripts/server.sh copy)"
+expect "AWS also refuses the next copy" no "$(yes_if copy)"
+expect "more of the older ones stay, but not all" "28 no yes" \
+  "$(kept) $(yes_if [ -e "$PRIMROW_COPIES/2020-01-22-030000.dump" ]) $(yes_if [ -e "$PRIMROW_COPIES/2020-01-23-030000.dump" ])"
+
+# A person selects the oldest copy, while the only copies are here.
+cp "$copy" "$PRIMROW_COPIES/2020-01-23-030000.dump"
+sleep 1
+PATH="$place/disk:$PATH" scripts/server.sh restore "$PRIMROW_COPIES/2020-01-23-030000.dump" 2>/dev/null
+expect "a restore deletes no copy that is only here, and not the selected one" "28 yes" \
+  "$(kept) $(yes_if [ -e "$PRIMROW_COPIES/2020-01-23-030000.dump" ])"
+
+# A full disk stops PostgreSQL, and a new copy then has no place.
+disk_has 81
+touch "$place/no-copy"
+printf '#!/bin/sh\ncase "$*" in *pg_dump*) [ ! -e "%s/no-copy" ] || exit 1 ;; esac\nexec %s "$@"\n' "$place" "$(command -v docker)" >"$place/disk/docker"
+chmod +x "$place/disk/docker"
+expect "a disk without a place for the copy is an error" no "$(yes_if copy)"
+expect "the server gets this place back, and keeps the newest 14" 14 "$(kept)"
+rm "$place/no-copy" "$place/received/broken"
+disk_has 80
+for day in $(seq 10 28); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
+expect "the next copy arrives" yes "$(yes_if copy)"
 expect "the newest 14 copies then stay" 14 "$(kept)"
 
 # One store with a failed import. The server has no app, so nothing changes this state.

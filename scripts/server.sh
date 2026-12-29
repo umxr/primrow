@@ -11,6 +11,8 @@
 set -euo pipefail
 
 copies="${PRIMROW_COPIES:-$HOME/primrow-copies}"
+# This file is there while the last copy is not in S3.
+unsent="$copies/.unsent"
 KEPT=14
 # The migration of a large database needs some minutes.
 WAIT="${PRIMROW_WAIT:-600}"
@@ -87,14 +89,23 @@ save() {
   copy="$new"
   echo "Saved $copy"
 }
-# Keeps the newest $1 copies. Only after a success, because many tries of a command would replace the
-# older ones.
+disk_free() { df -P "$copies" | awk 'NR == 2 { print 100 - $5 }'; }
+# Keeps the newest 14 copies. While S3 refuses them, the only ones are here, so this keeps up to 28. But a
+# full disk stops PostgreSQL, so the ones after the first 14 also go when less than 20% of it is free.
 remove_old_copies() {
-  local old
-  # The names have the date, so their order is the order of the time.
-  printf '%s\n' "$copies"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump |
-    sort -r | tail -n "+$(($1 + 1))" |
-    while read -r old; do [ "$old" = "$copy" ] || rm -f "$old" || true; done
+  local old extra
+  # The names have the date, so their order is the order of the time. The oldest one is the first here.
+  old="$(printf '%s\n' "$copies"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump |
+    sort -r | tail -n "+$((KEPT + 1))" | sort)"
+  if [ -z "$old" ]; then return; fi
+  extra="$(wc -l <<<"$old")"
+  while read -r old; do
+    if [ -e "$unsent" ] && [ "$extra" -le "$KEPT" ] && [ "$(disk_free)" -ge 20 ]; then return; fi
+    # The clock can be wrong, and a person can go back to the oldest copy.
+    if [ "$old" = "$copy" ] || [ "$old" -ef "$file" ]; then continue; fi
+    rm -f "$old" || true
+    extra=$((extra - 1))
+  done <<<"$old"
 }
 
 setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
@@ -130,7 +141,7 @@ send() {
       stop "The copy is not in $bucket"
     echo "Sent it to $bucket"
   fi
-  signal DiskFree Percent "$(df -P "$copies" | awk 'NR == 2 { print 100 - $5 }')"
+  signal DiskFree Percent "$(disk_free)"
 }
 
 # Sends all news in the file $1 to SNS, which makes emails from it. SNS accepts 256 KB in one message, and
@@ -223,7 +234,7 @@ restore() {
     stop "The copy $1 is not used. The cause is above."
   fi
   start || stop "This server has the data of $1, but it does not start."
-  remove_old_copies "$KEPT"
+  remove_old_copies
   echo "This server has the data of $1"
 }
 
@@ -355,7 +366,7 @@ update() {
   if save && disconnect && database createdb -U primrow --template=primrow primrow_before; then
     if start; then
       complete
-      remove_old_copies "$KEPT"
+      remove_old_copies
       return
     fi
     docker compose logs --tail 40 server >&2 || true
@@ -389,6 +400,7 @@ one_at_a_time() {
 
 # Bash reads this block before it starts, because an update replaces this file.
 main() {
+  file=""
   case "${1:-} $#" in
     "copy 1" | "stores 1" | "watch 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "restore 2")
@@ -420,11 +432,14 @@ main() {
   old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
     copy)
+      # First, because the disk must have a place for the new copy.
+      remove_old_copies
       save
-      # While S3 refuses the copies, the only ones are here. But without a limit, they fill the disk.
-      remove_old_copies "$((2 * KEPT))"
+      touch "$unsent"
+      remove_old_copies
       send
-      remove_old_copies "$KEPT"
+      rm "$unsent"
+      remove_old_copies
       exit
       ;;
     back | keep) [ -n "$old" ] || stop "No update is open" ;;
