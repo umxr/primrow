@@ -173,7 +173,7 @@ export const allStoreFilters = z
   )
   .openapi({ description: FILTERS_DESCRIPTION });
 
-/** The filters have four levels. JSON.stringify stops with an error when there are thousands. */
+/** Correct filters have five levels with this list. JSON.stringify stops with an error when there are thousands. */
 const MAX_LEVELS = 10;
 const isDeeper = (content: unknown, levels: number): boolean =>
   typeof content === "object" &&
