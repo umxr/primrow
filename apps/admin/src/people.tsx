@@ -1,6 +1,7 @@
 import { type FormEvent, useRef, useState } from "react";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
+import type { ApiKey } from "./keys.tsx";
 import type { CallServer } from "./server.ts";
 
 const ROLES = ["owner", "editor", "viewer"] as const;
@@ -156,9 +157,12 @@ interface PeopleProps {
   hasSignIn: boolean;
   /** Reads the people again. */
   onChange: () => Promise<void>;
+  /** Reads the API keys again, and also shows them in their list. */
+  readKeys: () => Promise<ApiKey[]>;
 }
 
-export function People({ callServer, people, isOwner, hasSignIn, onChange }: PeopleProps) {
+export function People(props: PeopleProps) {
+  const { callServer, people, isOwner, hasSignIn, onChange, readKeys } = props;
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
@@ -186,15 +190,30 @@ export function People({ callServer, people, isOwner, hasSignIn, onChange }: Peo
     return done !== undefined;
   }
 
-  const save = ({ id, name }: Person, changes: Changes) =>
+  /**
+   * The keys of a person continue after the person leaves, because a website can use them. Ask only
+   * after the change, because the person can make a key until then.
+   */
+  async function tellKeysOf({ id }: Person) {
+    try {
+      const made = (await readKeys()).filter(({ madeBy }) => madeBy?.id === id);
+      if (made.length === 0) return "";
+      const names = made.map(({ name, type }) => `“${name}” (${type})`).join(", ");
+      return ` The API keys that this person made still operate until an owner deletes them below: ${names}. Before you delete a key, make sure that no website or program uses it.`;
+    } catch {
+      return " Primrow cannot tell now if this person made API keys that still operate. Load this page again, and look at the list below.";
+    }
+  }
+
+  const save = (person: Person, changes: Changes) =>
     run(async () => {
-      await callServer("PUT", `/v1/people/${id}`, changes);
-      return `Saved: ${name}.`;
+      await callServer("PUT", `/v1/people/${person.id}`, changes);
+      return `Saved: ${person.name}.${changes.signIn === false ? await tellKeysOf(person) : ""}`;
     });
-  const remove = ({ id, name }: Person) =>
+  const remove = (person: Person) =>
     run(async () => {
-      await callServer("DELETE", `/v1/people/${id}`);
-      return `${name} has no access now.`;
+      await callServer("DELETE", `/v1/people/${person.id}`);
+      return `${person.name} has no access now.${await tellKeysOf(person)}`;
     });
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

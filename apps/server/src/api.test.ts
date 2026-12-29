@@ -65,7 +65,9 @@ function start({
   const keys: Keys = {
     findOwner: async (key) => owners[key],
     list: async () => [],
-    create: async (_, key) => ({ ...key, id: "3", key: "sk_new", createdAt: new Date(0) }),
+    create: async (_, { type, name }) => ({
+      ...{ type, name, id: "3", key: "sk_new", createdAt: new Date(0) },
+    }),
     remove: async () => true,
     markLive: async () => {},
     hasLive: async () => false,

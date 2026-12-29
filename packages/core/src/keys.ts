@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { type StoreId, UnknownStoreError } from "./model.ts";
 import { type Login, requireOwner } from "./people.ts";
+import type { Author } from "./rule-sets.ts";
 import { inTransaction } from "./transaction.ts";
 
 /** The pages of a storefront show a public key to all people. A secret key can change the store. */
@@ -15,6 +16,8 @@ export interface ApiKey {
   /** Absent for a secret key, because we store only its hash. */
   key?: string;
   createdAt: Date;
+  /** Absent when the server does not know it. The person or the key can be gone now. */
+  madeBy?: Author;
 }
 
 export interface KeyOwner {
@@ -36,7 +39,7 @@ export interface Keys {
   create(
     storeId: StoreId,
     key: Pick<ApiKey, "type" | "name"> & { madeBy?: { key: string } | { person: Login } },
-  ): Promise<Required<ApiKey>>;
+  ): Promise<ApiKey & { key: string }>;
   /** The oldest key is first. */
   list(storeId: StoreId): Promise<ApiKey[]>;
   /** Gives false when the store has no key with this ID. */
@@ -87,25 +90,40 @@ export function createKeys(pool: Pool): Keys {
           );
           if (maker.rowCount === 0) throw new UnknownKeyError(`Key ${madeBy.key} does not exist`);
         }
+        const author: Author | undefined =
+          madeBy &&
+          ("person" in madeBy
+            ? { type: "person", id: madeBy.person.id }
+            : { type: "key", id: madeBy.key });
         const key = PREFIXES[type] + randomBytes(24).toString("base64url");
         const { rows } = await client.query<{ id: string; createdAt: Date }>(
-          `insert into api_key (id, store_id, type, name, hash, public_key)
-           select $1, $2, $3, $4, $5, $6
+          `insert into api_key (id, store_id, type, name, hash, public_key, made_by)
+           select $1, $2, $3, $4, $5, $6, $7
            where (select count(*) from api_key where store_id = $2) < ${MAX_KEYS}
            returning id, created_at as "createdAt"`,
-          [randomUUID(), storeId, type, name, hashOf(key), type === "public" ? key : null],
+          [
+            ...[randomUUID(), storeId, type, name, hashOf(key), type === "public" ? key : null],
+            author ?? null,
+          ],
         );
         if (!rows[0]) throw new KeyLimitError(`A store can have ${MAX_KEYS} keys at most`);
-        return { ...rows[0], type, name, key };
+        return { ...rows[0], type, name, key, ...(author && { madeBy: author }) };
       }),
 
     async list(storeId) {
-      const { rows } = await pool.query<Omit<ApiKey, "key"> & { key: string | null }>(
-        `select id, type, name, public_key as key, created_at as "createdAt" from api_key
+      const { rows } = await pool.query<
+        Omit<ApiKey, "key" | "madeBy"> & { key: string | null; madeBy: Author | null }
+      >(
+        `select id, type, name, public_key as key, created_at as "createdAt", made_by as "madeBy"
+         from api_key
          where store_id = $1 order by created_at, id`,
         [storeId],
       );
-      return rows.map(({ key, ...rest }) => ({ ...rest, ...(key !== null && { key }) }));
+      return rows.map(({ key, madeBy, ...rest }) => ({
+        ...rest,
+        ...(key !== null && { key }),
+        ...(madeBy && { madeBy }),
+      }));
     },
 
     async remove(storeId, id) {

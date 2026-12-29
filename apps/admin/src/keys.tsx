@@ -1,18 +1,30 @@
 import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { type Author, nameOfAuthor } from "./authors.ts";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
+import type { Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
 
-interface ApiKey {
+export interface ApiKey {
   id: string;
   type: "public" | "secret";
   name: string;
   /** Absent for a secret key, except in the answer that makes it. */
   key?: string;
+  /** Absent when the server does not know it. */
+  madeBy?: Author;
 }
 
-export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwner: boolean }) {
-  const [keys, setKeys] = useState<ApiKey[]>([]);
+interface ApiKeysProps {
+  callServer: CallServer;
+  isOwner: boolean;
+  people: Person[] | undefined;
+  keys: ApiKey[];
+  /** Reads the keys again. */
+  readKeys: () => Promise<ApiKey[]>;
+}
+
+export function ApiKeys({ callServer, isOwner, people, keys, readKeys }: ApiKeysProps) {
   const [error, setError] = useState<string>();
   const [newSecret, setNewSecret] = useState<ApiKey>();
   /** The key that the merchant wants to delete. The second click deletes it. */
@@ -21,11 +33,8 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    callServer<{ keys: ApiKey[] }>("GET", "/v1/keys").then(
-      ({ keys }) => setKeys(keys),
-      (error: Error) => setError(error.message),
-    );
-  }, [callServer]);
+    readKeys().catch((error: Error) => setError(error.message));
+  }, [readKeys]);
 
   async function run(work: () => Promise<void>) {
     if (isBusy) return;
@@ -42,10 +51,9 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
       const data = Object.fromEntries(new FormData(form));
       const created = await callServer<ApiKey>("POST", "/v1/keys", data);
       form.reset();
-      const { key: _, ...withoutKey } = created;
-      const isSecret = created.type === "secret";
-      setKeys((keys) => [...keys, isSecret ? withoutKey : created]);
-      if (isSecret) setNewSecret(created);
+      // First, because only this answer has the secret key.
+      if (created.type === "secret") setNewSecret(created);
+      await readKeys();
     });
   }
 
@@ -55,7 +63,7 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
     run(async () => {
       await callServer("DELETE", `/v1/keys/${id}`);
       // A person who had the key can have made more keys, and the merchant must see them.
-      setKeys((await callServer<{ keys: ApiKey[] }>("GET", "/v1/keys")).keys);
+      await readKeys();
       // The button with the focus goes away.
       heading.current?.focus();
     });
@@ -71,6 +79,9 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
         {keys.map((key) => (
           <li key={key.id}>
             {key.name} ({key.type}) {key.key && <code>{key.key}</code>}{" "}
+            {key.madeBy && (
+              <span className="detail">made by {nameOfAuthor(key.madeBy, people, keys)}</span>
+            )}{" "}
             {isOwner && (
               <button
                 type="button"

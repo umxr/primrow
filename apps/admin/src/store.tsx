@@ -3,7 +3,7 @@ import { useFilters } from "./filters.ts";
 import { Filters } from "./filters-page.tsx";
 import { HelpLink } from "./help.tsx";
 import { History } from "./history.tsx";
-import { ApiKeys } from "./keys.tsx";
+import { type ApiKey, ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
 import { People, type Person, type Role } from "./people.tsx";
 import { Reports } from "./reports.tsx";
@@ -62,6 +62,7 @@ interface StoreProps {
 export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps) {
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
+  const [keys, setKeys] = useState<ApiKey[]>([]);
   const [error, setError] = useState<string>();
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
@@ -75,6 +76,12 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   useEffect(() => {
     readPeople().catch((error: Error) => setError(error.message));
   }, [readPeople]);
+
+  const readKeys = useCallback(async () => {
+    const { keys } = await callServer<{ keys: ApiKey[] }>("GET", "/v1/keys");
+    setKeys(keys);
+    return keys;
+  }, [callServer]);
 
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
@@ -135,11 +142,14 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
       {view === "people" && (
         <>
           {people ? (
-            <People {...{ callServer, people, isOwner, hasSignIn }} onChange={readPeople} />
+            <People
+              {...{ callServer, people, isOwner, hasSignIn, readKeys }}
+              onChange={readPeople}
+            />
           ) : (
             !error && <p>Reading the people…</p>
           )}
-          <ApiKeys {...{ callServer, isOwner }} />
+          <ApiKeys {...{ callServer, isOwner, people, keys, readKeys }} />
         </>
       )}
     </>

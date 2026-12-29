@@ -1104,6 +1104,7 @@ export interface paths {
                             id: string;
                             /** @description Only the answer to a new key contains a secret key */
                             key: string;
+                            madeBy?: components["schemas"]["RuleAuthor"] & unknown;
                             name: string;
                             /**
                              * @description A public key can only search. A secret key can also change the keys
@@ -3281,6 +3282,7 @@ export interface components {
             id: string;
             /** @description Only the answer to a new key contains a secret key */
             key?: string;
+            madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             name: string;
             /**
              * @description A public key can only search. A secret key can also change the keys
