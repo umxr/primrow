@@ -146,7 +146,7 @@ A merchant who still uses Primrow opens the app, and this stops the deletion. Yo
 
 ### Delete the store of a merchant who left
 
-Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
+Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. It is 14 days if the merchant also opened [a different app of yours](shopify.md#when-a-store-leaves) and Shopify gave no answer. The log has the correct time. The server keeps a store that has access to Shopify, also after this command.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
@@ -225,7 +225,7 @@ These stores are good: a new store whose first import runs, a store without the 
 
 **When a store lost its app,** use this command together with the log:
 
-- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
+- `app removed`: the server deletes the store [7 days after the uninstall, or 14 days in one case](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
 - `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:

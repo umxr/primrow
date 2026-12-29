@@ -82,7 +82,7 @@ interface Row {
 }
 
 /**
- * The server deletes a store 7 days after the uninstall of its last app. Without access and without a
+ * The server deletes a store some days after the uninstall of its last app. Without access and without a
  * known uninstall, it keeps the store, and the operator must decide.
  *
  * The age of a change starts at `unread_since`. It is in the future for a large collection that waits
