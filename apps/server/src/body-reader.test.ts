@@ -110,6 +110,31 @@ it("keeps the older body of a usual owner when many others use less", async () =
   expect(await large[0]?.close()).toBe("total");
 });
 
+it("drops as many bodies as a large one needs", async () => {
+  const together = createBodyReader({ total: 100 * KB, perOwner: 100 * KB });
+  const held = [];
+  for (let id = 0; id < 8; id++) held.push(await arrive(together, `held ${id}`, { size: 11 * KB }));
+  await complete(await arrive(together, "large", { size: 45 * KB }));
+  for (const body of held.slice(0, 3)) expect(await body.close()).toBe("total");
+  for (const body of held.slice(3)) await complete(body);
+
+  const alone = createBodyReader({ total: 1000 * KB, perOwner: 50 * KB });
+  const own = [];
+  for (let count = 0; count < 4; count++) own.push(await arrive(alone, "a", { size: 11 * KB }));
+  await complete(await arrive(alone, "a", { size: 39 * KB }));
+  for (const body of own.slice(0, 3)) expect(await body.close()).toBe("perOwner");
+  for (const body of own.slice(3)) await complete(body);
+});
+
+it("finds the owners with the most memory in each sequence of their start", async () => {
+  const bodies = createBodyReader({ total: 90 * KB, perOwner: 90 * KB });
+  for (const owner of ["a", "b"]) await complete(await arrive(bodies, owner, { size: 20 * KB }));
+  const small = await arrive(bodies, "small", { size: 11 * KB });
+  const large = await arrive(bodies, "large", { size: 45 * KB });
+  await complete(small);
+  expect(await large.close()).toBe("total");
+});
+
 it("stays below the limit when the owner with the most memory has only complete bodies", async () => {
   const bodies = createBodyReader({ total: 50 * KB, perOwner: 50 * KB });
   const large = await complete(await arrive(bodies, "a", { size: 40 * KB }));
