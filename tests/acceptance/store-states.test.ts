@@ -6,6 +6,7 @@ import { startOpenSearch, type TestEngine } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import type { SearchDriver, SearchTools } from "./search-driver.ts";
+import type { TimeDriver } from "./shopify-collections.test.ts";
 import type { ShopifyDriver } from "./shopify-import.test.ts";
 import { type FalseShop, type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 import type { TestStore } from "./shopify-store.ts";
@@ -19,7 +20,7 @@ let shopify: FalseShopify;
 let server: PrimrowServer;
 let catalog: Catalog;
 let search: SearchTools;
-let driver: ShopifyDriver;
+let driver: ShopifyDriver & TimeDriver;
 
 async function load<T>(path: string): Promise<T> {
   const file = new URL(`../../packages/${path}/src/acceptance-driver.ts`, import.meta.url);
@@ -35,7 +36,7 @@ beforeAll(async () => {
   ]);
   server = await createPrimrowServer(database.url, shopify.url, engine.url);
   await server.start();
-  driver = await load<ShopifyDriver>("shopify");
+  driver = await load<ShopifyDriver & TimeDriver>("shopify");
   catalog = await (await load<CatalogDriver>("core")).open(database.url);
   search = await (await load<SearchDriver>("search")).open({
     database: database.url,
@@ -238,6 +239,31 @@ it("gives no alert for a store that is correct", { timeout: TEST_MS }, async () 
   }
   expect(await slow.isIn("running")(), "the first import still runs").toBe(true);
   slow.shop.isHeld = false;
+});
+
+it("asks the operator only about a store without access that the server does not delete", {
+  timeout: TEST_MS,
+}, async () => {
+  const [waiting, unknown] = [await installGoodShop(), await installGoodShop()];
+  for (const { domain } of [waiting, unknown]) {
+    expect((await server.uninstall(domain)).status).toBe(200);
+  }
+  await driver.passTime(database.url, waiting.domain, 6 * 24 * 60);
+  // After a restore, the server does not know if this merchant came back. scripts/server.sh does this.
+  await database.run(
+    `update shopify_installation set opened_at = now() where shop = '${unknown.domain}'`,
+  );
+  expect(await lineOf(waiting.id), "its deletion is in one day").toMatch(/^good .*app removed/);
+  expect(await lineOf(unknown.id)).toMatch(/^problem .*no access/);
+  const { output } = await server.listStores();
+  const [, steps = ""] = output.split(`${unknown.id}: `);
+  expect(steps.split("\n")[1]).toMatch(/First step: .*open the app.* delete/);
+
+  // An older version of the server saved an uninstall without its time.
+  await database.run(
+    `update shopify_installation set opened_at = null, removed_at = null where shop = '${unknown.domain}'`,
+  );
+  expect(await lineOf(unknown.id)).toMatch(/^problem .*no access/);
 });
 
 it("finds a store whose changes do not arrive", { timeout: TEST_MS }, async () => {
