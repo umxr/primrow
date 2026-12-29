@@ -299,14 +299,18 @@ it("limits the requests of each key", { timeout: TEST_MS }, async () => {
   const quiet = await installShop([{ id: 1, title: "Tea" }]);
   await sleep(3000);
   const responses: Response[] = [];
+  const start = performance.now();
   // Not all at the same moment, because macOS resets new connections when more than 128 wait.
   for (let wave = 0; wave < 10; wave++) {
     const requests = Array.from({ length: 100 }, () => busy.read({ q: "tea" }));
     responses.push(...(await Promise.all(requests)));
   }
+  const seconds = (performance.now() - start) / 1000;
   const refused = responses.filter(({ status }) => status === 429);
   expect(new Set(responses.map(({ status }) => status))).toEqual(new Set([200, 429]));
-  expect(refused.length).toBeGreaterThan(100);
+  expect(refused.length).toBeGreaterThan(0);
+  // 200 at once, and 100 each second. A slow computer thus refuses only some of them.
+  expect(responses.length - refused.length).toBeLessThanOrEqual(200 + 100 * seconds);
   const wait = Number(refused[0]?.headers.get("retry-after"));
   expect(wait).toBeGreaterThan(0);
   expect((await quiet.read({ q: "tea" })).status).toBe(200);
