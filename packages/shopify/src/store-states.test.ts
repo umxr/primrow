@@ -56,6 +56,11 @@ async function stateOf({ import: job, installations = [{}], change }: Facts) {
   return { ...state, problem: state?.problem?.code };
 }
 const ago = (time: string) => `now() - interval '${time}'`;
+/** The merchant changed it 5 hours ago. A large one is due only at its turn. */
+const collection = ({ unread_since = "now()", ...change }: Record<string, string>) => ({
+  ...{ item_id: `'${COLLECTION}'`, marked_at: ago("5 hours"), due_at: unread_since },
+  ...{ unread_since, ...change },
+});
 const running = `'{"step": "products"}'`;
 const failed = (reason: string) => ({ state: `'{"step": "failed", "reason": "${reason}"}'` });
 
@@ -130,29 +135,26 @@ it.each<[string, Facts, string | undefined]>([
   ],
   [
     "a large collection that waits for its turn",
-    {
-      change: {
-        ...{ item_id: `'${COLLECTION}'`, marked_at: ago("5 hours") },
-        due_at: "now() + interval '1 hour'",
-      },
-    },
+    { change: collection({ unread_since: "now() + interval '1 hour'" }) },
     undefined,
   ],
   [
     "a large collection whose turn came",
-    {
-      change: {
-        ...{ item_id: `'${COLLECTION}'`, marked_at: ago("5 hours"), due_at: ago("50 minutes") },
-      },
-    },
+    { change: collection({ unread_since: ago("50 minutes") }) },
     undefined,
   ],
   [
     "a large collection that is late",
+    { change: collection({ unread_since: ago("70 minutes") }) },
+    "changes_late",
+  ],
+  [
+    "a collection that changes and that Shopify refuses again and again",
     {
-      change: {
-        ...{ item_id: `'${COLLECTION}'`, marked_at: ago("5 hours"), due_at: ago("70 minutes") },
-      },
+      change: collection({
+        ...{ unread_since: ago("70 minutes"), marked_at: ago("5 minutes") },
+        due_at: "now() + interval '4 minutes'",
+      }),
     },
     "changes_late",
   ],
@@ -186,10 +188,7 @@ it.each<[string, Facts, string | undefined]>([
 });
 
 it("gives the ages in seconds, and no age for work that waits on purpose", async () => {
-  const queued = {
-    ...{ item_id: `'${COLLECTION}'`, marked_at: ago("5 hours") },
-    due_at: "now() + interval '1 hour'",
-  };
+  const queued = collection({ unread_since: "now() + interval '1 hour'" });
   expect(await stateOf({ change: queued })).toMatchObject({ import: "done", oldestChange: null });
   const state = await stateOf({
     import: { compared_at: ago("120 seconds") },

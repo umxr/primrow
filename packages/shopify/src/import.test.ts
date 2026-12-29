@@ -207,12 +207,14 @@ it("reads all changes from before its start, and counts as a comparison", async 
   const { domain, shop } = addShop(newStore({ products: [{ id: 1, title: "Good" }] }));
   await openApp(domain);
   await waitForEnd(domain);
-  // The server stopped to try the first product. The second one gets webhooks all the time.
+  // The server stopped to try the first product. The second one gets webhooks all the time. The turn of
+  // the collection came during the import, and the server stopped to try it too.
   await pool.query(
     `insert into shopify_change (shop, item_id, unread_since, marked_at, due_at, attempts) values
        ($1, $2, now() - interval '3 hours', now() - interval '3 hours', null, 12),
-       ($1, $3, now() - interval '3 hours', now() + interval '1 hour', now() + interval '1 day', 0)`,
-    [domain, gid("Product", 8), gid("Product", 9)],
+       ($1, $3, now() - interval '3 hours', now() + interval '1 hour', now() + interval '1 day', 0),
+       ($1, $4, now() + interval '1 hour', now() - interval '3 hours', null, 12)`,
+    [domain, gid("Product", 8), gid("Product", 9), gid("Collection", 8)],
   );
   await pool.query(
     `update shopify_import set next_import_at = now(), compared_at = now() - interval '5 hours'
@@ -225,6 +227,11 @@ it("reads all changes from before its start, and counts as a comparison", async 
   const state = states.find((each) => each.domain === domain);
   expect(state?.oldestChange).toBeLessThan(60);
   expect(state?.lastComparison).toBeLessThan(60);
+  const { rows } = await pool.query(
+    "select item_id as id from shopify_change where shop = $1 and unread_since is not null",
+    [domain],
+  );
+  expect(rows, "only the change from after the start").toEqual([{ id: gid("Product", 9) }]);
 }, 30_000);
 
 it("starts one import when more than 1000 changes wait, and forgets those changes", async () => {

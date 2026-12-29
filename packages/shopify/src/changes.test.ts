@@ -328,12 +328,12 @@ it("tries again after an error, but not without an end", async () => {
   await waitUntil(async () => (await shop.titleOf()) === "Lamp");
 }, 20_000);
 
-/** Makes the changes of a shop older, as if each one came some minutes earlier. */
+/** Makes the changes of a shop older, as if all their times were some minutes earlier. */
 const passTime = ({ domain }: TestShop, minutes: number) =>
   pool.query(
     `update shopify_change set unread_since = unread_since - $2 * interval '1 minute',
        marked_at = marked_at - $2 * interval '1 minute',
-       due_at = least(due_at, clock_timestamp())
+       due_at = due_at - $2 * interval '1 minute'
      where shop = $1`,
     [domain, minutes],
   );
@@ -367,6 +367,41 @@ it("finds a busy product that nobody can read, and no other busy product", async
   await waitUntil(bad.areAllDone);
   expect(await stateOf(bad)).toMatchObject({ oldestChange: null });
 }, 30_000);
+
+it("finds a busy collection that nobody can read", async () => {
+  const shop = await new TestShop().install();
+  shop.answer = () => Promise.reject(new ShopifyError("Shopify refused a query with 500", 500));
+  startServer([shop]);
+  // A change of one of its products also changes the collection.
+  for (let webhook = 0; webhook < 3; webhook++) {
+    const { length } = shop.reads;
+    await shop.mark(1, "collections/update");
+    await waitUntil(() => shop.reads.length > length);
+    await passTime(shop, 32);
+  }
+  expect(await stateOf(shop)).toMatchObject({ problem: { code: "changes_late" } });
+  expect((await stateOf(shop))?.oldestChange).toBeCloseTo(96 * 60, -2);
+}, 30_000);
+
+it("starts the age of a large collection at its turn, or at a webhook before it", async () => {
+  const [queued, changed] = await Promise.all([new TestShop().install(), new TestShop().install()]);
+  for (const shop of [queued, changed]) {
+    // 10,000 pages need 3 hours and 48 minutes.
+    await markCollections(shop, { 1: 10_000 }, new Date());
+    await passTime(shop, 200);
+    // The next comparison finds the same change.
+    await markCollections(shop, { 1: 10_000 }, new Date());
+    expect(await stateOf(shop), "it waits on purpose").toMatchObject({ oldestChange: null });
+  }
+  await passTime(queued, 78);
+  expect((await stateOf(queued))?.problem, "50 minutes after its turn").toBeUndefined();
+  await passTime(queued, 20);
+  expect(await stateOf(queued)).toMatchObject({ problem: { code: "changes_late" } });
+
+  await changed.mark(1, "collections/update");
+  await passTime(changed, 10);
+  expect((await stateOf(changed))?.oldestChange).toBeCloseTo(10 * 60, -2);
+});
 
 it("starts the age at a webhook that arrives during the read before it", async () => {
   const shop = await new TestShop().install();
