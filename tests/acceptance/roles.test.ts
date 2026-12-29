@@ -340,70 +340,15 @@ it("shows the people to no API key", async () => {
 it("tells who made each key, also after a person lost the role", async () => {
   const { send, people, setRole } = await shopWithRoles();
   expect((await setRole(OWNER, "Eda", "owner")).status).toBe(200);
-  const create = async (name: string, by: (body: object) => Promise<Response>) => {
-    const response = await by({ type: "secret", name });
-    expect(response.status).toBe(201);
-    return (await response.json()) as { id: string; key: string; madeBy: object };
-  };
-  const first = await create("First", (body) => send(EDA, "POST", "/v1/keys", body));
-  const second = await create("Second", (body) =>
-    fetch(`${server.url}/v1/keys`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${first.key}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  );
+  const made = await send(EDA, "POST", "/v1/keys", { type: "secret", name: "First" });
+  expect(made.status).toBe(201);
   expect((await setRole(OWNER, "Eda", "viewer")).status).toBe(200);
   const eda = (await people(OWNER)).find(({ name }) => name === "Eda Example")?.id;
-  const makers = [
-    { type: "person", id: eda },
-    { type: "key", id: first.id },
-  ];
-  expect([first.madeBy, second.madeBy]).toEqual(makers);
-  const { keys } = (await (await send(VIC, "GET", "/v1/keys")).json()) as {
-    keys: { name: string; madeBy: object }[];
-  };
-  expect(keys.map(({ name, madeBy }) => [name, madeBy])).toEqual([
-    ["First", makers[0]],
-    ["Second", makers[1]],
-  ]);
-});
-
-it("keeps the person at the start of a chain of keys, also after a key of the chain is gone", async () => {
-  const { send, people, setRole } = await shopWithRoles();
-  expect((await setRole(OWNER, "Eda", "owner")).status).toBe(200);
-  const eda = (await people(OWNER)).find(({ name }) => name === "Eda Example")?.id;
-  type MadeKey = { id: string; key: string; name: string; madeBy: object; personId?: string };
-  const withKey = (secret: string, method: string, body?: object) =>
-    fetch(`${server.url}/v1/keys`, {
-      method,
-      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-      ...(body && { body: JSON.stringify(body) }),
-    });
-  const first = (await (
-    await send(EDA, "POST", "/v1/keys", { type: "secret", name: "First" })
-  ).json()) as MadeKey;
-  const chain = [first];
-  for (const name of ["Second", "Third"]) {
-    const response = await withKey(chain.at(-1)?.key ?? "", "POST", { type: "secret", name });
-    expect(response.status).toBe(201);
-    chain.push((await response.json()) as MadeKey);
-  }
-  const [, second, third] = chain;
-  expect(chain.map(({ personId }) => personId)).toEqual([eda, eda, eda]);
-
-  for (const key of [second, first]) {
-    expect((await send(OWNER, "DELETE", `/v1/keys/${key?.id}`)).status).toBe(204);
-  }
-  const answers = [await send(VIC, "GET", "/v1/keys"), await withKey(third?.key ?? "", "GET")];
-  for (const answer of answers) {
-    const text = await answer.text();
-    const { keys } = JSON.parse(text) as { keys: MadeKey[] };
-    expect(keys).toMatchObject([
-      { name: "Third", madeBy: { type: "key", id: second?.id }, personId: eda },
-    ]);
-    expect(text, "only the ID of the person").not.toMatch(/Eda|example\.com/);
-  }
+  const madeBy = { type: "person", id: eda };
+  expect(await made.json()).toMatchObject({ madeBy });
+  const text = await (await send(VIC, "GET", "/v1/keys")).text();
+  expect(JSON.parse(text)).toMatchObject({ keys: [{ name: "First", madeBy }] });
+  expect(text, "only the ID of the person").not.toMatch(/Eda|example\.com/);
 });
 
 it("stops a request that a server started before the owner deleted its key", async () => {

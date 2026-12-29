@@ -1,6 +1,4 @@
 // UMA-333: a storefront searches with a public key, and only a secret key can change something.
-import { once } from "node:events";
-import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "./opensearch.ts";
@@ -227,15 +225,25 @@ it("lets only the owner of a store change its keys", { timeout: TEST_MS }, async
   expect((await first.search({ q: "cup" })).products[0]?.title).toBe("Red cup");
   expect((await second.search({ q: "cup" })).products[0]?.title).toBe("Blue cup");
   const theirs = await second.createKey("public");
-  const remove = (key: string, id: string) => withKey(key, `/v1/keys/${id}`, { method: "DELETE" });
-  expect((await remove(secret.key, theirs.id)).status).toBe(404);
-  expect((await remove(secret.key, "not-an-id")).status).toBe(404);
+  const removeAsMerchant = (id: string) =>
+    server.asMerchant(first.domain, `/v1/keys/${id}`, { method: "DELETE" });
+  expect((await removeAsMerchant(theirs.id)).status).toBe(404);
+  expect((await removeAsMerchant("not-an-id")).status).toBe(404);
 
-  // A public key is in the source of a page, so all people have it.
-  const body = JSON.stringify({ type: "secret", name: "Attack" });
-  expect((await withKey(first.key, "/v1/keys", { method: "POST", body })).status).toBe(403);
+  // A public key is in the source of a page, so all people have it. A person who left can still have
+  // a secret key. With it, they must not get more keys than the owner can delete.
+  const { id } = keys[0] as Key;
+  for (const { key } of [first, secret]) {
+    for (const type of ["public", "secret"]) {
+      const body = JSON.stringify({ type, name: "Attack" });
+      expect((await withKey(key, "/v1/keys", { method: "POST", body })).status).toBe(403);
+    }
+    for (const its of [id, secret.id]) {
+      expect((await withKey(key, `/v1/keys/${its}`, { method: "DELETE" })).status).toBe(403);
+    }
+  }
   expect((await withKey(first.key, "/v1/keys")).status).toBe(403);
-  expect((await remove(first.key, secret.id)).status).toBe(403);
+  expect(await list(secret.key)).toEqual(keys);
 
   // An address goes to logs and to the history of a browser.
   const inAddress = await first.read({ key: secret.key });
@@ -247,51 +255,18 @@ it("lets only the owner of a store change its keys", { timeout: TEST_MS }, async
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
   }
   expect((await fetch(`${server.url}/v1/keys`)).status).toBe(401);
-  const wrongKey = await withKey(secret.key, "/v1/keys", { method: "POST", body: "{}" });
+  const wrongKey = await server.asMerchant(first.domain, "/v1/keys", {
+    method: "POST",
+    body: "{}",
+  });
   expect(wrongKey.status).toBe(400);
 
-  const { id } = keys[0] as Key;
-  expect((await remove(secret.key, id)).status).toBe(204);
+  expect((await removeAsMerchant(id)).status).toBe(204);
   await expect
     .poll(async () => (await first.read()).status, { timeout: LIMIT_MS, interval: 200 })
     .toBe(401);
   expect((await second.read()).status).toBe(200);
   expect(server.log).not.toContain(secret.key);
-});
-
-it("makes no key for a deleted key that sent only a part of its request", {
-  timeout: TEST_MS,
-}, async () => {
-  const shop = await installShop([{ id: 1, title: "Tea" }]);
-  const secret = await shop.createKey("secret", "Stolen");
-  const body = JSON.stringify({ type: "secret", name: "Attack" });
-  const { hostname, port } = new URL(server.url);
-  const socket = connect(Number(port), hostname);
-  let answer = "";
-  socket.on("data", (data) => {
-    answer += data;
-  });
-  await once(socket, "connect");
-  const head = [
-    "POST /v1/keys HTTP/1.1",
-    `Host: ${hostname}`,
-    `Authorization: Bearer ${secret.key}`,
-    "Content-Type: application/json",
-    `Content-Length: ${body.length}`,
-    "Connection: close",
-  ];
-  socket.write(`${head.join("\r\n")}\r\n\r\n${body.slice(0, 5)}`);
-  await sleep(1000);
-  const path = `/v1/keys/${secret.id}`;
-  expect((await server.asMerchant(shop.domain, path, { method: "DELETE" })).status).toBe(204);
-  const end = once(socket, "close");
-  socket.write(body.slice(5));
-  await end;
-  expect(answer).toMatch(/^HTTP\/1\.1 401 /);
-  const { keys } = (await (await server.asMerchant(shop.domain, "/v1/keys")).json()) as {
-    keys: Key[];
-  };
-  expect(keys.map(({ name }) => name)).toEqual(["Storefront"]);
 });
 
 it("limits the requests of each key", { timeout: TEST_MS }, async () => {

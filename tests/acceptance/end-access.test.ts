@@ -132,7 +132,7 @@ it("ends the sessions and the secret keys with the uninstall, but not the search
   expect((await search(secret, other)).status).toBe(200);
   const key = { type: "secret", name: "Held" };
   const held = [
-    await server.hold("/v1/keys", "POST", key, { key: secret }),
+    await server.hold("/v1/filters", "PUT", { filters: [] }, { key: secret }),
     await server.hold("/v1/keys", "POST", key, { headers: { ...session, origin: PUBLIC_URL } }),
   ];
 
