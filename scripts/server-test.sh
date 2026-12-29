@@ -81,6 +81,19 @@ data() {
     --table='store*' --exclude-table=store_usage --table=market --table='product_p*' --table=product --table='variant*' \
     --table='collection*' --table=api_key --table=rule_version --table=migration primrow | sort | cksum
 }
+# Stops a service, and waits until the list of Docker tells it too. Before Docker 28.3, this list can be
+# late, and "docker compose up" then does not start the service again.
+halt() {
+  local running
+  docker compose stop --timeout 5 "$1" 2>/dev/null
+  for _ in $(seq 20); do
+    if running="$(docker compose ps --services --status running)" && ! grep -x "$1" <<<"$running" >/dev/null; then
+      return
+    fi
+    sleep 0.5
+  done
+  echo "Docker still lists $1 after its stop"
+}
 started() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q server)"; }
 copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
 count() { wc -l | tr -d ' '; }
@@ -159,7 +172,7 @@ if [ "$part" = data ]; then
   chmod +x "$place/bin/docker"
   expect "a copy that is not complete is an error" no "$(PATH="$place/bin:$PATH" yes_if scripts/server.sh copy)"
   expect "a copy that is not complete leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
-  docker compose stop --timeout 5 postgres 2>/dev/null
+  halt postgres
   expect "a copy fails when the database does not answer" no "$(yes_if scripts/server.sh copy)"
   expect "it leaves no file" "$copy" "$(find "$PRIMROW_COPIES" -type f 2>/dev/null)"
   docker compose up --detach --wait 2>/dev/null
@@ -167,7 +180,7 @@ if [ "$part" = data ]; then
   # The index of one store is damaged. The engine finds no place for this index, so it is also red.
   docker compose exec -T opensearch curl -s -XPUT 'http://127.0.0.1:9200/damaged?wait_for_active_shards=0&timeout=1s' \
     -H 'content-type: application/json' -d '{"settings":{"index.routing.allocation.require._name":"none"}}' >/dev/null
-  docker compose stop --timeout 5 opensearch 2>/dev/null
+  halt opensearch
   docker compose up --detach --wait --wait-timeout 60 2>/dev/null || true
   expect "one damaged index does not stop the search engine" healthy "$(docker compose ps opensearch --format '{{.Health}}')"
   expect "the other stores have their products" "$products_before" "$(products)"
@@ -205,7 +218,7 @@ if [ "$part" = data ]; then
   # earlier restore.
   docker compose run --no-deps --entrypoint true server 2>/dev/null
   sql "create database primrow_new"
-  docker compose stop --timeout 5 postgres 2>/dev/null
+  halt postgres
   scripts/server.sh restore "$copy"
   expect "the store has its data again" "$data_before" "$(data)"
   expect "the store finds the same products" "$products_before" "$(products)"
@@ -259,7 +272,7 @@ if [ "$part" = data ]; then
   for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2099-01-$day-030000.dump"; done
   made="$(scripts/server.sh copy | sed -n 's/^Saved //p')"
   expect "a new copy stays when the clock was wrong" yes "$(yes_if [ -s "$made" ])"
-  docker compose stop --timeout 5 postgres 2>/dev/null
+  halt postgres
   expect "the next copy fails without PostgreSQL" no "$(yes_if scripts/server.sh copy)"
   expect "the last correct copy stays" yes "$(yes_if [ -s "$made" ])"
   exit
@@ -272,11 +285,17 @@ echo "create table new_in_second (id int);" >"$migrations/9001_second.sql"
 edit "s/^volumes:/  extra:\\n    build: { dockerfile_inline: 'FROM node:24-slim' }\\n    command: sleep 1d\\n    init: true\\n\\nvolumes:/" compose.yaml
 second="$(publish second)"
 expect "the server has the first version" "$first" "$(version)"
-# This Docker writes which services run while the script saves the data. On GitHub, the list had the server
-# one time after its stop, so this waits a moment. A server that did not stop stays in the list.
+# This Docker writes which services run while the script saves the data. It asks for each container,
+# because the list of Docker can be late after a stop.
 real="$(command -v docker)"
-printf '#!/bin/sh\ncase "$*" in *pg_dump*) sleep 2; %s compose ps --services --status running >"%s" </dev/null ;; esac\nexec %s "$@"\n' \
-  "$real" "$place/running" "$real" >"$place/bin/docker"
+cat >"$place/bin/docker" <<EOT
+#!/bin/sh
+case "\$*" in *pg_dump*)
+  $real inspect --format '{{.State.Running}} {{index .Config.Labels "com.docker.compose.service"}}' \
+    \$($real compose ps --all --quiet) </dev/null | sed -n 's/^true //p' | sort >"$place/running" ;;
+esac
+exec $real "\$@"
+EOT
 chmod +x "$place/bin/docker"
 # The tools of Shopify write into files of the clone.
 echo "own change" >>README.md
