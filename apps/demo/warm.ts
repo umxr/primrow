@@ -7,6 +7,8 @@ const FAST_MS = 300;
 const PAUSE_MS = 200;
 /** The searches of the start page: usual words, a typing error, a synonym and a description. */
 const TEXTS = ["coffee", "snowbord", "couch", "warm jacket"];
+/** A visitor writes the text first, and gets suggestions. The search page also counts the filters. */
+const QUERIES = { autocomplete: {}, search: { count: "store", limit: "24" } };
 
 const [address = ""] = process.argv.slice(2);
 const { VITE_PRIMROW_KEY: key = "", WARM_SECONDS = "60" } = process.env;
@@ -17,10 +19,10 @@ if (!URL.canParse(address) || !key.startsWith("pk_")) {
 const limitMs = Number(WARM_SECONDS) * 1000;
 
 /** A new store has no products in its index for some moments, and then has nothing to search. */
-async function isFast(path: string, q: string, signal: AbortSignal) {
+async function isFast(path: keyof typeof QUERIES, q: string, signal: AbortSignal) {
   const start = performance.now();
   try {
-    const query = new URLSearchParams({ key, q, locale: "en", country: "GB" });
+    const query = new URLSearchParams({ key, q, locale: "en", country: "GB", ...QUERIES[path] });
     const response = await fetch(`${address}/v1/${path}?${query}`, { signal });
     const { products = [] } = await response.json();
     return response.ok && products.length > 0 && performance.now() - start < FAST_MS;
@@ -32,8 +34,8 @@ async function isFast(path: string, q: string, signal: AbortSignal) {
 async function areAllFast(signal: AbortSignal) {
   let all = true;
   for (const q of TEXTS) {
-    // A visitor writes the text first, and gets suggestions.
-    for (const path of ["autocomplete", "search"]) all = (await isFast(path, q, signal)) && all;
+    for (const path of ["autocomplete", "search"] as const)
+      all = (await isFast(path, q, signal)) && all;
   }
   return all;
 }
