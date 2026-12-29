@@ -27,7 +27,20 @@ You get an email when the full AWS account costs more than 50 dollars in a month
 
 ## Release it
 
-1. Do the steps 1 and 3 of [the demo](../README.md#release-it), if you did not do them before. Then go to `infra/store`.
+You need the same tools and the same profile as [the demo](../README.md#release-it), but you do not need the demo.
+
+1. Get the newest version. The server runs the commit of your clone, so the commit must be on GitHub.
+
+   ```sh
+   git clone https://github.com/umxr/primrow.git ~/primrow-release &&
+     cd ~/primrow-release/infra/store
+   ```
+
+   If you have this clone from the demo, get the newest version there:
+
+   ```sh
+   cd ~/primrow-release/infra/store && git switch main && git pull
+   ```
 
 2. Give your settings. The domain must not be one that the demo uses.
 
@@ -42,11 +55,16 @@ You get an email when the full AWS account costs more than 50 dollars in a month
 
    `PRIMROW_DNS_ZONE` is the Route 53 zone of your domain in this account. If you have none, write `export PRIMROW_DNS_ZONE=`, and make the record that the output `dns_record` shows. `PRIMROW_MAIL_DOMAIN` is only for [the emails to sign in](#send-the-emails-to-sign-in). When you use them, always write their domain here, because an empty value removes them.
 
-3. Read the plan, then make the server.
+3. Make the place for the state. Leave this out if you released the demo in this account before.
 
    ```sh
-   terragrunt plan
-   terragrunt apply
+   terragrunt backend bootstrap
+   ```
+
+   Read the plan, then make the server.
+
+   ```sh
+   terragrunt plan && terragrunt apply
    ```
 
 4. Open the link in the email from AWS. Without this, you get no alerts.
@@ -57,12 +75,20 @@ You get an email when the full AWS account costs more than 50 dollars in a month
    sudo tail -n 5 /var/log/primrow.log
    ```
 
+   Look at the clock too. The answer must have the line `System clock synchronized: yes`, because Primrow compares its time with the time in the messages of Shopify.
+
+   ```sh
+   timedatectl
+   ```
+
 6. Connect [your Shopify app](../../docs/shopify.md#use-your-own-app). Write its settings into `/opt/primrow/.env`, and start Primrow again:
 
    ```sh
-   cd /opt/primrow
-   sudo nano .env
-   sudo docker compose up --detach --wait
+   sudo nano /opt/primrow/.env
+   ```
+
+   ```sh
+   cd /opt/primrow && sudo docker compose up --detach --wait
    ```
 
    Keep the `ENCRYPTION_KEY` in your password manager too. It is not in the copies, and without it each merchant must open the app again.
@@ -72,8 +98,8 @@ You get an email when the full AWS account costs more than 50 dollars in a month
 - If the folder `/opt/primrow` has a file `.env`, start Primrow again, and then send the first copy:
 
   ```sh
-  sudo /opt/primrow/infra/store/start.sh
-  sudo /opt/primrow/scripts/server.sh copy
+  sudo /opt/primrow/infra/store/start.sh &&
+    sudo /opt/primrow/scripts/server.sh copy
   ```
 
 - If not, the server has no data yet. Delete it in the Lightsail console, and run `terragrunt apply` again.
@@ -86,13 +112,15 @@ Do this on the server, and not with Terraform:
 sudo /opt/primrow/scripts/server.sh update
 ```
 
-[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
+[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. Then also delete `SMTP_URL`, `EMAIL_FROM`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from `/opt/primrow/.env`, and start Primrow again as in step 6. If not, Primrow offers a sign-in that sends no email. The sign-in with Google also needs the first two, and Primrow does not start when only they are absent. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
+
+**Do not change `PRIMROW_STORE_DOMAIN` alone.** Terraform changes the DNS record, but not the settings on the server, so the search stops. Write the new domain as `PRIMROW_DOMAIN` and in `PUBLIC_URL` into `/opt/primrow/.env`, and start Primrow again as in step 6. The themes of the merchants and your Shopify app also have the old address.
 
 **Keep the server up to date.** Ubuntu installs its security updates each day. It restarts the server at 04:00 (UTC) when an update needs it, and shoppers then get the products of Shopify for some minutes. The other parts need you, so do this each month, but not near 04:00:
 
 ```sh
-cd /opt/primrow
-sudo scripts/server.sh update &&
+cd /opt/primrow &&
+  sudo scripts/server.sh update &&
   sudo docker compose pull postgres &&
   sudo docker compose up --detach --wait &&
   sudo apt-get update &&
@@ -124,7 +152,7 @@ People who work outside of the Shopify admin [sign in with a link in an email](.
 
 1. Select a name that only Primrow uses, such as `mail.example.com`. Your other emails then do not change, because the rule against false senders (`_dmarc`) is only for this name.
 
-2. Do the release steps 1 and 2 again, with `export PRIMROW_MAIL_DOMAIN=mail.example.com`. Then run `terragrunt plan` and `terragrunt apply`. This makes the keys, the DNS records, and a user that can only send emails from this name. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself. If the zone already has a `_dmarc` record for this name, `terragrunt apply` stops. Delete that record first, or select a different name.
+2. Do the release steps 1 and 2 again, with `export PRIMROW_MAIL_DOMAIN=mail.example.com`. Then run `terragrunt plan && terragrunt apply`. This makes the keys, the DNS records, and a user that can only send emails from this name. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself. If the zone already has a `_dmarc` record for this name, `terragrunt apply` stops. Delete that record first, or select a different name.
 
 3. Wait some minutes, and look if AWS found the records:
 
@@ -182,10 +210,15 @@ An update stops the server while it copies and changes the database. In our test
 
 ## Go back to a copy
 
-The newest 14 copies are on the server in `/root/primrow-copies`:
+The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
 
 ```sh
 sudo ls /root/primrow-copies
+```
+
+Select one, and write its name into this command:
+
+```sh
 sudo /opt/primrow/scripts/server.sh restore /root/primrow-copies/2027-01-31-030000.dump
 ```
 
@@ -198,28 +231,32 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
 2. Get the newest version in your clone. An older version cannot use the data of a newer one, and `restore` then refuses it.
 
    ```sh
-   git switch main
-   git pull
+   cd ~/primrow-release/infra/store && git switch main && git pull
    ```
 
 3. Give all settings of step 2 of the release again, and run `terragrunt apply`. Wait until the log of the new server has the word `Sent`.
 
 4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
 
-5. On your computer, look at the copies. **The newest one is from the new server and is empty.** Select the newest one from before the loss, and make a link that operates for 10 minutes:
+5. On your computer, look at the copies. **The newest one is from the new server and is empty.** Select the newest one from before the loss, and use its name in the second command. It makes a link that operates for 10 minutes:
 
    ```sh
-   bucket="$(terragrunt output -raw copies)"
-   aws s3 ls "s3://$bucket/"
+   bucket="$(terragrunt output -raw copies)" && aws s3 ls "s3://$bucket/"
+   ```
+
+   ```sh
    aws s3 presign "s3://$bucket/2027-01-31-030000.dump" --region eu-west-2 --expires-in 600
    ```
 
 6. On the server, get the copy with the link, and go back to it. This also starts Primrow with the settings of step 4.
 
    ```sh
-   sudo sh -c "umask 077 && curl --fail --output /root/old.dump 'the link'"
-   sudo /opt/primrow/scripts/server.sh restore /root/old.dump
+   sudo sh -c "umask 077 && curl --fail --output /root/old.dump 'the link'" &&
+     sudo /opt/primrow/scripts/server.sh restore /root/old.dump &&
+     sudo rm /root/old.dump
    ```
+
+   The last line deletes the file, because it has data about persons and nothing else deletes it. If a command fails, the file stays: correct the cause, make a new link, and use all three lines again.
 
 AWS lists a copy for 30 days, and deletes it 30 days later. So data about a person stays in the copies for 60 days after you delete it in Primrow. In the second 30 days, and when a different file replaced a copy, you find it with `aws s3api list-object-versions --bucket "$bucket"`.
 

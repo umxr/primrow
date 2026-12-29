@@ -62,8 +62,8 @@ aws configure set credential_process "aws configure export-credentials --profile
 1. Get the version that you want to release. The server runs the commit of your clone, so the commit must be on GitHub.
 
    ```sh
-   git clone https://github.com/umxr/primrow.git ~/primrow-release
-   cd ~/primrow-release/infra/demo
+   git clone https://github.com/umxr/primrow.git ~/primrow-release &&
+     cd ~/primrow-release/infra/demo
    ```
 
 2. Give your settings. With a different account in the profile, each `terragrunt` command stops before it changes something.
@@ -87,8 +87,7 @@ aws configure set credential_process "aws configure export-credentials --profile
 4. Read the plan, then make the server.
 
    ```sh
-   terragrunt plan
-   terragrunt apply
+   terragrunt plan && terragrunt apply
    ```
 
 5. Without `PRIMROW_DNS_ZONE`, make the four DNS records that the output `dns_records` shows. Do not put a proxy or a CDN in front of them. If you do, all visitors share one limit.
@@ -105,7 +104,7 @@ Open the server in the Lightsail console, and select **Connect using SSH**. No o
 
 ## Release a new version
 
-Run `git pull` in your clone and give all settings of step 2 again. Without `PRIMROW_DNS_ZONE`, Terraform removes the DNS records that it made. Then run `terragrunt plan` and `terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
+Run `git pull` in your clone and give all settings of step 2 again. Without `PRIMROW_DNS_ZONE`, Terraform removes the DNS records that it made. Then run `terragrunt plan && terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
 
 ## Remove it
 
