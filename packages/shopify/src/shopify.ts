@@ -160,8 +160,8 @@ export interface OrderTracking {
   read(storeId: StoreId): Promise<PixelState>;
   /** Gives "off" when the merchant did not give the permission. */
   start(storeId: StoreId): Promise<PixelState>;
-  /** Also gives the permission back. */
-  stop(storeId: StoreId): Promise<void>;
+  /** Also gives the permission back. False when the server cannot use one app, which then still counts. */
+  stop(storeId: StoreId): Promise<boolean>;
 }
 
 /** Gives the API for the background work of one shop. The signal stops its requests. */
@@ -212,7 +212,12 @@ const notInFuture = (time: Date) =>
 /** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
 const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];
 
-class UnreadableTokensError extends Error {
+/** The server cannot use an app of a shop, and only a person can correct this. */
+class LostAppError extends Error {
+  override name = "LostAppError";
+}
+
+class UnreadableTokensError extends LostAppError {
   override name = "UnreadableTokensError";
 }
 
@@ -556,7 +561,9 @@ export function createShopify({
       if (isGood(current)) return open(current);
 
       const app = apps.find(({ clientId }) => clientId === installation.clientId);
-      if (!app) throw new Error(`The settings have no app registration ${installation.clientId}`);
+      if (!app) {
+        throw new LostAppError(`The settings have no app registration ${installation.clientId}`);
+      }
       const { refreshToken } = decrypt(installation, current);
       const requestedAt = new Date();
       try {
@@ -645,9 +652,17 @@ export function createShopify({
       return state;
     },
     async stop(storeId) {
+      let isComplete = true;
       for (const installation of await findInstallations(storeId)) {
-        await removePixel(askAs(installation));
+        try {
+          await removePixel(askAs(installation));
+        } catch (error) {
+          if (!(error instanceof LostAppError)) throw error;
+          isComplete = false;
+          log(`The pixel of an app of store ${storeId} stays: ${describeError(error)}`);
+        }
       }
+      return isComplete;
     },
   });
 
