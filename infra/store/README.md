@@ -210,7 +210,9 @@ An update stops the server while it copies and changes the database. In our test
 
 ## Space for the events
 
-This server keeps 20,000 events at most for each store and day, and not the usual 200,000, because its disk has only 80 GB. This is sufficient for a store with approximately 20,000 visits each day. A store that reaches the maximum on each day needs approximately 2 GB of the disk for usual events, together with the 14 copies. False events with the longest possible text need up to 30 GB.
+This server keeps 20,000 events at most for each store and day, and not the usual 200,000, because its disk has only 80 GB. This is sufficient for a store with approximately 20,000 visits each day. A store that reaches the maximum on each day needs approximately 2 GB of the disk for usual events, together with the 14 copies. False events with the longest possible text need up to 30 GB, and up to 50 GB after two years, because the server keeps the texts of the searches longer.
+
+One address can send only 5% of the number at once, thus 1,000 events, and the same part again during the next 24 hours. When many shoppers of one store share an address, for example in an office, the reports miss the events above it. No alert tells this.
 
 The number is for each store, so [calculate the space again](../../docs/self-hosting.md#limit-the-events-of-a-store) before you add a store. For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and start Primrow again as in the release step 6. The new number is for all stores of the server.
 
@@ -242,7 +244,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
 
 3. Give all settings of step 2 of the release again, and run `terragrunt apply`. Wait until the log of the new server has the word `Sent`.
 
-4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
+4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server, and also `MAX_EVENTS_PER_DAY` if you changed it. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
 
 5. On your computer, look at the copies. **The newest one is from the new server and is empty.** Select the newest one from before the loss, and use its name in the second command. It makes a link that operates for 10 minutes:
 
