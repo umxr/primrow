@@ -49,12 +49,19 @@ export async function shareOpenSearch(): Promise<Pick<TestEngine, "url">> {
   const name = `primrow-test-${run}`;
   // Docker accepts a name one time, so only the first test file starts the engine. The heap is
   // larger than in compose.yaml, because many test files use the engine at the same time.
-  await runEngine("1g", "--name", name).catch((error) => {
-    if (!String(error).includes("already in use")) throw error;
-  });
+  const start = () =>
+    runEngine("1g", "--name", name).catch((error) => {
+      // This can also be the port, which a different program got first.
+      if (!String(error).includes("already in use")) throw error;
+    });
+  await start();
   for (let tries = 0; ; tries++) {
-    // The container of a different test file can have a name before it has a port.
-    const address = await docker("port", name, "9200/tcp").catch(() => "");
+    // The container of a different test file can have a name before it has a port. It goes away
+    // when its start fails, and then the other test files must not wait for it.
+    const address = await docker("port", name, "9200/tcp").catch(async (error) => {
+      if (String(error).includes("No such container")) await start();
+      return "";
+    });
     if (address) {
       const url = `http://${address}`;
       await waitUntilReady(url);
