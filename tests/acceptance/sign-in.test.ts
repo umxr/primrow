@@ -636,6 +636,41 @@ describe("an invitation", () => {
     expect(server.log).not.toContain("@example.com");
   });
 
+  it("has 100 people before it at most, and a key has the same limit", async () => {
+    const { address, invite, find, inShopify } = await newShop();
+    const guest = address("guest");
+    expect((await invite(guest, "owner")).status).toBe(201);
+    const setCount = (count: number) =>
+      database.run(
+        `update person set invited_by = array(select gen_random_uuid() from generate_series(1, ${count}))
+         where email = '${guest}'`,
+      );
+    const cookie = await signIn(guest);
+    const store = (await readSession(cookie)).stores[0]?.id as string;
+    const post = (path: string, body: object) =>
+      send(path, { method: "POST", body, cookie, store });
+    await setCount(99);
+    const last = { email: address("last"), role: "viewer" };
+    expect((await post("/v1/people", last)).status).toBe(201);
+    expect((await find(last.email))?.invitedBy).toHaveLength(100);
+
+    await setCount(100);
+    const late = { email: address("late"), role: "viewer" };
+    const refused = await post("/v1/people", late);
+    expect(refused.status).toBe(409);
+    const { error } = (await refused.json()) as { error: string };
+    expect(error).toMatch(/owner who came from your e-commerce platform/);
+    expect(await find(late.email)).toBeUndefined();
+    expect((await invite(late.email, "viewer")).status).toBe(201);
+
+    expect((await post("/v1/keys", { type: "secret", name: "Server" })).status).toBe(201);
+    const { keys } = (await (await inShopify(OWNER, "GET", "/v1/keys")).json()) as {
+      keys: { invitedBy?: string[] }[];
+    };
+    expect(keys[0]?.invitedBy).toEqual((await find(guest))?.invitedBy);
+    expect(keys[0]?.invitedBy).toHaveLength(100);
+  });
+
   it("is only for an owner", async () => {
     const { address, open, inShopify, find, invite } = await newShop();
     expect(await open(EDA)).toBe(200);
