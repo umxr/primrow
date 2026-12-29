@@ -116,7 +116,8 @@ const MAX_BODY_BYTES = new Map([
   ["/v1/events", 50_000],
   // Enough for all rules of one list. The server activates them again for each request.
   ["/v1/preview/search", 200_000],
-  ["/v1/rules/draft", MAX_RULES_BYTES + MAX_FILTERS_BYTES],
+  // The page also sends the number of the draft, and a draft can have both limits.
+  ["/v1/rules/draft", MAX_RULES_BYTES + MAX_FILTERS_BYTES + 1000],
   ["/v1/rules/draft/check", MAX_RULES_BYTES],
 ]);
 /** The check of so many rules can need half a second, so a store has one such request at a time. */

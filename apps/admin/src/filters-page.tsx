@@ -387,8 +387,9 @@ export function Filters({ callServer, canEdit, onLost }: FiltersProps) {
     const isAdded = await changeFilters((all) =>
       all.some((filter) => filter.name === name) ? all : [...all, { name }],
     );
-    // The form with the focus goes away with the last filter.
-    if (isAdded && document.activeElement === document.body) {
+    // The form goes away with the last filter, and the focus with it.
+    const hasForm = heading.current?.parentElement?.querySelector(":scope > form");
+    if (isAdded && !hasForm && document.activeElement === document.body) {
       heading.current?.focus({ preventScroll: true });
     }
     return isAdded;
