@@ -597,53 +597,93 @@ describe("a product that moves into a collection without a webhook for the colle
     expect(pages, "the pages of the first collection").toBe(5);
   }, 60_000);
 
-  it("calculates the wait for many large collections, and does not mark a waiting one again", async () => {
-    const shop = await new TestShop().install();
+  /** Marks a move in collections with these numbers of pages, and gives the seconds before each read. */
+  async function markMoves(shop: TestShop, pages: number[]) {
     const updatedAt = new Date().toISOString();
-    const moved = [40, 1, 20, 10].map((pages, index) => ({
-      id: gid("Collection", index + 1),
+    const moved = pages.map((pages, index) => ({
+      id: gid("Collection", 1001 + index),
       updatedAt,
       pages,
     }));
-    const readWaits = async () => {
-      await markMoved(pool, shop.domain, moved);
-      const { rows } = await pool.query<{ wait: number; revision: string }>(
-        `select extract(epoch from due_at - marked_at)::float8 as wait, revision
-         from shopify_change where shop = $1 order by item_id`,
-        [shop.domain],
-      );
-      return rows;
-    };
-    const first = await readWaits();
-    // The three smaller ones have 31 pages, and 25 are free.
-    expect(first.map(({ wait }) => wait.toFixed(1).replace("-", ""))).toEqual([
-      "8.4",
-      "0.0",
-      "0.0",
-      "0.0",
-    ]);
-    expect(await readWaits()).toEqual(first);
-    await pool.query("update shopify_change set due_at = null, read_at = now() where shop = $1", [
+    await markMoved(pool, shop.domain, moved);
+    const { rows } = await pool.query<{ wait: number }>(
+      `select extract(epoch from due_at - now())::float8 as wait
+       from shopify_change where shop = $1 order by item_id`,
+      [shop.domain],
+    );
+    return rows.map(({ wait }) => Math.max(0, Math.round(wait)));
+  }
+  const endReads = (shop: TestShop) =>
+    pool.query("update shopify_change set due_at = null, read_at = now() where shop = $1", [
       shop.domain,
     ]);
-    // All of them together have 71 pages.
-    for (const { wait } of await readWaits()) expect(wait).toBeCloseTo(99.4, 0);
+
+  it("lets a collection wait only for itself and the smaller ones", async () => {
+    const shop = await new TestShop().install();
+    // Before the largest one, there are 31 pages, and 25 are free.
+    expect(await markMoves(shop, [40, 1, 20, 10])).toEqual([8, 0, 0, 0]);
+    await endReads(shop);
+    expect(await markMoves(shop, [40, 1, 20, 10])).toEqual([99, 1, 43, 15]);
   });
 
-  it("finds the move in a comparison, before a large collection that did not move", async () => {
-    const many = numbers(1000);
-    const shop = await installWith({ 1: many, 2: many }, 1);
-    setCollection(shop, 1, [...many, 1001]);
-    setCollection(shop, 2, many);
-    // All free pages of the comparison are in use.
-    await markCollections(shop, { 9: 1000 }, new Date());
-    await compareNow(shop);
-    const { rows } = await pool.query<{ id: string; isDue: boolean }>(
-      `select item_id as id, due_at <= now() as "isDue" from shopify_change
-       where shop = $1 and item_id = any($2) order by item_id`,
-      [shop.domain, [1, 2].map((id) => gid("Collection", id))],
+  it("does not let a small collection wait for large ones after its read", async () => {
+    const shop = await new TestShop().install();
+    const pages = [1, 100, 100, 100, 100, 100];
+    await markMoves(shop, pages);
+    await endReads(shop);
+    // On its own, the comparison needs 5 minutes, and more for the pages that are not free.
+    expect(await markMoves(shop, pages)).toEqual([1, 141, 281, 421, 561, 701]);
+  });
+
+  it("lets a collection of one page wait 5 minutes at most, as the comparison does", async () => {
+    const shop = await new TestShop().install();
+    const pages = numbers(400).map(() => 1);
+    expect(Math.max(...(await markMoves(shop, pages)))).toBeLessThanOrEqual(300);
+    await endReads(shop);
+    expect(Math.max(...(await markMoves(shop, pages)))).toBe(300);
+  });
+
+  it("makes a collection earlier that waits for a comparison, but not one after a failure", async () => {
+    const shop = await new TestShop().install();
+    expect(await markCollections(shop, { 1001: 1000, 1002: 1000 }, new Date())).toEqual({
+      1001: 1100,
+      1002: 2500,
+    });
+    expect(await markMoves(shop, [100, 100])).toEqual([0, 105]);
+    // The next questions find the same moves.
+    expect(await markMoves(shop, [100, 100])).toEqual([0, 105]);
+    await pool.query(
+      `update shopify_change set attempts = 8, due_at = now() + interval '250 seconds'
+       where shop = $1`,
+      [shop.domain],
     );
-    expect(rows[0]).toMatchObject({ id: gid("Collection", 1), isDue: true });
+    expect(await markMoves(shop, [100, 100])).toEqual([250, 250]);
+  });
+
+  it("finds the move in a comparison, before large collections that did not move", async () => {
+    const all = numbers(24_000);
+    const shop = await installWith({ 1: [1] }, 1);
+    // The comparison finds 388 pages. Only 214 are free, and the collection with the move is the last.
+    for (const id of [2, 3, 4]) setCollection(shop, id, all);
+    setCollection(shop, 1, numbers(25_000));
+    await compareNow(shop);
+    const { rows } = await pool.query<{ isDue: boolean }>(
+      `select due_at <= now() as "isDue" from shopify_change where shop = $1 and item_id = $2`,
+      [shop.domain, gid("Collection", 1)],
+    );
+    expect(rows).toEqual([{ isDue: true }]);
+  });
+
+  it("does not compare the numbers of products that Shopify does not count", async () => {
+    const shop = await installWith({ 1: numbers(26_000), 2: numbers(25_000) }, 1);
+    // For more than 25,000 products, Shopify always tells the same number.
+    setCollection(shop, 1, numbers(26_001));
+    setCollection(shop, 2, numbers(25_001));
+    startWatch([shop]);
+    await shop.mark(1);
+    await waitUntil(() => shop.reads.includes(gid("Collection", 2)));
+    await sleep(1000);
+    expect(shop.reads).not.toContain(gid("Collection", 1));
   });
 });
 
