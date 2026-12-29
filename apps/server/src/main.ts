@@ -18,6 +18,7 @@ import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import {
   createShopify,
   deleteRemovedStores,
+  hasLeft,
   migrations as shopifyMigrations,
 } from "@primrow/shopify";
 import type { PoolConfig } from "pg";
@@ -89,7 +90,7 @@ const webhooks = encryptionKey && createWebhooks(database, createVault(encryptio
 
 const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
-const signIn = createSignIn(database);
+const signIn = createSignIn(database, hasLeft);
 const events = createEvents(eventDatabase, config.MAX_EVENTS_PER_DAY);
 
 const app = createApp({
@@ -107,7 +108,7 @@ const app = createApp({
     engine: search,
     keys: {
       ...createKeys(database),
-      findOwner: createKeys(keyDatabase).findOwner,
+      findOwner: createKeys(keyDatabase, hasLeft).findOwner,
       // The searches must not wait for this one.
       markLive: createKeys(eventDatabase).markLive,
     },

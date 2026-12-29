@@ -19,6 +19,11 @@ export interface Person {
   signIn: boolean;
   /** An owner wrote the email address, and no platform knows the person yet. */
   isInvited: boolean;
+  /**
+   * The IDs of the people who led to the invitation. The last one invited this person, the one before
+   * invited that one, and so on. They can be gone now. Absent when the server knows no such person.
+   */
+  invitedBy?: string[];
 }
 
 /** A person who sends a request. An owner must permit each login outside of the platform. */
@@ -71,6 +76,8 @@ export interface People {
 }
 
 export const MAX_PEOPLE = 500;
+/** Each person and each key has a copy of these IDs, so the lists must stay small. */
+export const MAX_INVITERS = 100;
 
 export class NotOwnerError extends Error {
   override name = "NotOwnerError";
@@ -80,12 +87,17 @@ export class PeopleConflictError extends Error {
   override name = "PeopleConflictError";
 }
 
-type PersonRow = Omit<Person, "email"> & { email: string | null };
-const toPerson = ({ email, ...person }: PersonRow): Person => ({
+type PersonRow = Omit<Person, "email" | "invitedBy"> & {
+  email: string | null;
+  invitedBy: string[] | null;
+};
+const toPerson = ({ email, invitedBy, ...person }: PersonRow): Person => ({
   ...person,
   ...(email !== null && { email }),
+  ...(invitedBy && { invitedBy }),
 });
-const COLUMNS = 'person.id, name, email, role, signs_in as "signIn", is_invited as "isInvited"';
+const COLUMNS = `person.id, name, email, role, signs_in as "signIn", is_invited as "isInvited",
+  invited_by as "invitedBy"`;
 /**
  * Makes small letters of A to Z only. With other letters, the address of a different person could
  * look the same. In SQL, use `lower(email collate "C")`.
@@ -97,21 +109,22 @@ const isSameAddress = (one: string | null, other: string) =>
 
 /**
  * A person can hold a request until an owner takes the role or the login away. The lock makes such a
- * change wait for the end of this transaction.
+ * change wait for the end of this transaction. Gives the people who led to the invitation.
  */
 export async function requireOwner(
   client: PoolClient,
   storeId: StoreId,
   { id, isOutsidePlatform }: Login,
 ) {
-  const { rowCount } = await client.query(
-    `select from person
+  const { rows } = await client.query<Pick<PersonRow, "invitedBy">>(
+    `select invited_by as "invitedBy" from person
      where id = $2 and role = 'owner' and (signs_in or not $3)
        and organization_id = (select organization_id from store where id = $1)
      for share`,
     [storeId, id, isOutsidePlatform],
   );
-  if (rowCount === 0) throw new NotOwnerError("Only an owner can do this");
+  if (!rows[0]) throw new NotOwnerError("Only an owner can do this");
+  return rows[0];
 }
 
 export function createPeople(pool: Pool): People {
@@ -204,14 +217,23 @@ export function createPeople(pool: Pool): People {
         if (all.length >= MAX_PEOPLE) {
           throw new PeopleConflictError(`The list can have ${MAX_PEOPLE} people at most`);
         }
+        // An owner can remove these people later, so the new person has a copy of all IDs.
+        const before = all.find((each) => each.id === changedBy.id)?.invitedBy ?? [];
+        if (before.length >= MAX_INVITERS) {
+          throw new PeopleConflictError(
+            `You cannot invite a person, because ${MAX_INVITERS} people led to your own invitation. Ask an owner who came from your e-commerce platform to invite this person`,
+          );
+        }
         const id = randomUUID();
+        const invitedBy = [...before, changedBy.id];
         // The person has no name until a platform tells it.
         await client.query(
-          `insert into person (id, organization_id, name, email, role, signs_in, is_invited)
-           values ($1, $2, $3, $3, $4, true, true)`,
-          [id, organizationId, email, role],
+          `insert into person
+             (id, organization_id, name, email, role, signs_in, is_invited, invited_by)
+           values ($1, $2, $3, $3, $4, true, true, $5)`,
+          [id, organizationId, email, role, invitedBy],
         );
-        return { id, name: email, email, role, signIn: true, isInvited: true };
+        return { id, name: email, email, role, signIn: true, isInvited: true, invitedBy };
       }),
 
     change: (storeId, personId, changes, changedBy) =>

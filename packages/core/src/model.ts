@@ -2,6 +2,13 @@ declare const storeIdBrand: unique symbol;
 /** The brand prevents the use of an ID from a platform as the ID of a store. */
 export type StoreId = string & { readonly [storeIdBrand]: true };
 
+/**
+ * Gives SQL that is true or false for the store with this ID. The ID is the name of a column, such as
+ * "store.id". The core knows no platform, so a connector tells here what it knows about a store.
+ */
+export type StoreCondition = (storeId: string) => string;
+export const NOBODY_LEFT: StoreCondition = () => "false";
+
 export class UnknownStoreError extends Error {
   override name = "UnknownStoreError";
 }

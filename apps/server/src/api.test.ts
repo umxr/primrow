@@ -565,6 +565,37 @@ it("refuses a deleted secret key for the keys immediately, although it can searc
   expect(search.status, "from the cache").toBe(200);
 });
 
+it("refuses each use of a secret key after the merchant left, and gives a wrong key no hint", async () => {
+  let hasLeft = true;
+  const create = vi.fn<Keys["create"]>();
+  const findOwner: Keys["findOwner"] = async (key) => {
+    const owner = owners[key];
+    return owner && { ...owner, ...(hasLeft && owner.type === "secret" && { hasLeft }) };
+  };
+  const { app, read, post } = start({ findOwner, create });
+  const headers = { authorization: `Bearer ${secretKey}` };
+  const removed = { error: expect.stringMatching(/removed .*open Primrow/i) };
+  for (const answer of [
+    await app.request("/v1/keys", { headers }),
+    await app.request("/v1/search?market=uk&locale=en", { headers }),
+    await post(`{"type":"secret","name":"Attack"}`),
+  ]) {
+    expect([answer.status, await answer.json()]).toEqual([403, removed]);
+  }
+  expect(create).not.toHaveBeenCalled();
+  expect((await read()).status, "the shoppers").toBe(200);
+  const wrong = { authorization: `Bearer ${secretKey.slice(0, -1)}x` };
+  const refused = await app.request("/v1/keys", { headers: wrong });
+  expect([refused.status, await refused.json()]).toEqual([401, { error: "The key is not valid" }]);
+
+  // The cache still has the key from before the uninstall.
+  hasLeft = false;
+  const next = start({ findOwner, create });
+  expect((await next.app.request("/v1/keys", { headers })).status).toBe(200);
+  hasLeft = true;
+  expect((await next.app.request("/v1/keys", { headers })).status).toBe(403);
+});
+
 it("asks the client to try again when the database cannot read or change the keys", async () => {
   const fail = () => Promise.reject(Object.assign(new Error("private"), { code: "ECONNREFUSED" }));
   let isDown = false;

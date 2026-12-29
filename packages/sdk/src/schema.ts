@@ -208,7 +208,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -302,7 +302,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -399,7 +399,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -502,7 +502,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -797,7 +797,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -870,7 +870,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -971,7 +971,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1045,7 +1045,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1102,6 +1102,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             id: string;
+                            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
+                            invitedBy?: string[];
                             /** @description Only the answer to a new key contains a secret key */
                             key: string;
                             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
@@ -1134,7 +1136,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1237,7 +1239,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1315,7 +1317,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1393,7 +1395,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1479,7 +1481,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1629,7 +1631,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1763,7 +1765,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1887,7 +1889,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -1990,7 +1992,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2085,7 +2087,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2157,7 +2159,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2230,7 +2232,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2346,7 +2348,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2452,7 +2454,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2551,7 +2553,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2634,7 +2636,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2735,7 +2737,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -2977,7 +2979,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3054,7 +3056,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3128,7 +3130,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3231,7 +3233,7 @@ export interface paths {
                         "application/json": components["schemas"]["Failure"];
                     };
                 };
-                /** @description A public key cannot use this endpoint, or the role of the person does not permit it */
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3282,6 +3284,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             id: string;
+            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
+            invitedBy?: string[];
             /** @description Only the answer to a new key contains a secret key */
             key?: string;
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;

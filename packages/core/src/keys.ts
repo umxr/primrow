@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { type StoreId, UnknownStoreError } from "./model.ts";
+import { NOBODY_LEFT, type StoreCondition, type StoreId, UnknownStoreError } from "./model.ts";
 import { type Login, requireOwner } from "./people.ts";
 import type { Author } from "./rule-sets.ts";
 import { inTransaction } from "./transaction.ts";
@@ -23,6 +23,8 @@ export interface ApiKey {
    * Absent when the server does not know the person, who can be gone now.
    */
   personId?: string;
+  /** The people who led to the invitation of this person, as for the person. */
+  invitedBy?: string[];
 }
 
 export interface KeyOwner {
@@ -32,6 +34,8 @@ export interface KeyOwner {
   storeId: StoreId;
   /** True after the key gave products to a page that the shoppers see. */
   isLive: boolean;
+  /** Refuse the key, because its merchant left the platform. Only a secret key can have it. */
+  hasLeft?: true;
 }
 
 export interface Keys {
@@ -78,11 +82,12 @@ const hashOf = (key: string) => createHash("sha256").update(key).digest();
 interface KeyRow extends Pick<ApiKey, "id" | "type" | "name" | "createdAt"> {
   key: string | null;
   personId: string | null;
+  invitedBy: string[] | null;
   madeByKey: string | null;
 }
 const COLUMNS = `id, type, name, public_key as key, created_at as "createdAt",
-  person_id as "personId", made_by_key as "madeByKey"`;
-function toKey({ key, personId, madeByKey, ...rest }: KeyRow): ApiKey {
+  person_id as "personId", invited_by as "invitedBy", made_by_key as "madeByKey"`;
+function toKey({ key, personId, invitedBy, madeByKey, ...rest }: KeyRow): ApiKey {
   const madeBy: Author | undefined = madeByKey
     ? { type: "key", id: madeByKey }
     : personId
@@ -93,10 +98,12 @@ function toKey({ key, personId, madeByKey, ...rest }: KeyRow): ApiKey {
     ...(key !== null && { key }),
     ...(madeBy && { madeBy }),
     ...(personId !== null && { personId }),
+    ...(invitedBy && { invitedBy }),
   };
 }
 
-export function createKeys(pool: Pool): Keys {
+/** `hasLeft` tells which stores have no merchant now. */
+export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): Keys {
   return {
     create: (storeId, { type, name, madeBy }) =>
       inTransaction(pool, async (client) => {
@@ -107,34 +114,35 @@ export function createKeys(pool: Pool): Keys {
         ]);
         if (store.rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
         let personId: string | null = null;
+        let invitedBy: string[] | null = null;
         let madeByKey: string | null = null;
         if (madeBy && "person" in madeBy) {
-          await requireOwner(client, storeId, madeBy.person);
+          ({ invitedBy } = await requireOwner(client, storeId, madeBy.person));
           personId = madeBy.person.id;
         }
         if (madeBy && "key" in madeBy) {
           // A person can hold a request until the merchant deletes the key. The lock makes such a
           // deletion wait for this key.
-          const maker = await client.query<Pick<KeyRow, "personId">>(
-            `select person_id as "personId" from api_key
+          const maker = await client.query<Pick<KeyRow, "personId" | "invitedBy">>(
+            `select person_id as "personId", invited_by as "invitedBy" from api_key
              where store_id = $1 and id = $2 for key share`,
             [storeId, madeBy.key],
           );
           if (!maker.rows[0]) throw new UnknownKeyError(`Key ${madeBy.key} does not exist`);
           // The merchant can delete the maker later, so the new key has its own copy.
-          personId = maker.rows[0].personId;
+          ({ personId, invitedBy } = maker.rows[0]);
           madeByKey = madeBy.key;
         }
         const key = PREFIXES[type] + randomBytes(24).toString("base64url");
         const { rows } = await client.query<KeyRow>(
           `insert into api_key
-             (id, store_id, type, name, hash, public_key, person_id, made_by_key)
-           select $1, $2, $3, $4, $5, $6, $7, $8
+             (id, store_id, type, name, hash, public_key, person_id, invited_by, made_by_key)
+           select $1, $2, $3, $4, $5, $6, $7, $8, $9
            where (select count(*) from api_key where store_id = $2) < ${MAX_KEYS}
            returning ${COLUMNS}`,
           [
             ...[randomUUID(), storeId, type, name, hashOf(key), type === "public" ? key : null],
-            ...[personId, madeByKey],
+            ...[personId, invitedBy, madeByKey],
           ],
         );
         if (!rows[0]) throw new KeyLimitError(`A store can have ${MAX_KEYS} keys at most`);
@@ -159,12 +167,15 @@ export function createKeys(pool: Pool): Keys {
     },
 
     async findOwner(key) {
-      const { rows } = await pool.query<KeyOwner>(
-        `select id, type, store_id as "storeId", live_at is not null as "isLive"
+      const { rows } = await pool.query<Omit<KeyOwner, "hasLeft"> & { hasLeft: boolean }>(
+        `select id, type, store_id as "storeId", live_at is not null as "isLive",
+           case type when 'secret' then ${hasLeft("api_key.store_id")} else false end as "hasLeft"
          from api_key where hash = $1`,
         [hashOf(key)],
       );
-      return rows[0];
+      if (!rows[0]) return undefined;
+      const { hasLeft: isLeft, ...owner } = rows[0];
+      return { ...owner, ...(isLeft && { hasLeft: true }) };
     },
 
     async markLive(id) {

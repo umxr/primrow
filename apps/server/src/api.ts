@@ -69,6 +69,7 @@ import {
   isUnique,
   problemsOf,
   readJson,
+  refuseAfterRemoval,
   refuseTurn,
   wellFormed,
 } from "./http.ts";
@@ -139,7 +140,7 @@ export interface PersonLogin {
    * Gives undefined when the request does not contain a valid login of this type. Throws an
    * HTTPException when a different site sent the request.
    */
-  findPerson(c: Context): Promise<{ id: string; storeId: StoreId } | undefined>;
+  findPerson(c: Context): Promise<{ id: string; storeId: StoreId; hasLeft?: true } | undefined>;
 }
 
 export interface ApiDependencies {
@@ -592,6 +593,10 @@ const PersonAnswer = z
       description: "An owner invited the email address, and no platform knows the person yet",
     }),
     isYou: z.boolean().openapi({ description: "True for the person who asks" }),
+    invitedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to the invitation. The last one invited this person, the one before invited that one, and so on. The IDs stay after the removal of these people. Absent when nobody invited the person, and for an invitation from before the server recorded this",
+    }),
   })
   .openapi("Person");
 /** The largest number that the database accepts. */
@@ -682,6 +687,10 @@ const Key = z
       description:
         "The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person",
     }),
+    invitedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to the invitation of this person, as in the list of the people",
+    }),
   })
   .openapi("ApiKey");
 const toKeyAnswer = <T extends ApiKey>({ createdAt, ...key }: T) => ({
@@ -726,7 +735,7 @@ const refusals = {
   503: failure("The service is not available now. Wait for the seconds in Retry-After"),
 };
 const notPermitted = failure(
-  "A public key cannot use this endpoint, or the role of the person does not permit it",
+  "A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store",
 );
 
 function unavailable(c: Context) {
@@ -857,6 +866,7 @@ export function addApi(
         c.header("Retry-After", String(Math.ceil(waitS)));
         return c.json({ error: "Too many requests" }, 429);
       }
+      if (caller.hasLeft) return refuseAfterRemoval(c);
       if (!types.includes(caller.type)) {
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
@@ -871,17 +881,21 @@ export function addApi(
         }));
       if (body && "refusal" in body) return body.refusal;
       try {
-        // A client can hold the body until an owner deletes the key or changes the role, or until the
-        // person signs out. Thus the last check comes after the full body.
+        // A client can hold the body until an owner deletes the key or changes the role, until the
+        // person signs out, or until the merchant removes the app. Thus the last check comes after the
+        // full body.
         // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
         const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
         try {
-          if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
-            return c.json({ error: "The key is not valid" }, 401);
+          if (caller.type === "secret" && isPrivate) {
+            const now = await keys.findOwner(token);
+            if (!now) return c.json({ error: "The key is not valid" }, 401);
+            if (now.hasLeft) return refuseAfterRemoval(c);
           }
           if (caller.role && hasBody) {
             const now = await findCaller(c, token, types);
             if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
+            if (now.hasLeft) return refuseAfterRemoval(c);
             if (!hasRole(now.role, least)) return refuseRole(c, least);
           }
         } catch (error) {
@@ -2230,7 +2244,9 @@ export function addApi(
       responses: {
         201: { description: "The person", content: content(PersonAnswer) },
         400: failure("The request is not valid"),
-        409: failure("The address is already in the list, or the list is full"),
+        409: failure(
+          "The address is already in the list, the list is full, or too many people led to the invitation of the person who asks",
+        ),
         413: failure("The request is too large"),
         415: failure("The content type is not application/json"),
         ...peopleRefusals,

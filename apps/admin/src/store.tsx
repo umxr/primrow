@@ -5,7 +5,7 @@ import { HelpLink } from "./help.tsx";
 import { History } from "./history.tsx";
 import { type ApiKey, ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
-import { People, type Person, type Role } from "./people.tsx";
+import { type Message, People, type Person, type Role } from "./people.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import type { AskPermission } from "./theme-order.tsx";
@@ -68,6 +68,8 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   /** The number of the last request for the keys, and of the request that gave the present list. */
   const keyReads = useRef({ last: 0, used: 0 });
   const [error, setError] = useState<string>();
+  /** Not in the view, because the owner can open a different view before all is done. */
+  const [messages, setMessages] = useState<Message[]>([]);
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
 
@@ -109,6 +111,7 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
     remember(name);
     setView(name);
     setLost(undefined);
+    setMessages((all) => all.filter(({ limited }) => limited));
   }
   const nav = useRef<HTMLElement>(null);
   /** From a button outside of the views. The person then continues at the view. */
@@ -160,7 +163,7 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
         <>
           {people ? (
             <People
-              {...{ callServer, people, isOwner, hasSignIn, keys, readKeys }}
+              {...{ callServer, people, isOwner, hasSignIn, keys, readKeys, messages, setMessages }}
               onChange={readPeople}
             />
           ) : (

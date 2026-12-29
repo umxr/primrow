@@ -15,6 +15,8 @@ export interface ApiKey {
   madeBy?: Author;
   /** The person at the start of the keys that made this key. Absent when the server does not know it. */
   personId?: string;
+  /** The people who led to the invitation of this person. */
+  invitedBy?: string[];
 }
 
 interface ApiKeysProps {

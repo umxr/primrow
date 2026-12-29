@@ -46,6 +46,11 @@ export class ShopifyError extends Error {
     if (this.codes.length > 0) return this.codes.every((code) => TRANSIENT_CODES.includes(code));
     return this.status === undefined || this.status === 429 || this.status >= 500;
   }
+
+  /** Shopify gave an answer, and it is no. */
+  get isRefusal(): boolean {
+    return !this.isTransient && this.status !== undefined && this.status >= 400;
+  }
 }
 
 /** Sends a query to the Admin API of one shop. */

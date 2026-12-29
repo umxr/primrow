@@ -135,6 +135,12 @@ scripts/server.sh stores
 
 Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store. Shopify gives 30 days from the uninstall, so do not wait too long.
 
+**The access of the people and of the secret keys follows the copy.** For each store, there are three cases:
+
+- **The merchant left before the copy:** the access stays closed. If this merchant came back after the copy, they must open the app one time. Until then, all requests with a secret key get status 403.
+- **The merchant left after the copy:** the copy does not know it, so the sessions and the secret keys operate again. They stop when Shopify sends a message about the uninstall again. If no message comes, the store gets the state `no access`, because Shopify refuses its old tokens, but the access stays. Ask the merchant of each store with this state. If the merchant left, [use the command below](#delete-the-store-of-a-merchant-who-left) at once, because it also ends the access.
+- **The merchant still uses the app:** nothing changes.
+
 **In the first days after that, ask the merchant of each store that gets `app removed`** if they still use Primrow. The server then plans to delete the store after 7 days, and it can be wrong in two cases:
 
 - **The copy does not know an app.** The merchant changed to a second app of yours after the copy, and then removed the first one. The server knows only the first app, so it thinks that the merchant left. This can also occur later, until the merchant opens the second app one time.
@@ -170,7 +176,7 @@ docker compose exec postgres psql -U primrow -c "update shopify_installation set
 
 If the ID and the domain are not from the same store, the answer is `UPDATE 0`, and nothing changes. After that, look at the table again. The store must have `app removed`. If it does not, the server got new access at the same moment, so use the command again.
 
-**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use a command above. If you used one of the two commands above, the merchant must also open the app, because these commands deleted the access to Shopify. This is also necessary when a closed shop opens again.
+**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you delete the store with a command above. After an uninstall and after a command above, this does not give the access back to the people and the secret keys. For that, the merchant must open the app, and Shopify must confirm it. This is also necessary when a closed shop opens again.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = 'ID-OF-THE-STORE'"
@@ -241,7 +247,7 @@ These stores are good: a new store whose first import runs, a store without the 
 
 **When a store lost its app,** use this command together with the log:
 
-- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
+- `app removed`: the server deletes the store [7 days after the uninstall, or 14 days in one case](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
 - `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`. Shopify gives 30 days after the uninstall, so do not wait too long.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
