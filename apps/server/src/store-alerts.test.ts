@@ -129,6 +129,40 @@ it("remembers a problem while an import runs, so it does not start again after i
   expect(run(checks, running).news).toEqual(["25: Store a has a problem. changes_late."]);
 });
 
+it("does not add two short problems during an import, which hides neither of them", () => {
+  const INDEX = problem("index_late", { isDelay: true });
+  const between = (first: StoreProblem, second: StoreProblem) => [
+    ...every5(1, [store("a", [first], "running")], 5),
+    ...every5(22, [store("a", [], "running")], 10),
+    ...every5(1, [store("a", [second], "running")], 120),
+  ];
+  const damaged = problem("index_damaged", { isDelay: true });
+  const late = problem("import_late", { isDelay: true });
+  const stopped = problem("import_stopped");
+  for (const [first, second] of [
+    [INDEX, INDEX],
+    [INDEX, damaged],
+    [late, late],
+    [stopped, stopped],
+    [late, stopped],
+  ] as const) {
+    const { news } = run(between(first, second), running);
+    expect(news, `${first.code}, and then ${second.code}`).toEqual([]);
+  }
+
+  const long = every5(2, [store("a", [INDEX], "running")], 125);
+  expect(run([...between(INDEX, INDEX), ...long], running).news, "a long one").toEqual([
+    "125: Store a has a problem. index_late.",
+  ]);
+  // The import can hide the first problem, so the store can have one for all this time.
+  const hidden = [
+    ...every5(1, [store("a", [FAILED])], 5),
+    ...every5(2, [store("a", [], "running")], 10),
+    ...every5(1, [store("a", [INDEX], "running")], 20),
+  ];
+  expect(run(hidden, running).news).toEqual(["20: Store a has a problem. index_late."]);
+});
+
 it("tells a store that always has a problem, also when each check finds a different one", () => {
   const OTHER = problem("comparison_late", { isDelay: true });
   const inTurn = (count: number, from = 5) =>
