@@ -92,10 +92,10 @@ leave() {
     insert into shopify_installation (shop, client_id, scopes, scopes_at, confirmed_at, removed_at)
     values ('leaver.myshopify.com', 'app', '{}', now(), now() - interval '10 days', now() - interval '9 days')"
 }
-# Waits until the server that started now tells about the store, and counts the store.
+# Waits until the server that started now tells what it does with the store, and counts the store.
 leavers() {
   for _ in $(seq 60); do
-    if docker compose logs --since "$(started)" server | grep "$leaver" >/dev/null; then break; fi
+    if docker compose logs --since "$(started)" server | grep -E "$leaver (has no access|is deleted, 7)" >/dev/null; then break; fi
     sleep 1
   done
   sql "select count(*) from store where id = '$leaver'"
