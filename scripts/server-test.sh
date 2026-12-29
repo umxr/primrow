@@ -92,6 +92,8 @@ expect "the store has products" yes "$(yes_if [ -n "$products_before" ])"
 data_before="$(data)"
 
 if [ "$part" = data ]; then
+  expect "the operator sees that the store is good" "good" "$(scripts/server.sh stores | sed -n 2p | cut -d' ' -f1)"
+  expect "a check needs no AWS, and is silent without a problem" "" "$(scripts/server.sh watch 2>&1)"
   scripts/server.sh copy
   copy="$(copies)"
   expect "one command makes one copy" 1 "$(copies | count)"

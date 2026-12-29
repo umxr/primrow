@@ -8,7 +8,7 @@ import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { keepPixel } from "./pixel.ts";
-import { type Plan, readAll, readPlan } from "./plan.ts";
+import { ImportError, type Plan, readAll, readPlan } from "./plan.ts";
 import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
@@ -56,10 +56,19 @@ const COMPLETE = `
   set compare_since = greatest(started_at, $3::timestamptz - interval '5 minutes')
   where shop = $1 and run_id = $2 and next_attempt_at is null`;
 
-/** An import that is active uses the reads of the last day, and no import is active here. */
+/** For the operator. Shopify answered all requests of the comparison. */
+const SAVE_END = `
+  update shopify_import set compared_at = clock_timestamp()
+  where shop = $1 and run_id = $2 and next_attempt_at is null`;
+
+/**
+ * An import that is active uses the reads of the last day, and no import is active here. A change that
+ * the server gave up stays until a read or the next import, so that the operator learns about it.
+ */
 const FORGET_OLD_READS = `
   delete from shopify_change
-  where shop = $1 and due_at is null and coalesce(read_at, marked_at) < now() - interval '1 day'`;
+  where shop = $1 and due_at is null and unread_since is null
+    and coalesce(read_at, marked_at) < now() - interval '1 day'`;
 
 /** Without the quotes, Shopify reads only the hour of the time. */
 const changedSince = (type: string, since: Date, fields = "") => `query ($after: String) {
@@ -108,7 +117,11 @@ export async function runComparisons(
   async function compare({ since, startedAt, ...comparison }: Comparison) {
     const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
-    const present = await readPlan(graphql, () => {});
+    const present = await readPlan(graphql, () => {}).catch(async (error) => {
+      // Shopify answered, but the shop has settings with which Primrow cannot read more.
+      if (error instanceof ImportError) await pool.query(SAVE_END, [shop, runId]);
+      throw error;
+    });
     if (publicUrl) {
       // The comparison must also operate without the theme.
       const connection = { keys, storeId, url: publicUrl };
@@ -135,6 +148,7 @@ export async function runComparisons(
       await client.query(FORGET_OLD_READS, [shop]);
     });
     await comparePrices(graphql, pool, comparison, log);
+    await pool.query(SAVE_END, [shop, runId]);
   }
 
   let active = 0;

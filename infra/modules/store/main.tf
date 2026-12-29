@@ -17,10 +17,12 @@ resource "aws_lightsail_instance" "server" {
   user_data = templatefile("${path.module}/../server/start.sh.tftpl", {
     commit = var.commit
     start = templatefile("${path.module}/start.sh.tftpl", {
-      domain      = var.domain
-      copies_url  = "https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/"
-      copies_key  = "${aws_iam_access_key.server.id}:${aws_iam_access_key.server.secret}"
-      metrics_url = "https://monitoring.${local.alerts_region}.amazonaws.com/"
+      domain       = var.domain
+      copies_url   = "https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/"
+      copies_key   = "${aws_iam_access_key.server.id}:${aws_iam_access_key.server.secret}"
+      metrics_url  = "https://monitoring.${local.alerts_region}.amazonaws.com/"
+      alerts_url   = "https://sns.${local.alerts_region}.amazonaws.com/"
+      alerts_topic = aws_sns_topic.alerts.arn
     })
   })
 

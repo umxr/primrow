@@ -99,6 +99,7 @@ export {
   type StoreFilters,
   type ValueGroup,
 } from "./store-filters.ts";
+export type { StoreProblem } from "./store-problem.ts";
 export { inTransaction, inTransactionOf } from "./transaction.ts";
 export { createVault, type Vault } from "./vault.ts";
 export {

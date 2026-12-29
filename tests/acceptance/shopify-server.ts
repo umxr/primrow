@@ -41,6 +41,8 @@ export interface FalseShop {
   failures: number;
   /** The next download that sends this part of its file stops, with a closed or a silent connection. */
   fault?: { after: number; type: "close" | "silence" } | undefined;
+  /** While it is true, Shopify gives everything but the fixed prices. */
+  refusesPrices: boolean;
   /** The size of each page of fixed prices that the app asked for. */
   pricePages: number[];
   /** The ID of the collection for each page of its products that the app asked for. */
@@ -418,7 +420,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       let hold: unknown;
       const store = toRoot(
         shop.store,
-        (first) => shop.pricePages.push(first),
+        (first) => {
+          shop.pricePages.push(first);
+          if (shop.refusesPrices) throw new Refusal("Access denied", "ACCESS_DENIED");
+        },
         (id) => {
           shop.collectionPages.push(id);
           hold = shop.onCollectionPage?.();
@@ -480,6 +485,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         latency: 0,
         isHeld: false,
         failures: 0,
+        refusesPrices: false,
         pricePages: [],
         collectionPages: [],
         operations: [],

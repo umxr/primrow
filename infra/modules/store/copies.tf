@@ -45,7 +45,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "copies" {
   }
 }
 
-# Lightsail cannot give a role with limits to a server, so the server gets a key that can do two things.
+# Lightsail cannot give a role with limits to a server, so the server gets a key that can do three things.
 resource "aws_iam_user" "server" {
   name = "${var.name}-server"
 }
@@ -58,6 +58,8 @@ resource "aws_iam_user_policy" "server" {
     Statement = [
       { Effect = "Allow", Action = "s3:PutObject", Resource = "${aws_s3_bucket.copies.arn}/*" },
       { Effect = "Allow", Action = "cloudwatch:PutMetricData", Resource = "*", Condition = { StringEquals = { "cloudwatch:namespace" = "Primrow" } } },
+      # An alarm cannot tell which store has a problem, so the server writes this email itself.
+      { Effect = "Allow", Action = "sns:Publish", Resource = aws_sns_topic.alerts.arn },
     ]
   })
 }

@@ -151,9 +151,49 @@ The disk needs space for the database three more times: one for the copy, one fo
 ## Watch it
 
 - `/readyz` gives the status 200 when the database and the search engine operate, and 503 when one of them does not. Let a monitor read it.
+- `scripts/server.sh stores` shows [the state of each store](#see-which-store-has-a-problem).
 - `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
 - `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
 - Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before the first start. It applies only to new containers.
+
+### See which store has a problem
+
+```sh
+scripts/server.sh stores
+```
+
+This command shows one line for each store. The stores with a problem are first, and below the table you find each problem and the first thing to do. A monitor can use the exit code: 0 means that all stores are good, 1 that a store has a problem, and 2 that nobody can know it, for example because the server does not run.
+
+| Column          | Meaning                                                                                             |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `IMPORT`        | The last import of the catalog. `failed` also gives the reason                                      |
+| `OLDEST CHANGE` | How long the oldest change waits that shoppers do not see yet. `-` means that no change waits       |
+| `COMPARED`      | The time since the last full comparison with Shopify, with the prices. There is one every 5 minutes |
+| `INDEX`         | `ready` is correct. Without a `ready` index, the search of the store does not operate               |
+
+A store has a problem in these cases:
+
+- The import failed, failed 10 times without progress, or is more than 1 hour late.
+- Shopify does not accept the access of the app now, but sent no message about an uninstall.
+- Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
+- Shopify did not answer a full comparison for 30 minutes.
+- The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
+
+These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store whose merchant removed the app. The merchant sees the missing channel in the app.
+
+**To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
+
+```
+*/5 * * * * ~/primrow/scripts/server.sh watch
+```
+
+It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
+
+**Is an index damaged?** Start the search engine again with `docker compose restart opensearch`. If the index stays damaged, delete it with the ID of the store. The server then makes a new one from the database:
+
+```sh
+docker compose exec opensearch curl -X DELETE "http://127.0.0.1:9200/primrow-ID-OF-THE-STORE-*"
+```
 
 ## Tell the server about your proxy
 
