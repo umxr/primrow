@@ -206,3 +206,35 @@ it("lets the deletion of a store wait for a part, without a deadlock", async () 
   expect(lines).toEqual([]);
   expect(await catalog.listStores()).toEqual([]);
 });
+
+it("stops the cleaning without a connection, and continues with the other stores", async () => {
+  const stores = [store, await newStore(), await newStore(), await newStore()];
+  for (const storeId of stores) await add(month(0), ["rare"], { searches: 1, storeId });
+  const left = async () => {
+    const { rows } = await pool.query("select from search_total where text = 'rare'");
+    return rows.length;
+  };
+
+  let isLost = false;
+  const lost = () => Promise.reject(Object.assign(new Error("lost"), { code: "ECONNREFUSED" }));
+  const unsafe = {
+    connect: () => (isLost ? lost() : pool.connect()),
+    async query(text: string) {
+      if (isLost) return lost();
+      const result = await pool.query(text);
+      // The server has its list of the stores, and now it loses the database.
+      if (text.includes("from store")) isLost = true;
+      return result;
+    },
+  } as unknown as Pool;
+  const lines: string[] = [];
+  const reports = createReports(unsafe, { log: (line) => lines.push(line) });
+  await expect(reports.refresh()).rejects.toThrow("lost");
+  // The log does not have one line for each store.
+  expect(lines).toHaveLength(1);
+  expect(await left()).toBe(4);
+
+  isLost = false;
+  await reports.refresh();
+  expect(await left()).toBe(1);
+});
