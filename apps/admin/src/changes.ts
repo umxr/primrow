@@ -46,7 +46,7 @@ function valuesOf(parts: RuleProducts[] = []) {
   return all;
 }
 
-function describeRule(before: Rule, after: Rule) {
+function describeRule(before: Rule, after: Rule, titleOf: (collection: string) => string) {
   const pins = describeProducts(ACTION_NAMES.pin, before.pin ?? [], after.pin ?? []);
   const others = GROUP_ACTIONS.flatMap((action) => {
     const name = ACTION_NAMES[action];
@@ -56,7 +56,9 @@ function describeRule(before: Rule, after: Rule) {
       ...compare(old.get(filter) ?? [], now.get(filter) ?? []),
     }));
     const tell = (text: string, filter: string, values: string[]) =>
-      values.length > 0 ? [`${name} ${text} products with ${describe({ filter, values })}.`] : [];
+      values.length > 0
+        ? [`${name} ${text} products with ${describe({ filter, values }, titleOf)}.`]
+        : [];
     return [
       ...describeProducts(name, idsOf(before[action]), idsOf(after[action])),
       ...filters.flatMap(({ filter, added }) => tell("now has", filter, added)),
@@ -107,7 +109,7 @@ export function describeChanges(
   const { places, removed } = findOld(before.rules, after.rules);
   const changed = after.rules.flatMap((rule, place) => {
     const old = before.rules[places[place] ?? -1];
-    const texts = describeRule(old ?? {}, rule);
+    const texts = describeRule(old ?? {}, rule, titleOf);
     if (old && old.name !== rule.name) {
       texts.push(rule.name ? `Its name is now “${rule.name}”.` : "It has no name now.");
     }

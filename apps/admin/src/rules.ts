@@ -187,6 +187,12 @@ export const conditionsOf = (rule: Rule) =>
     (rule[action] ?? []).flatMap((one) => ("filter" in one ? [{ action, condition: one }] : [])),
   );
 
+/** The IDs of the collections whose products the rule selects. */
+export const collectionsIn = (rule: Rule) =>
+  conditionsOf(rule).flatMap(({ condition: { filter, values } }) =>
+    filter === IN_COLLECTION ? values : [],
+  );
+
 /** The products that the rule hides one by one. */
 export const hiddenBy = ({ hide = [] }: Rule) =>
   hide.flatMap((one) => ("products" in one ? one.products : []));
@@ -198,10 +204,13 @@ export const ACTION_NAMES: Record<Action, string> = {
   hide: "Hide",
 };
 
+/** The values of this filter are IDs. All others have values that a person can read. */
+export const IN_COLLECTION = "collection";
 export const FILTER_NAMES: Record<string, string> = {
   vendor: "Vendor",
   tag: "Tag",
   type: "Type",
+  [IN_COLLECTION]: "Collection",
   available: "Availability",
 };
 export const AVAILABILITY: Record<string, string> = { true: "In stock", false: "Sold out" };
@@ -209,12 +218,15 @@ export const AVAILABILITY: Record<string, string> = { true: "In stock", false: "
 const MAX_NAMED_VALUES = 5;
 
 /** For example "Tag: new, sale". A rule of a program can have hundreds of values. */
-export function describe({ filter, values }: Condition) {
+export function describe({ filter, values }: Condition, titleOf: (collection: string) => string) {
   // Without a name here, such as "option.Color", the last part is the name of the merchant.
   const name = FILTER_NAMES[filter] ?? filter.slice(filter.indexOf(".") + 1);
-  const all = filter === "available" ? values.map((value) => AVAILABILITY[value] ?? value) : values;
-  const more = all.length - MAX_NAMED_VALUES;
-  const text = all.slice(0, MAX_NAMED_VALUES).join(", ");
+  const more = values.length - MAX_NAMED_VALUES;
+  const toText = (value: string) => {
+    if (filter === IN_COLLECTION) return titleOf(value);
+    return filter === "available" ? (AVAILABILITY[value] ?? value) : value;
+  };
+  const text = values.slice(0, MAX_NAMED_VALUES).map(toText).join(", ");
   return `${name}: ${text}${more > 0 ? ` and ${more} more` : ""}`;
 }
 

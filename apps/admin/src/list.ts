@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { readTitles } from "./collections.tsx";
 import {
+  collectionsIn,
   type Draft,
   hiddenBy,
   joinRules,
@@ -77,6 +79,8 @@ export interface View extends Omit<Preview, "draft" | "filters"> {
   plans: Rule[];
   /** The products of the own rule that are not in the list. */
   others: Map<string, NamedProduct>;
+  /** The titles of the collections in the conditions of the own rule. A deleted one has none. */
+  collections: Map<string, string>;
   /** The values that the products of the list have, for example those of "vendor". */
   values: Record<string, string[]>;
 }
@@ -142,14 +146,20 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
     const missing = [...(rules.own.pin ?? []), ...hiddenBy(rules.own)].filter(
       (id) => !inList.has(id),
     );
-    const others = await readNames(callServer, missing);
+    const [others, collections] = await Promise.all([
+      readNames(callServer, missing),
+      readTitles(callServer, collectionsIn(rules.own)),
+    ]);
     const values = Object.fromEntries(
       filters.map(({ filter, values = [] }) => [
         filter.replace(/^filter\./, ""),
         values.map(({ value }) => value),
       ]),
     );
-    return { ...rest, products, wanted, draft, rules, usual, plans, others, values };
+    return {
+      ...{ ...rest, products, wanted, draft, rules, usual, plans },
+      ...{ others, collections, values },
+    };
   }
   throw new Error("The rules change too often now. Try again.");
 }
