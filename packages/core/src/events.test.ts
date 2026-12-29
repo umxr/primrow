@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { avoidMidnight } from "../../../tests/acceptance/midnight.ts";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import {
   createCatalog,
   createEvents,
+  createReports,
   type Events,
   findFullStores,
   migrate,
@@ -28,6 +30,8 @@ afterAll(async () => {
   await pool?.end();
   await database?.stop();
 });
+
+beforeEach(() => avoidMidnight(10_000), 20_000);
 
 const newVisit = () => ({ session: randomUUID(), market: "uk" });
 const searchFor = (text: string, total = 0) => {
@@ -75,6 +79,76 @@ it("does not keep a long number when the products have only the other words", as
 it("refuses the events of a store that does not exist", async () => {
   const save = events.save(randomUUID() as StoreId, newVisit(), [searchFor("hat")]);
   await expect(save).rejects.toThrow(UnknownStoreError);
+});
+
+/**
+ * Starts the work while the deletion of a store waits in the middle for one event of the store. The
+ * deletion already has a lock of the store then.
+ */
+async function duringDeletion(work: (store: StoreId) => Promise<unknown>) {
+  const catalog = createCatalog(pool);
+  const deleted = await catalog.createStore({ defaultLocale: "en" });
+  await events.save(deleted, newVisit(), [searchFor("hat")]);
+  await createReports(pool).refresh();
+  await events.save(deleted, newVisit(), [searchFor("hat"), searchFor("coat")]);
+  const waiting = async (count: number) => {
+    const { rowCount } = await pool.query(
+      `select from pg_stat_activity
+       where wait_event_type = 'Lock' and datname = current_database()`,
+    );
+    expect(rowCount).toBe(count);
+  };
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("select from event where store_id = $1 for update", [deleted]);
+    const deletion = catalog.deleteStore(deleted);
+    await vi.waitFor(() => waiting(1));
+    const working = work(deleted);
+    // The work waits too, or it ends without a wait.
+    await Promise.race([working.catch(() => {}), vi.waitFor(() => waiting(2))]);
+    await client.query("commit");
+    const [first, second] = await Promise.allSettled([deletion, working]);
+    expect(first).toEqual({ status: "fulfilled", value: undefined });
+    expect((await catalog.listStores()).map(({ id }) => id)).not.toContain(deleted);
+    return second;
+  } finally {
+    client.release();
+  }
+}
+
+it("refuses the events of a store during its deletion, and does not stop the deletion", async () => {
+  const result = await duringDeletion((id) => events.save(id, newVisit(), [searchFor("hat")]));
+  expect(result).toEqual({ status: "rejected", reason: expect.any(UnknownStoreError) });
+});
+
+it("does not stop the deletion of a store with a count of the reports", async () => {
+  const result = await duringDeletion(() => createReports(pool).refresh());
+  expect(result).toEqual({ status: "fulfilled", value: undefined });
+});
+
+it("does not wait for the events of a store during its deletion to delete the old ones", async () => {
+  const [first, second] = [newVisit(), newVisit()];
+  for (const visit of [first, second]) {
+    await events.save(store, visit, [searchFor("old")]);
+    await pool.query("update event set at = now() - interval '91 days' where session = $1", [
+      visit.session,
+    ]);
+  }
+  const count = async ({ session }: typeof first) =>
+    (await pool.query("select from event where session = $1", [session])).rowCount;
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("select from event where session = $1 for update", [first.session]);
+    await events.forgetOld();
+    expect([await count(first), await count(second)]).toEqual([1, 0]);
+    await client.query("commit");
+  } finally {
+    client.release();
+  }
+  await events.forgetOld();
+  expect(await count(first)).toBe(0);
 });
 
 it("starts a new count on the next day, and forgets a full day only after one more day", async () => {
