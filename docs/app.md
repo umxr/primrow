@@ -144,6 +144,8 @@ Each week, select **Without results** in **Texts** to see only the texts that fo
 
 The numbers have only the shoppers who permit the analytics. A new search is in the report after some minutes.
 
+Does the view tell that Primrow did not count all searches of a day? Then your store reached [its maximum number of events](reports.md#tell-primrow-what-the-shoppers-do). Ask the operator of your Primrow server to examine the events.
+
 The cart, the orders and the revenue stay at zero until you click **Count the cart and the orders**, at the end of this view. Shopify then asks you for a permission.
 
 ## History

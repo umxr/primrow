@@ -10,6 +10,7 @@ export {
   createEvents,
   EVENT_DAYS,
   type Events,
+  findFullStores,
   type ShopperEvent,
   type Visit,
 } from "./events.ts";

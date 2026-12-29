@@ -6,7 +6,7 @@ import { isOnePlace, NOT_ONE_PLACE, placeFields } from "./place.ts";
 const MAX_EVENTS = 20;
 /** The products of an order. Together with the other events, they stay below the limit of a shopper. */
 const MAX_ORDERED = 100;
-const MAX_LINES = 200;
+export const MAX_LINES = 200;
 const MAX_COUNT = 1_000_000;
 
 /** Without a space and "@", so that it is not a name or an address. */

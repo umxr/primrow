@@ -1,6 +1,6 @@
 /**
- * A reason why the shoppers of one store do not see its present products, for the operator of the
- * server. Alerts can go to other companies, so the texts have only codes and numbers.
+ * A reason why the shoppers of one store do not see its present products, or why its reports are not
+ * complete, for the operator of the server. Alerts can go to other companies, so the texts have only codes and numbers.
  */
 export interface StoreProblem {
   /** The same problem always has the same code. */

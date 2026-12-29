@@ -30,13 +30,19 @@ export interface Visit {
 }
 
 export interface Events {
-  /** The caller must have the consent of the shopper. Throws an UnknownStoreError without a store. */
-  save(storeId: StoreId, visit: Visit, events: ShopperEvent[]): Promise<void>;
+  /**
+   * The caller must have the consent of the shopper. Gives 0, or the number of seconds until the next
+   * day when the store has its maximum number of events. It then keeps none of these events. Throws an
+   * UnknownStoreError without a store.
+   */
+  save(storeId: StoreId, visit: Visit, events: ShopperEvent[]): Promise<number>;
   /** Deletes the events that are older than `EVENT_DAYS`. */
   forgetOld(): Promise<void>;
 }
 
 export const EVENT_DAYS = 90;
+/** The day in UTC, also when the database has a different time zone. */
+export const TODAY = "(now() at time zone 'UTC')::date";
 /** A deletion with more events would hold its locks for a long time. */
 const MAX_DELETED = 10_000;
 
@@ -81,31 +87,71 @@ function linesOf(event: ShopperEvent): object[] {
 const COLUMNS =
   "id, line, type, text, locale, total, partial, search_id, position, product_id, quantity, amount, currency";
 
-export const createEvents = (pool: Pool): Events => ({
-  async save(storeId, { session, market }, events) {
-    try {
-      await pool.query(
-        `insert into event (store_id, session, market_id, ${COLUMNS})
-         select $1, $2, $3, ${COLUMNS} from jsonb_populate_recordset(null::event, $4)
-         on conflict do nothing`,
-        [storeId, session, market, JSON.stringify(events.flatMap(linesOf))],
-      );
-    } catch (error) {
-      const isWithoutStore = (error as { code?: string }).code === "23503";
-      if (!isWithoutStore) throw error;
-      throw new UnknownStoreError(`Store ${storeId} does not exist`);
-    }
-  },
+/**
+ * Counts only the new events, so a second attempt costs nothing. Requests at the same time do not see
+ * the events of each other. Each connection can thus go above the limit by one request, and the
+ * requests of a store do not wait for each other before they save.
+ */
+const SAVE = `
+  with today as (
+    select ${TODAY} as day,
+           coalesce((select saved from event_day where store_id = $1 and day = ${TODAY}), 0)
+             + jsonb_array_length($4) <= $5 as fits
+  ), new as (
+    insert into event (store_id, session, market_id, ${COLUMNS})
+    select $1, $2, $3, ${COLUMNS} from today, jsonb_populate_recordset(null::event, $4) where fits
+    on conflict do nothing returning 1
+  ), counted as (
+    insert into event_day as old (store_id, day, saved, is_full)
+    select $1, day, (select count(*) from new), not fits from today
+    on conflict (store_id, day) do update
+      set (saved, is_full) = (old.saved + excluded.saved, old.is_full or excluded.is_full)
+  )
+  select case when fits then 0
+              else extract(epoch from (day + 1)::timestamp at time zone 'UTC' - now())::float
+         end as "waitS"
+  from today`;
 
-  async forgetOld() {
-    for (let deleted = MAX_DELETED; deleted === MAX_DELETED; ) {
-      const { rowCount } = await pool.query(
-        `delete from event where ctid = any(array(
+/** Gives the stores that lost events today or yesterday, because they had their maximum number. */
+export async function findFullStores(pool: Pool): Promise<Set<StoreId>> {
+  const { rows } = await pool.query<{ id: StoreId }>(
+    `select distinct store_id as id from event_day where is_full and day >= ${TODAY} - 1`,
+  );
+  return new Set(rows.map(({ id }) => id));
+}
+
+/** The maximum is for one store and one day in UTC. */
+export function createEvents(pool: Pool, maxPerDay: number): Events {
+  /** When the next day of a full store starts. Until then, its events do not use the database. */
+  const fullUntil = new Map<StoreId, number>();
+  return {
+    async save(storeId, { session, market }, events) {
+      const knownWaitMs = (fullUntil.get(storeId) ?? 0) - performance.now();
+      if (knownWaitMs > 0) return knownWaitMs / 1000;
+      try {
+        const { rows } = await pool.query<{ waitS: number }>(SAVE, [
+          ...[storeId, session, market, JSON.stringify(events.flatMap(linesOf)), maxPerDay],
+        ]);
+        const waitS = rows[0]?.waitS ?? 0;
+        if (waitS > 0) fullUntil.set(storeId, performance.now() + waitS * 1000);
+        return waitS;
+      } catch (error) {
+        const isWithoutStore = (error as { code?: string }).code === "23503";
+        if (!isWithoutStore) throw error;
+        throw new UnknownStoreError(`Store ${storeId} does not exist`);
+      }
+    },
+
+    async forgetOld() {
+      for (let deleted = MAX_DELETED; deleted === MAX_DELETED; ) {
+        const { rowCount } = await pool.query(
+          `delete from event where ctid = any(array(
            select ctid from event where at < now() - interval '${EVENT_DAYS} days'
            limit ${MAX_DELETED}
          ))`,
-      );
-      deleted = rowCount ?? 0;
-    }
-  },
-});
+        );
+        deleted = rowCount ?? 0;
+      }
+    },
+  };
+}

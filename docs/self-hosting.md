@@ -177,6 +177,7 @@ A store has a problem in these cases:
 - Shopify does not accept the access of the app now, but sent no message about an uninstall.
 - Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
 - Shopify did not answer a full comparison for 30 minutes.
+- The store reached [its maximum number of events](#limit-the-events-of-a-store) today or yesterday, so its reports are not complete. The search operates.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
 These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store whose merchant removed the app. The merchant sees the missing channel in the app.
@@ -203,7 +204,23 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 - `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
 - Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
 
-A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](reports.md#tell-primrow-what-the-shoppers-do) of the last minute. The next request of the same type removes the older addresses. The server does not write them to its log.
+A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](reports.md#tell-primrow-what-the-shoppers-do) of the last 24 hours. The next request of the same type removes the older addresses. The server does not write them to its log or its database.
+
+## Limit the events of a store
+
+All people can see the public key of a storefront, so they can also send false events. The server thus keeps 200,000 events at most for each store and day in UTC. A shop with 50,000 visits each day needs approximately 50,000 events.
+
+The server keeps an event for 90 days. In our measurement, a usual event needs approximately 280 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. A store that reaches the maximum on each day thus needs approximately 5 GB of the disk for usual events, and 50 GB for the longest ones.
+
+When a store has more real events, write a higher number into `.env`, and start Primrow again as in step 3:
+
+```
+MAX_EVENTS_PER_DAY=500000
+```
+
+1000 is the smallest possible number. The number is for each store, so calculate the space for all your stores together.
+
+One address can use only a part of the number. For this, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
 
 ## What this guide does not give you
 
