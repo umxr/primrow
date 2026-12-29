@@ -1,7 +1,8 @@
 // UMA-351: a person who does not know Primrow tries a search, changes a rule and sees the result.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readdir, readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -13,8 +14,12 @@ import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, findPort, type PrimrowServer } from "./primrow-server.ts";
 
-const DEMO = fileURLToPath(new URL("../../apps/demo/", import.meta.url));
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const DEMO = join(ROOT, "apps/demo");
 const run = promisify(execFile);
+/** Not with pnpm, because it first tries to install the packages of the copy. */
+const build = (env: NodeJS.ProcessEnv) =>
+  run(join(copy, "node_modules/.bin/react-router"), ["build"], { cwd: copy, env });
 const WAIT = { timeout: 5000 };
 /** UMA-367: the demo is one part of a domain, next to the home page and the documentation. */
 const PUBLIC = "https://example.com/demo";
@@ -23,6 +28,9 @@ let database: TestDatabase;
 let browser: Browser;
 let primrow: PrimrowServer;
 let demo: ChildProcess;
+/** The copy of the demo that this test builds, and the folder around it. */
+let copy: string;
+let folder: string;
 let url: string;
 let secretKey: string;
 let log = "";
@@ -41,6 +49,17 @@ beforeAll(async () => {
   primrow = await createPrimrowServer(database.url, "http://127.0.0.1:1", engine.url);
   await primrow.start();
 
+  // `check.sh` builds the demo at the same time, and two builds in one folder delete the files of each other.
+  folder = await mkdtemp(join(tmpdir(), "primrow-demo-"));
+  copy = join(folder, "apps/demo");
+  await mkdir(join(folder, "apps"));
+  const isSource = (path: string) => !/\/(node_modules|build|\.react-router|\.env)$/.test(path);
+  await cp(DEMO, copy, { recursive: true, filter: isSource });
+  await Promise.all([
+    ...["assets", "examples"].map((name) => symlink(join(ROOT, name), join(folder, name))),
+    symlink(join(DEMO, "node_modules"), join(copy, "node_modules")),
+  ]);
+
   const port = await findPort();
   url = `http://127.0.0.1:${port}/demo`;
   const env = {
@@ -53,8 +72,8 @@ beforeAll(async () => {
     TRUSTED_PROXIES: "1",
     ...settings,
   };
-  await run("pnpm", ["build"], { cwd: DEMO, env });
-  demo = spawn(process.execPath, ["server.ts"], { cwd: DEMO, env });
+  await build(env);
+  demo = spawn(process.execPath, ["server.ts"], { cwd: copy, env });
   for (const stream of [demo.stdout, demo.stderr]) {
     stream?.on("data", (chunk) => {
       log += chunk;
@@ -79,6 +98,7 @@ afterAll(async () => {
     await once(demo, "exit");
   }
   await Promise.all([browser?.close(), primrow?.crash(), database?.stop()]);
+  if (folder) await rm(folder, { recursive: true });
 });
 
 let context: BrowserContext;
@@ -327,12 +347,46 @@ it("tells the truth while the rule is on its way, and in an order by price", asy
 });
 
 it("shows that a slow search is on its way, also from an error page", async () => {
+  // In CI, this failed two times with the opacity 1. A slow computer can make no new pictures of the page
+  // for some seconds, and a transition then does not continue. So this goes to its end itself.
   const main = page.getByRole("main");
-  const look = () =>
-    main.evaluate((one) => [one.getAttribute("aria-busy"), getComputedStyle(one).opacity]);
+  let longestMs = 0;
+  const look = async () => {
+    const { transitions, ...now } = await main.evaluate((one) => {
+      const start = getComputedStyle(one).opacity;
+      const transitions = one.getAnimations().map((transition) => {
+        const { currentTime, effect } = transition;
+        const endTime = Number(effect?.getComputedTiming().endTime);
+        transition.finish();
+        return { currentTime, endTime };
+      });
+      // A file that did not arrive also has a place in this list, but no rules.
+      const rules = [...document.styleSheets].map((file) => {
+        try {
+          return file.cssRules.length;
+        } catch {
+          return 0;
+        }
+      });
+      return {
+        isBusy: one.getAttribute("aria-busy"),
+        opacity: getComputedStyle(one).opacity,
+        transitions,
+        facts: { start, rules, visible: document.visibilityState },
+      };
+    });
+    longestMs = Math.max(longestMs, ...transitions.map(({ endTime }) => endTime));
+    // One line, because Vitest shows only the lines next to a difference.
+    return { ...now, facts: JSON.stringify({ ...now.facts, transitions }) };
+  };
+  const state = (isBusy: string, opacity: string) => ({
+    isBusy,
+    opacity,
+    facts: expect.any(String),
+  });
   for (const path of ["/search?q=coffee", "/unknown"]) {
     await go(path);
-    expect(await look(), path).toEqual(["false", "1"]);
+    expect(await look(), path).toEqual(state("false", "1"));
     const isFree = Promise.withResolvers<void>();
     await page.route("**/v1/search?*", async (route) => {
       await isFree.promise;
@@ -340,10 +394,12 @@ it("shows that a slow search is on its way, also from an error page", async () =
     });
     await page.getByRole("combobox", { name: "Search" }).fill("couch");
     await page.getByRole("combobox", { name: "Search" }).press("Enter");
-    await vi.waitFor(async () => expect(await look(), path).toEqual(["true", "0.5"]), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(state("true", "0.5")), WAIT);
+    // A shopper must see the change soon.
+    expect(longestMs, path).toBeLessThanOrEqual(500);
     isFree.resolve();
     await vi.waitFor(async () => expect(await titlesOf(page)).toContain("Corner Sofa Bed"), WAIT);
-    await vi.waitFor(async () => expect(await look(), path).toEqual(["false", "1"]), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(state("false", "1")), WAIT);
     await page.unroute("**/v1/search?*");
   }
 });
@@ -475,23 +531,21 @@ it("does not start with wrong settings", async () => {
     ["VITE_DEMO_URL", "https://example.com/shop"],
   ] as const) {
     const env = { ...correct, [name]: value };
-    const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
+    const start = run(process.execPath, ["server.ts"], { cwd: copy, env, timeout: 10_000 });
     await expect(start, `${name}=${value}`).rejects.toThrow(name);
   }
   const env = { ...correct, VITE_PRIMROW_URL: "localhost:3000" };
-  const start = run(process.execPath, ["server.ts"], { cwd: DEMO, env, timeout: 10_000 });
+  const start = run(process.execPath, ["server.ts"], { cwd: copy, env, timeout: 10_000 });
   await expect(start).rejects.toThrow("https://");
   // The build writes this value into the files for the browser.
   for (const VITE_PRIMROW_KEY of ["sk_1", " sk_1"]) {
     const wrong = { ...correct, HOME: process.env.HOME, VITE_PRIMROW_KEY };
-    const build = run("pnpm", ["build"], { cwd: DEMO, env: wrong });
-    await expect(build, VITE_PRIMROW_KEY).rejects.toThrow("VITE_PRIMROW_KEY");
+    await expect(build(wrong), VITE_PRIMROW_KEY).rejects.toThrow("VITE_PRIMROW_KEY");
   }
   // Each page uses this address, so a wrong one gives only error pages.
   for (const VITE_DEMO_URL of ["demo.example.com", "localhost:3001"]) {
     const wrong = { PATH: process.env.PATH, HOME: process.env.HOME, VITE_DEMO_URL };
-    const build = run("pnpm", ["build"], { cwd: DEMO, env: wrong });
-    await expect(build, VITE_DEMO_URL).rejects.toThrow("VITE_DEMO_URL");
+    await expect(build(wrong), VITE_DEMO_URL).rejects.toThrow("VITE_DEMO_URL");
   }
 });
 
@@ -571,12 +625,12 @@ it("has text that is easy to read on each colour, in the light and in the dark",
 
 it("keeps the secret key and the searches of visitors to itself", async () => {
   await go("/search?q=coffee-of-jane");
-  const files = (await readdir(join(DEMO, "build/client"), { recursive: true })).filter((name) =>
+  const files = (await readdir(join(copy, "build/client"), { recursive: true })).filter((name) =>
     /\.\w+$/.test(name),
   );
   expect(files.length).toBeGreaterThan(3);
   for (const file of files) {
-    expect(await readFile(join(DEMO, "build/client", file), "utf8"), file).not.toContain(secretKey);
+    expect(await readFile(join(copy, "build/client", file), "utf8"), file).not.toContain(secretKey);
   }
   expect(await page.content()).not.toContain(secretKey);
   expect(log).not.toContain(secretKey);
