@@ -106,6 +106,7 @@ async function read<T>(path: string, parameters?: Record<string, string | string
 it("tells the language and the markets of the store, the main one first", async () => {
   expect(await read("store")).toEqual({
     locale: "en",
+    isStopped: false,
     markets: [
       { id: gid("Market", 2), currency: "USD", countries: ["US"] },
       { id: gid("Market", 1), currency: "GBP", countries: ["GB", "IE"] },
