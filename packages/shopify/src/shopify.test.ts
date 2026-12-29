@@ -389,7 +389,7 @@ it("asks Shopify when shop/redact comes for a store that looks installed", async
   // Shopify did not deliver app/uninstalled.
   shopify.uninstall();
   shopify.graphqlFailures = ["no answer"];
-  const redactedAt = inHours(50);
+  const redactedAt = inHours(55);
   await expect(sendWebhook(publicApp, "shop/redact", redactedAt)).rejects.toThrow(ShopifyError);
   await deleteAfter(7);
   expect(await storesOfShop(), "Shopify did not answer").toHaveLength(1);
@@ -414,7 +414,7 @@ it("deletes the data of a closed store after shop/redact, but not of a merchant 
   expect(await storesOfShop()).toHaveLength(1);
 
   shopify.graphqlFailures = [402];
-  await sendWebhook(publicApp, "shop/redact", inHours(50));
+  await sendWebhook(publicApp, "shop/redact", inHours(55));
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
 });
@@ -425,7 +425,7 @@ it("can delete the data after a change of the encryption key", async () => {
   await sendWebhook(publicApp, "shop/redact", inHours(24), {}, changed);
   await deleteAfter(7);
   expect(await storesOfShop()).toHaveLength(1);
-  await sendWebhook(publicApp, "shop/redact", inHours(50), {}, changed);
+  await sendWebhook(publicApp, "shop/redact", inHours(55), {}, changed);
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
 });
@@ -487,10 +487,10 @@ it("deletes the store after the last shop/redact of two apps without an uninstal
   await server.openApp(idToken(publicApp));
   await server.openApp(idToken(customApp));
   shopify.uninstall();
-  await sendWebhook(customApp, "shop/redact", inHours(50));
+  await sendWebhook(customApp, "shop/redact", inHours(55));
   await deleteAfter(7);
   expect(await storesOfShop()).toHaveLength(1);
-  await sendWebhook(publicApp, "shop/redact", inHours(50));
+  await sendWebhook(publicApp, "shop/redact", inHours(55));
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
 });
@@ -578,7 +578,7 @@ it("accepts the old and the new secret of an app while the secret changes", asyn
 it("keeps the store until the last app registration is gone", async () => {
   await server.openApp(idToken(publicApp));
   await sendWebhook(customApp, "app/uninstalled");
-  await sendWebhook(customApp, "shop/redact", inHours(50));
+  await sendWebhook(customApp, "shop/redact", inHours(55));
   await deleteAfter(7);
   expect(await storesOfShop(), "the custom app was never on this shop").toHaveLength(1);
 
@@ -784,7 +784,7 @@ it("deletes the store when one app sent only shop/redact, and the other only the
   await server.openApp(idToken(publicApp));
   await server.openApp(idToken(customApp));
   shopify.uninstall();
-  await sendWebhook(publicApp, "shop/redact", inHours(50));
+  await sendWebhook(publicApp, "shop/redact", inHours(55));
   await sendWebhook(customApp, "app/uninstalled");
   await deleteRemoved();
   expect(await storesOfShop()).toHaveLength(1);
@@ -792,20 +792,58 @@ it("deletes the store when one app sent only shop/redact, and the other only the
   expect(await storesOfShop()).toEqual([]);
 });
 
+it.each([
+  { version: "in time", hours: 48 },
+  { version: "4 hours late", hours: 52 },
+  { version: "almost 6 hours late", hours: 53.9 },
+])(
+  "keeps the store of a merchant who came back at once when shop/redact is $version",
+  async ({ hours }) => {
+    await server.openApp(idToken(publicApp));
+    const [storeId] = await storesOfShop();
+    await passDays(1);
+    shopify.uninstall();
+    await sendWebhook(publicApp, "app/uninstalled");
+    // Shopify refuses the opening, so only its saved time tells that the merchant came back.
+    shopify.tokenFailures = [403];
+    await expect(server.openApp(idToken(publicApp))).rejects.toThrow(ShopifyError);
+    await sendWebhook(publicApp, "shop/redact", inHours(hours));
+    expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
+    expect(await storesOfShop()).toEqual([storeId]);
+  },
+);
+
+it.each([
+  { version: "in time", hours: 48 },
+  { version: "4 hours late", hours: 52 },
+])(
+  "deletes the store of a merchant who left when only shop/redact comes, $version",
+  async ({ hours }) => {
+    await server.openApp(idToken(publicApp));
+    await passDays(1);
+    shopify.uninstall();
+    await sendWebhook(publicApp, "shop/redact", inHours(hours));
+    await deleteAfter(6.9);
+    expect(await storesOfShop()).toHaveLength(1);
+    await deleteAfter(0.1);
+    expect(await storesOfShop()).toEqual([]);
+  },
+);
+
 it("keeps a store that an older version of the server saved without the time of the removal", async () => {
   await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
   await sendWebhook(publicApp, "app/uninstalled");
   // The older version does not know if Shopify refused an opening of the merchant after that.
   await pool.query("update shopify_installation set removed_at = null where shop = $1", [shop]);
-  await sendWebhook(publicApp, "shop/redact", inHours(50));
+  await sendWebhook(publicApp, "shop/redact", inHours(55));
   expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
   expect(await storesOfShop()).toEqual([storeId]);
 });
 
 it("keeps a store that loses its access after shop/redact came for the installed app", async () => {
   const installation = await server.openApp(idToken(publicApp));
-  await sendWebhook(publicApp, "shop/redact", inHours(50));
+  await sendWebhook(publicApp, "shop/redact", inHours(55));
   shopify.uninstall();
   await expect(server.graphql(installation, "{ shop { id } }")).rejects.toThrow(NoAccessError);
   await deleteAfter(8);

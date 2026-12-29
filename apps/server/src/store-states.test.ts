@@ -99,6 +99,10 @@ it("finds no problem in a store whose app is removed, also without an index", as
   const problemOf = await read(new Map());
   expect(problemOf(removed)).toBeUndefined();
   expect(problemOf(unknown)).toEqual(["no_access", undefined]);
+
+  await pool.query(`update shopify_installation set confirmed_at = now() - interval '9 days',
+    removed_at = now() - interval '9 days' where shop = 'b'`);
+  expect((await read(new Map()))(removed)).toEqual(["deletion_late", undefined]);
 });
 
 it("tells the age of the oldest change, and not of the newest one", async () => {
