@@ -1,5 +1,10 @@
 # The HTTPS address of a server for real stores, together with compose.yaml of the main folder.
 services:
+  postgres:
+    # `postgres:18` moves to a new Debian one day. That changes the order of texts, so the indexes can
+    # break, and `scripts/server.sh` can no longer update or restore.
+    image: postgres:18-trixie
+
   caddy:
     # A mounted Caddyfile stays at the old version after an update, but a new image makes a new container.
     # With an error in the file, the build fails, and the old version continues to answer.

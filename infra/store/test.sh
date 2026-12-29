@@ -89,6 +89,7 @@ status() {
 for _ in $(seq 30); do [ "$(status /readyz)" = 200 ] && break; sleep 1; done
 expect "Primrow is ready at its address" 200 "$(status /readyz)"
 expect "the admin portal loads" 200 "$(status /)"
+expect "a new image of PostgreSQL has the same Debian" postgres:18-trixie "$(docker compose config --images postgres)"
 expect "only the owner can read the settings" 600 "$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)"
 expect "only Caddy has a public port" caddy \
   "$(docker compose ps --format '{{.Service}} {{.Publishers}}' | grep '0\.0\.0\.0' | cut -d' ' -f1)"

@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { writeText } from "./letters.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
@@ -558,3 +559,38 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
   await expect.poll(() => texts(), { timeout: 10_000 }).toEqual(left);
   expect((await read({ from: dayBefore(91), to: dayBefore(91) })).total).toEqual(days.total);
 });
+
+it("counts texts in all scripts as fast as English ones", async () => {
+  // This also waits for the markets of the store.
+  const words = ["zebra", "english", "ärmel"];
+  await visit(
+    0,
+    words.map((search) => ({ search, as: search, total: 1 })),
+    { store: other },
+  );
+  const session = randomUUID();
+  for (let first = 0; first < 300; first += 10) {
+    const events = Array.from({ length: 10 }, (_, at) => {
+      const [id, product] = [randomUUID(), writeText(1000 + first + at)];
+      return [
+        { id, type: "search", text: writeText(first + at), locale: "en", total: 1 },
+        { id: randomUUID(), type: "click", search: id, product, position: 1 },
+      ];
+    }).flat();
+    const answer = await fetch(`${server.url}/v1/events?key=${other.publicKey}`, {
+      method: "POST",
+      headers: { "x-forwarded-for": `10.3.0.${++shoppers}` },
+      body: JSON.stringify({ consent: true, session, country: "GB", events }),
+    });
+    expect(answer.status).toBe(204);
+  }
+  await server.stop();
+  await server.start();
+  const today = { from: dayBefore(0), limit: "1000" };
+  const isCounted = async () => (await read(today, other)).total.clicked;
+  await expect.poll(isCounted, { timeout: 10_000 }).toBe(300);
+  const texts = (await read(today, other)).texts.map(({ text }) => text);
+  expect(texts).toHaveLength(303);
+  // A person reads this list, so equal numbers have the order of a dictionary.
+  expect(texts.filter((text) => words.includes(text))).toEqual(["ärmel", "english", "zebra"]);
+}, 40_000);
