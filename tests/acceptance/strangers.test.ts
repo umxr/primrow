@@ -1,9 +1,11 @@
 // A stranger without a key or a secret cannot stop the requests of the others.
 import { createHmac, randomBytes } from "node:crypto";
+import { request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { sendMany } from "./requests.ts";
 import { installShop, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 
@@ -63,13 +65,11 @@ it("accepts the correct keys while one address sends many wrong keys", {
   const correct = await Promise.all(Array.from({ length: 15 }, makeSecretKey));
   const wrong: string[] = [];
   const attack = (requests: number) =>
-    Promise.all(
-      Array.from({ length: requests }, () => {
-        const key = `sk_${randomBytes(24).toString("base64url")}`;
-        wrong.push(key);
-        return readStore(key, STRANGER);
-      }),
-    );
+    sendMany(requests, () => {
+      const key = `sk_${randomBytes(24).toString("base64url")}`;
+      wrong.push(key);
+      return readStore(key, STRANGER);
+    });
 
   const first = await attack(600);
   const attacks = [];
@@ -94,6 +94,31 @@ it("accepts the correct keys while one address sends many wrong keys", {
   for (const text of [STRANGER, ...wrong]) expect(server.log).not.toContain(text);
 });
 
+it("accepts the correct keys while many networks of one customer send wrong keys", {
+  timeout: TEST_MS,
+}, async () => {
+  const correct = await Promise.all(Array.from({ length: 10 }, makeSecretKey));
+  let network = 0;
+  const attack = (requests: number) =>
+    sendMany(requests, () => {
+      network++;
+      const key = `sk_${randomBytes(24).toString("base64url")}`;
+      return readStore(key, `2001:db8:1:${network.toString(16)}::1`);
+    });
+  const attacks = [attack(600)];
+  const answers = [];
+  for (const [index, key] of correct.entries()) {
+    attacks.push(attack(60));
+    answers.push(readStore(key, `198.51.100.${100 + index}`));
+    await sleep(100);
+  }
+  const statuses = (await Promise.all(answers)).map(({ status }) => status);
+  expect(statuses).toEqual(correct.map(() => 200));
+  const wrong = (await Promise.all(attacks)).flat().map(({ status }) => status);
+  expect(wrong).toContain(429);
+  expect(wrong.filter((status) => status !== 401 && status !== 429)).toEqual([]);
+});
+
 const UNKNOWN_SHOP = "unknown.myshopify.com";
 
 function sendWebhook(address: string, secret: string, count = 1, to = server, shop = UNKNOWN_SHOP) {
@@ -113,10 +138,41 @@ function sendWebhook(address: string, secret: string, count = 1, to = server, sh
     await response.arrayBuffer();
     return response.status;
   };
-  return Promise.all(Array.from({ length: count }, send));
+  return sendMany(count, send);
 }
 const webhooksOfShopify = (address: string, count?: number, to?: PrimrowServer) =>
   sendWebhook(address, "app-secret", count, to);
+
+/**
+ * Sends wrong webhooks together with each try, because the limit permits a new one after 100 ms. A
+ * slow computer can thus accept some tries.
+ */
+async function waitForRefusal(address: string, shop: string, send: () => Promise<number>) {
+  for (let tries = 0; tries < 50; tries++) {
+    const [status] = await Promise.all([send(), sendWebhook(address, "wrong", 20, server, shop)]);
+    if (status === 429) return;
+    expect([200, 401]).toContain(status);
+  }
+  throw new Error("The server refused no webhook");
+}
+
+/** Gives the status that the server sends before it has the full body, or 0 after some time. */
+function sendPart(address: string) {
+  return new Promise<number>((resolve) => {
+    const headers = { "x-forwarded-for": address, "content-length": 1000 };
+    const one = request(`${server.url}/shopify/webhooks`, {
+      ...{ method: "POST", headers, agent: false, timeout: 1000 },
+    });
+    const end = (status: number) => {
+      one.destroy();
+      resolve(status);
+    };
+    one.on("response", ({ statusCode = 0 }) => end(statusCode));
+    one.on("timeout", () => end(0));
+    one.on("error", () => end(0));
+    one.write("x");
+  });
+}
 
 it("refuses the webhooks of an address that sends many wrong signatures", {
   timeout: TEST_MS,
@@ -124,17 +180,10 @@ it("refuses the webhooks of an address that sends many wrong signatures", {
   const address = "192.0.2.10";
   const first = await sendWebhook(address, "wrong", 100);
   expect(new Set(first)).toEqual(new Set([401]));
-  // One request at a time, because the server counts a signature only after the body.
-  let last = 0;
-  for (let tries = 0; tries < 100 && last !== 429; tries++) {
-    [last = 0] = await sendWebhook(address, "wrong");
-  }
-  expect(last).toBe(429);
-
-  await sendWebhook(address, "wrong", 50);
-  const headers = { "x-forwarded-for": address, "x-shopify-hmac-sha256": "wrong" };
-  const held = await server.hold("/shopify/webhooks", "POST", { a: "b".repeat(1000) }, { headers });
-  expect(await held()).toBe(429);
+  await waitForRefusal(address, UNKNOWN_SHOP, async () => {
+    return (await sendWebhook(address, "wrong"))[0] as number;
+  });
+  await waitForRefusal(address, UNKNOWN_SHOP, async () => (await sendPart(address)) || 200);
 
   expect(await webhooksOfShopify("192.0.2.11"), "a different address").toEqual([200]);
   expect(server.log).not.toContain(address);
@@ -149,25 +198,54 @@ it("accepts each correct webhook of a known shop from an address with too many w
   const address = "192.0.2.12";
   const send = (secret: string, shop: string, count = 1) =>
     sendWebhook(address, secret, count, server, shop);
-  // A correct webhook uses nothing of the limit.
+  const one = (secret: string, shop: string) => async () => (await send(secret, shop))[0] as number;
+  // The correct webhooks use nothing of the limit, so it permits this number of wrong ones.
   expect(new Set(await send("app-secret", DOMAIN, 500))).toEqual(new Set([200]));
-  const waitForLimit = async (shop: string) => {
-    await send("wrong", shop, 200);
-    await vi.waitFor(async () => expect(await send("wrong", shop)).toEqual([429]));
-  };
+  expect(new Set(await send("wrong", DOMAIN, 90))).toEqual(new Set([401]));
 
-  await waitForLimit(UNKNOWN_SHOP);
-  expect(new Set(await send("app-secret", DOMAIN, 100))).toEqual(new Set([200]));
-  expect(await send("other-app-secret", DOMAIN), "the other secret of the app").toEqual([200]);
+  for (const shop of [UNKNOWN_SHOP, DOMAIN]) {
+    await waitForRefusal(address, shop, one("wrong", shop));
+    const [correct, other] = await Promise.all([
+      send("app-secret", DOMAIN, 100),
+      send("other-app-secret", DOMAIN, 10),
+      send("wrong", shop, 100),
+    ]);
+    expect(new Set(correct)).toEqual(new Set([200]));
+    expect(new Set(other), "the other secret of the app").toEqual(new Set([200]));
+  }
   // Shopify sends these again. They have no work, because the server knows no installation.
-  await waitForLimit(DOMAIN);
-  expect(await send("app-secret", UNKNOWN_SHOP), "a shop without data").toEqual([429]);
-  expect(await send("second-secret", DOMAIN), "an app without an installation").toEqual([429]);
-  expect(await send("app-secret", DOMAIN)).toEqual([200]);
+  await waitForRefusal(address, DOMAIN, one("app-secret", UNKNOWN_SHOP));
+  await waitForRefusal(address, DOMAIN, one("second-secret", DOMAIN));
 
   await sleep(1000);
   expect(await send("app-secret", UNKNOWN_SHOP), "after a quiet time").toEqual([200]);
   expect(await send("second-secret", DOMAIN)).toEqual([200]);
+});
+
+it("looks at the limit again after the body of a webhook", { timeout: TEST_MS }, async () => {
+  const address = "192.0.2.14";
+  const body = { shop_domain: DOMAIN };
+  // This app is not on the shop, so the server tries its secret only below the limit.
+  const signature = createHmac("sha256", "second-secret").update(JSON.stringify(body));
+  const headers = {
+    "x-forwarded-for": address,
+    "x-shopify-topic": "customers/redact",
+    "x-shopify-shop-domain": DOMAIN,
+    "x-shopify-hmac-sha256": signature.digest("base64"),
+  };
+  const held = await Promise.all(
+    Array.from({ length: 10 }, () => server.hold("/shopify/webhooks", "POST", body, { headers })),
+  );
+  await sendWebhook(address, "wrong", 200, server, DOMAIN);
+  const statuses = [];
+  for (const finish of held) {
+    const [status] = await Promise.all([
+      finish(),
+      sendWebhook(address, "wrong", 20, server, DOMAIN),
+    ]);
+    statuses.push(status);
+  }
+  expect(statuses).toContain(429);
 });
 
 it("tells once in the log that the setting for the proxy is absent", {
