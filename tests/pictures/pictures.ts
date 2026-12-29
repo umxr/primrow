@@ -153,6 +153,8 @@ async function run() {
     .first()
     .setInputFiles({ name: "synonyms.csv", mimeType: "text/csv", buffer: Buffer.from(table) });
   await page.getByRole("list", { name: "Rows with an error" }).waitFor();
+  // The app does not show this link in the frame of the Shopify admin.
+  await page.addStyleTag({ content: "a[download] { display: none }" });
   await save("synonyms", page.getByRole("region", { name: "Synonyms", exact: true }));
 
   await openView(page, "Filters");
