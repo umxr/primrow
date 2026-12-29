@@ -149,6 +149,38 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
   );
 }
 
+/** Whose keys the page tells after a change. */
+interface KeysOfPerson {
+  personId: string;
+  /** The new role. Absent when the person must have no access. */
+  role?: Role;
+  /** The page could not read the keys after the change. */
+  isUnknown: boolean;
+}
+
+interface Message {
+  text: string;
+  keysOf?: KeysOfPerson;
+}
+
+/** The keys of a person continue after the change, because a website can use them. */
+function textOfKeys({ personId, role, isUnknown }: KeysOfPerson, keys: ApiKey[]) {
+  if (isUnknown) {
+    return " Primrow cannot tell now if this person made API keys that still operate. Load this page again, and look at the list below.";
+  }
+  // A public key can only search, and each person can do this.
+  const left = keys.filter((key) => key.personId === personId && (!role || key.type === "secret"));
+  if (left.length === 0) return "";
+  const names = left.map(({ name, type }) => `“${name}” (${type})`).join(", ");
+  const made = "that this person made, directly or with a different key,";
+  const operate = "still operate until an owner deletes them below";
+  return `${
+    role
+      ? ` The secret keys ${made} can do more than the role ${role} permits. They ${operate}`
+      : ` The API keys ${made} ${operate}`
+  }: ${names}. Before you delete a key, make sure that no website or program uses it.`;
+}
+
 interface PeopleProps {
   callServer: CallServer;
   people: Person[];
@@ -157,23 +189,25 @@ interface PeopleProps {
   hasSignIn: boolean;
   /** Reads the people again. */
   onChange: () => Promise<void>;
-  /** Reads the API keys again, and also shows them in their list. */
-  readKeys: () => Promise<ApiKey[]>;
+  keys: ApiKey[];
+  /** Reads the API keys again. */
+  readKeys: () => Promise<void>;
 }
 
 export function People(props: PeopleProps) {
-  const { callServer, people, isOwner, hasSignIn, onChange, readKeys } = props;
+  const { callServer, people, isOwner, hasSignIn, onChange, keys, readKeys } = props;
   const [error, setError] = useState<string>();
-  const [message, setMessage] = useState<string>();
+  // Without the names of the keys, because an owner can delete a key while the message is there.
+  const [message, setMessage] = useState<Message>();
   const [isBusy, setIsBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
   /** Gives false when the server refused the work. */
-  async function run(work: () => Promise<string>) {
+  async function run(work: () => Promise<Message>) {
     setIsBusy(true);
     setError(undefined);
     setMessage(undefined);
-    let done: string | undefined;
+    let done: Message | undefined;
     try {
       done = await work();
       setMessage(done);
@@ -190,30 +224,29 @@ export function People(props: PeopleProps) {
     return done !== undefined;
   }
 
-  /**
-   * The keys of a person continue after the person leaves, because a website can use them. Ask only
-   * after the change, because the person can make a key until then.
-   */
-  async function tellKeysOf({ id }: Person) {
-    try {
-      const made = (await readKeys()).filter(({ madeBy }) => madeBy?.id === id);
-      if (made.length === 0) return "";
-      const names = made.map(({ name, type }) => `“${name}” (${type})`).join(", ");
-      return ` The API keys that this person made still operate until an owner deletes them below: ${names}. Before you delete a key, make sure that no website or program uses it.`;
-    } catch {
-      return " Primrow cannot tell now if this person made API keys that still operate. Load this page again, and look at the list below.";
-    }
-  }
+  /** Call this only after the change, because the person can make a key until then. */
+  const findKeysOf = async ({ id }: Person, role?: Role): Promise<KeysOfPerson> => ({
+    personId: id,
+    ...(role && { role }),
+    isUnknown: await readKeys().then(
+      () => false,
+      () => true,
+    ),
+  });
 
   const save = (person: Person, changes: Changes) =>
     run(async () => {
       await callServer("PUT", `/v1/people/${person.id}`, changes);
-      return `Saved: ${person.name}.${changes.signIn === false ? await tellKeysOf(person) : ""}`;
+      const text = `Saved: ${person.name}.`;
+      if (changes.signIn === false) return { text, keysOf: await findKeysOf(person) };
+      // Do not compare with the old role, because a different owner can have changed it.
+      const isLimited = changes.role && changes.role !== "owner";
+      return isLimited ? { text, keysOf: await findKeysOf(person, changes.role) } : { text };
     });
   const remove = (person: Person) =>
     run(async () => {
       await callServer("DELETE", `/v1/people/${person.id}`);
-      return `${person.name} has no access now.${await tellKeysOf(person)}`;
+      return { text: `${person.name} has no access now.`, keysOf: await findKeysOf(person) };
     });
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -221,7 +254,9 @@ export function People(props: PeopleProps) {
     const isDone = await run(async () => {
       const data = Object.fromEntries(new FormData(form));
       const { email } = await callServer<Person>("POST", "/v1/people", data);
-      return `${email} can now sign in at ${location.origin}. Tell this person, because Primrow sends no invitation.`;
+      return {
+        text: `${email} can now sign in at ${location.origin}. Tell this person, because Primrow sends no invitation.`,
+      };
     });
     if (isDone) form.reset();
   }
@@ -247,7 +282,10 @@ export function People(props: PeopleProps) {
           {error}
         </p>
       )}
-      <p role="status">{message}</p>
+      <p role="status">
+        {message?.text}
+        {message?.keysOf && textOfKeys(message.keysOf, keys)}
+      </p>
       <div className="wide">
         <table>
           <thead>

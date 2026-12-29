@@ -1106,6 +1106,8 @@ export interface paths {
                             key: string;
                             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
                             name: string;
+                            /** @description The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person */
+                            personId?: string;
                             /**
                              * @description A public key can only search. A secret key can also change the keys
                              * @enum {string}
@@ -3284,6 +3286,8 @@ export interface components {
             key?: string;
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             name: string;
+            /** @description The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person */
+            personId?: string;
             /**
              * @description A public key can only search. A secret key can also change the keys
              * @enum {string}

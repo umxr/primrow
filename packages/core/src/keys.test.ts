@@ -113,6 +113,7 @@ it("keeps the maker of a key after the maker is gone, and has none for an old ke
   expect((await keys.list(store))[0]).not.toHaveProperty("madeBy");
   await keys.remove(store, old.id);
   expect(await keys.list(store)).toEqual([next]);
+  expect(next, "nobody knows the person of the old key").not.toHaveProperty("personId");
 });
 
 it("lets only a key that exists make a different key", async () => {

@@ -63,6 +63,8 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [keys, setKeys] = useState<ApiKey[]>([]);
+  /** Counts the keys that this page made or deleted. */
+  const keyChanges = useRef(0);
   const [error, setError] = useState<string>();
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
@@ -78,10 +80,17 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   }, [readPeople]);
 
   const readKeys = useCallback(async () => {
-    const { keys } = await callServer<{ keys: ApiKey[] }>("GET", "/v1/keys");
-    setKeys(keys);
-    return keys;
+    for (;;) {
+      const before = keyChanges.current;
+      const { keys } = await callServer<{ keys: ApiKey[] }>("GET", "/v1/keys");
+      // Else a list from before a change takes this change back on the page.
+      if (keyChanges.current === before) return setKeys(keys);
+    }
   }, [callServer]);
+  const changeKeys = useCallback((change: (keys: ApiKey[]) => ApiKey[]) => {
+    keyChanges.current++;
+    setKeys(change);
+  }, []);
 
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
@@ -143,13 +152,13 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
         <>
           {people ? (
             <People
-              {...{ callServer, people, isOwner, hasSignIn, readKeys }}
+              {...{ callServer, people, isOwner, hasSignIn, keys, readKeys }}
               onChange={readPeople}
             />
           ) : (
             !error && <p>Reading the people…</p>
           )}
-          <ApiKeys {...{ callServer, isOwner, people, keys, readKeys }} />
+          <ApiKeys {...{ callServer, isOwner, people, keys, readKeys, changeKeys }} />
         </>
       )}
     </>
