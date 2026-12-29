@@ -197,11 +197,11 @@ The page then tells you which people, which API keys and which webhooks this per
 
 **Examine also the role and the sign-in of each other person in the list.** Do this also when the page names no person, no key and no webhook, because Primrow does not know who changed a role before it recorded this.
 
-**The list also shows where the access comes from,** such as "invited by Olive Example" or "access from Olive Example". The second one is the last person who gave a higher role or the sign-in. When this person has no access now, the list shows "a person without access now", also when they removed their own entry. It does not show the people before that one.
+**The list also shows where the access comes from,** such as "invited by Olive Example" or "access from Olive Example". The second one is the last person who gave a higher role or the sign-in. When this person is not in the list now, it shows "a person without access now", also when they removed their own entry. When a person before that one is gone, it shows "also from a person without access now".
 
-"Access from" stays also when somebody takes a part of the access away, so the page can name a person who has nothing from the removed person now. It goes when the person is a viewer without a sign-in. The next change of the role starts a new record.
+"Access from" stays also when somebody takes a part of the access away, so the page can name a person who has nothing from the removed person now. It goes when the person is a viewer without a sign-in. A higher role or a new sign-in after that starts a new record.
 
-At most 100 people can lead to the access of one person. The page tells you what to do then.
+At most 100 people can lead to an invitation, or to a higher role. The page tells you what to do then.
 
 **The API keys of this person continue to operate,** because a website can use them. The page tells which keys the person made. It also names the keys of the people who got access from this person. It names them also when these people have no access now. Primrow deletes none of them:
 

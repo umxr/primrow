@@ -71,6 +71,11 @@ function PersonRow(props: RowProps) {
     ["invited by", person.invitedBy?.at(-1)],
     ["access from", person.raisedBy?.at(-1)],
   ] as const;
+  const isGone = (id?: string) => id !== undefined && !people.some((each) => each.id === id);
+  /** Two people can give access to each other, and hide the one before them. */
+  const hasHiddenGiver =
+    [...(person.invitedBy ?? []), ...(person.raisedBy ?? [])].some(isGone) &&
+    !givers.some(([, id]) => isGone(id));
 
   return (
     <tr>
@@ -86,6 +91,7 @@ function PersonRow(props: RowProps) {
               </div>
             ),
         )}
+        {hasHiddenGiver && <div className="detail">also from a person without access now</div>}
       </th>
       <td>
         {isOwner ? (
