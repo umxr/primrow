@@ -258,7 +258,8 @@ it("promises no time for the theme after the permission is gone, also before the
 
   await shop.open();
   await published(NOT_IN_THE_THEME);
-  await show("on");
+  await told("alert", "Primrow has no permission");
+  expect(await part().getByText("Your theme shows the order").count()).toBe(0);
   expect(await part().getByText("less than a minute").count()).toBe(0);
   await page.getByRole("button", { name: /^Winter/ }).click();
   await page.getByRole("heading", { name: /^Winter/ }).waitFor();
