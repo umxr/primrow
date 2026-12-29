@@ -1,6 +1,5 @@
 import type { StoreId, StoreProblem } from "@primrow/core";
 import type { Pool } from "pg";
-import { MAX_ATTEMPTS } from "./changes.ts";
 import { MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR } from "./import.ts";
 import type { ImportFailure } from "./plan.ts";
 
@@ -78,7 +77,8 @@ interface Row {
  *
  * A large collection waits on purpose until its `due_at`, and only then is it late. A product never
  * waits on purpose, and its `due_at` moves after each refusal of Shopify, so its age starts at the
- * mark. A row without `due_at` counts when the server stopped to try, until the next import.
+ * first change that nobody read. A row without `due_at` counts when the server stopped to try, until
+ * the next import.
  */
 const READ_STATES = `
   select store_id as "storeId", domain, "hasAccess", "isRemoved", state->>'step' as step,
@@ -94,17 +94,14 @@ const READ_STATES = `
   ) installation
   cross join lateral (
     select
-      extract(epoch from now() - min(marked_at) filter (where is_product))::float as "oldestProduct",
+      extract(epoch from now() - min(unread_since) filter (where is_product))::float as "oldestProduct",
       extract(epoch from now() - min(greatest(marked_at, due_at)) filter (where not is_product))::float
         as "oldestCollection"
     from (
-      select marked_at, due_at, item_id like 'gid://shopify/Product/%' as is_product
+      select marked_at, due_at, unread_since, item_id like 'gid://shopify/Product/%' as is_product
       from shopify_change
-      where shop = domain and (
-        due_at <= now()
-        or due_at is not null and item_id like 'gid://shopify/Product/%'
-        or due_at is null and attempts >= ${MAX_ATTEMPTS} and marked_at > import.started_at
-      )
+      where shop = domain and unread_since is not null
+        and (due_at is null or due_at <= now() or item_id like 'gid://shopify/Product/%')
     ) waiting
   ) change`;
 

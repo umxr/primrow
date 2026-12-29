@@ -24,7 +24,7 @@ const MAX_READS_OF_SHOP = 5;
 const CLAIM = "interval '5 seconds'";
 const RENEW_CLAIMS_MS = 1500;
 /** With the longer wait after each failure, this is about 25 minutes. */
-export const MAX_ATTEMPTS = 12;
+const MAX_ATTEMPTS = 12;
 
 /**
  * A page of 250 products of a collection costs 14 points, and the smallest plan of Shopify gives 100
@@ -36,14 +36,14 @@ export const SECONDS_BETWEEN_COMPARISONS = 5 * 60;
 
 /**
  * `items` gives the shop, the ID and the time of the next read. A new mark of an item that has a row
- * makes it equal to a new row, but keeps the last read. A webhook can arrive while a comparison adds
+ * makes it equal to a new row, but keeps the last read and the time of the first change after it. A webhook can arrive while a comparison adds
  * a wait for the same item, and then the item does not wait.
  */
 export const mark = (items: string) => `
   insert into shopify_change (shop, item_id, due_at) ${items}
   on conflict (shop, item_id) do update set
     revision = default, marked_at = default, due_at = least(shopify_change.due_at, excluded.due_at),
-    attempts = default`;
+    unread_since = coalesce(shopify_change.unread_since, excluded.unread_since), attempts = default`;
 
 /** The app must know the shop, because the owner of an app can sign a webhook for any shop. */
 const MARK_ONE = mark(
@@ -170,8 +170,8 @@ const endRead = (...changes: string[]) =>
   `update shopify_change set ${["claimed_until = null", ...changes].join(", ")}
    where shop = $1 and item_id = $2`;
 /** A mark that came during the read has a new revision, and then the item stays due. */
-const unlessMarked = (column: string, value: string) =>
-  `${column} = case when revision = $3 then ${value} else ${column} end`;
+const unlessMarked = (column: string, value: string, otherwise = column) =>
+  `${column} = case when revision = $3 then ${value} else ${otherwise} end`;
 
 const RELEASE = endRead();
 const WAIT = endRead(
@@ -191,6 +191,7 @@ const COMPLETE = `${endRead(
   "read_at = $4",
   "updated_at = $5",
   unlessMarked("due_at", "null"),
+  unlessMarked("unread_since", "null", "marked_at"),
 )} and (read_at is null or read_at <= $4)`;
 
 /** The catalog has a later read, or nothing must read the item now. */

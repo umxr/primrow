@@ -389,6 +389,12 @@ async function finish(run: Run, { products, collections }: State): Promise<undef
       "delete from shopify_change where shop = $1 and due_at is not null and marked_at < $2",
       [run.shop, run.startedAt],
     );
+    // The catalog now has each change from before the start, also of an item that nobody could read.
+    await run.client.query(
+      `update shopify_change set unread_since = case when marked_at >= $2 then $2::timestamptz end
+       where shop = $1 and unread_since < $2`,
+      [run.shop, run.startedAt],
+    );
     const done: State = { step: "done", products, collections };
     await update(
       run.client,

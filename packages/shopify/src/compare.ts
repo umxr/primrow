@@ -53,12 +53,11 @@ const CLAIM_NEXT = `
 /** The search of Shopify can find a change some time later, so the next comparison looks back. */
 const COMPLETE = `
   update shopify_import
-  set compare_since = greatest(started_at, $3::timestamptz - interval '5 minutes'),
-    compared_at = clock_timestamp()
+  set compare_since = greatest(started_at, $3::timestamptz - interval '5 minutes')
   where shop = $1 and run_id = $2 and next_attempt_at is null`;
 
-/** Shopify answered, but the shop has settings with which Primrow cannot read more. */
-const END_WITHOUT_RESULT = `
+/** For the operator. Shopify answered all requests of the comparison. */
+const SAVE_END = `
   update shopify_import set compared_at = clock_timestamp()
   where shop = $1 and run_id = $2 and next_attempt_at is null`;
 
@@ -115,7 +114,8 @@ export async function runComparisons(
     const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
     const present = await readPlan(graphql, () => {}).catch(async (error) => {
-      if (error instanceof ImportError) await pool.query(END_WITHOUT_RESULT, [shop, runId]);
+      // Shopify answered, but the shop has settings with which Primrow cannot read more.
+      if (error instanceof ImportError) await pool.query(SAVE_END, [shop, runId]);
       throw error;
     });
     if (publicUrl) {
@@ -144,6 +144,7 @@ export async function runComparisons(
       await client.query(FORGET_OLD_READS, [shop]);
     });
     await comparePrices(graphql, pool, comparison, log);
+    await pool.query(SAVE_END, [shop, runId]);
   }
 
   let active = 0;
