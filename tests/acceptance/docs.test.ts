@@ -1,6 +1,6 @@
 // UMA-314: a new person can use Primrow from the documentation only, so each link must operate.
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join, normalize } from "node:path/posix";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -92,6 +92,22 @@ it("leaves the folder of the documentation only with a full address", () => {
       !readTarget(link)?.file.startsWith("docs/"),
   );
   expect(leaving.map(({ page, link }) => `${page}: ${link}`)).toEqual([]);
+});
+
+it("describes each picture for a person who cannot see it, and keeps the pages small", async () => {
+  const pictures = [...pages].flatMap(([page, text]) =>
+    page.startsWith("docs/")
+      ? [...text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)].map(([, words = "", link = ""]) => ({
+          words,
+          file: normalize(join(page, "..", link)),
+        }))
+      : [],
+  );
+  expect(pictures.length).toBeGreaterThan(0);
+  for (const { words, file } of pictures) {
+    expect(words.length, file).toBeGreaterThan(20);
+    expect((await stat(new URL(file, ROOT))).size, file).toBeLessThan(150_000);
+  }
 });
 
 it("keeps the title that the public demo links to", () => {

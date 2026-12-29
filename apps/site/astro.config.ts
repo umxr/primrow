@@ -27,15 +27,21 @@ export default defineConfig({
       markdown: { processedDirs: ["../../docs"] },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/umxr/primrow" }],
       sidebar: [
-        { label: "Start", slug: "docs" },
-        "docs/self-hosting",
-        "docs/shopify",
-        "docs/theme",
-        "docs/rules",
-        "docs/reports",
-        "docs/people",
-        "docs/api",
-        "docs/filters",
+        // The same groups as docs/README.md.
+        {
+          label: "Start",
+          items: [
+            { label: "Overview", slug: "docs" },
+            "docs/self-hosting",
+            "docs/shopify",
+            "docs/theme",
+          ],
+        },
+        {
+          label: "For merchants",
+          items: ["docs/app", "docs/rules", "docs/reports", "docs/people"],
+        },
+        { label: "For developers", items: ["docs/api", "docs/filters"] },
         { label: "Demo", link: "https://primrow.com/demo" },
       ],
     }),
