@@ -565,7 +565,7 @@ it("tells what to do when the filters are too large for the server", async () =>
       : route.continue(),
   );
   await button("Save").click();
-  await told("alert", /too large.*Remove some values/);
+  await told("alert", /too large.*Remove some values, groups or names in other languages/);
   await told("status", "not saved");
 });
 
