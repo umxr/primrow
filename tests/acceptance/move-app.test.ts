@@ -159,6 +159,10 @@ it("counts an order one time, because only one app keeps a pixel", {
   await compareUntil(shop, () => expect(connectionOf(newAppIn(shop))).toBeDefined());
   expect(await state()).toEqual([200, "off"]);
   expect(shop.source.pixel).toBeDefined();
+  // Only the new app can start the count now. The page of the old one tells this, and changes nothing.
+  const refused = await server.asMerchant(shop.domain, "/v1/order-tracking", { method: "PUT" });
+  expect([refused.status, await refused.text()]).toEqual([409, expect.stringContaining("last")]);
+  expect(shop.source).toMatchObject({ canReadEvents: true, pixel: {} });
 
   const { pixelWrites } = shop.source;
   newAppIn(shop).canReadEvents = true;
