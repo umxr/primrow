@@ -38,7 +38,15 @@ export const Report = z
     from: day,
     to: day,
     total: Numbers.openapi("SearchNumbers"),
-    days: z.array(Numbers.extend({ day })),
+    days: z.array(
+      Numbers.extend({
+        day,
+        incomplete: z.boolean().openapi({
+          description:
+            "The store had its maximum number of events on this day, so the numbers are too small",
+        }),
+      }),
+    ),
     texts: z.array(Numbers.extend({ text: z.string() })),
   })
   .openapi("SearchReport");

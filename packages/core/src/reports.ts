@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { EVENT_DAYS } from "./events.ts";
+import { EVENT_DAYS, TODAY } from "./events.ts";
 import { tryLock } from "./lock.ts";
 import type { StoreId } from "./model.ts";
 
@@ -21,7 +21,11 @@ export interface SearchNumbers {
 export interface SearchReport {
   total: SearchNumbers;
   /** Each day, also one without a search. */
-  days: (SearchNumbers & { day: string })[];
+  days: (SearchNumbers & {
+    day: string;
+    /** The store had its maximum number of events, so the numbers are too small. */
+    incomplete: boolean;
+  })[];
   texts: (SearchNumbers & { text: string })[];
 }
 export interface ReportOptions {
@@ -43,8 +47,6 @@ export const TOTAL_MONTHS = 25;
 /** A text with fewer uses can tell about one person, such as a name. */
 export const RARE_USES = 5;
 
-/** The day in UTC, also when the database has a different time zone. */
-const TODAY = "(now() at time zone 'UTC')::date";
 /**
  * For one store and one month, so that false searches cannot fill the disk. In 25 months, the lines
  * need 0.7 GB for usual texts and 7 GB for the longest ones. A report has 1000 texts at most, and they
@@ -190,11 +192,13 @@ export const createReports = (pool: Pool): Reports => ({
     const place = [storeId, from, to, market ?? null];
     const order = only ? "sum(without_results)" : "sum(searches)";
     const [days, texts] = await Promise.all([
-      pool.query<Row<"day">>(
-        `select to_char(one.day, 'YYYY-MM-DD') as day, ${NUMBERS}
+      pool.query<Row<"day"> & { incomplete: boolean }>(
+        `select to_char(one.day, 'YYYY-MM-DD') as day, ${NUMBERS},
+                exists(select from event_day as full_day
+                       where store_id = $1 and full_day.day = one.day and is_full) as incomplete
          from generate_series($2::timestamp, $3::timestamp, interval '1 day') as one (day)
          left join search_total on search_total.day = one.day and ${SELECTED.replace("day between", "search_total.day between")}
-         group by 1 order by 1`,
+         group by one.day order by one.day`,
         place,
       ),
       pool.query<Row<"text">>(
@@ -243,7 +247,7 @@ export const createReports = (pool: Pool): Reports => ({
   },
 
   async refresh() {
-    // Two servers would write the same lines in a different order.
+    // Two servers would write the same lines in a different order. A deletion of a store has this lock too.
     const lock = await tryLock(pool, "report", "all");
     if (!lock) return;
     try {
@@ -257,9 +261,11 @@ export const createReports = (pool: Pool): Reports => ({
          from search_total`,
       );
       await lock.client.query(COUNT, [rows[0]?.day]);
-      await lock.client.query(
-        `delete from search_total where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
-      );
+      for (const table of ["search_total", "event_day"]) {
+        await lock.client.query(
+          `delete from ${table} where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
+        );
+      }
       // This reads all totals, and a text gets old only at midnight.
       if (rows[0]?.isNewDay) {
         await lock.client.query(forget(RARE));
