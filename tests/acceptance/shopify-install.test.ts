@@ -27,6 +27,12 @@ const isOnline = (body: Record<string, string>) =>
 const offlineExchanges = () => exchanges.filter(({ body }) => !isOnline(body));
 /** Each token that the false Shopify gave. */
 const tokens: string[] = [];
+/** The tokens that operate, with their app and their shop. */
+const alive = new Map<string, string>();
+/** Shopify ends the tokens of an app before it sends the webhook. */
+function endTokens(app: App, shop: string) {
+  for (const [token, owner] of alive) if (owner === `${app.id} ${shop}`) alive.delete(token);
+}
 
 const listen = async (listener: Server) => {
   await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
@@ -52,6 +58,11 @@ function createShopify() {
       ) as [string, string];
       tokens.push(access_token, refresh_token);
       if (isOnline(body)) return reply(200, { access_token, associated_user: { id: 1 } });
+      if (body.refresh_token && !alive.has(body.refresh_token)) {
+        return reply(401, { error: "invalid_grant" });
+      }
+      const owner = `${body.client_id} ${request.headers["x-test-shop"]}`;
+      for (const token of [access_token, refresh_token]) alive.set(token, owner);
       return reply(200, {
         access_token,
         refresh_token,
@@ -60,7 +71,7 @@ function createShopify() {
         refresh_token_expires_in: 7_776_000,
       });
     }
-    if (!tokens.includes(String(request.headers["x-shopify-access-token"]))) {
+    if (!alive.has(String(request.headers["x-shopify-access-token"]))) {
       return reply(401, { errors: "Invalid API key or access token" });
     }
     const shopLocales = [{ locale: "en", primary: true, published: true }];
@@ -245,8 +256,10 @@ it("refuses a webhook that Shopify did not sign, and changes nothing", async () 
   const installed = await readInstallations();
   await sendWebhook(publicApp, "app/uninstalled", shop, { secret: customApp.secret });
   expect(await readInstallations(), "one app cannot uninstall a different app").toBe(installed);
+  endTokens(publicApp, shop);
   await sendWebhook(publicApp, "app/uninstalled", shop);
   const before = await readInstallations();
+  expect(before).not.toBe(installed);
 
   const { secret } = customApp;
   expect(await sendWebhook(publicApp, "shop/redact", shop, { secret: "wrong" })).toBe(401);
@@ -269,6 +282,7 @@ it("needs new tokens after a new installation, and does not delete data at shop/
   const [gone, returned] = ["gone.myshopify.com", "returned.myshopify.com"];
   for (const shop of [gone, returned]) {
     expect((await openApp(idToken(publicApp, shop))).ok).toBe(true);
+    endTokens(publicApp, shop);
     // Shopify can send a webhook two times.
     expect(await sendWebhook(publicApp, "app/uninstalled", shop)).toBe(200);
     expect(await sendWebhook(publicApp, "app/uninstalled", shop)).toBe(200);

@@ -26,7 +26,7 @@ export class WrongSignatureError extends InvalidWebhookError {
   override name = "WrongSignatureError";
 }
 
-const CLOCK_DIFFERENCE_S = 10;
+export const CLOCK_DIFFERENCE_S = 10;
 const COMPACT_JWS = /^(([\w-]+)\.([\w-]+))\.([\w-]+)$/;
 const SHOP_DOMAIN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const SHOP_ORIGIN = /^https:\/\/([a-z0-9][a-z0-9-]*\.myshopify\.com)$/;
@@ -84,9 +84,14 @@ export function verifyIdToken(
   return { app, shop: shop as ShopDomain, userId: sub, issuedAt: new Date(nbf * 1000) };
 }
 
+/** These end the access of a store, or start its deletion. Each one has the domain of its shop. */
+const TOPICS_ABOUT_THE_END = ["app/uninstalled", "shop/redact"];
+
+/** Shopify signs only the payload. Each person who has one signed message can change the other parts. */
 export interface Webhook {
   topic: string;
   clientId: string;
+  /** For the topics about the end of a store, it is from the payload. */
   shop: string;
   /** Absent when the webhook has only the domain. */
   shopId: string | undefined;
@@ -102,6 +107,10 @@ export function claimedShopOf(headers: Headers): string | undefined {
   const shop = headers.get("x-shopify-shop-domain")?.toLowerCase() ?? "";
   return SHOP_DOMAIN.test(shop) ? shop : undefined;
 }
+
+/** Not for lists and objects: one with many levels stops `String` with an error. */
+const toText = (value: unknown) =>
+  typeof value === "string" || typeof value === "number" ? String(value) : undefined;
 
 /** Each wrong secret needs one calculation with the full body, so the sequence is important. */
 export function verifyWebhook(
@@ -119,16 +128,17 @@ export function verifyWebhook(
 
   const topic = headers.get("x-shopify-topic") ?? "";
   const triggeredAt = new Date(headers.get("x-shopify-triggered-at") ?? "");
+  const signedShop = (toText(payload.shop_domain ?? payload.myshopify_domain) ?? "").toLowerCase();
+  if (TOPICS_ABOUT_THE_END.includes(topic) && !SHOP_DOMAIN.test(signedShop)) {
+    throw new InvalidWebhookError("The payload does not tell the shop");
+  }
   // The payload of an uninstall is the shop itself.
   const shopId = payload.shop_id ?? (topic === "app/uninstalled" ? payload.id : undefined);
   return {
     topic,
     clientId: app.clientId,
-    // Shopify signs the body and not the headers. Only app/scopes_update has no domain in the body.
-    shop: String(
-      payload.shop_domain ?? payload.myshopify_domain ?? headers.get("x-shopify-shop-domain"),
-    ),
-    shopId: shopId === undefined ? undefined : String(shopId),
+    shop: signedShop || String(headers.get("x-shopify-shop-domain")),
+    shopId: toText(shopId),
     triggeredAt: Number.isNaN(triggeredAt.getTime()) ? new Date() : triggeredAt,
     payload,
   };

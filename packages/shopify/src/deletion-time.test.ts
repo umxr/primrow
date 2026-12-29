@@ -21,6 +21,8 @@ let pool: Pool;
 let servers: ReturnType<typeof createShopify>[];
 /** The status that Shopify gives for each request for tokens of this shop, or 0 for no answer. */
 const statuses = new Map<string, number>();
+/** The tokens that operate, with their app and their shop. */
+const tokens = new Map<string, string>();
 
 beforeAll(async () => {
   database = await startPostgres();
@@ -33,20 +35,27 @@ beforeAll(async () => {
       ...{ pool, webhookPool: pool, apps: [oldApp, newApp], encryptionKey, log: () => {} },
     }),
   );
-  vi.stubGlobal("fetch", async (address: string, init: { body: unknown }) => {
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit) => {
     const { hostname, pathname } = new URL(address);
     const status = statuses.get(hostname) ?? 200;
     if (!pathname.endsWith("/access_token")) {
-      if (status !== 200) return new Response("{}", { status: 401 });
+      const token = new Headers(init.headers).get("x-shopify-access-token") ?? "";
+      if (!tokens.has(token)) return new Response("{}", { status: 401 });
       return Response.json({ data: { shopLocales: [{ locale: "de", primary: true }] } });
     }
+    const wanted = new URLSearchParams(String(init.body));
+    const old = wanted.get("refresh_token");
+    if (old && !tokens.has(old)) return Response.json({ error: "invalid_grant" }, { status: 401 });
     if (status === 0) throw new TypeError("fetch failed");
     if (status !== 200) return new Response("{}", { status });
     if (String(init.body).includes("%3Aonline-access-token")) {
       const user = { id: 1, first_name: "Olive", last_name: "Owner" };
       return Response.json({ access_token: "online", associated_user: user });
     }
-    const [access_token, refresh_token] = [randomBytes(8), randomBytes(8)].map(String);
+    const [access_token, refresh_token] = [1, 2].map(() => randomBytes(8).toString("hex"));
+    for (const token of [access_token, refresh_token]) {
+      if (token) tokens.set(token, `${wanted.get("client_id")} ${hostname}`);
+    }
     const times = { expires_in: 3600, refresh_token_expires_in: 7_776_000 };
     return Response.json({ access_token, refresh_token, ...times, scope: "read_products" });
   });
@@ -77,7 +86,12 @@ function open(shop: string, app: App, status: number, server = servers[0]) {
 }
 
 function tell(shop: string, app: App, topic: string, daysAgo = 0, payload: object = {}) {
-  const body = JSON.stringify(payload);
+  if (topic === "app/uninstalled" && daysAgo === 0) {
+    for (const [token, owner] of tokens) {
+      if (owner === `${app.clientId} ${shop}`) tokens.delete(token);
+    }
+  }
+  const body = JSON.stringify({ shop_domain: shop, ...payload });
   const headers = new Headers({
     "x-shopify-topic": topic,
     "x-shopify-shop-domain": shop,

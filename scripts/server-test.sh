@@ -116,10 +116,11 @@ add_merchants() {
     from shopify_shop where domain in ('leaver.myshopify.com', 'user.myshopify.com')"
 }
 webhook() { # shop, topic, age
-  local at sign
+  local at body sign
   at="$(sql "select to_char(now() at time zone 'utc' - interval '$3', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")"
-  sign="$(printf '{}' | openssl dgst -sha256 -hmac secret -binary | base64)"
-  curl -s -o /dev/null -w '%{http_code}' --data '{}' -H 'content-type: application/json' \
+  body="{\"shop_domain\":\"$1.myshopify.com\",\"myshopify_domain\":\"$1.myshopify.com\"}"
+  sign="$(printf %s "$body" | openssl dgst -sha256 -hmac secret -binary | base64)"
+  curl -s -o /dev/null -w '%{http_code}' --data "$body" -H 'content-type: application/json' \
     -H "x-shopify-shop-domain: $1.myshopify.com" -H "x-shopify-topic: $2" -H "x-shopify-triggered-at: $at" \
     -H "x-shopify-hmac-sha256: $sign" "http://$(docker compose port server 3000)/shopify/webhooks"
 }
