@@ -1,7 +1,7 @@
 // UMA-307: the pages for the sign-in and for the people, in a real browser.
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildPages, startBrowser } from "./browser.ts";
+import { buildPages, clickAsSafari, startBrowser } from "./browser.ts";
 import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
 import { type MailServer, startMailServer } from "./mail-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -837,6 +837,27 @@ describe("the people", () => {
     await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
     expect(await find("guest")).toBeUndefined();
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
+  });
+
+  it("forgets the first click on Remove when the person goes away from it, also in Safari", async () => {
+    const { domain, address, find } = await newShop();
+    await clickAsSafari(page);
+    await openInShopify(domain, OLIVE);
+    const email = section("People").getByLabel("Email");
+    await email.fill(address("guest"));
+    await button("Invite").click();
+    await button(`Remove ${address("guest")}`).click();
+    await button(`Confirm: remove ${address("guest")}`).waitFor();
+    await email.click();
+    await vi.waitFor(
+      async () => expect(await button(`Confirm: remove ${address("guest")}`).count()).toBe(0),
+      WAIT,
+    );
+
+    await button(`Remove ${address("guest")}`).click();
+    await button(`Confirm: remove ${address("guest")}`).click();
+    await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
+    expect(await find("guest")).toBeUndefined();
   });
 
   it("come by an invitation also while the page reads the list after the one before", async () => {

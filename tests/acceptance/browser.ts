@@ -73,3 +73,17 @@ export async function prepareBusy(page: Page) {
       document.title += " busy";
     });
 }
+
+/**
+ * Safari does not give the focus to a button that a person clicks, and the element that had it loses
+ * it. This can also be the button itself. Run this before the page opens.
+ */
+export const clickAsSafari = (page: Page) =>
+  page.addInitScript(() => {
+    // The browser acts after all functions of the page, when none of them prevents it.
+    addEventListener("mousedown", (event) => {
+      if (event.defaultPrevented || !(event.target as Element).closest("button")) return;
+      event.preventDefault();
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+  });

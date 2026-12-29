@@ -228,6 +228,8 @@ it("tells the time of the theme after a publication from a different view", asyn
   });
   await page.getByLabel("Search text").fill("lamp");
   await page.getByRole("button", { name: "Show", exact: true }).click();
+  // The list before this one also has the product, and it stays until the new list comes.
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
   await page.getByRole("combobox", { name: "Rule for Lamp 2" }).selectOption("Pin");
   await page.getByText("Your store has changes that shoppers do not see").waitFor();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
