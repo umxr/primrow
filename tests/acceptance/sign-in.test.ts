@@ -19,6 +19,8 @@ interface Person {
   /** The person came by an invitation and never opened the app in Shopify. */
   isInvited: boolean;
   isYou: boolean;
+  /** The IDs of the people who led to the invitation. The last one invited this person. */
+  invitedBy?: string[];
 }
 interface Session {
   email: string;
@@ -588,6 +590,50 @@ describe("an invitation", () => {
     const body = { role: "viewer" };
     expect((await send(path, { method: "PUT", body, cookie, store })).status).toBe(409);
     expect((await inShopify(OWNER, "GET", "/v1/people")).status).toBe(200);
+  });
+
+  it("keeps who invited each person, also after these people are gone", async () => {
+    const { address, invite, find, people, open, inShopify } = await newShop();
+    const names = ["guest", "second", "third"].map(address) as [string, string, string];
+    expect((await invite(names[0], "owner")).status).toBe(201);
+    let store = "";
+    for (const [index, email] of names.slice(1).entries()) {
+      const cookie = await signIn(names[index] as string);
+      store = (await readSession(cookie)).stores[0]?.id as string;
+      const body = { email, role: "owner" };
+      const response = await send("/v1/people", { method: "POST", body, cookie, store });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ ...(await find(email)), isYou: false });
+    }
+    const olive = (await find(address("olive")))?.id;
+    const [guest, second, third] = await Promise.all(names.map(find));
+    expect(guest?.invitedBy).toEqual([olive]);
+    expect(second?.invitedBy).toEqual([olive, guest?.id]);
+    const chain = [olive, guest?.id, second?.id];
+    expect(third?.invitedBy).toEqual(chain);
+
+    for (const person of [second, guest]) {
+      expect((await inShopify(OWNER, "DELETE", `/v1/people/${person?.id}`)).status).toBe(204);
+    }
+    expect((await find(names[2]))?.invitedBy).toEqual(chain);
+    expect(await open(EDA)).toBe(200);
+    for (const person of await people()) {
+      if (person.email !== names[2]) expect(person, person.name).not.toHaveProperty("invitedBy");
+    }
+
+    // An editor can read the list. A different store and an API key cannot.
+    const seen = (await (await inShopify(EDA, "GET", "/v1/people")).json()) as { people: Person[] };
+    expect(seen.people.find(({ email }) => email === names[2])?.invitedBy).toEqual(chain);
+    const other = await newShop();
+    expect(JSON.stringify(await other.people())).not.toContain(third?.id);
+    const made = await inShopify(OWNER, "POST", "/v1/keys", { type: "secret", name: "Server" });
+    const { key } = (await made.json()) as { key: string };
+    const authorization = `Bearer ${key}`;
+    const body = { email: address("other"), role: "viewer" };
+    for (const request of [{}, { method: "POST", body }]) {
+      expect((await send("/v1/people", { ...request, authorization })).status).toBe(403);
+    }
+    expect(server.log).not.toContain("@example.com");
   });
 
   it("is only for an owner", async () => {
