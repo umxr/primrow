@@ -1172,7 +1172,8 @@ it("suggests products while the shopper writes", async () => {
   const product = page.waitForRequest(`${shop.url}/products/linen-shirt`);
   await field().press("Enter");
   await product;
-  expect(await page.title()).toBe("Shop");
+  // Not `page.title()`: while the browser waits for a new page, Playwright gives the title "Loading …".
+  expect(await page.evaluate(() => document.title)).toBe("Shop");
 });
 
 it("suggests products in a dialog, and before a theme that also uses the keys", async () => {
