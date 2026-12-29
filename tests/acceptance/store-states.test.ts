@@ -314,6 +314,15 @@ it("finds a store that the server did not delete one day after its time", {
   const lines = linesAbout(await check(), id);
   expect(lines).toHaveLength(1);
   expect(lines[0]).toMatch(/has a problem.*not deleted/);
+
+  await server.crash();
+  await server.start();
+  const isGone = async () => !(await server.listStores()).output.includes(id);
+  await waitUntil("the server deletes it at its start", isGone);
+  const end = linesAbout(await check(), id);
+  expect(end).toHaveLength(1);
+  expect(end[0]).toMatch(/is deleted/);
+  expect(linesAbout(await check(), id)).toEqual([]);
 });
 
 it("finds a store whose changes do not arrive", { timeout: TEST_MS }, async () => {
