@@ -145,7 +145,10 @@ The disk needs space for the database three more times: one for the copy, one fo
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:
   - `scripts/server.sh back` brings back the old version and its data from before the update. It saves the present data first.
   - `scripts/server.sh keep` keeps the present version and the present data.
-- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then go back to the copy that the update made. The changes since the update get lost. `git reflog` shows the IDs, and the name of a copy has its time.
+- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then immediately [go back to the copy](#6-save-your-data) that the bad update made. Look at a shop only after that, because the old version first uses the present data. The changes since the bad update get lost.
+  - `git reflog --date=iso` shows the ID and the time of each update, the newest first. The line below the bad update has the ID of the old version.
+  - The correct copy is the first one after the time of the bad update, because the script builds the new version before it saves the data. The newest copy is not correct, because each `update` makes one.
+  - The server keeps only 14 copies, so do not wait for weeks.
 - **Is the disk almost full?** `docker image prune` removes the images of old versions.
 
 ## Watch it
@@ -204,6 +207,53 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 - Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
 
 A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](reports.md#tell-primrow-what-the-shoppers-do) of the last minute. The next request of the same type removes the older addresses. The server does not write them to its log.
+
+## When a shop has a fault
+
+First make the shop good again, then look for the cause. Wrong prices are wrong products too.
+
+| What shoppers see                                   | What to do                                                                                            | Who          |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------ |
+| Wrong products after a change of the rules          | [Bring the last good version back](app.md#history)                                                    | The merchant |
+| Wrong products in only one shop                     | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
+| Wrong products, or a very slow search, in all shops | [Stop the server](#stop-primrow-for-all-shops)                                                        | You          |
+| The products of Shopify                             | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
+
+You cannot change the theme of a merchant, so agree with each merchant before the start who does it, and how you reach this person.
+
+**Tell the merchant** four things: what shoppers saw and from when to when, what they see now, what the merchant must do, and when you write again. Write again at that time, also when you have no news. Do not send the log or the table of `stores`, because they can contain other shops.
+
+**After the correction of one shop,** let the merchant turn Primrow on again, and look at the search page and at one collection page together.
+
+### Stop Primrow for all shops
+
+**Does a shop use its own storefront, without the blocks of a theme?** It gets no products from Primrow after the stop. Tell its developer first.
+
+```sh
+docker compose stop server
+```
+
+- Each theme with the blocks then shows the products of Shopify, without the filters and the search suggestions of Primrow. The merchants change nothing.
+- The app does not open. An order that Primrow wrote to a theme stays, and nobody can change it in the app.
+- The server stays stopped, also after a restart of the computer. The commands `update` and `restore` of `scripts/server.sh` start it again.
+
+Correct the fault, then start the server. The command depends on the correction:
+
+| What you changed or want                                | How to start                                                                                                                                                                                                                     |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing                                                 | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env`                                                                                                                        |
+| The settings in `.env`                                  | `docker compose up --detach --wait`                                                                                                                                                                                              |
+| You want a newer version, which has the correction      | `scripts/server.sh update`                                                                                                                                                                                                       |
+| You want the version before the last update             | `scripts/server.sh update <ID>`, and then immediately `scripts/server.sh restore <file>` with the copy that the bad update made. The changes since that update get lost. [Update](#update) tells how to find the ID and the copy |
+| You want [an older copy](#6-save-your-data) of the data | `scripts/server.sh restore <file>`                                                                                                                                                                                               |
+
+`update` and `restore` start the server themselves. When there is no newer version, `update` without an ID builds the bad version again.
+
+**All shops show Primrow again as soon as the server answers.** Look at one shop immediately. If the products are still wrong, stop the server again.
+
+The server then compares the catalog with Shopify, and gets the changes from the time of the stop. A large catalog needs more time. After a stop of some hours, a product that a merchant deleted can stay in the search until the import of the next day.
+
+Then [tell each merchant](#when-a-shop-has-a-fault) what occurred.
 
 ## What this guide does not give you
 

@@ -145,6 +145,14 @@ We did not try this with a real account yet.
 | `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free                       | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
 | The cost                 | The account costs too much in this month                                         | The page **Billing and Cost Management** in the AWS console                                                        |
 
+**Do shoppers see wrong products?** No alert tells this. Use [When a shop has a fault](../../docs/self-hosting.md#when-a-shop-has-a-fault). This command stops Primrow for all shops:
+
+```sh
+cd /opt/primrow && sudo docker compose stop server
+```
+
+Use this folder and `sudo` also for the other commands of that guide. After the stop, `does-not-answer` and `does-not-check-stores` come after some minutes.
+
 You get an email again when a problem ends. Only the cost has none.
 
 The server examines the stores every 5 minutes. It sends the email about a store at the second check with the same problem, so you get it 5 to 10 minutes after the problem starts. [The guide](../../docs/self-hosting.md#see-which-store-has-a-problem) tells what a problem is. One email can have many stores, and the same problem gives no second email. The email has the ID of the store and not its name, because it goes through AWS.
