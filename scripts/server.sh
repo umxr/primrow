@@ -440,7 +440,6 @@ one_at_a_time() {
   flock --timeout 1800 9 || stop "The different one did not end"
 }
 
-# Bash reads this block before it starts, because an update replaces this file.
 # Docker gives 1 when the server does not run, and our programs use 1 for a different thing.
 need_program() { # file, result
   if ! docker compose exec -T server test -e "apps/server/src/$1"; then
@@ -449,6 +448,7 @@ need_program() { # file, result
   fi
 }
 
+# Bash reads this block before it starts, because an update replaces this file.
 main() {
   file=""
   case "${1:-} $#" in

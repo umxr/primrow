@@ -339,7 +339,7 @@ scripts/server.sh stop-store ID-OF-THE-STORE
 
 - After 10 seconds at most, the theme shows the products of Shopify, without the filters and the search suggestions of Primrow. All other shops continue.
 - The app opens, so the merchant can correct the rules. The app does not tell that you stopped Primrow, so tell the merchant yourself.
-- An order that Primrow wrote to the theme stays as it is. Primrow starts no new order until the start, but it completes one that it writes at the moment of the stop. The merchant can end the order in the app.
+- An order that Primrow wrote to the theme stays as it is. Primrow starts no new order until the start, but it completes one that it writes at the moment of the stop. If the server also stops during this write, for example for an update, a part of the new order can stay until the start. The merchant can end the order in the app.
 - The stop stays after an update and after a restart of the server. The command `stores` shows it, and [the regular check](#see-which-store-has-a-problem) sends one message after 5 minutes, so that nobody forgets it. After you [go back to older data](#6-save-your-data), look at the table again, because a copy from before the stop does not know it. An older version of Primrow without this command ignores the stop.
 
 Correct the fault, then start Primrow for this shop, and look at the search page together with the merchant:
