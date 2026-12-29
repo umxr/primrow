@@ -1040,7 +1040,7 @@ it("gives 14 days in place of 7 when Shopify gives no answer for a new app", {
   await openRefused(customApp, ...NO_ANSWER);
   await deleteAfter(0.05);
   expect(await storesOfShop()).toEqual([storeId]);
-  await deleteAfter(0.1);
+  expect(await deleteAfter(0.1)).toContain(`Store ${storeId} is deleted, 14 days after`);
   expect(await storesOfShop()).toEqual([]);
 });
 
@@ -1074,13 +1074,17 @@ it("lets the last of two openings at the same time decide about a new app", {
   await sendWebhook(publicApp, "app/uninstalled");
   const openTwo = async (...failures: Failure[]) => {
     shopify.tokenFailures = failures;
-    const { asked, answer } = holdShopify();
+    // PostgreSQL gives the lock in the sequence of the requests. So both openings are saved before
+    // Shopify gets the request of the first one.
+    const blocker = await pool.connect();
+    await blocker.query("begin");
+    await blocker.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [shop]);
     const first = server.openApp(idToken(customApp)).catch((error) => error);
-    await asked;
-    // This one saves its opening while the first one waits for Shopify.
-    const second = otherServer.openApp(idToken(customApp)).catch((error) => error);
     await waitForLock();
-    answer();
+    const second = otherServer.openApp(idToken(customApp)).catch((error) => error);
+    await waitForLock(2);
+    await blocker.query("rollback");
+    blocker.release();
     return Promise.all([first, second]);
   };
   await openTwo(403, 403);
