@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 place="$(mktemp -d)"
-export COMPOSE_PROJECT_NAME="primrow-store-test-$$" HTTP_PORT=0 HTTPS_PORT=0 PRIMROW_PORT=0 PRIMROW_COPIES="$place/copies"
+export COMPOSE_PROJECT_NAME="primrow-store-test-$$" HTTP_PORT=0 HTTPS_PORT=0 PRIMROW_PORT=0 PRIMROW_COPIES="$place/a&b|copies"
 receiver=""
 cleanup() {
   code=$?
@@ -52,7 +52,8 @@ const server = createServer(async (request, response) => {
   if (message && !bad) appendFileSync(`${folder}/emails`, `${JSON.stringify(message)}\n`);
   writeFileSync(`${folder}/${name}.body`, body);
   writeFileSync(`${folder}/${name}.head`, `${request.url}\n${authorization}\n`);
-  response.writeHead(bad ? 403 : 200).end("answer of AWS");
+  const isMoved = isCopy && existsSync(`${folder}/moved`);
+  response.writeHead(bad ? 403 : isMoved ? 307 : 200).end("answer of AWS");
 });
 server.listen(0, "127.0.0.1", () => writeFileSync(`${folder}/port`, String(server.address().port)));
 JS
@@ -198,7 +199,7 @@ printf '#!/bin/sh\ncat "%s/now"\n' "$place" >"$place/disk/date"
 chmod +x "$place/disk/date"
 copy_at() {
   echo "$1" >"$place/now"
-  copy >/dev/null 2>&1 || echo "The copy $1 failed" >&2
+  copy >/dev/null 2>&1
 }
 for day in 10 11 12; do copy_at "2098-01-$day-030000"; done
 newest() { find "$PRIMROW_COPIES" -name '2098-*.dump' -exec basename {} \; | sort | tr '\n' ' '; }
@@ -206,12 +207,28 @@ expect "the server keeps only the newest 3 that S3 has" \
   "2098-01-10-030000.dump 2098-01-11-030000.dump 2098-01-12-030000.dump " "$(newest)"
 expect "the ones that S3 does not have stay" 12 "$(kept)"
 touch "$place/received/broken"
-copy_at "2098-01-13-030000" 2>/dev/null
+copy_at "2098-01-13-030000" || true
 rm "$place/received/broken"
 for day in $(seq 14 24); do copy_at "2098-01-$day-030000"; done
 expect "14 copies later, the oldest ones are not on the server" \
   "2098-01-13-030000.dump 2098-01-22-030000.dump 2098-01-23-030000.dump 2098-01-24-030000.dump " "$(newest)"
 expect "no copy stays without an end" 4 "$(kept)"
+
+touch "$place/received/moved"
+expect "only the status 200 tells that S3 has the copy" no "$(yes_if copy_at 2098-01-25-030000)"
+rm "$place/received/moved"
+copy_at "2020-01-01-030000"
+expect "the last copy stays also when the clock is wrong" yes "$(yes_if [ -e "$PRIMROW_COPIES/2020-01-01-030000.dump" ])"
+# S3 also refuses a request with a wrong time, so these copies are only here.
+touch "$place/received/broken"
+for hour in $(seq 10 27); do copy_at "2020-01-02-${hour}0000" || true; done
+rm "$place/received/broken"
+expect "the refused copies then stay too" 18 "$(find "$PRIMROW_COPIES" -name '2020-01-02-*.dump' | wc -l | tr -d ' ')"
+# A person deletes the old bucket and uses a new one, which has none of the copies.
+before="$(find "$PRIMROW_COPIES" -name '2098-*.dump' | wc -l | tr -d ' ')"
+sed "s|^COPIES_URL=.*|COPIES_URL=$aws/new/|" .env >"$place/env" && cat "$place/env" >.env
+for day in 26 27; do copy_at "2098-01-$day-030000"; done
+expect "a copy that is not in the present bucket stays" "$((before + 2))" "$(find "$PRIMROW_COPIES" -name '2098-*.dump' | wc -l | tr -d ' ')"
 rm "$place/disk/date"
 
 # One store with a failed import. The server has no app, so nothing changes this state.

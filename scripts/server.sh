@@ -14,7 +14,7 @@ copies="${PRIMROW_COPIES:-$HOME/primrow-copies}"
 # This file is there from a new copy until S3 and CloudWatch accepted all of it.
 unsent="$copies/.unsent"
 KEPT=14
-# The names of the last copies that S3 accepted. The disk needs only the newest ones of these.
+# The addresses of the last copies that S3 accepted. The disk needs only the newest ones of these.
 sent="$copies/.sent"
 KEPT_SENT=3
 # The migration of a large database needs some minutes.
@@ -94,12 +94,22 @@ save() {
   echo "Saved $copy"
 }
 disk_free() { df -P "$copies" | awk 'NR == 2 { print 100 - $5 }'; }
+# Prints the place that each copy in the present bucket has or had on this server.
+sent_copies() {
+  local address bucket
+  bucket="$(setting COPIES_URL)"
+  if [ -z "$bucket" ] || [ ! -e "$sent" ]; then return; fi
+  while read -r address; do
+    if [ "$bucket$(basename "$address")" = "$address" ]; then printf '%s\n' "$copies/$(basename "$address")"; fi
+  done <"$sent"
+}
 # The names have the date, so their order is the order of the time. The newest one is the first here. The
 # ones that are only in S3 also count. Without them, an old copy that S3 refused would stay here for ever.
+# While S3 refuses the copies, they do not count, because the clock can be wrong.
 copies_by_age() {
   {
     printf '%s\n' "$copies"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump
-    if [ -e "$sent" ]; then sed "s|^|$copies/|" "$sent"; fi
+    if [ ! -e "$unsent" ]; then sent_copies; fi
   } | sort -ru
 }
 # Keeps the newest 14 copies. While S3 refuses them, the only ones are here, so this keeps up to 28. But a
@@ -118,11 +128,11 @@ remove_old_copies() {
   done <<<"$old"
 }
 remove_sent_copies() {
-  local old
-  if [ ! -e "$sent" ]; then return; fi
+  local names old
+  names="$(sent_copies)"
   while read -r old; do
     # The clock can be wrong, and the newest data must stay here.
-    if [ "$old" != "$copy" ] && grep -qxF "$(basename "$old")" "$sent"; then rm -f "$old"; fi
+    if [ "$old" != "$copy" ] && grep -qxF "$old" <<<"$names"; then rm -f "$old"; fi
   done <<<"$(copies_by_age | tail -n "+$((KEPT_SENT + 1))")"
 }
 
@@ -130,10 +140,13 @@ setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
 # Each user of a computer can read the words of a command, so the key does not go there. Not `--retry`,
 # because curl 8.14.1 then reports a failure as a success.
 aws() {
+  local status
   for _ in 1 2 3; do
-    printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
-      curl --fail --silent --show-error --output /dev/null --connect-timeout 20 --max-time 3600 \
-        --config - --aws-sigv4 aws:amz "$@" && return
+    status="$(printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
+      curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' --connect-timeout 20 \
+        --max-time 3600 --config - --aws-sigv4 aws:amz "$@")" &&
+      # For curl, an answer that only gives a different address is a success.
+      [ "$status" = 200 ] && return
     sleep 5
   done
   return 1
@@ -157,8 +170,7 @@ send() {
     checksum="$(openssl dgst -sha256 -r "$copy" | cut -d' ' -f1)"
     aws --header "x-amz-content-sha256: $checksum" --upload-file "$copy" "$bucket$(basename "$copy")" ||
       stop "The copy is not in $bucket"
-    # The server keeps 28 copies at most.
-    { tail -n "$((2 * KEPT - 1))" "$sent" 2>/dev/null || true; basename "$copy"; } >"$sent.part"
+    { tail -n "$((KEPT - 1))" "$sent" 2>/dev/null || true; echo "$bucket$(basename "$copy")"; } >"$sent.part"
     mv "$sent.part" "$sent"
     echo "Sent it to $bucket"
   fi
