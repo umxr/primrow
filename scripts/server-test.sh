@@ -159,6 +159,16 @@ data_before="$(data)"
 if [ "$part" = data ]; then
   expect "the operator sees that the store is good" "good" "$(scripts/server.sh stores | sed -n 2p | cut -d' ' -f1)"
   expect "a check needs no AWS, and is silent without a problem" "" "$(scripts/server.sh watch 2>&1)"
+  store="$(sql "select id from store")"
+  scripts/server.sh stop-store "$store"
+  # The server reads the state of a store again after 5 seconds.
+  for _ in $(seq 20); do if [ -z "$(search | grep -o '"id"' || true)" ]; then break; fi; sleep 1; done
+  expect "the operator can stop Primrow for one store" "stopped Primrow for this store" \
+    "$(search | grep -o "stopped Primrow for this store" || true)"
+  expect "nobody forgets this store" "problem" "$({ scripts/server.sh stores || true; } | sed -n 2p | cut -d' ' -f1)"
+  scripts/server.sh start-store "$store"
+  expect "the operator can start Primrow for this store again" "$products_before" "$(products)"
+  expect "an ID that is wrong is an error" no "$(yes_if scripts/server.sh stop-store "$leaver")"
   add_merchants
   expect "an uninstall is no problem" "good: app removed" "$(state_of_leaver)"
   data_before="$(data)"

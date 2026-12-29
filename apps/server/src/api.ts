@@ -1107,6 +1107,12 @@ export function addApi(
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
+  /** The page of the storefront then uses the products of its platform, as without an answer. */
+  const refuseStopped = createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
+    if (!c.var.caller.isStopped) return next();
+    c.header("Retry-After", String(RETRY_AFTER_S));
+    return c.json({ error: "The operator of this server stopped Primrow for this store" }, 503);
+  });
   const failures = {
     400: failure("A parameter is not valid"),
     403: failure("Only a secret key can search with the draft of the rules"),
@@ -1124,7 +1130,7 @@ export function addApi(
       summary: "Search the products of a store",
       description: FILTER_RULES,
       security,
-      middleware: [allowShoppers, readFilters] as const,
+      middleware: [allowShoppers, refuseStopped, readFilters] as const,
       parameters: filterParameters,
       request: { query: SearchParameters },
       responses: onePage,
@@ -1141,7 +1147,7 @@ export function addApi(
       path: "/v1/autocomplete",
       summary: "Find products while the shopper writes",
       security,
-      middleware: [allowShoppers, refuseFilters] as const,
+      middleware: [allowShoppers, refuseStopped, refuseFilters] as const,
       request: { query: CompletionParameters },
       responses: {
         200: { description: "The best products", content: content(Completions) },
@@ -1167,7 +1173,7 @@ export function addApi(
       summary: "List the products of a collection",
       description: `The list is empty when the collection does not exist. ${FILTER_RULES}`,
       security,
-      middleware: [allowShoppers, readFilters] as const,
+      middleware: [allowShoppers, refuseStopped, readFilters] as const,
       parameters: filterParameters,
       request: { params: CollectionId, query: CollectionParameters },
       responses: onePage,

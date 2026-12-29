@@ -137,8 +137,11 @@ const CLAIM_NEXT = `
     select kept.shop, kept.collection_id, installation.client_id, store_id
     from shopify_collection_order kept
     join shopify_import import on import.shop = kept.shop
-    join shopify_shop on domain = kept.shop ${WITH_ACCESS}
+    join shopify_shop on domain = kept.shop
+    join store on store.id = store_id ${WITH_ACCESS}
     where due_at <= now() and import.plan is not null and kept.shop <> all($1)
+      -- The merchant can end the order also while the operator stopped Primrow for the store.
+      and (stopped_at is null or not is_wanted)
     order by due_at
     limit 1
     for update of kept skip locked

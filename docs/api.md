@@ -59,5 +59,6 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 - Answers for a merchant have the header `Cache-Control: no-store`, so no browser or proxy keeps them. These are the answers for a secret key, for a person who signed in, and for the page in the Shopify admin.
 - The search engine is shared. One shopper can do 2 to 4 searches at the same time, and one store 6 or more. The numbers follow the processors of the engine. A secret key has only the limit of the store. A request with `count` needs more than one search. More searches wait for 1 second at most. Then the status is 429, or 503 when other clients are the reason.
 - After an update of Primrow, searches can give 503 until the new index of the store is ready.
+- The operator of the server can stop Primrow for one store. Searches, suggestions and collections then give 503. Your storefront needs its own products for this case.
 - After the status 429 or 503, wait for the seconds in the header `Retry-After`.
 - The servers refuse a deleted key after less than 10 seconds. While PostgreSQL is down, it can still search, for 1 hour at most.
