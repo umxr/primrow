@@ -109,6 +109,7 @@ in_server() { docker compose exec -T server printenv "$1"; }
 expect "Primrow knows its address" https://search.primrow.internal "$(in_server PUBLIC_URL)"
 expect "Primrow knows that Caddy is in front of it" 1 "$(in_server TRUSTED_PROXIES)"
 expect "one store cannot fill the disk with events" 20000 "$(in_server MAX_EVENTS_PER_DAY)"
+expect "all stores together cannot fill it" 5000000 "$(in_server MAX_KEPT_EVENTS)"
 expect "the server does not know the key of the copies" no "$(yes_if in_server COPIES_KEY)"
 
 # Primrow accepts 30 requests for a sign-in from one address. A person must not get a new limit with each

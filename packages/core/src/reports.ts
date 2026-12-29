@@ -81,15 +81,15 @@ const NOT_COMPLETE = `
   day >= ${FIRST_FULL_DAY} and counted_at < (day + 1)::timestamp at time zone 'UTC'`;
 
 /**
- * The first day to count for the store $1. A visit can go past midnight, so the day before can also
- * have new actions. Without totals, all days are new.
+ * The first day that the next count of the store reads. A visit can go past midnight, so the day before
+ * can also have new actions. Without totals, all days are new.
  */
-const FIRST_DAY = `
+export const firstDayOf = (storeId: string) => `
   select to_char(greatest(${FIRST_FULL_DAY}, least(
            coalesce(max(day), ${FIRST_FULL_DAY}),
-           (select min(day) from event_day where store_id = $1 and ${NOT_COMPLETE})
+           (select min(day) from event_day where store_id = ${storeId} and ${NOT_COMPLETE})
          ) - 1), 'YYYY-MM-DD') as day
-  from search_total where store_id = $1`;
+  from search_total where store_id = ${storeId}`;
 
 /**
  * Without a new search, the last total would stay the same, and each count would read all events after
@@ -121,8 +121,8 @@ const STORES = `
  * would then need the square of this number, so "led" reads the actions one time in their order:
  * each click starts a new group, and the actions after it belong to it.
  *
- * The joins use only the ID of the search. PostgreSQL expects one event for a store that it does not
- * know yet, and with the store in a join, it can compare each search with each action.
+ * PostgreSQL expects one event for a store that it does not know yet. It can then compare each search
+ * with each action, so `countStore` does not permit such a plan.
  */
 const COUNT = `
   with action as (
@@ -186,7 +186,7 @@ async function countStore(client: PoolClient, storeId: StoreId, maxMs: number) {
   // Only a deletion of the store has this lock too, and such a store needs no count. A lock of the
   // store itself would also stop the removal of its products until the end of the count.
   if (!(await tryLockInTransaction(client, "report", storeId))) return;
-  const { rows } = await client.query<{ day: string }>(FIRST_DAY, [storeId]);
+  const { rows } = await client.query<{ day: string }>(firstDayOf("$1"), [storeId]);
   const day = rows[0]?.day;
   await client.query(COUNT, [day, storeId]);
   await client.query(MARK_LAST_DAY, [day, storeId]);
