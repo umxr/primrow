@@ -132,6 +132,10 @@ async function openInShopify(shop: string, user: string) {
 const section = (name: string) => page.getByRole("region", { name });
 const button = (name: string | RegExp) => page.getByRole("button", { name });
 const row = (name: string) => section("People").getByRole("row").filter({ hasText: name });
+const keyRow = (name: string) =>
+  section("API keys")
+    .getByRole("listitem")
+    .filter({ hasText: new RegExp(`^${name} \\(`) });
 /** Waits for a text that a screen reader also tells. */
 const told = (role: "alert" | "status", text: string | RegExp) =>
   page.getByRole(role).filter({ hasText: text }).waitFor();
@@ -841,6 +845,85 @@ describe("the people", () => {
     await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
     expect(await find("guest")).toBeUndefined();
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
+  });
+
+  it("leave their API keys behind, and the page tells the owner which ones", async () => {
+    const { domain, address, invite, ask, find } = await newShop();
+    const guest = address("guest");
+    await invite(guest, "owner");
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Shop" })).status).toBe(201);
+    await signIn(guest);
+    await section("API keys").getByLabel("Name").fill("Server");
+    await section("API keys").getByLabel("Type").selectOption("secret");
+    await button("Create key").click();
+    await keyRow("Server").getByText(`made by ${guest}`).waitFor();
+    const secret = await page.getByLabel("Secret key “Server”").inputValue();
+    const withSecret = (method: string, body?: object) =>
+      fetch(`${server.url}/v1/keys`, {
+        method,
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+    expect((await withSecret("POST", { type: "public", name: "Next" })).status).toBe(201);
+
+    await openInShopify(domain, OLIVE);
+    await keyRow("Shop").getByText("made by Olive Example").waitFor();
+    await keyRow("Server").getByText(`made by ${guest}`).waitFor();
+    await keyRow("Next").getByText("made by the key “Server”").waitFor();
+    await button(`Remove ${guest}`).click();
+    await button(`Confirm: remove ${guest}`).click();
+    await told("status", "still operate");
+    const text = await section("People").getByRole("status").textContent();
+    expect(text).toContain(`${guest} has no access now.`);
+    expect(text).toContain("“Server” (secret)");
+    expect(text, "a key of a different person").not.toContain("Shop");
+    await keyRow("Server").getByText("made by a person without access now").waitFor();
+    expect(await find("guest")).toBeUndefined();
+    expect((await withSecret("GET")).status, "a website can use the key").toBe(200);
+  });
+
+  it("tell their API keys also when they lose only the sign-in without Shopify", async () => {
+    const { domain, change, ask } = await newShop();
+    await change("Eda", { role: "owner", signIn: true });
+    await change("Vic", { signIn: true });
+    const key = { type: "secret", name: "Server" };
+    expect((await ask("POST", "/v1/keys", key, EDA)).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    const status = section("People").getByRole("status");
+    for (const name of ["Vic Example", "Eda Example"]) {
+      await page.getByLabel(`${name} can sign in without Shopify`).uncheck();
+      await button(`Save ${name}`).click();
+      await told("status", `Saved: ${name}.`);
+      if (name === "Vic Example") expect(await status.textContent()).toBe(`Saved: ${name}.`);
+      await gone(button(`Save ${name}`));
+    }
+    expect(await status.textContent()).toMatch(/still operate.*“Server” \(secret\)/);
+    await keyRow("Server").getByText("made by Eda Example").waitFor();
+  });
+
+  it("lose their access also when the page cannot read the API keys", async () => {
+    const { domain, address, invite, find } = await newShop();
+    await invite(address("guest"), "owner");
+    await openInShopify(domain, OLIVE);
+    await page.route("**/v1/keys", (route) => route.abort());
+    await button(`Remove ${address("guest")}`).click();
+    await button(`Confirm: remove ${address("guest")}`).click();
+    await told("status", "has no access now. Primrow cannot tell now if this person made API keys");
+    expect(await find("guest")).toBeUndefined();
+  });
+
+  it("are not in the list of the API keys when the server does not know who made a key", async () => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await page.route("**/v1/keys", async (route) => {
+      const response = await route.fetch();
+      const { keys } = (await response.json()) as { keys: { madeBy?: object }[] };
+      expect(keys[0]?.madeBy).toBeDefined();
+      await route.fulfill({ response, json: { keys: keys.map(({ madeBy: _, ...key }) => key) } });
+    });
+    await openInShopify(domain, OLIVE);
+    await keyRow("Theme").waitFor();
+    expect(await keyRow("Theme").textContent()).not.toContain("made by");
   });
 
   it("let a held Tab key go past the buttons", async () => {
