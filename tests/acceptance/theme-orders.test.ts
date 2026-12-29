@@ -257,7 +257,7 @@ function openPage(storage: Storage) {
       const sum = lines.reduce((all, [, , amount]) => all + amount, 0);
       return send("checkout_completed", {
         checkout: {
-          order: { id: "order-1042" },
+          order: { id: "order-N1042" },
           email: "shopper@example.com",
           currencyCode: currency,
           subtotalPrice: { amount: sum - discount, currencyCode: currency },
@@ -309,7 +309,7 @@ it("tells the cart and the order of a visit, but not who the shopper is", async 
     { type: "order", session, ...market, product_id: gid("Product", 1), quantity: 2, amount: 0.3 },
     { type: "order", session, product_id: gid("Product", 7), amount: 1250, currency: "GBP" },
   ]);
-  expect(JSON.stringify(all)).not.toMatch(/1042|example\.com/);
+  expect(JSON.stringify(all)).not.toMatch(/N1042|example\.com/);
 });
 
 it("tells the order in the market and the currency of the shopper", async () => {

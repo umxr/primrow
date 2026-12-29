@@ -113,7 +113,7 @@ async function newShop() {
   await change("Vic", { role: "viewer" });
   const invite = async (email: string, role: string) =>
     expect((await ask("POST", "/v1/people", { email, role })).status).toBe(201);
-  return { domain, address, ask, find, change, invite };
+  return { domain, address, source, ask, find, change, invite };
 }
 
 /** Opens the app as the Shopify admin does. A false App Bridge replaces the script of Shopify. */
@@ -148,6 +148,8 @@ async function createWith(secret: string, type: "public" | "secret", name: strin
   expect(response.status).toBe(201);
   return (await response.json()) as { id: string; key: string };
 }
+/** Comes after each removal and each end of a sign-in, also when no key and no person is left. */
+const EXAMINE = " Examine also the role and the sign-in of each other person in the list.";
 async function deleteKey(name: string) {
   await button(`Delete “${name}”`).click();
   await button(`Confirm: delete “${name}”`).click();
@@ -847,7 +849,7 @@ describe("the people", () => {
     await button("Invite").click();
     // Primrow sends no email to them.
     await told("status", server.url);
-    await row(address("guest")).getByText("Invited").waitFor();
+    await row(address("guest")).getByText("Invited", { exact: true }).waitFor();
     expect(await find("guest")).toMatchObject({ role: "viewer", isInvited: true });
 
     // The second click of a double click is not a decision.
@@ -942,7 +944,279 @@ describe("the people", () => {
     expect(await message()).toContain("still operate");
     await deleteKey("Third");
     await gone(keyRow("Third"));
-    expect(await message()).toBe(`${guest} has no access now.`);
+    expect(await message()).toBe(`${guest} has no access now.${EXAMINE}`);
+  });
+
+  it("show who invited them, and the page names the ones who stay after a removal", async () => {
+    const { domain, address, guest, invite, removeGuest } = await shopWithGuest();
+    const [second, third, other] = [address("second"), address("third"), address("other")];
+    const inviteOnPage = async (email: string, role: string) => {
+      await section("People").getByLabel("Email").fill(email);
+      await section("People")
+        .getByRole("combobox", { name: "Role", exact: true })
+        .selectOption(role);
+      await button("Invite").click();
+      await told("status", `${email} can now sign in`);
+    };
+    await inviteOnPage(second, "owner");
+    await button("Sign out").click();
+    await signIn(second);
+    await inviteOnPage(third, "viewer");
+    await invite(other, "viewer");
+
+    await openInShopify(domain, OLIVE);
+    const inviterOf = (email: string) =>
+      row(email).filter({ has: page.getByRole("button", { name: `Remove ${email}` }) });
+    await inviterOf(guest).getByText("invited by Olive Example").waitFor();
+    await inviterOf(second).getByText(`invited by ${guest}`).waitFor();
+    await inviterOf(third).getByText(`invited by ${second}`).waitFor();
+    expect(await row("Eda Example").textContent()).not.toContain("invited by");
+
+    await button(`Remove ${second}`).click();
+    await button(`Confirm: remove ${second}`).click();
+    await told("status", `${second} has no access now.`);
+    await told("status", `still have access: “${third}” (viewer).`);
+    await inviterOf(third).getByText("invited by a person without access now").waitFor();
+
+    // The person between them is gone already.
+    await removeGuest();
+    await told("status", `still have access: “${third}” (viewer).`);
+    await told("status", "still operate until an owner deletes them below: “First” (secret).");
+    expect(await message(), "invited by a different person").not.toContain(other);
+    await button(`Remove ${third}`).click();
+    await button(`Confirm: remove ${third}`).click();
+    await told("status", `${third} has no access now.`);
+    await gone(row(third));
+    expect(await message()).not.toContain("still have access");
+    expect(await message(), "the key still operates").toContain("“First” (secret)");
+  });
+
+  it("leave also the keys of the people whom they invited, when these people have no access", async () => {
+    const { domain, address, change, guest, removeGuest } = await shopWithGuest();
+    const [second, third] = [address("second"), address("third")];
+    for (const email of [second, third]) {
+      await section("People").getByLabel("Email").fill(email);
+      await section("People")
+        .getByRole("combobox", { name: "Role", exact: true })
+        .selectOption("owner");
+      await button("Invite").click();
+      await told("status", `${email} can now sign in`);
+    }
+    for (const [email, name] of [
+      [second, "Second"],
+      [third, "Third"],
+    ] as const) {
+      await button("Sign out").click();
+      await signIn(email);
+      await section("API keys").getByLabel("Name").fill(name);
+      await section("API keys").getByLabel("Type").selectOption("secret");
+      await button("Create key").click();
+      const secret = await page.getByLabel(`Secret key “${name}”`).inputValue();
+      await createWith(secret, "public", `Next of ${name}`);
+    }
+    await button("Sign out").click();
+    await signIn(guest);
+    await button(`Remove ${second}`).click();
+    await button(`Confirm: remove ${second}`).click();
+    await told("status", `${second} has no access now.`);
+    await change("third", { signIn: false });
+
+    await openInShopify(domain, OLIVE);
+    await removeGuest();
+    expect(await message()).toContain(
+      "“First” (secret), “Second” (secret), “Next of Second” (public), “Third” (secret), “Next of Third” (public)",
+    );
+    expect(await message(), "nobody has access").not.toContain("still have access");
+  });
+
+  it("keep their names in the message until nothing is left", async () => {
+    const { domain, address, source, ask, change, find } = await newShop();
+    const [early, zoe] = [address("early"), address("zoe")];
+    await change("Eda", { role: "owner" });
+    for (const email of [early, zoe]) {
+      expect((await ask("POST", "/v1/people", { email, role: "editor" }, EDA)).status).toBe(201);
+    }
+    // This person now comes from Shopify, and cannot sign in without it.
+    source.staff["4"] = {
+      ...{ first_name: "Zoe", last_name: "Example", email: zoe },
+      ...{ email_verified: true, account_owner: false },
+    };
+    expect((await server.openApp(domain, "4")).status).toBe(200);
+    await change("zoe", { signIn: false });
+    expect(await find("zoe")).toMatchObject({ isInvited: false, signIn: false });
+    const key = { type: "secret", name: "Server" };
+    expect((await ask("POST", "/v1/keys", key, EDA)).status).toBe(201);
+
+    await openInShopify(domain, OLIVE);
+    const save = async (name: string, role: string) => {
+      await page.getByLabel(`Role of ${name}`).selectOption(role);
+      await button(`Save ${name}`).click();
+      await told("status", `Saved: ${name}.`);
+      await gone(button(`Save ${name}`));
+    };
+    await save("Eda Example", "viewer");
+    await told("status", `still have access: “${early}” (editor), “Zoe Example” (editor).`);
+    expect(await message()).toContain("the role and the sign-in of each other person");
+
+    // The steps of the owner. Each one is a change of a different person.
+    await button(`Remove ${early}`).click();
+    await button(`Confirm: remove ${early}`).click();
+    await told("status", `${early} has no access now.`);
+    await told("status", "Saved: Eda Example.");
+    await told("status", "still have access: “Zoe Example” (editor).");
+    await save("Vic Example", "editor");
+    await section("People").getByLabel("Email").fill(address("new"));
+    await button("Invite").click();
+    await told("status", `${address("new")} can now sign in`);
+    for (const view of ["Reports", "People and keys"]) await button(view).click();
+    await told("status", "still have access: “Zoe Example” (editor).");
+    expect(await message()).toContain("“Server” (secret)");
+    expect(await message(), "a message without a person").not.toContain("can now sign in");
+    await deleteKey("Server");
+    await gone(keyRow("Server"));
+    expect(await message()).not.toContain("Server");
+    await told("status", "“Zoe Example” (editor)");
+    // Zoe is still in the list, so only the owner of the store can end this message.
+    await button("Close the message").click();
+    expect(await message()).toBe("");
+    expect(await button("Close the message").count()).toBe(0);
+  });
+
+  it("leave the owner a list to examine, also when no key and no invited person is left", async () => {
+    const { domain, address, invite, ask, change } = await newShop();
+    const guest = address("guest");
+    await invite(guest, "owner");
+    await change("Eda", { role: "owner", signIn: true });
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Shop" }, EDA)).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    await button(`Remove ${guest}`).click();
+    await button(`Confirm: remove ${guest}`).click();
+    await told("status", `${guest} has no access now.`);
+    expect(await message()).toBe(`${guest} has no access now.${EXAMINE}`);
+    await gone(row(guest));
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("status", "Saved: Eda Example.");
+    expect(await message(), "only a lower role").toBe("Saved: Eda Example.");
+    await gone(button("Save Eda Example"));
+
+    // An older message with nothing left does not add the sentence to a newer one.
+    await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
+    await button("Save Eda Example").click();
+    await told("status", "“Shop” (public)");
+    await gone(button("Save Eda Example"));
+    await page.getByLabel("Role of Vic Example").selectOption("editor");
+    await button("Save Vic Example").click();
+    await told("status", "Saved: Vic Example.");
+    await gone(button("Save Vic Example"));
+    expect(await message()).toContain("“Shop” (public)");
+    await deleteKey("Shop");
+    await gone(keyRow("Shop"));
+    expect(await message()).toBe("Saved: Vic Example.");
+  });
+
+  it.each([
+    ["a lower role", false],
+    ["the end of the sign-in and a lower role", true],
+  ])("keep their names in the message when the sign-in comes back after %s", async (_, hasLeft) => {
+    const { domain, address, ask, change } = await newShop();
+    await change("Eda", { role: "owner", signIn: hasLeft });
+    for (const [type, name] of [
+      ["secret", "Server"],
+      ["public", "Shop"],
+    ]) {
+      expect((await ask("POST", "/v1/keys", { type, name }, EDA)).status).toBe(201);
+    }
+    const guest = { email: address("guest"), role: "editor" };
+    expect((await ask("POST", "/v1/people", guest, EDA)).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    const signInBox = page.getByLabel("Eda Example can sign in without Shopify");
+    const save = async () => {
+      await button("Save Eda Example").click();
+      await gone(button("Save Eda Example"));
+    };
+    if (hasLeft) {
+      await signInBox.uncheck();
+      await save();
+    }
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await save();
+    await told("status", "“Server” (secret)");
+    await signInBox.check();
+    await save();
+    await told("status", `still have access: “${guest.email}” (editor).`);
+    expect(await message()).toContain("more than the role viewer permits");
+    expect(await message()).toContain("below: “Server” (secret).");
+    // The person has all rights again.
+    await page.getByLabel("Role of Eda Example").selectOption("owner");
+    await save();
+    expect(await message()).toBe("Saved: Eda Example.");
+  });
+
+  it("keep the names of all keys in the message when a lower role comes after the sign-in", async () => {
+    const { domain, address, ask, change } = await newShop();
+    await change("Eda", { role: "owner", signIn: true });
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Shop" }, EDA)).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
+    await button("Save Eda Example").click();
+    await told("status", "“Shop” (public)");
+    await gone(button("Save Eda Example"));
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await gone(button("Save Eda Example"));
+    await told("status", "“Shop” (public)");
+    await deleteKey("Shop");
+    await gone(keyRow("Shop"));
+    expect(await message()).toBe(`Saved: Eda Example.${EXAMINE}`);
+    expect(await button("Close the message").count(), "nothing is left").toBe(0);
+    await section("People").getByLabel("Email").fill(address("new"));
+    await button("Invite").click();
+    await told("status", `${address("new")} can now sign in`);
+    expect(await message()).not.toContain("Eda");
+    await section("People").getByLabel("Email").fill(address("new"));
+    await button("Invite").click();
+    await told("alert", "already in the list");
+    expect(await message(), "an old success next to a refusal").toBe("");
+  });
+
+  it("stay after the person who invited them gets less access, and the page names them", async () => {
+    const { domain, address, ask, change, find } = await newShop();
+    const inviteAsEda = async (name: string) =>
+      expect(
+        (await ask("POST", "/v1/people", { email: address(name), role: "editor" }, EDA)).status,
+      ).toBe(201);
+    await change("Eda", { role: "owner", signIn: true });
+    await inviteAsEda("early");
+    await inviteAsEda("stopped");
+    await change("stopped", { signIn: false });
+    await openInShopify(domain, OLIVE);
+    await page.route(
+      "**/v1/people/*",
+      async (route) => {
+        await inviteAsEda("late");
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const names = `still have access: “${address("early")}” (editor), “${address("late")}” (editor).`;
+    const save = async () => {
+      await button("Save Eda Example").click();
+      await told("status", "Saved: Eda Example.");
+      await gone(button("Save Eda Example"));
+    };
+    const role = page.getByLabel("Role of Eda Example");
+    await role.selectOption("editor");
+    await save();
+    await told("status", names);
+    expect(await message(), "a person without access").not.toContain(address("stopped"));
+    await role.selectOption("owner");
+    await save();
+    expect(await message()).toBe("Saved: Eda Example.");
+    await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
+    await save();
+    await told("status", names);
+    expect(await find("early"), "Primrow removes nobody").toMatchObject({ signIn: true });
   });
 
   it("leave a key behind also when the first key is gone before the removal", async () => {
@@ -1011,7 +1285,9 @@ describe("the people", () => {
       await page.getByLabel(`${name} can sign in without Shopify`).uncheck();
       await button(`Save ${name}`).click();
       await told("status", `Saved: ${name}.`);
-      if (name === "Vic Example") expect(await status.textContent()).toBe(`Saved: ${name}.`);
+      if (name === "Vic Example") {
+        expect(await status.textContent()).toBe(`Saved: ${name}.${EXAMINE}`);
+      }
       await gone(button(`Save ${name}`));
     }
     expect(await status.textContent()).toMatch(/still operate.*“Server” \(secret\)/);

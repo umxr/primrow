@@ -1,6 +1,7 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -58,3 +59,36 @@ it("applies a file of a second package that has the same name, also after a late
   }
   expect((await database.schema()).join("\n")).toContain("column public.extra.id text");
 });
+
+it("adds the inviters while an older server deletes the keys and then the people of a store", async () => {
+  const other = await startPostgres();
+  const pool = new Pool({ connectionString: other.url });
+  const directory = await mkdtemp(join(tmpdir(), "primrow-"));
+  const client = await pool.connect();
+  try {
+    const all = new URL("../migrations/", import.meta.url);
+    for (const file of await readdir(all)) {
+      if (file < "0025") await cp(new URL(file, all), join(directory, file));
+    }
+    await migrate(pool, { prefix: "", folder: pathToFileURL(`${directory}/`) });
+    await client.query("begin");
+    await client.query("delete from api_key");
+    const migration = migrate(pool);
+    migration.catch(() => {});
+    const isWaiting = async () =>
+      (
+        await pool.query(
+          "select from pg_locks where relation = 'api_key'::regclass and not granted",
+        )
+      ).rowCount === 1;
+    while (!(await isWaiting())) await sleep(20);
+    await client.query("delete from person");
+    await client.query("commit");
+    await migration;
+  } finally {
+    client.release(true);
+    await pool.end();
+    await rm(directory, { recursive: true });
+    await other.stop();
+  }
+}, 30_000);
