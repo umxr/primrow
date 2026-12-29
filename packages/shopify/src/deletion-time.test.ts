@@ -95,6 +95,7 @@ const answers: Record<string, Event> = {
   "new app: 403": (shop) => open(shop, newApp, 403, servers[1]),
   "new app: no answer": (shop) => open(shop, newApp, 0),
   "new app: confirmed": (shop) => open(shop, newApp, 200),
+  "old app: 400": (shop) => open(shop, oldApp, 400),
   "old app: 403": (shop) => open(shop, oldApp, 403),
   "old app: no answer": (shop) => open(shop, oldApp, 0, servers[1]),
 };

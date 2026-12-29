@@ -1239,6 +1239,70 @@ it("keeps the store for a token from after the uninstall and before its late mes
   expect(await storesOfShop()).toHaveLength(1);
 });
 
+it("uses the time of the last uninstall, and keeps the time of the deletion", async () => {
+  await server.openApp(tokenFrom(50));
+  await passDays(1);
+  const uninstall = (seconds: number) =>
+    sendWebhook(publicApp, "app/uninstalled", new Date(Date.now() - seconds * 1000));
+  await uninstall(40);
+  const planned = await daysToDeletion();
+  await uninstall(10);
+  expect(await daysToDeletion()).toBeCloseTo(planned, 4);
+  // An older message comes again, and changes nothing.
+  await uninstall(40);
+  shopify.tokenFailures = [400];
+  await expect(server.openApp(tokenFrom(20))).rejects.toThrow(InvalidIdTokenError);
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(7);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("deletes the store when Shopify refuses a token of the same second after the message", async () => {
+  await server.openApp(tokenFrom(30));
+  await passDays(1);
+  await nextSecond();
+  await sendWebhook(publicApp, "app/uninstalled");
+  shopify.tokenFailures = [400];
+  await expect(server.openApp(tokenFrom(0))).rejects.toThrow(InvalidIdTokenError);
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(7);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+/** The clock of Shopify is 4 seconds ahead. Gives a full second of it. */
+const shopifySecond = async () => {
+  await nextSecond();
+  return Math.floor(Date.now() / 1000) * 1000 + 4000;
+};
+
+it("ends the access and deletes the store also when the clock of Shopify is ahead", async () => {
+  const second = await shopifySecond();
+  await server.openApp(tokenFrom(-4));
+  await sendWebhook(publicApp, "app/uninstalled", new Date(second + 1500));
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toHaveLength(1);
+  await deleteAfter(0.1);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("does not delete the store when the uninstall and the return have the same second", async () => {
+  await server.openApp(tokenFrom(30));
+  const [storeId] = await storesOfShop();
+  await passDays(1);
+  const second = await shopifySecond();
+  // The merchant removed the app 0.7 seconds after the start of this second, and came back after 0.9.
+  await server.openApp(tokenFrom(-4));
+  const uninstalledAt = new Date(second + 700);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  expect(await isClosed(), "the uninstall is possibly the last event").toBe(true);
+  expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+});
+
 it("gives the access back at once when the merchant comes back in the same second", async () => {
   await server.openApp(tokenFrom(30));
   await nextSecond();
