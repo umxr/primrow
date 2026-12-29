@@ -146,6 +146,33 @@ const LARGE_SYNONYMS = JSON.stringify({
   })),
 });
 
+/** Together, they have five times more places than the store has products. */
+const [COLLECTIONS, IN_EACH] = [1000, 1250];
+const collectionId = (number: number) => `gid://shopify/Collection/${number + 2}`;
+/** Each collection has different products from all parts of the store. */
+const membersOf = (number: number) => [
+  ...new Set(
+    Array.from(
+      { length: IN_EACH },
+      (_, at) => `gid://shopify/Product/${(number * 7919 + at * (101 + 2 * number)) % PRODUCTS}`,
+    ),
+  ),
+];
+/** The words of one list with the largest rules. */
+const RULED = KINDS.slice(0, 50);
+/** A list has 5 rules at most, and each rule selects the products of 50 collections at most. */
+const COLLECTION_RULES = Array.from({ length: 5 }, (_, rule) => ({
+  queries: RULED,
+  collections: [COLLECTION],
+  pin: Array.from({ length: 50 }, (_, at) => `gid://shopify/Product/${rule * 50 + at}`),
+  [["boost", "bury", "hide"][rule % 3] as string]: [
+    {
+      filter: "collection",
+      values: Array.from({ length: 50 }, (_, at) => collectionId(rule * 50 + at)),
+    },
+  ],
+}));
+
 const seconds = (start: number) => `${((performance.now() - start) / 1000).toFixed(0)} s`;
 const percentile = (sorted: number[], part: number) =>
   sorted[Math.ceil(sorted.length * part) - 1] ?? Number.NaN;
@@ -198,7 +225,16 @@ try {
   await Promise.all(Array.from({ length: 4 }, saveBatches));
   const productIds = Array.from({ length: PRODUCTS / 10 }, (_, i) => `gid://shopify/Product/${i}`);
   await store.saveCollections([{ id: COLLECTION, title: { en: "All" }, productIds }]);
-  console.log(`Saved ${PRODUCTS} products in ${seconds(start)}`);
+  for (let first = 0; first < COLLECTIONS; first += 100) {
+    await store.saveCollections(
+      Array.from({ length: 100 }, (_, at) => ({
+        id: collectionId(first + at),
+        title: { en: `Collection ${first + at}` },
+        productIds: membersOf(first + at),
+      })),
+    );
+  }
+  console.log(`Saved ${PRODUCTS} products and ${COLLECTIONS} collections in ${seconds(start)}`);
 
   start = performance.now();
   const engine = await containers[1];
@@ -314,6 +350,25 @@ try {
     console.log(`${isFast ? "ok" : "TOO SLOW"}: ${type}: ${results.join(", ")}`);
   }
   for (const [type, make] of Object.entries(TYPES)) await examine(type, make);
+
+  const { key: secret } = await createKeys(pool).create(storeId, { type: "secret", name: "Speed" });
+  async function change(method: string, path: string, body: object) {
+    const headers = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
+    const init = { method, headers, body: JSON.stringify(body) };
+    const response = await fetch(`${server.url}/v1/${path}`, init);
+    if (!response.ok) throw new Error(`${path} gave the status ${response.status}`);
+    return (await response.json()) as { version: number };
+  }
+  const ruled = (): [string, Pairs] => ["search", [["q", pick(RULED)]]];
+  const idsOf = async () =>
+    JSON.stringify((await search(["search", [["q", RULED[0] ?? ""]]])).body.products);
+  const without = await idsOf();
+  const { version } = await change("PUT", "rules/draft", { rules: COLLECTION_RULES });
+  await change("POST", "rules/publish", { version });
+  start = performance.now();
+  await waitUntil(async () => (await idsOf()) !== without);
+  await examine("one word, with rules for 250 collections", ruled);
+  await examine("collection with 4 counts, with rules for 250 collections", () => [LIST, COUNTS]);
   const stop = new AbortController();
   const areAccepted = Promise.withResolvers<void>();
   const large = sendLargeRules(stop.signal, areAccepted.resolve);
