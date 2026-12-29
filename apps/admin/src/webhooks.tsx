@@ -1,6 +1,7 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { type Author, nameOfAuthor } from "./authors.ts";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
+import { focusOn } from "./focus.ts";
 import type { ApiKey } from "./keys.tsx";
 import type { Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
@@ -53,14 +54,14 @@ export function Webhooks(props: WebhooksProps) {
       await callServer("DELETE", `/v1/webhooks/${id}`);
       setHasDeleted(true);
       changeWebhooks((all) => all.filter((webhook) => webhook.id !== id));
-      // The button with the focus goes away.
-      heading.current?.focus();
     } catch (error) {
       setError((error as Error).message);
       // A different owner can be faster.
       await readWebhooks().catch(() => {});
     }
     setIsBusy(false);
+    // The button with the focus goes away.
+    heading.current?.focus();
   }
 
   // The part stays after the last deletion, because the focus is in it.
@@ -94,7 +95,14 @@ export function Webhooks(props: WebhooksProps) {
             {selectedId === webhook.id && (
               <>
                 {" "}
-                <button type="button" onClick={() => setSelectedId(undefined)}>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    setSelectedId(undefined);
+                    // This button goes away.
+                    focusOn(event.currentTarget.previousElementSibling as HTMLElement);
+                  }}
+                >
                   Keep it
                 </button>
                 <span role="status"> This address then gets no more messages.</span>

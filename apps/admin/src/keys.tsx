@@ -113,7 +113,14 @@ export function ApiKeys(props: ApiKeysProps) {
             {isOwner && selectedId === key.id && (
               <>
                 {" "}
-                <button type="button" onClick={() => setSelectedId(undefined)}>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    setSelectedId(undefined);
+                    // This button goes away.
+                    focusOn(event.currentTarget.previousElementSibling as HTMLElement);
+                  }}
+                >
                   Keep it
                 </button>
                 <span role="status"> All pages and servers with this key lose their access.</span>

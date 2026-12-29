@@ -159,6 +159,21 @@ it("keeps the people behind a webhook, and makes none for an owner or a key that
   expect(all[3]).not.toHaveProperty("ledBy");
 });
 
+it("makes a new webhook wait for the deletion of its key", async () => {
+  const webhooks = createWebhooks(pool, createVault(randomBytes(32)));
+  const store = await newStore();
+  const { id } = await keys.create(store, { type: "secret", name: "Server" });
+  let made: Promise<unknown> | undefined;
+  await inTransaction(pool, async (client) => {
+    await client.query("delete from api_key where id = $1", [id]);
+    made = webhooks.create(store, "https://example.com/", { keyId: id });
+    made.catch(() => {});
+    await sleep(300);
+  });
+  await expect(made).rejects.toThrow(UnknownStoreError);
+  expect(await webhooks.list(store)).toEqual([]);
+});
+
 it("keeps all who led to an invitation, also when the invited person comes from the platform", async () => {
   const store = await newStore();
   const first = await add(store, "First");

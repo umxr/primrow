@@ -168,7 +168,7 @@ Primrow keeps 100 versions. Each saved change uses a number, but only a publicat
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | **viewer** | Read all views                                                                                                                                |
 | **editor** | Also change and publish the rules, the synonyms, the redirects and the filters, and change the order in the theme and the count of the orders |
-| **owner**  | Also change the roles, invite people, and make and delete keys                                                                                |
+| **owner**  | Also change the roles, invite people, make and delete keys, and delete webhooks                                                               |
 
 The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor. To change this, an owner selects a different **Role**, and clicks **Save**.
 
@@ -202,7 +202,7 @@ A person can also use a secret key that a different person made. If this person 
 
 If you remove a person and they come back later, they get a new entry in the list. Their old keys then still show "a person without access now".
 
-**The webhooks of this person also continue.** A webhook sends a message to an address each time somebody publishes the rules. The message has no data of shoppers and no rules, only the number of the version. The page names the webhooks that this person made, also with a secret key, and those of the people whom they invited. Ask your developer if a program needs these messages. If not, click **Delete** and **Confirm: delete** below **Webhooks**. A person can also make a webhook with a key of a different person. The page cannot know this, so look at each address in the list.
+**The webhooks of this person also continue.** A webhook sends a message to an address each time somebody publishes the rules. The message has no data of shoppers and no rules, only the number of the version. The page names the webhooks that this person made, also with a secret key, and those of the people whom they invited. It names them also after a lower role. Ask your developer if a program needs these messages. If not, click **Delete** and **Confirm: delete** below **Webhooks**. **A webhook stays when you delete the key that made it,** and the list then shows "made by a deleted key". The page cannot name a webhook from before Primrow recorded the maker, or from a key without a known maker. It also cannot know when a person used the key of a different person. So look at each address in the list.
 
 **A lower role does not change the keys of a person.** A secret key can do more than an editor or a viewer. When you select one of these roles for a person, the page names the secret keys that come from them or from the people whom they invited. If the person must not have this access, replace these keys as above. The page does not name public keys here, because they can only search and send events. It names them when you took away the sign-in of this person before.
 
@@ -213,7 +213,7 @@ If you remove a person and they come back later, they get a new entry in the lis
 
 The list shows who made each key. It shows nothing for a key that Primrow made itself, and for a key from before Primrow recorded this. The page cannot name such a key when a person leaves, so examine it yourself.
 
-**Webhooks** come from [a program of your developer](rules.md#get-a-message-for-each-publication). Only an owner sees this list, and only when the store has a webhook. It shows who made each one. Without this text, Primrow made no record, because the webhook is older.
+**Webhooks** come from [a program of your developer](rules.md#get-a-message-for-each-publication). Only an owner sees this list, and only when the store has a webhook. It shows who made each one. It shows nothing for a webhook from before Primrow recorded this.
 
 ## If something is wrong
 

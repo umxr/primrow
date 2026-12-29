@@ -219,11 +219,11 @@ function textOfInvited({ personId }: LimitedPerson, people: Person[]) {
 
 /** The webhooks of a person also continue. */
 function textOfWebhooks(
-  { personId, role, hasUnknownWebhooks }: LimitedPerson,
-  webhooks: Webhook[],
+  { personId, hasUnknownWebhooks }: LimitedPerson,
+  { webhooks, isOwner }: Lists,
 ) {
-  // A webhook tells only that somebody published the rules, and each role can see this.
-  if (role) return "";
+  // After an owner gave up the role, the page cannot show the webhooks.
+  if (!isOwner) return "";
   if (hasUnknownWebhooks) {
     return " Primrow cannot tell now if this person made webhooks that still send messages. Load this page again, and look at the list below.";
   }
@@ -237,20 +237,20 @@ interface Lists {
   people: Person[];
   keys: ApiKey[];
   webhooks: Webhook[];
+  isOwner: boolean;
 }
 /** Empty when nothing is left. */
-function textsOfLeft({ limited }: Message, { people, keys, webhooks }: Lists) {
+function textsOfLeft({ limited }: Message, lists: Lists) {
   if (!limited) return [];
   return [
-    textOfInvited(limited, people),
-    textOfKeys(limited, keys),
-    textOfWebhooks(limited, webhooks),
+    textOfInvited(limited, lists.people),
+    textOfKeys(limited, lists.keys),
+    textOfWebhooks(limited, lists),
   ].filter(Boolean);
 }
 
 interface PeopleProps extends Lists {
   callServer: CallServer;
-  isOwner: boolean;
   /** The server has a sign-in outside of Shopify. */
   hasSignIn: boolean;
   /** Reads the people again. */
@@ -350,7 +350,7 @@ export function People(props: PeopleProps) {
       </h2>
       <p className="detail">
         A viewer reads all. An editor also changes the filters and the rules. An owner also changes
-        the people and the API keys.
+        the people, the API keys and the webhooks.
       </p>
       {isOwner && hasSignIn && (
         <p className="detail">
