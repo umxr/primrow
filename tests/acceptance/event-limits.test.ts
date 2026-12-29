@@ -1,6 +1,8 @@
 // False events cannot fill the disk of the server: each store has a maximum number for one day.
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { avoidMidnight } from "./midnight.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
@@ -45,6 +47,8 @@ afterAll(async () => {
   await database?.stop();
 });
 
+beforeEach(() => avoidMidnight(TEST_MS), 2 * TEST_MS);
+
 async function newShop() {
   const shop = await installShop(server, shopify, `limits-${++shops}.myshopify.com`, STORE);
   await vi.waitFor(
@@ -57,8 +61,10 @@ async function newShop() {
   return { ...shop, id: id.trim() };
 }
 
+const newAddress = () => `10.4.${++shoppers >> 8}.${shoppers & 255}`;
+
 /** Sends one order for each 100 lines. By default, each request comes from a different shopper. */
-function send(shop: Shop, lines: number, address = `10.4.0.${++shoppers}`) {
+function send(shop: Shop, lines: number, address = newAddress()) {
   const line = { product: "1", quantity: 1, amount: "1" };
   const events = Array.from({ length: Math.ceil(lines / 100) }, (_, at) => ({
     ...{ id: randomUUID(), type: "order", currency: "GBP" },
@@ -114,6 +120,40 @@ it("does not let many requests at the same time go above the number", {
   // The server saves some requests at the same time, and each of them can be the last one.
   expect(await countEvents(shop.id)).toBeGreaterThanOrEqual(LIMIT);
   expect(await countEvents(shop.id)).toBeLessThanOrEqual(LIMIT + 2 * 100);
+});
+
+it("deletes a store with many events while more events arrive", { timeout: TEST_MS }, async () => {
+  const shop = await newShop();
+  await database.run(
+    `insert into event (store_id, id, line, session, market_id, type)
+     select '${shop.id}', gen_random_uuid(), 0, gen_random_uuid(), 'uk', 'cart'
+     from generate_series(1, 300000)`,
+  );
+  const statuses = new Set<number>();
+  let isDeleted = false;
+  const keepSending = async () => {
+    while (!isDeleted) {
+      statuses.add((await send(shop, 1)).status);
+      await sleep(10);
+    }
+  };
+  const sending = Promise.all([keepSending(), keepSending()]);
+  await vi.waitFor(() => expect(statuses).toContain(204));
+  expect((await server.uninstall(shop.domain)).status).toBe(200);
+  const deletion = await server.sendWebhook(shop.domain, "shop/redact", {
+    shop_domain: shop.domain,
+  });
+  isDeleted = true;
+  await sending;
+  expect(deletion.status).toBe(200);
+  expect(await countEvents(shop.id)).toBe(0);
+  // PostgreSQL stops one of two transactions that wait for each other. It counts this after one second.
+  await sleep(1000);
+  const deadlocks = "select deadlocks from pg_stat_database where datname = current_database()";
+  expect(Number(await database.run(deadlocks))).toBe(0);
+  // The server can refuse an event during the deletion, but it has no fault.
+  expect([...statuses].filter((status) => ![204, 401, 503].includes(status))).toEqual([]);
+  expect((await send(shop, 1)).status).toBe(401);
 });
 
 it("counts a second attempt only one time", { timeout: TEST_MS }, async () => {
