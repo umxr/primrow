@@ -332,14 +332,15 @@ export function People(props: PeopleProps) {
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const isDone = await run(async () => {
+    await run(async () => {
       const data = Object.fromEntries(new FormData(form));
       const { email } = await callServer<Person>("POST", "/v1/people", data);
+      // Not later, because the owner can write the next address while the page reads the list again.
+      form.reset();
       return {
         text: `${email} can now sign in at ${location.origin}. Tell this person, because Primrow sends no invitation.`,
       };
     });
-    if (isDone) form.reset();
   }
 
   return (
