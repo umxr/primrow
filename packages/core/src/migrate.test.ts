@@ -41,13 +41,16 @@ it("applies each migration one time when servers start together, and again later
   expect(await state()).toEqual(before);
 });
 
-it("applies a file of a second package that has the same name", async () => {
+it("applies a file of a second package that has the same name, also after a later one", async () => {
   const pool = server();
   await migrate(pool);
   const directory = await mkdtemp(join(tmpdir(), "primrow-"));
   try {
-    await writeFile(join(directory, "0001_catalog.sql"), "create table extra (id text)");
     const second = { prefix: "second/", folder: pathToFileURL(`${directory}/`) };
+    await writeFile(join(directory, "0002_later.sql"), "create table later (id text)");
+    await migrate(pool, second);
+    // Two branches can add files, and the one with the lower number can come last.
+    await writeFile(join(directory, "0001_catalog.sql"), "create table extra (id text)");
     await migrate(pool, second);
     await migrate(pool, second);
   } finally {

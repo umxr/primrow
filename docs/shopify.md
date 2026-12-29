@@ -71,15 +71,27 @@ Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then 
 4. **Make the link.** Click **Manage custom install link**, and write the `myshopify.com` domain of the store. Click **Generate link**, and send the link to the owner of the store.
 5. The owner opens the link and installs the app. Then the app shows the import and the list **First steps**.
 
-**When a store leaves:** the merchant first gives the old order back to each collection that Primrow sorts, removes the blocks from the theme, and then uninstalls the app. The search of the theme then shows the products of Shopify. Shopify tells a server 48 hours later to delete the data of the store. Its documentation tells this only for public apps, and we did not test it with such an app. Keep the app in `SHOPIFY_APPS` until the data is gone, because the server accepts this message only from an app that it knows. This command shows the stores that still have data:
+We did not test the installation from such a link with a real store yet.
+
+### When a store leaves
+
+The merchant first gives the old order back to each collection that Primrow sorts, removes the blocks from the theme, and then uninstalls the app. The search of the theme then shows the products of Shopify.
+
+The server deletes the data of the store itself, 7 days after Shopify told it about the uninstall. Shopify can tell it again 48 hours after the uninstall, with the webhook `shop/redact`. This does not start the 7 days again. The [documentation of Shopify](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance) tells about this webhook only for apps from the App Store, and gives 30 days for the deletion. We did not test it with such an app.
+
+- When the 7 days start, the log has the ID of the store and the time of the deletion. You can [stop a wrong deletion](self-hosting.md#delete-the-store-of-a-merchant-who-left).
+- A merchant who opens the app, or a different app of yours, before the deletion keeps all data. This is also true when Shopify refuses the connection at that time. There is one exception: Shopify refuses it, and also sends `shop/redact` more than 6 hours late. The server can then take this message for a new uninstall. You see the store as `app removed`, and have 7 days to stop the deletion.
+- When Shopify sends only `shop/redact`, and the merchant left in the first 6 hours after they opened the app, the server does not know that they left. The store then has the state `no access`, and [you decide](self-hosting.md#see-which-store-has-a-problem).
+- A store with two of your apps keeps its data until 7 days after the last uninstall.
+- A store that only lost its access to Shopify also keeps its data. [The log names it](self-hosting.md#watch-it).
+
+Keep the app in `SHOPIFY_APPS` until the data is gone. Without it, the server accepts no message about the uninstall, and does not see a merchant who comes back. This command shows the stores that still have data:
 
 ```sh
 docker compose exec postgres psql -U primrow -c 'select domain from shopify_shop'
 ```
 
 Then remove the app from `SHOPIFY_APPS`, and start the server again.
-
-We did not test the installation from such a link with a real store yet.
 
 ## Test on a development store
 

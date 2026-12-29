@@ -71,6 +71,7 @@ describe("with Shopify", () => {
     webhookPool: new Pool(),
     apps: [registration],
     encryptionKey: Buffer.alloc(32),
+    log: () => {},
   });
   let adminDir: string;
 

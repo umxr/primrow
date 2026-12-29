@@ -17,6 +17,20 @@ const store = (id: string, problems: StoreProblem[] = [], step?: "running"): Sto
   }),
 });
 
+const DELETION = new Date("2027-01-31T03:00:00Z");
+/** The merchant removed the last app. */
+const removed = (id: string, problems: StoreProblem[] = []): StoreState => ({
+  ...store(id, problems),
+  shop: {
+    ...{ domain: "private", import: "app removed", oldestChange: null, lastComparison: null },
+    deletionAt: DELETION,
+  },
+});
+const removedLine = (id: string) =>
+  `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after 2027-01-31T03:00:00.000Z.`;
+const NO_ACCESS = problem("no_access");
+const NOT_DELETED = problem("deletion_late", { isDelay: true });
+
 /** Does one check at each of these minutes, and gives the lines with their minute. */
 function run(checks: [minute: number, stores: StoreState[]][], start?: Memory) {
   let memory = start;
@@ -25,7 +39,9 @@ function run(checks: [minute: number, stores: StoreState[]][], start?: Memory) {
     const result = findNews(stores, memory, minute * 60_000);
     // As the command does it.
     memory = parseMemory(`${JSON.stringify(result.memory)}\nother text`);
-    news.push(...result.lines.map((line) => `${minute}: ${line.split(" First")[0]}`));
+    news.push(
+      ...result.lines.map((line) => `${minute}: ${line.split(/ First| After a restore/)[0]}`),
+    );
   }
   return { news, memory };
 }
@@ -121,12 +137,14 @@ it("does not take one missing check for a stop of the server", () => {
 });
 
 it("remembers a problem while an import runs, so it does not start again after it", () => {
-  const checks = [
-    ...every5(1, [store("a", [LATE])], 5),
-    ...every5(3, [store("a", [], "running")], 10),
-    ...every5(1, [store("a", [LATE])], 25),
-  ];
-  expect(run(checks, running).news).toEqual(["25: Store a has a problem. changes_late."]);
+  for (const hidden of [LATE, FAILED, problem("comparison_late", { isDelay: true })]) {
+    const checks = [
+      ...every5(1, [store("a", [hidden])], 5),
+      ...every5(3, [store("a", [], "running")], 10),
+      ...every5(1, [store("a", [hidden])], 25),
+    ];
+    expect(run(checks, running).news).toEqual([`25: Store a has a problem. ${hidden.code}.`]);
+  }
 });
 
 it("does not add two short problems during an import, which hides neither of them", () => {
@@ -206,4 +224,66 @@ it("starts again with a memory that nobody can read", () => {
   for (const text of ["", "{", "null", "[]", '{"checkedAt": 1}', "news\n{}"]) {
     expect(parseMemory(text), text).toBeUndefined();
   }
+});
+
+it("tells one time that a good store lost its app, at the first check", () => {
+  const checks = [...every5(2, [store("a")]), ...every5(300, [removed("a")], 15)];
+  expect(run(checks, running).news).toEqual([`15: ${removedLine("a")}`]);
+});
+
+it("does not take a store that lost its app for a good one", () => {
+  const checks = [...every5(3, [store("a", [NO_ACCESS])]), ...every5(300, [removed("a")], 20)];
+  expect(run(checks, running).news).toEqual([
+    "10: Store a has a problem. no_access.",
+    `20: ${removedLine("a")}`,
+  ]);
+});
+
+it("tells it also at the first check, and with the memory of an older version", () => {
+  const older = { ...running, stores: { a: { since: { no_access: 0 }, told: ["no_access"] } } };
+  for (const start of [undefined, older]) {
+    expect(run(every5(20, [removed("a")]), start).news).toEqual([`5: ${removedLine("a")}`]);
+  }
+});
+
+it("tells it again when the merchant came back and left again", () => {
+  const back = [
+    ...every5(1, [removed("a")]),
+    // Shopify refuses the connection, and then a late message comes.
+    ...every5(1, [store("a", [NO_ACCESS])], 10),
+    ...every5(3, [removed("a")], 15),
+  ];
+  expect(run(back, running).news).toEqual([`5: ${removedLine("a")}`, `15: ${removedLine("a")}`]);
+});
+
+it("tells that a merchant who opened the app stopped the deletion", () => {
+  const checks = [...every5(3, [removed("a")]), ...every5(5, [store("a")], 20)];
+  expect(run(checks, running).news).toEqual([
+    `5: ${removedLine("a")}`,
+    "30: Store a is good again.",
+  ]);
+});
+
+it("is silent when the server deletes the store in time, and tells a late deletion and its end", () => {
+  const inTime = [...every5(3, [removed("a")]), ...every5(5, [], 20)];
+  expect(run(inTime, running).news).toEqual([`5: ${removedLine("a")}`]);
+  const late = [
+    ...every5(3, [removed("a")]),
+    ...every5(5, [removed("a", [NOT_DELETED])], 20),
+    ...every5(5, [], 45),
+  ];
+  expect(run(late, running).news).toEqual([
+    `5: ${removedLine("a")}`,
+    "25: Store a has a problem. deletion_late.",
+    "45: Store a is deleted.",
+  ]);
+});
+
+it("forgets the earlier problems of a store that lost its app", () => {
+  const before = [...every5(3, [store("a", [NO_ACCESS])]), ...every5(3, [removed("a")], 20)];
+  const start = run(before, running).memory;
+  expect(run(every5(5, [], 35), start).news, "its deletion in time is no news").toEqual([]);
+  expect(run(every5(5, [store("a", [NO_ACCESS])], 35), start).news).toEqual([
+    "40: Store a has a problem. no_access.",
+  ]);
 });
