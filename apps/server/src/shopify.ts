@@ -11,8 +11,7 @@ import {
 } from "@primrow/shopify";
 import type { Context } from "hono";
 import type { PersonLogin } from "./api.ts";
-import { holdBody, limitBody } from "./body-limit.ts";
-import { createBodyMemory } from "./body-memory.ts";
+import { createBodyReader, readBody } from "./body-reader.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
@@ -170,13 +169,12 @@ export function addShopifyRoutes(
     }
   });
 
-  const webhooks = createBodyMemory({ total: MAX_WEBHOOKS_BYTES, perOwner: MAX_WEBHOOKS_BYTES });
-  // Shopify sends a refused webhook again.
-  app.use("/shopify/webhooks", limitBody(MAX_WEBHOOK_BYTES), (c, next) =>
-    holdBody(c, webhooks, Number(c.req.header("content-length") ?? 0), next),
-  );
+  const webhooks = createBodyReader({ total: MAX_WEBHOOKS_BYTES, perOwner: Infinity });
   // Not in the API description, because only Shopify can sign a request to this route.
   app.post("/shopify/webhooks", async (c) => {
+    // Shopify sends a refused webhook again.
+    const read = await readBody(c, webhooks, { owner: "", maxSize: MAX_WEBHOOK_BYTES });
+    if ("refusal" in read) return read.refusal;
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
       const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);
@@ -186,6 +184,8 @@ export function addShopifyRoutes(
     } catch (error) {
       if (!(error instanceof InvalidWebhookError)) throw error;
       return c.json({ error: error.message }, 401);
+    } finally {
+      read.end();
     }
   });
 }
