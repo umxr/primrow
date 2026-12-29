@@ -1,8 +1,10 @@
-// UMA-390: the data of a store goes 7 days after the uninstall, also without the webhook shop/redact.
+// UMA-390: the data of a store goes 7 days after the uninstall, with and without the webhook
+// shop/redact.
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import type { TimeDriver } from "./shopify-collections.test.ts";
@@ -13,6 +15,7 @@ const DAY = 24 * 60;
 const MINUTE = 1;
 
 let database: TestDatabase;
+let engineUrl: string;
 let shopify: FalseShopify;
 /** It gets the webhooks. The deletion occurs at the start of a server, and then each hour. */
 let server: PrimrowServer;
@@ -20,13 +23,17 @@ let driver: ShopifyDriver & TimeDriver;
 const ENCRYPTION_KEY = randomBytes(32).toString("base64");
 
 beforeAll(async () => {
-  [database, shopify] = await Promise.all([startPostgres(), startFalseShopify()]);
+  [database, shopify, { url: engineUrl }] = await Promise.all([
+    startPostgres(),
+    startFalseShopify(),
+    shareOpenSearch(),
+  ]);
   server = await newServer();
   await server.start();
   const file = new URL("../../packages/shopify/src/acceptance-driver.ts", import.meta.url);
   if (!existsSync(file)) throw new Error("The part does not exist: no packages/shopify");
   driver = (await import(file.href)).driver;
-}, 120_000);
+}, 300_000);
 
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
@@ -34,7 +41,7 @@ afterAll(async () => {
 });
 
 const newServer = (settings: Record<string, string> = {}) =>
-  createPrimrowServer(database.url, shopify.url, undefined, { ENCRYPTION_KEY, ...settings });
+  createPrimrowServer(database.url, shopify.url, engineUrl, { ENCRYPTION_KEY, ...settings });
 
 let shops = 0;
 async function installShop() {
@@ -54,9 +61,14 @@ async function installShop() {
     },
     { timeout: 30_000, interval: 50 },
   );
+  const storeId = await driver.findStoreId(database.url, domain);
+  const hasIndex = async () =>
+    (await (await fetch(`${engineUrl}/_cat/indices?h=index`)).text()).includes(storeId);
+  await vi.waitUntil(hasIndex, { timeout: 30_000, interval: 100 });
   return {
     domain,
-    storeId: await driver.findStoreId(database.url, domain),
+    storeId,
+    hasIndex,
     isStored: async () => (await database.dump()).includes(domain),
     pass: (minutes: number) => driver.passTime(database.url, domain, minutes),
   };
@@ -95,6 +107,9 @@ it("deletes the data 7 days after the uninstall, and not before", async () => {
   expect(await installed.isStored(), "the app is installed").toBe(true);
   expect(log).not.toContain("myshopify.com");
   expect(log).not.toContain(waiting.storeId);
+  // The process that deletes the index can be a different one.
+  await vi.waitUntil(async () => !(await gone.hasIndex()), { timeout: 10_000, interval: 100 });
+  expect(await waiting.hasIndex()).toBe(true);
 
   // Shopify can send the webhook after that.
   const payload = { shop_domain: gone.domain };
@@ -133,4 +148,30 @@ it("deletes the data one time when two servers start together", async () => {
   const log = await startUntilDeleted(storeId, [await newServer(), await newServer()]);
   expect(await isStored()).toBe(false);
   expect(log.split(storeId)).toHaveLength(2);
+});
+
+it("does not delete the data at shop/redact, and does not start the 7 days again", async () => {
+  const { domain, storeId, pass, isStored } = await installShop();
+  const { length } = server.log;
+  expect((await server.uninstall(domain)).status).toBe(200);
+  const readLines = () =>
+    server.log
+      .slice(length)
+      .split("\n")
+      .filter((line) => line.includes(storeId));
+  // The operator can then stop a wrong deletion.
+  await vi.waitUntil(() => readLines().length > 0, { timeout: 2000 });
+  const [time = ""] = readLines()[0]?.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/) ?? [];
+  const minutes = (Date.parse(time) - Date.now()) / 60_000;
+  expect(Math.abs(minutes - 7 * DAY)).toBeLessThan(MINUTE);
+
+  await pass(6 * DAY);
+  const payload = { shop_domain: domain };
+  expect((await server.sendWebhook(domain, "shop/redact", payload)).status).toBe(200);
+  expect(await isStored()).toBe(true);
+  expect(readLines()).toHaveLength(1);
+
+  await pass(1 * DAY);
+  await startUntilDeleted(storeId, [await newServer()]);
+  expect(await isStored()).toBe(false);
 });
