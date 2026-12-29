@@ -21,6 +21,8 @@ interface KnownStore {
   told: string[];
   /** The first check without a problem, after the operator got one. */
   goodSince?: number;
+  /** The last check found no app, and the operator knows when the server deletes the store. */
+  isRemoved?: true;
 }
 
 const MINUTE = 60_000;
@@ -38,6 +40,9 @@ const PATIENCE_AFTER_START = 15 * MINUTE - SOME_SECONDS;
 /** `readShopStates` finds these only after the end of an import. It finds all others also during one. */
 const HIDDEN_BY_IMPORT = new Set(["import_failed", "changes_late", "comparison_late"]);
 
+/** In `told`, so that the operator also learns that a merchant stopped the deletion. */
+const APP_REMOVED = "app_removed";
+
 /** Reads only the first line. Nobody can repair the memory, so a damaged one is the same as none. */
 export function parseMemory(text: string): Memory | undefined {
   try {
@@ -50,7 +55,8 @@ export function parseMemory(text: string): Memory | undefined {
 
 /**
  * Compares the stores with the last check. Gives the next memory, and one line for each problem that is
- * new and for each store that is good again. The lines can go to other companies.
+ * new, for each store that now waits for its deletion, and for each store that is good again. The lines
+ * can go to other companies.
  */
 export function findNews(
   states: readonly StoreState[],
@@ -63,6 +69,7 @@ export function findNews(
   const orNow = (time = now) => Math.min(time, now);
   const memory: Memory = { startedAt, checkedAt: now, stores: {} };
   const problemLines: string[] = [];
+  const removedLines: string[] = [];
   const goodLines: string[] = [];
 
   const isLongEnough = (problem: StoreProblem, since: number, badSince = now) => {
@@ -76,7 +83,22 @@ export function findNews(
   for (const id of new Set([...byId.keys(), ...Object.keys(last?.stores ?? {})])) {
     // The merchant can remove the app and the store, and then the problem is gone too.
     const state = byId.get(id);
-    const known = last?.stores[id] ?? { since: {}, told: [] };
+    let known: KnownStore = last?.stores[id] ?? { since: {}, told: [] };
+    const deletionAt = state?.shop?.deletionAt;
+    if (deletionAt && !known.isRemoved) {
+      // The earlier problems have no meaning now, but their end is not good news. After a restore, the
+      // server can be wrong about this store, and only the operator can find that.
+      known = { since: {}, told: [APP_REMOVED], isRemoved: true };
+      removedLines.push(
+        `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${deletionAt.toISOString()}. After a restore, ask the merchant first, as docs/self-hosting.md tells.`,
+      );
+    }
+    if (!state && known.isRemoved) {
+      // The first line already gave the time, so only the end of a late deletion is news.
+      if (known.told.some((code) => code !== APP_REMOVED))
+        goodLines.push(`Store ${id} is deleted.`);
+      continue;
+    }
     const problems = state?.problems ?? [];
     // A failed import tries again. While it runs, nobody knows if a problem that it hides is gone.
     const isOpen = state !== undefined && isImporting(state);
@@ -98,9 +120,13 @@ export function findNews(
       problemLines.push(`Store ${id} has a problem. ${text} First step: ${firstStep}`);
     }
 
-    if (problems.length > 0 || isOpen) {
+    if (problems.length > 0 || isOpen || deletionAt) {
       if (Object.keys(since).length > 0 || told.length > 0) {
-        memory.stores[id] = { since, told, ...(badSince !== undefined && { badSince }) };
+        memory.stores[id] = {
+          ...{ since, told },
+          ...(badSince !== undefined && { badSince }),
+          ...(deletionAt && { isRemoved: true }),
+        };
       }
       continue;
     }
@@ -109,5 +135,5 @@ export function findNews(
     if (now - goodSince < PATIENCE_FOR_END) memory.stores[id] = { since, told, goodSince };
     else goodLines.push(`Store ${id} is good again.`);
   }
-  return { memory, lines: [...problemLines, ...goodLines] };
+  return { memory, lines: [...problemLines, ...removedLines, ...goodLines] };
 }

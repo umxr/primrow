@@ -57,6 +57,7 @@ beforeAll(async () => {
     webhookPool: pool,
     apps: [app],
     encryptionKey: randomBytes(32),
+    log: () => {},
   });
   running = server.runJobs({
     signal: controller.signal,

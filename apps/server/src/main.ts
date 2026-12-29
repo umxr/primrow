@@ -15,7 +15,11 @@ import {
   migrate,
 } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
-import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
+import {
+  createShopify,
+  deleteRemovedStores,
+  migrations as shopifyMigrations,
+} from "@primrow/shopify";
 import type { PoolConfig } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
@@ -60,6 +64,8 @@ const MAX_WAIT_MS = 1000;
 /** Correct for a small engine, until the engine tells its number. */
 const turns = createTurns(limitsFor(4), MAX_WAIT_MS);
 
+const log = (message: string) => console.log(message);
+
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
 const shopify =
   apps && encryptionKey
@@ -75,12 +81,11 @@ const shopify =
           engine: search,
           turns,
         }),
+        log,
       })
     : undefined;
 
 const webhooks = encryptionKey && createWebhooks(database, createVault(encryptionKey));
-
-const log = (message: string) => console.log(message);
 
 const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
@@ -178,17 +183,22 @@ async function followEngine(signal: AbortSignal) {
 }
 void followEngine(stopping.signal);
 
-/** Does a small task now and then again and again. */
+/** Does a small task now, and then again and again. The time starts when the last run ends. */
 function repeat(minutes: number, task: string, run: () => Promise<unknown>) {
-  const attempt = () =>
-    run().catch((error: Error & { code?: string }) => {
+  const attempt = async () => {
+    await run().catch((error: Error & { code?: string }) => {
       log(`The server did not ${task}: ${error.code ?? error.name}`);
     });
+    setTimeout(attempt, minutes * 60_000).unref();
+  };
   void attempt();
-  setInterval(attempt, minutes * 60_000).unref();
 }
 repeat(60, "delete the old sessions", signIn.forgetExpired);
 repeat(60, "delete the old events", events.forgetOld);
+// Also without `shopify`, because the operator can remove the last app before its store is deleted.
+repeat(60, "delete the stores without the app", () =>
+  deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
+);
 repeat(10, "count the searches", createReports(eventDatabase).refresh);
 
 /** Docker kills a container after 10 seconds. */

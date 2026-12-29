@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { type MailServer, startMailServer } from "./mail-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import type { TimeDriver } from "./shopify-collections.test.ts";
 import { type FalseShopify, type StaffMember, startFalseShopify } from "./shopify-server.ts";
 import type { TestStore } from "./shopify-store.ts";
 
@@ -629,7 +630,18 @@ it("keeps no address after the merchant leaves", async () => {
   await server.uninstall(domain);
   const redact = await server.sendWebhook(domain, "shop/redact", { shop_domain: domain });
   expect(redact.status).toBe(200);
-  expect(await database.dump()).not.toContain(guest);
+
+  // The server deletes the store 7 days after the uninstall, and looks for it at each start.
+  const file = new URL("../../packages/shopify/src/acceptance-driver.ts", import.meta.url);
+  const { driver } = (await import(file.href)) as { driver: TimeDriver };
+  await driver.passTime(database.url, domain, 7 * 24 * 60);
+  const next = await createPrimrowServer(database.url, shopify.url);
+  await next.start();
+  try {
+    await vi.waitUntil(async () => !(await database.dump()).includes(guest), { timeout: 5000 });
+  } finally {
+    await next.crash();
+  }
 });
 
 it("deletes old addresses when the server starts", async () => {

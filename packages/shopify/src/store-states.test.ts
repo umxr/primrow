@@ -55,7 +55,9 @@ async function stateOf({ import: job, installations = [{}], change }: Facts) {
   const state = (await readShopStates(pool)).get(storeId);
   return { ...state, problem: state?.problem?.code, isDelay: state?.problem?.isDelay ?? false };
 }
+const REMOVED = { tokens: "null", opened_at: "null", removed_at: "now()" };
 const ago = (time: string) => `now() - interval '${time}'`;
+const removedAgo = (time: string) => ({ confirmed_at: ago(time), removed_at: ago(time) });
 /** The merchant changed it 5 hours ago. A large one is due only at its turn. */
 const collection = ({ unread_since = "now()", ...change }: Record<string, string>) => ({
   ...{ item_id: `'${COLLECTION}'`, marked_at: ago("5 hours"), due_at: unread_since },
@@ -167,7 +169,7 @@ it.each<[string, Facts, string | undefined]>([
   [
     "a removed app",
     {
-      installations: [{ tokens: "null", opened_at: "null" }],
+      installations: [REMOVED],
       import: { ...failed("no_access"), compared_at: ago("40 hours") },
       change: { unread_since: ago("40 hours") },
     },
@@ -178,10 +180,37 @@ it.each<[string, Facts, string | undefined]>([
     { installations: [{ tokens: "null" }], import: { compared_at: ago("40 hours") } },
     "no_access",
   ],
+  ["a second app that has access", { installations: [REMOVED, {}] }, undefined],
+  ["two removed apps", { installations: [REMOVED, REMOVED] }, undefined],
   [
-    "a second app that has access",
-    { installations: [{ tokens: "null", opened_at: "null" }, {}] },
+    "a deletion that is a little late",
+    { installations: [{ ...REMOVED, ...removedAgo("7 days 23 hours") }] },
     undefined,
+  ],
+  [
+    "a deletion that is more than one day late",
+    { installations: [{ ...REMOVED, ...removedAgo("8 days 1 hour") }] },
+    "deletion_late",
+  ],
+  [
+    "a deletion that waits for the second app",
+    { installations: [{ ...REMOVED, ...removedAgo("20 days") }, REMOVED] },
+    undefined,
+  ],
+  [
+    "an uninstall without its time",
+    { installations: [REMOVED, { ...REMOVED, removed_at: "null" }] },
+    "no_access",
+  ],
+  [
+    "an uninstall from before the last tokens",
+    { installations: [{ ...REMOVED, removed_at: ago("1 minute") }] },
+    "no_access",
+  ],
+  [
+    "an opening after the uninstall, as after a restore",
+    { installations: [{ ...REMOVED, opened_at: "now()" }] },
+    "no_access",
   ],
 ])("%s", async (_name, facts, problem) => {
   expect((await stateOf(facts)).problem).toBe(problem);
@@ -192,6 +221,7 @@ it("tells which problems are late work, because a stop of the server also causes
     { import: { next_import_at: ago("2 hours") } },
     { change: { unread_since: ago("11 minutes") } },
     { import: { compared_at: ago("35 minutes") } },
+    { installations: [{ ...REMOVED, ...removedAgo("9 days") }] },
   ];
   const others: Facts[] = [
     { import: failed("unusable_file") },
@@ -200,7 +230,7 @@ it("tells which problems are late work, because a stop of the server also causes
   ];
   const areDelays = (facts: Facts[]) =>
     Promise.all(facts.map(async (each) => (await stateOf(each)).isDelay));
-  expect(await areDelays(late)).toEqual([true, true, true]);
+  expect(await areDelays(late)).toEqual([true, true, true, true]);
   expect(await areDelays(others)).toEqual([false, false, false]);
 });
 
@@ -213,4 +243,15 @@ it("gives the ages in seconds, and no age for work that waits on purpose", async
   });
   expect(state.oldestChange).toBeCloseTo(90, -1);
   expect(state.lastComparison).toBeCloseTo(120, -1);
+});
+
+it("gives the time of the deletion only for a store that the server deletes", async () => {
+  const { deletionAt } = await stateOf({
+    installations: [{ ...REMOVED, ...removedAgo("2 days") }, REMOVED],
+  });
+  const days = ((deletionAt?.getTime() ?? 0) - Date.now()) / 86_400_000;
+  expect(days, "it counts from the last app").toBeCloseTo(7, 1);
+  for (const installations of [[{}], [REMOVED, {}], [{ tokens: "null" }]]) {
+    expect(await stateOf({ installations })).not.toHaveProperty("deletionAt");
+  }
 });
