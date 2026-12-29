@@ -17,19 +17,21 @@ interface CollectionOrders {
 
 const isOn = ({ state }: CollectionOrder) => state !== "ending";
 
-/** When shoppers get a change of the rules. Primrow writes the order for a theme to Shopify later. */
-export const timeOfChange = (isInTheme: boolean) =>
-  isInTheme ? "usually in less than a minute" : "after 10 seconds at most";
+/** A server without a connection to Shopify has none. Without an answer, the page does not know them. */
+export type KeptOrders = CollectionOrders | "none" | "unknown";
 
-/** Tells if a collection of the store has its order in the theme. */
-export async function hasThemeOrder(callServer: CallServer): Promise<boolean> {
-  try {
-    const { collections } = await callServer<CollectionOrders>("GET", "/v1/collection-orders");
-    return collections.some(isOn);
-  } catch (error) {
-    // This server has no connection to Shopify. Without an answer, the longer time is the safe one.
-    return !(error instanceof ServerError && error.status === 501);
-  }
+/** When shoppers get a change of the rules. Primrow writes the order for a theme to Shopify later. */
+export function timeOfChange(orders: KeptOrders | undefined): string {
+  const kept = typeof orders === "object" ? orders.collections.filter(isOn) : [];
+  const isLate = orders === "unknown" || kept.some(({ failure }) => !failure);
+  return [
+    "after 10 seconds at most.",
+    isLate && "A collection with its order in your theme usually needs less than a minute.",
+    kept.some(({ failure }) => failure) &&
+      "Primrow cannot write the order of a collection to your theme now, so this collection does not change there until the problem is gone.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** The server needs some seconds to write an order. */
@@ -46,11 +48,23 @@ const noAnswer = () =>
     setTimeout(() => reject(error), LONGEST_READ_MS);
   });
 
+const readOrders = (callServer: CallServer) =>
+  Promise.race([callServer<CollectionOrders>("GET", "/v1/collection-orders"), noAnswer()]);
+const hasNoShopify = (error: unknown) => error instanceof ServerError && error.status === 501;
+
+/** Reads the state one time, for `timeOfChange`. */
+export const readKeptOrders = (callServer: CallServer): Promise<KeptOrders> =>
+  readOrders(callServer).catch((error) => (hasNoShopify(error) ? "none" : "unknown"));
+
 /**
- * Reads the state again and again while this collection has our order, or gets it. The list of a search
- * has no collection.
+ * Reads the state again and again while this collection has our order, or gets it. A view without a
+ * collection needs the state only for the time after a publication, so it reads one time then.
  */
-export function useOrder(callServer: CallServer, collectionId: string | undefined) {
+export function useOrder(
+  callServer: CallServer,
+  collectionId: string | undefined,
+  isPublished: boolean,
+) {
   const [orders, setOrders] = useState<CollectionOrders | "none">();
   const [error, setError] = useState<string>();
   /** Each answer starts the next wait, also one that failed. */
@@ -61,8 +75,7 @@ export function useOrder(callServer: CallServer, collectionId: string | undefine
   const read = useCallback(async () => {
     const number = ++newest.current;
     try {
-      const question = callServer<CollectionOrders>("GET", "/v1/collection-orders");
-      const answer = await Promise.race([question, noAnswer()]);
+      const answer = await readOrders(callServer);
       if (number !== newest.current) return answer;
       setOrders(answer);
       setError(undefined);
@@ -70,20 +83,20 @@ export function useOrder(callServer: CallServer, collectionId: string | undefine
       return answer;
     } catch (error) {
       if (number !== newest.current) return;
-      // This server has no connection to Shopify.
-      if (error instanceof ServerError && error.status === 501) return void setOrders("none");
+      if (hasNoShopify(error)) return void setOrders("none");
       setError((error as Error).message);
       setAnswers(number);
     }
   }, [callServer]);
 
+  const isNeeded = collectionId !== undefined || isPublished;
   useEffect(() => {
-    if (!collectionId) return;
+    if (!isNeeded) return;
     void read();
     return () => {
       newest.current++;
     };
-  }, [read, collectionId]);
+  }, [read, isNeeded]);
   const order =
     orders !== "none" ? orders?.collections.find(({ id }) => id === collectionId) : undefined;
   const isMoving = order !== undefined && order.state !== "written" && !order.failure;
@@ -93,14 +106,15 @@ export function useOrder(callServer: CallServer, collectionId: string | undefine
     : isSettled
       ? READ_AGAIN_WHEN_WRITTEN_MS
       : READ_AGAIN_AFTER_FAILURE_MS;
-  const isDone = orders === "none" || (!order && !error);
+  const isDone = orders === "none" || !collectionId || (!order && !error);
   useEffect(() => {
     if (isDone || answers === 0) return;
     const timer = setTimeout(read, pause);
     return () => clearTimeout(timer);
   }, [isDone, answers, read, pause]);
 
-  return { orders, order, isInTheme: order !== undefined && isOn(order), error, read };
+  const time = timeOfChange(orders ?? (error ? "unknown" : undefined));
+  return { orders, order, time, error, read };
 }
 
 const STATES = { waiting: "starts…", written: "on", failed: "problem", ending: "stops…" };
@@ -126,7 +140,7 @@ interface ThemeOrderProps {
 /** Gives the collection page of the Shopify theme the order of the published rules, or stops it. */
 export function ThemeOrder(props: ThemeOrderProps) {
   const { callServer, canEdit, askPermission, collectionId, theme, onLost } = props;
-  const { orders, order, isInTheme, error: readError, read } = theme;
+  const { orders, order, error: readError, read } = theme;
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   /** The person opens and closes it. Before that, only a problem opens it. */
@@ -136,6 +150,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
 
   if (orders === "none") return null;
   const { state, failure } = order ?? {};
+  const isInTheme = order !== undefined && isOn(order);
   const isPermitted = orders?.permitted && failure !== "not_permitted";
 
   async function run(work: () => Promise<void>) {
@@ -195,6 +210,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
     });
 
   const mayAsk = isPermitted || askPermission !== undefined;
+  const canTurnOn = canEdit && orders && !state && mayAsk;
   const isEndWaiting = state === "ending" && failure === "not_permitted";
   const problem =
     error ??
@@ -217,11 +233,20 @@ export function ThemeOrder(props: ThemeOrderProps) {
         {state === "ending" && !failure && "Primrow gives the old order back to Shopify…"}
       </p>
       {isInTheme ? (
-        <p className="detail">
-          Primrow writes each change usually in less than a minute. It also puts products back that
-          you move in Shopify. Turn this off before you uninstall the app, because Primrow cannot
-          give the old order back after that.
-        </p>
+        <>
+          {!failure && (
+            <p className="detail">
+              Primrow writes each change usually in less than a minute. It also puts products back
+              that you move in Shopify.
+            </p>
+          )}
+          {canEdit && (
+            <p className="detail">
+              Turn this off before you uninstall the app, because Primrow cannot give the old order
+              back after that.
+            </p>
+          )}
+        </>
       ) : (
         !state && (
           <>
@@ -231,11 +256,13 @@ export function ThemeOrder(props: ThemeOrderProps) {
               order of the published rules there. Shopify has one order for all markets, and it
               shows hidden products at the end.
             </p>
-            <p className="detail">
-              “Show this order in your theme” changes your shop immediately, without “Publish”.
-              Before you uninstall the app, give the old order back, because Primrow cannot do it
-              after that.
-            </p>
+            {canTurnOn && (
+              <p className="detail">
+                “Show this order in your theme” changes your shop immediately, without “Publish”.
+                Before you uninstall the app, give the old order back, because Primrow cannot do it
+                after that.
+              </p>
+            )}
           </>
         )
       )}
@@ -256,7 +283,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
               Give the old order back
             </button>
           )}
-          {orders && !state && mayAsk && (
+          {canTurnOn && (
             <button type="button" aria-disabled={isBusy} onClick={turnOn}>
               Show this order in your theme
             </button>

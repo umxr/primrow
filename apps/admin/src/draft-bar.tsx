@@ -1,6 +1,5 @@
 import { isDecision } from "./decision.ts";
 import { StickyBar } from "./sticky-bar.tsx";
-import { timeOfChange } from "./theme-order.tsx";
 
 export interface DraftBarProps {
   canEdit: boolean;
@@ -8,19 +7,19 @@ export interface DraftBarProps {
   canPublish: boolean;
   publish: () => void;
   error: string | undefined;
-  /** The list has its order also in the Shopify theme. Primrow writes this order later. */
-  isInTheme?: boolean;
+  /** When shoppers get a change. See `timeOfChange`. */
+  time: string;
 }
 
 /** Tells if the shoppers have the last changes, and gives them the changes. */
 export function DraftBar(props: DraftBarProps) {
-  const { canEdit, isPublished, canPublish, publish, error, isInTheme = false } = props;
+  const { canEdit, isPublished, canPublish, publish, error, time } = props;
   return (
     <StickyBar>
       {error && <p role="alert">{error}</p>}
       <p role="status" className={isPublished ? "" : "note"}>
         {isPublished
-          ? `Published. Shoppers see a change ${timeOfChange(isInTheme)}.`
+          ? `Published. Shoppers see a change ${time}`
           : canPublish &&
             (canEdit
               ? "Your store has changes that shoppers do not see. “Publish” sends all of them, also those of other people and other lists."

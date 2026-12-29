@@ -3,19 +3,37 @@ import { useEffect, useState } from "react";
 type State = "up" | "down";
 type Dependencies = Record<"database" | "search", State>;
 
+/** The server examines each part for some seconds at most. */
+const LONGEST_READ_MS = 10_000;
+const READ_AGAIN_MS = 30_000;
+
 /** Tells only a problem, because a merchant can do nothing with the names of parts that operate. */
 export function SystemStatus() {
   const [status, setStatus] = useState<Dependencies | "unreachable">();
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/readyz", { signal: controller.signal })
-      .then((response) => response.json() as Promise<{ dependencies: Dependencies }>)
-      .then(({ dependencies: { database, search } }) => setStatus({ database, search }))
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus("unreachable");
-      });
-    return () => controller.abort();
+    let isActive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      let next: Dependencies | "unreachable" = "unreachable";
+      try {
+        const response = await fetch("/readyz", { signal: AbortSignal.timeout(LONGEST_READ_MS) });
+        const { dependencies } = (await response.json()) as { dependencies: Dependencies };
+        next = { database: dependencies.database, search: dependencies.search };
+      } catch {
+        // The server gave no answer, or a different program answered.
+      }
+      if (!isActive) return;
+      setStatus(next);
+      // A page can stay open all day, so it asks again only while there is a problem.
+      const isGood = next !== "unreachable" && next.database !== "down" && next.search !== "down";
+      if (!isGood) timer = setTimeout(read, READ_AGAIN_MS);
+    }
+    void read();
+    return () => {
+      isActive = false;
+      clearTimeout(timer);
+    };
   }, []);
 
   if (!status) return null;

@@ -158,7 +158,7 @@ To go back to an old version:
 2. Read the message. It tells if you lose changes that nobody published.
 3. Click **Confirm: bring version … back**. Shoppers then get the old version without **Publish**. To stop, click **Keep the rules**.
 
-Primrow keeps 100 versions. A change that nobody published also uses a number, so some numbers are not in the list. The filters have no history.
+Primrow keeps 100 versions. Each saved change uses a number, but only a publication is in this list. The filters have no history.
 
 ## People and keys
 

@@ -4,7 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
-import { hasThemeOrder, timeOfChange } from "./theme-order.tsx";
+import { type KeptOrders, readKeptOrders, timeOfChange } from "./theme-order.tsx";
 import { timeOf } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
@@ -105,7 +105,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     version: number;
     draft: Draft;
     replaces?: number;
-    isInTheme: boolean;
+    orders: KeptOrders;
   }>();
   const [isRestoring, setIsRestoring] = useState(false);
   const isBusy = useRef(false);
@@ -151,17 +151,17 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     try {
       if (selected?.version !== version) {
         // A different person can publish after this page opened, and the person must see it.
-        const [draft, all, isInTheme] = await Promise.all([
+        const [draft, all, orders] = await Promise.all([
           callServer<Draft>("GET", "/v1/rules/draft"),
           load(),
-          hasThemeOrder(callServer),
+          readKeptOrders(callServer),
         ]);
         if (isGone(version, all)) {
           setSelected(undefined);
           return setError(`Version ${version} is gone. Primrow keeps ${MAX_VERSIONS} versions.`);
         }
         const replaces = all[0] && { replaces: all[0].version };
-        return setSelected({ version, draft, isInTheme, ...replaces });
+        return setSelected({ version, draft, orders, ...replaces });
       }
       const { draft, replaces } = selected;
       const data = { basedOn: draft.version, replaces };
@@ -200,9 +200,8 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
         History
       </h2>
       <p className="detail">
-        Each publication of the rules, the synonyms and the redirects. A change that nobody
-        published also uses a number, so some numbers are not in this list. The filters have no
-        history.
+        Each publication of the rules, the synonyms and the redirects. Each saved change uses a
+        number, but only a publication is in this list. The filters have no history.
       </p>
       {error && <p role="alert">{error}</p>}
       {!versions && !error && <p>Reading the history…</p>}
@@ -239,7 +238,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
                 <p role="status" className="note">
                   {isRestoring
                     ? `Bringing version ${version} back…`
-                    : `Shoppers then get version ${version} ${timeOfChange(selected.isInTheme)}.`}
+                    : `Shoppers then get version ${version} ${timeOfChange(selected.orders)}`}
                   {!isRestoring &&
                     !selected.draft.published &&
                     " The changes that nobody published go away."}

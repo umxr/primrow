@@ -65,17 +65,17 @@ interface ListStateProps {
   callServer: CallServer;
   askPermission: AskPermission | undefined;
   onLost: (message: string) => void;
-  bar: DraftBarProps;
+  bar: Omit<DraftBarProps, "time">;
   /** The list of a search has none. */
   collectionId: string | undefined;
 }
 
 /** Tells where the shoppers have the last changes of this list, and when. */
 function ListState({ bar, collectionId, ...others }: ListStateProps) {
-  const theme = useOrder(others.callServer, collectionId);
+  const theme = useOrder(others.callServer, collectionId, bar.isPublished);
   return (
     <>
-      <DraftBar {...bar} isInTheme={theme.isInTheme} />
+      <DraftBar {...bar} time={theme.time} />
       {collectionId && (
         <ThemeOrder {...others} canEdit={bar.canEdit} {...{ collectionId, theme }} />
       )}
