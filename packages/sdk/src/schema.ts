@@ -1171,7 +1171,7 @@ export interface paths {
         };
         /**
          * List the products of a collection with the draft of the rules
-         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. A filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         get: {
             parameters: {
@@ -1306,7 +1306,7 @@ export interface paths {
         };
         /**
          * Search with the draft of the rules
-         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. A filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         get: {
             parameters: {

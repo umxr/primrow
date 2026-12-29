@@ -60,7 +60,7 @@ import {
   OneStoreFilter,
   readFilters,
   refuseFilters,
-  sizeOfFilters,
+  sizeOf,
   useStoreFilters,
 } from "./filters.ts";
 import {
@@ -1230,7 +1230,7 @@ export function addApi(
 
   // The shoppers never use the endpoints below, so a different site gets no answer from them.
   const PREVIEW_COUNT =
-    'With "count=store", the values are those of a shopper, with the groups. A filter that `count` names has its exact values, because a rule needs these.';
+    'With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these.';
   const previewed = {
     200: { description: "One page of products", content: content(Preview) },
     400: failure("A parameter is not valid"),
@@ -1466,9 +1466,10 @@ export function addApi(
     }),
     async (c) => {
       const { basedOn, ...rules } = c.req.valid("json");
+      const { filters, ...others } = rules;
       const { byteLength } = await c.req.arrayBuffer();
       // Without this, rules of 1.2 MB and the filters that stay would be too large to send back.
-      if (byteLength - (rules.filters ? sizeOfFilters(rules.filters) : 0) > MAX_RULES_BYTES) {
+      if (byteLength > MAX_RULES_BYTES && (!filters || sizeOf(others) > MAX_RULES_BYTES)) {
         return c.json({ error: "The rules, synonyms and redirects can have 1 MB at most" }, 413);
       }
       try {

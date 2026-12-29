@@ -173,13 +173,14 @@ export const allStoreFilters = z
   )
   .openapi({ description: FILTERS_DESCRIPTION });
 
-export const sizeOfFilters = (filters: unknown) => Buffer.byteLength(JSON.stringify(filters));
+/** Without the white space that a program can send. */
+export const sizeOf = (content: unknown) => Buffer.byteLength(JSON.stringify(content));
 /** For the requests. */
 export const newStoreFilters = z
   .array(z.unknown())
   .max(MAX_STORE_FILTERS)
   .refine(
-    (filters) => sizeOfFilters(filters) <= MAX_FILTERS_BYTES,
+    (filters) => sizeOf(filters) <= MAX_FILTERS_BYTES,
     `The filters can have ${MAX_FILTERS_BYTES / 1000} kB at most`,
   )
   .pipe(allStoreFilters)

@@ -181,8 +181,8 @@ export function FirstSteps(props: FirstStepsProps) {
             <Step state={rules}>
               <h3>Publish your first rule</h3>
               <p className="detail">
-                A rule gives products their place in a collection or in a search. A synonym or a
-                redirect also completes this step.
+                A rule gives products their place in a collection or in a search. A synonym, a
+                redirect or a filter also completes this step.
               </p>
               {canEdit && (
                 <button type="button" onClick={() => open("merchandising")}>

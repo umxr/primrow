@@ -1,5 +1,6 @@
 -- The filters of the storefront become a part of each version of the rules. The table "store_filters"
--- stays, so that the older server can come back, but this server does not read it.
+-- stays, so that the older server can still answer searches, but this server does not read it. The
+-- older server refuses a draft with filters, so a way back must also bring the older data back.
 
 -- A deletion of a store locks the store first and these tables after it, so this does the same.
 select from store where id in (select store_id from store_filters) order by id for key share;

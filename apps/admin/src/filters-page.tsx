@@ -384,9 +384,14 @@ export function Filters({ callServer, canEdit, onLost }: FiltersProps) {
       setError(`A store can have ${MAX_FILTERS} filters at most.`);
       return false;
     }
-    return changeFilters((all) =>
+    const isAdded = await changeFilters((all) =>
       all.some((filter) => filter.name === name) ? all : [...all, { name }],
     );
+    // The form with the focus goes away with the last filter.
+    if (isAdded && document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true });
+    }
+    return isAdded;
   }
   async function remove(name: string, button: HTMLButtonElement) {
     const isRemoved = await changeFilters((all) => all.filter((one) => one.name !== name));

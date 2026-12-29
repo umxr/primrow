@@ -71,6 +71,6 @@ Shoppers get the filters after you [publish the draft](rules.md#publish-the-draf
 - A price, a number and `available` cannot have groups.
 - A filter gives the 100 values with the most products, and a group is one of these values. Thus a group with few products can be absent.
 - `filters` replaces all filters. Without `filters` in the request, the filters of the last version stay. An empty list removes them.
-- An old version that comes back brings its filters back.
+- An old version that comes back brings its filters back. A version from before the filters were a part of the draft has the filters from the time of the update.
 - `GET /v1/filters/available` lists the names that you can use, with the options and the metafields of your products. A metafield stays in this list for some time after its last product is gone. When your products can have more options than the list, the answer has `partial`, and you can also use names that are not in the list.
 - A store can have 25 filters. A filter can have 50 groups, and 500 values in all its groups. The store can have 100 groups. All filters together can have 200 kB.

@@ -221,7 +221,7 @@ it("puts the filters of each store into all of its versions", { timeout: 30_000 
     expect(await readNoFilters()).toEqual([one(1, true), one(2, false)]);
     expect(await readEmpty()).toEqual([one(1, false)]);
     expect(await readNothing()).toEqual([]);
-    // The older server can come back.
+    // The older server still reads this table for each search.
     expect(await kept()).toEqual(before);
     expect((await pool.query("select from webhook_message")).rowCount).toBe(0);
   } finally {

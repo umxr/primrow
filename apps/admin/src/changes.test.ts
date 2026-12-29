@@ -87,3 +87,17 @@ it("tells a new name, and a name that goes away", () => {
   ]);
   expect(changesOf([{ ...rule, name: "Sale" }], [rule])).toEqual(["“shirt”: It has no name now."]);
 });
+
+it("does not tell the names in other languages when only their order is different", () => {
+  const withLabels = (labels: Record<string, string>) => ({
+    rules: [],
+    filters: [{ name: "option.Color", groups: [{ value: "Blue", labels, values: ["Navy"] }] }],
+  });
+  const before = withLabels({ fr: "Bleu", de: "Blau" });
+  const compare = (labels: Record<string, string>) =>
+    describeChanges(before, withLabels(labels), (id) => id);
+  expect(compare({ de: "Blau", fr: "Bleu" })).toEqual([]);
+  expect(compare({ de: "Blau", fr: "Bleue" })).toEqual([
+    expect.stringContaining("“Blue” has other names in other languages."),
+  ]);
+});
