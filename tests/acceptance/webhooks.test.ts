@@ -221,6 +221,24 @@ it("loses no message when the server stops, and a slow receiver stops no other o
   slow.close();
 }, 120_000);
 
+it("sends nothing after the merchant removed the app, and continues after a return", async () => {
+  const domain = `webhooks-${shops}.myshopify.com`;
+  await add();
+  answer = () => 503;
+  const first = await publish();
+  await waitForVersions(first);
+  await vi.waitFor(async () => expect((await list())[0]?.lastAttempt?.status).toBe(503), WAIT);
+  expect((await server.uninstall(domain)).status).toBe(200);
+  // The next try is 2 seconds after the first one.
+  await sleep(4000);
+  expect(versionsOf(messages)).toEqual([first]);
+
+  answer = () => 200;
+  expect((await server.openApp(domain)).status).toBe(200);
+  const second = await publish();
+  await waitForVersions(first, first, second);
+}, 30_000);
+
 it("does not count a stop of the server as a failure of the receiver", async () => {
   await add();
   let release = () => {};

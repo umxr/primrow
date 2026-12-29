@@ -9,6 +9,7 @@ import {
   createVault,
   createWebhooks,
   migrate,
+  type StoreCondition,
   type StoreId,
   UnknownStoreError,
   WebhookLimitError,
@@ -19,13 +20,14 @@ const URL = "https://example.com/";
 let database: TestDatabase;
 let pool: Pool;
 let webhooks: Webhooks;
+const vault = createVault(randomBytes(32));
 let store: StoreId;
 
 beforeAll(async () => {
   database = await startPostgres();
   pool = new Pool({ connectionString: database.url });
   await migrate(pool);
-  webhooks = createWebhooks(pool, createVault(randomBytes(32)));
+  webhooks = createWebhooks(pool, vault);
 }, 120_000);
 afterAll(async () => {
   await pool?.end();
@@ -56,6 +58,26 @@ async function pause() {
   return rows[0].s as number;
 }
 const goOn = () => pool.query("update webhook set next_attempt_at = clock_timestamp()");
+
+it("sends nothing for a store whose merchant left, and continues after a return", async () => {
+  const other = await createCatalog(pool).createStore({ defaultLocale: "en" });
+  let left = "";
+  const condition: StoreCondition = (storeId) => `${storeId} = '${left}'`;
+  for (const id of [store, other]) {
+    await webhooks.create(id, URL);
+    await publish(id);
+  }
+  // The condition is a part of the query, so it needs a new object for each value.
+  const takeWithout = (id: string) => {
+    left = id;
+    return createWebhooks(pool, vault, condition).take(20);
+  };
+  expect(await takeWithout(store)).toHaveLength(1);
+  await goOn();
+  expect(await takeWithout(other)).toHaveLength(1);
+  await goOn();
+  expect(await webhooks.take(20)).toHaveLength(2);
+});
 
 it("gives a message to one server at a time, and again after a crash", async () => {
   await webhooks.create(store, URL);

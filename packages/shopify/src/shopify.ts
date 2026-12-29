@@ -305,8 +305,12 @@ export function createShopify({
          scopes = excluded.scopes,
          scopes_at = excluded.scopes_at,
          confirmed_at = excluded.confirmed_at,
-         opened_at = greatest(shopify_installation.opened_at, excluded.opened_at),
-         removed_at = null`,
+         -- An opening saves the end of its second. The time of the tokens is exact, and replaces it.
+         opened_at = case
+           when shopify_installation.opened_at > excluded.opened_at + interval '1 second'
+           then shopify_installation.opened_at else excluded.opened_at end,
+         removed_at = null,
+         uninstalled_at = null`,
       [
         installation.shop,
         installation.clientId,
@@ -346,20 +350,41 @@ export function createShopify({
   }
 
   /**
-   * Only for a message of Shopify about an uninstall. Does nothing when the merchant opened the app
-   * after that time, or when an earlier message did it. The time of the removal is the present: a
-   * late message then deletes nothing immediately, and Shopify does not sign the time in the header.
+   * Only for a message of Shopify about an uninstall. Does nothing when Shopify gave tokens after that
+   * time, or when an earlier message did it. An opening after that time stays, and stops the deletion.
+   * The time of the removal is the present: a late message then deletes nothing immediately, and Shopify
+   * does not sign the time in the header. When the clock of Shopify is ahead, the last tokens can be newer
+   * than the present, and the removal must not be older than they are.
    */
   async function markRemoved(installation: Installation, uninstalledAt: Date) {
     const { clientId, shop } = installation;
     const found = await withShopLock(shop, async (client) => {
       await removeTokens(client, installation, uninstalledAt);
       const { rowCount } = await client.query(
-        `update shopify_installation set opened_at = null, removed_at = now()
-         where shop = $1 and client_id = $2 and opened_at <= $3 and tokens is null`,
+        // When the clock of Shopify is ahead, the last tokens have the time of the ID token, in full
+        // seconds. An uninstall in this second was before them or after them. The access then ends, but
+        // the operator decides about the deletion.
+        `update shopify_installation set removed_at = greatest(now(), confirmed_at), uninstalled_at = $3,
+           opened_at = case
+             when opened_at > $3 then opened_at
+             when confirmed_at > scopes_at and $3 < confirmed_at + interval '1 second'
+             then confirmed_at + interval '1 second' end
+         where shop = $1 and client_id = $2 and confirmed_at <= $3 and tokens is null
+           and opened_at is not null
+           and (removed_at is null or removed_at < confirmed_at or opened_at <= $3)`,
         [shop, clientId, uninstalledAt],
       );
-      return rowCount ? findShopsWithoutAccess(client, shop) : [];
+      if (rowCount) return findShopsWithoutAccess(client, shop);
+      // The merchant can install the app and remove it again without an opening. The last uninstall
+      // decides which ID token is too old. The time of the deletion stays.
+      await client.query(
+        `update shopify_installation
+         set uninstalled_at = greatest(coalesce(uninstalled_at, removed_at), $3)
+         where shop = $1 and client_id = $2 and confirmed_at <= $3 and tokens is null
+           and removed_at >= confirmed_at`,
+        [shop, clientId, uninstalledAt],
+      );
+      return [];
     });
     for (const { storeId, deletionAt } of found) {
       if (deletionAt) log(describeWait(storeId, deletionAt));
@@ -386,21 +411,25 @@ export function createShopify({
     if (isCurrent(await readAccess(pool, installation))) return installation;
 
     // The clock of Shopify can be some seconds ahead, and its webhooks have the time of that clock.
-    const now = () => new Date(Math.max(Date.now(), issuedAt.getTime()));
-    const openedAt = now();
+    const openedAt = new Date(Math.max(Date.now(), issuedAt.getTime()));
+    // The time in an ID token has only full seconds. The app was there at this time or before it.
+    const provenAt = new Date(issuedAt.getTime() + 1000);
     // This has its own transaction, so that the opening stays when Shopify gives no tokens or the server
     // stops. An app without a row gets one, because the merchant can change from one of our apps to a
-    // different one. Only Shopify can confirm such an app, and until then its row counts less.
+    // different one. Only Shopify can confirm such an app, and until then its row counts less. A token
+    // from before the uninstall changes nothing, and no token gives the access back.
     await withShopLock(shop, (client) =>
       client.query(
-        `insert into shopify_installation
+        `insert into shopify_installation as present
            (shop, client_id, scopes, scopes_at, confirmed_at, opened_at)
          select domain, $2, '{}', clock_timestamp(), '-infinity', $3
          from shopify_shop where domain = $1
          on conflict (shop, client_id) do update set
-           opened_at = greatest(shopify_installation.opened_at, excluded.opened_at),
-           removed_at = null`,
-        [shop, installation.clientId, openedAt],
+           opened_at = greatest(present.opened_at,
+             case when present.confirmed_at = '-infinity' then excluded.opened_at else $4 end)
+         where present.removed_at is null
+           or $4 > coalesce(present.uninstalled_at, present.removed_at)`,
+        [shop, installation.clientId, openedAt, provenAt],
       ),
     );
 
@@ -409,7 +438,7 @@ export function createShopify({
       const stored = await readAccess(client, installation);
       if (isCurrent(stored)) return undefined;
       const requestedAt = new Date();
-      const confirmedAt = now();
+      const confirmedAt = new Date(Math.max(requestedAt.getTime(), issuedAt.getTime()));
       let grant: Grant;
       try {
         grant = await exchangeIdToken(shop, app, idToken);
@@ -429,6 +458,16 @@ export function createShopify({
                and ${isUndecided("clock_timestamp()")}`,
             [shop, installation.clientId, openedAt],
           );
+          // In the second of the uninstall, nobody knows which one was first. A token that is not valid is
+          // from before it. Our settings can cause each other refusal.
+          if (error instanceof InvalidIdTokenError) {
+            await client.query(
+              `update shopify_installation set opened_at =
+                 case when $4 > coalesce(uninstalled_at, removed_at, '-infinity') then $4 end
+               where shop = $1 and client_id = $2 and opened_at = $3`,
+              [shop, installation.clientId, provenAt, issuedAt],
+            );
+          }
         } else {
           await client.query(
             `update shopify_installation set scopes_at = '-infinity'

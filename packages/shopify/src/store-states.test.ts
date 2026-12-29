@@ -3,7 +3,7 @@ import { createCatalog, migrate } from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
-import { migrations, readShopStates } from "./index.ts";
+import { hasLeft, migrations, readShopStates } from "./index.ts";
 
 let database: TestDatabase;
 let pool: Pool;
@@ -26,9 +26,11 @@ interface Facts {
   import?: Record<string, string>;
   installations?: Record<string, string>[];
   change?: Record<string, string>;
+  /** The access ended, although the server does not delete the store. */
+  isClosed?: boolean;
 }
 
-async function stateOf({ import: job, installations = [{}], change }: Facts) {
+async function stateOf({ import: job, installations = [{}], change, isClosed }: Facts) {
   const shop = `${randomUUID()}.myshopify.com`;
   const storeId = await createCatalog(pool).createStore({ defaultLocale: "en" });
   const insert = (table: string, values: Record<string, string>) =>
@@ -53,6 +55,13 @@ async function stateOf({ import: job, installations = [{}], change }: Facts) {
     await insert("shopify_change", { shop: `'${shop}'`, item_id: `'${PRODUCT}'`, ...change });
   }
   const state = (await readShopStates(pool)).get(storeId);
+  const { rows } = await pool.query(
+    `select ${hasLeft("store.id")} as "hasLeft" from store where id = $1`,
+    [storeId],
+  );
+  expect(rows, "the access ends for each store that the server deletes").toEqual([
+    { hasLeft: isClosed ?? state?.deletionAt !== undefined },
+  ]);
   return { ...state, problem: state?.problem?.code, isDelay: state?.problem?.isDelay ?? false };
 }
 const REMOVED = { tokens: "null", opened_at: "null", removed_at: "now()" };
@@ -209,7 +218,7 @@ it.each<[string, Facts, string | undefined]>([
   ],
   [
     "an opening after the uninstall, as after a restore",
-    { installations: [{ ...REMOVED, opened_at: "now()" }] },
+    { installations: [{ ...REMOVED, opened_at: "now()" }], isClosed: true },
     "no_access",
   ],
 ])("%s", async (_name, facts, problem) => {
@@ -274,4 +283,13 @@ it("gives the time of the deletion only for a store that the server deletes", as
   for (const installations of [[{}], [REMOVED, {}], [{ tokens: "null" }]]) {
     expect(await stateOf({ installations })).not.toHaveProperty("deletionAt");
   }
+});
+
+it("knows that a store without a platform has no merchant who left", async () => {
+  await createCatalog(pool).createStore({ defaultLocale: "en" });
+  const { rows } = await pool.query(
+    `select ${hasLeft("store.id")} as "hasLeft" from store
+     where not exists (select from shopify_shop where store_id = store.id)`,
+  );
+  expect(rows).toEqual([{ hasLeft: false }]);
 });

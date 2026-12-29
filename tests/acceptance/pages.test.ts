@@ -605,6 +605,29 @@ describe("the sign-in page", () => {
     expect(await section("API keys").count()).toBe(0);
   });
 
+  it("tells that the merchant removed the app, and signs in again when the app is back", async () => {
+    const { domain, address, change } = await newShop();
+    await change("Olive", { signIn: true });
+    await signIn(address("olive"));
+    await row("Olive Example").waitFor();
+    expect((await server.uninstall(domain)).status).toBe(200);
+
+    // The page is still open.
+    await section("API keys").getByLabel("Name").fill("Storefront");
+    await button("Create key").click();
+    await told("alert", /removed .*open Primrow/i);
+    await page.reload();
+    await told("alert", /removed .*open Primrow/i);
+    // The person can have a different address for a different store.
+    await button("Send the link").waitFor();
+    expect(await section("People").count()).toBe(0);
+
+    expect((await server.openApp(domain)).status).toBe(200);
+    await page.reload();
+    await row("Olive Example").waitFor();
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
   it("goes back to the sign-in when the session ends", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });

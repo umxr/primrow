@@ -68,6 +68,7 @@ import {
   isUnique,
   problemsOf,
   readJson,
+  refuseAfterRemoval,
   refuseTurn,
   wellFormed,
 } from "./http.ts";
@@ -138,7 +139,7 @@ export interface PersonLogin {
    * Gives undefined when the request does not contain a valid login of this type. Throws an
    * HTTPException when a different site sent the request.
    */
-  findPerson(c: Context): Promise<{ id: string; storeId: StoreId } | undefined>;
+  findPerson(c: Context): Promise<{ id: string; storeId: StoreId; hasLeft?: true } | undefined>;
 }
 
 export interface ApiDependencies {
@@ -733,7 +734,7 @@ const refusals = {
   503: failure("The service is not available now. Wait for the seconds in Retry-After"),
 };
 const notPermitted = failure(
-  "A public key cannot use this endpoint, or the role of the person does not permit it",
+  "A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store",
 );
 
 function unavailable(c: Context) {
@@ -866,6 +867,7 @@ export function addApi(
       const shopper = caller.type === "public" ? client : undefined;
       const waitS = limit(shopper === undefined ? caller.id : `${caller.id} ${shopper}`);
       if (waitS > 0) return refuseRate(c, waitS, "Too many requests");
+      if (caller.hasLeft) return refuseAfterRemoval(c);
       if (!types.includes(caller.type)) {
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
@@ -880,17 +882,21 @@ export function addApi(
         }));
       if (body && "refusal" in body) return body.refusal;
       try {
-        // A client can hold the body until an owner deletes the key or changes the role, or until the
-        // person signs out. Thus the last check comes after the full body.
+        // A client can hold the body until an owner deletes the key or changes the role, until the
+        // person signs out, or until the merchant removes the app. Thus the last check comes after the
+        // full body.
         // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
         const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
         try {
-          if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
-            return c.json({ error: "The key is not valid" }, 401);
+          if (caller.type === "secret" && isPrivate) {
+            const now = await keys.findOwner(token);
+            if (!now) return c.json({ error: "The key is not valid" }, 401);
+            if (now.hasLeft) return refuseAfterRemoval(c);
           }
           if (caller.role && hasBody) {
             const now = await findCaller(c, token, types, client);
             if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
+            if (now.hasLeft) return refuseAfterRemoval(c);
             if (!hasRole(now.role, least)) return refuseRole(c, least);
           }
         } catch (error) {

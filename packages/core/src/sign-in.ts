@@ -1,12 +1,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Pool } from "pg";
-import type { StoreId } from "./model.ts";
+import { NOBODY_LEFT, type StoreCondition, type StoreId } from "./model.ts";
 import { type Role, toAddress } from "./people.ts";
 import { inTransaction } from "./transaction.ts";
 
 export interface Session {
   email: string;
-  /** The stores where an owner permits the sign-in of this address. There is always one. */
+  /**
+   * The stores where an owner permits the sign-in of this address. Empty when the merchants of all of
+   * them left the platform.
+   */
   stores: { id: StoreId; role: Role }[];
 }
 
@@ -14,8 +17,8 @@ export interface Session {
 export interface SignIn {
   /**
    * Gives the token for a link, for one use. Send it only to the address in the answer, which is the
-   * one in the list of people. Gives undefined when no owner permits the sign-in of the address, and
-   * when it has too many links that nobody used.
+   * one in the list of people. Gives undefined when no owner permits the sign-in of the address, when
+   * the merchants of all its stores left, and when it has too many links that nobody used.
    */
   createLink(email: string): Promise<{ token: string; email: string } | undefined>;
   /** For a link that did not reach the person, so that it does not count for the limit. */
@@ -29,11 +32,14 @@ export interface SignIn {
   start(email: string): Promise<string | undefined>;
   /** Gives undefined when the session does not exist, is too old or has no store now. */
   read(session: string): Promise<Session | undefined>;
-  /** The person that this session is in the organization of the store. */
+  /**
+   * The person that this session is in the organization of the store. With `hasLeft`, refuse the
+   * request, because the merchant left the platform.
+   */
   findPerson(
     session: string,
     storeId: string,
-  ): Promise<{ id: string; storeId: StoreId } | undefined>;
+  ): Promise<{ id: string; storeId: StoreId; hasLeft?: true } | undefined>;
   /** Tells if the session existed. */
   end(session: string): Promise<boolean>;
   /** Deletes the addresses that are too old, and the ones that no owner permits now. */
@@ -44,10 +50,16 @@ export const SESSION_DAYS = 14;
 export const LINK_MINUTES = 15;
 const MAX_LINKS = 3;
 
+type Left = { hasLeft: boolean };
+
 const newToken = () => randomBytes(32).toString("base64url");
 const hashOf = (token: string) => createHash("sha256").update(token).digest();
 
-export function createSignIn(pool: Pool): SignIn {
+/**
+ * `hasLeft` tells which stores have no merchant now. Their sessions stay, because the merchant can come
+ * back.
+ */
+export function createSignIn(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): SignIn {
   return {
     createLink: (email) =>
       inTransaction(pool, async (client) => {
@@ -56,7 +68,10 @@ export function createSignIn(pool: Pool): SignIn {
         await client.query("select pg_advisory_xact_lock(hashtextextended($1, 1))", [address]);
         const token = newToken();
         const { rows } = await client.query<{ email: string }>(
-          'select email from person where lower(email collate "C") = $1 and signs_in limit 1',
+          `select email from person where lower(email collate "C") = $1 and signs_in and exists (
+             select from store
+             where organization_id = person.organization_id and not ${hasLeft("store.id")}
+           ) limit 1`,
           [address],
         );
         if (!rows[0]) return undefined;
@@ -103,8 +118,8 @@ export function createSignIn(pool: Pool): SignIn {
     },
 
     async read(session) {
-      const { rows } = await pool.query<{ email: string; id: StoreId; role: Role }>(
-        `select session.email, store.id, role from session
+      const { rows } = await pool.query<Session["stores"][number] & Left & { email: string }>(
+        `select session.email, store.id, role, ${hasLeft("store.id")} as "hasLeft" from session
          join person on lower(person.email collate "C") = session.email and signs_in
          join store using (organization_id)
          where hash = $1 and expires_at > now()
@@ -112,18 +127,21 @@ export function createSignIn(pool: Pool): SignIn {
         [hashOf(session)],
       );
       if (!rows[0]) return undefined;
-      return { email: rows[0].email, stores: rows.map(({ id, role }) => ({ id, role })) };
+      const stores = rows.filter(({ hasLeft }) => !hasLeft).map(({ id, role }) => ({ id, role }));
+      return { email: rows[0].email, stores };
     },
 
     async findPerson(session, storeId) {
-      const { rows } = await pool.query<{ id: string; storeId: StoreId }>(
-        `select person.id, store.id as "storeId" from session
+      const { rows } = await pool.query<{ id: string; storeId: StoreId } & Left>(
+        `select person.id, store.id as "storeId", ${hasLeft("store.id")} as "hasLeft" from session
          join person on lower(person.email collate "C") = session.email and signs_in
          join store using (organization_id)
          where hash = $1 and expires_at > now() and store.id::text = $2`,
         [hashOf(session), storeId],
       );
-      return rows[0];
+      if (!rows[0]) return undefined;
+      const { hasLeft: isLeft, ...person } = rows[0];
+      return { ...person, ...(isLeft && { hasLeft: true }) };
     },
 
     async end(session) {
