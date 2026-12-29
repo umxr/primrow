@@ -47,10 +47,13 @@ export const mark = (items: string) => `
     revision = default, marked_at = default, due_at = least(shopify_change.due_at, excluded.due_at),
     unread_since = least(shopify_change.unread_since, excluded.unread_since), attempts = default`;
 
-/** The app must know the shop, because the owner of an app can sign a webhook for any shop. */
+/**
+ * The app must have access, because the owner of an app can sign a webhook for any shop. A shop that
+ * gives the access back gets a new import, which finds each change.
+ */
 const MARK_ONE = mark(
   `select shop, $3, clock_timestamp() from shopify_installation
-   where shop = $1 and client_id = $2`,
+   where shop = $1 and client_id = $2 and tokens is not null`,
 );
 /**
  * Marks each item with a change that the catalog does not have, if it does not wait already. On

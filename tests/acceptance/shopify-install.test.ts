@@ -265,7 +265,7 @@ it("answers each privacy webhook, and keeps personal data out of the log and the
   expect(log + (await database.dump())).not.toMatch(/jane@example\.test|555-0100/);
 });
 
-it("deletes the data of a store after the uninstall, but not after a new installation", async () => {
+it("needs new tokens after a new installation, and does not delete data at shop/redact", async () => {
   const [gone, returned] = ["gone.myshopify.com", "returned.myshopify.com"];
   for (const shop of [gone, returned]) {
     expect((await openApp(idToken(publicApp, shop))).ok).toBe(true);
@@ -277,10 +277,11 @@ it("deletes the data of a store after the uninstall, but not after a new install
   expect((await openApp(idToken(publicApp, returned))).ok).toBe(true);
   expect(offlineExchanges(), "a new installation needs a new token").toHaveLength(1);
 
-  // Shopify sends shop/redact 48 hours after the uninstall, also when the merchant came back.
+  // Shopify sends shop/redact 48 hours after the uninstall, also when the merchant came back. The
+  // server deletes a store only 7 days after the uninstall: see shopify-removal.test.ts.
   for (const shop of [gone, returned]) {
     expect(await sendWebhook(publicApp, "shop/redact", shop)).toBe(200);
   }
-  expect(await isStored(gone)).toBe(false);
+  expect(await isStored(gone)).toBe(true);
   expect(await isStored(returned)).toBe(true);
 });

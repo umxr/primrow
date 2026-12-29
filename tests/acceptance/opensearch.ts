@@ -49,20 +49,33 @@ export async function shareOpenSearch(): Promise<Pick<TestEngine, "url">> {
   const name = `primrow-test-${run}`;
   // Docker accepts a name one time, so only the first test file starts the engine. The heap is
   // larger than in compose.yaml, because many test files use the engine at the same time.
-  await runEngine("1g", "--name", name).catch((error) => {
-    if (!String(error).includes("already in use")) throw error;
-  });
-  for (let tries = 0; ; tries++) {
-    // The container of a different test file can have a name before it has a port.
-    const address = await docker("port", name, "9200/tcp").catch(() => "");
+  let problem = "";
+  const start = () =>
+    runEngine("1g", "--name", name).catch((error) => {
+      // This can also be the port, which a different program got first.
+      if (!String(error).includes("already in use")) throw error;
+      problem = String(error);
+    });
+  await start();
+  // A busy computer can need a long time for the start in a different test file. The setup of a test
+  // file can have 120 seconds.
+  const end = Date.now() + 90_000;
+  while (Date.now() < end) {
+    // A container has a name before it has a port. It goes away when its start fails, and then the
+    // other test files must not wait for it.
+    const address = await docker("port", name, "9200/tcp").catch(async (error) => {
+      problem = String(error);
+      if (problem.includes("No such container")) await start();
+      return "";
+    });
     if (address) {
       const url = `http://${address}`;
       await waitUntilReady(url);
       return { url };
     }
-    if (tries === 100) throw new Error("OpenSearch has no port");
-    await sleep(100);
+    await sleep(300);
   }
+  throw new Error(`OpenSearch has no port. ${problem}`);
 }
 
 /** Starts an empty OpenSearch of the version that Primrow uses. */
