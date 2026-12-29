@@ -59,6 +59,7 @@ describe("loadConfig", () => {
       PUBLIC_URL: "https://search.example.com/",
       SMTP_URL: "smtps://user:hidden@mail.example.com",
       EMAIL_FROM: "Primrow <primrow@example.com>",
+      TRUSTED_PROXIES: "1",
     };
     const load = (changes: object) => loadConfig({ ...valid, ...settings, ...changes });
 
@@ -69,6 +70,13 @@ describe("loadConfig", () => {
       );
       const empty = { PUBLIC_URL: "", SMTP_URL: "", EMAIL_FROM: "" };
       expect(load(empty).PUBLIC_URL).toBeUndefined();
+    });
+
+    it("needs the number of proxies, which can be 0", () => {
+      expect(() => load({ TRUSTED_PROXIES: "" })).toThrow(
+        "TRUSTED_PROXIES: Necessary, because SMTP_URL has a value",
+      );
+      expect(load({ TRUSTED_PROXIES: "0" }).TRUSTED_PROXIES).toBe(0);
     });
 
     it("needs the address of the server, but this address does not need the sign-in", () => {
@@ -106,6 +114,7 @@ describe("loadConfig", () => {
       PUBLIC_URL: "https://search.example.com",
       SMTP_URL: "smtps://mail.example.com",
       EMAIL_FROM: "primrow@example.com",
+      TRUSTED_PROXIES: "1",
       GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",
       GOOGLE_CLIENT_SECRET: "hidden",
     };

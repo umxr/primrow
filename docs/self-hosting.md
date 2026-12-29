@@ -196,7 +196,7 @@ Does your clone not have this file? Then run `git pull` first.
 
 This command gets the newest version, saves your data and starts the new version. The old version answers while the new one is built. Then the search does not answer until the copy is complete and the server has started. When the new version needs a new form of the index, a store has no search until its new index is ready. A theme shows the products of Shopify in that time.
 
-When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. Changes that people made while the new version started are then only in the newest copy, or in `primrow_replaced` if the script cannot save them. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
+When the new version does not start in 10 minutes, the command brings back the old version and the data from before the update. The search then has no results until the server has made the indexes again. Changes that people made while the new version started are then only in the newest copy, or in `primrow_replaced` if the script cannot save them. It stops before it changes something when the new version has a different PostgreSQL, because that needs more work.
 
 The disk needs space for the database three more times: one for the copy, one for the way back, and one for the changes from the time of the start.
 
@@ -273,7 +273,7 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 
 - `0`: shoppers connect directly to the server.
 - `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
-- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits. The server also cannot limit an address that sends many wrong keys, wrong sessions or false webhooks. When a request with `X-Forwarded-For` arrives, the server tells it one time in its log.
+- Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits. The server also cannot limit an address that sends many wrong keys, wrong sessions or false webhooks. When a request with `X-Forwarded-For` arrives, the server tells it one time in its log. With [the sign-in by email](people.md#sign-in-without-shopify), the server does not start until you set the number.
 
 A number that is too low makes all shoppers one client with a small limit. After a restart, one client can then also stop the keys and the sessions that the server does not know again yet. It can also stop the webhooks of a shop that has no installation. For a shop that uses Primrow, the limit for false webhooks does not refuse the correct ones. The server keeps an address only in memory. It does this while it counts the searches of the last 2 seconds, and the wrong keys, the wrong sessions and the false webhooks of the last 10 seconds, and for up to 24 hours after an [event](reports.md#tell-primrow-what-the-shoppers-do). The next request of the same type removes the older addresses. The server does not write them to its log or its database.
 

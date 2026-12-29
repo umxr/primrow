@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { NOBODY_LEFT, type StoreCondition, type StoreId } from "./model.ts";
 import { type Role, toAddress } from "./people.ts";
 import { inTransaction } from "./transaction.ts";
@@ -16,11 +16,11 @@ export interface Session {
 /** For people who come without a platform. Only the person gets a token, and we store its hash. */
 export interface SignIn {
   /**
-   * Gives the token for a link, for one use. Send it only to the address in the answer, which is the
-   * one in the list of people. Gives undefined when no owner permits the sign-in of the address, when
-   * the merchants of all its stores left, and when it has too many links that nobody used.
+   * Gives the token for a link, for one use and some minutes. Send it only to the address in the answer,
+   * which is the one in the list of people. Gives undefined when no owner permits the sign-in of the
+   * address, when the merchants of all its stores left, and when there were too many emails.
    */
-  createLink(email: string): Promise<{ token: string; email: string } | undefined>;
+  createLink(email: string): Promise<{ token: string; email: string; minutes: number } | undefined>;
   /** For a link that did not reach the person, so that it does not count for the limit. */
   dropLink(token: string): Promise<void>;
   /** Gives the token of a new session, and undefined when the link is used, old or wrong. */
@@ -49,6 +49,18 @@ export interface SignIn {
 export const SESSION_DAYS = 14;
 export const LINK_MINUTES = 15;
 const MAX_LINKS = 3;
+/** For one address. After this number, it gets one email each hour. */
+const MAX_EMAILS_PER_DAY = 20;
+/**
+ * The time of a link when the next email must wait for an hour. A stranger who knows the address of a
+ * person can cause each email, so there must always be one with a link that operates.
+ */
+const LAST_LINK_MINUTES = 60;
+/**
+ * For one merchant, to the people who did not prove that the address is theirs. An owner can write the
+ * address of each person, or many addresses of one mailbox.
+ */
+const MAX_NEW_EMAILS_PER_DAY = 100;
 
 type Left = { hasLeft: boolean };
 
@@ -56,50 +68,112 @@ const newToken = () => randomBytes(32).toString("base64url");
 const hashOf = (token: string) => createHash("sha256").update(token).digest();
 
 /**
+ * Finds the merchant whose limit for new people the email uses, and locks this limit. Gives undefined
+ * when there is no such merchant, and when the person proved the address.
+ */
+async function findInviter<T extends { organizationId: string; isProved: boolean }>(
+  client: PoolClient,
+  people: T[],
+): Promise<T | undefined> {
+  for (const person of people) {
+    if (person.isProved) return undefined;
+    await client.query("select pg_advisory_xact_lock(hashtextextended($1, 2))", [
+      person.organizationId,
+    ]);
+    const { rows } = await client.query<{ sent: number }>(
+      `select count(*)::int as sent from sign_in_email
+       where organization_id = $1 and sent_at > now() - interval '1 day'`,
+      [person.organizationId],
+    );
+    if ((rows[0]?.sent ?? 0) < MAX_NEW_EMAILS_PER_DAY) return person;
+  }
+  return undefined;
+}
+
+/**
  * `hasLeft` tells which stores have no merchant now. Their sessions stay, because the merchant can come
  * back.
  */
 export function createSignIn(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): SignIn {
+  /**
+   * Not in the same transaction as the session, because an owner who removes the person locks the person
+   * first and then the links.
+   */
+  const saveProof = (address: string) =>
+    pool.query(
+      `update person set has_proved_address = true
+       where lower(email collate "C") = $1 and signs_in and is_invited and not has_proved_address`,
+      [address],
+    );
+
   return {
     createLink: (email) =>
       inTransaction(pool, async (client) => {
         const address = toAddress(email);
         // Many requests at the same time cannot pass the limit.
         await client.query("select pg_advisory_xact_lock(hashtextextended($1, 1))", [address]);
-        const token = newToken();
-        const { rows } = await client.query<{ email: string }>(
-          `select email from person where lower(email collate "C") = $1 and signs_in and exists (
+        const { rows: counts } = await client.query<{ links: number; day: number; hour: number }>(
+          `select (select count(*) from sign_in_link where email = $1 and expires_at > now())::int
+               as links,
+             count(*)::int as day,
+             (count(*) filter (where sent_at > now() - interval '1 hour'))::int as hour
+           from sign_in_email where address = $2 and sent_at > now() - interval '1 day'`,
+          [address, hashOf(address)],
+        );
+        const { links = 0, day = 0, hour = 0 } = counts[0] ?? {};
+        if (links >= MAX_LINKS || (day >= MAX_EMAILS_PER_DAY && hour > 0)) return undefined;
+
+        const { rows: people } = await client.query<{
+          email: string;
+          organizationId: string;
+          isProved: boolean;
+        }>(
+          `select email, organization_id as "organizationId",
+             bool_or(has_proved_address or not is_invited) over () as "isProved"
+           from person
+           where lower(email collate "C") = $1 and signs_in and exists (
              select from store
              where organization_id = person.organization_id and not ${hasLeft("store.id")}
-           ) limit 1`,
+           ) order by organization_id`,
           [address],
         );
-        if (!rows[0]) return undefined;
-        const { rowCount } = await client.query(
+        const inviter = await findInviter(client, people);
+        const person = inviter ?? people.find(({ isProved }) => isProved);
+        if (!person) return undefined;
+        const token = newToken();
+        const minutes = day + 1 < MAX_EMAILS_PER_DAY ? LINK_MINUTES : LAST_LINK_MINUTES;
+        await client.query(
           `insert into sign_in_link (hash, email, expires_at)
-           select $1, $2, now() + interval '${LINK_MINUTES} minutes'
-           where (select count(*) from sign_in_link where email = $2 and expires_at > now())
-             < ${MAX_LINKS}`,
-          [hashOf(token), address],
+           values ($1, $2, now() + $3 * interval '1 minute')`,
+          [hashOf(token), address, minutes],
         );
-        return rowCount === 1 ? { token, email: rows[0].email } : undefined;
+        await client.query(
+          "insert into sign_in_email (hash, address, organization_id) values ($1, $2, $3)",
+          [hashOf(token), hashOf(address), inviter?.organizationId],
+        );
+        return { token, email: person.email, minutes };
       }),
 
     async dropLink(token) {
-      await pool.query("delete from sign_in_link where hash = $1", [hashOf(token)]);
+      for (const table of ["sign_in_link", "sign_in_email"]) {
+        await pool.query(`delete from ${table} where hash = $1`, [hashOf(token)]);
+      }
     },
 
     async useLink(token) {
       const session = newToken();
-      const { rowCount } = await pool.query(
+      const { rows } = await pool.query<{ email: string }>(
         `with used as (
            delete from sign_in_link where hash = $1 and expires_at > now() returning email
          )
          insert into session (hash, email, expires_at)
-         select $2, email, now() + interval '${SESSION_DAYS} days' from used`,
+         select $2, email, now() + interval '${SESSION_DAYS} days' from used
+         returning email`,
         [hashOf(token), hashOf(session)],
       );
-      return rowCount === 1 ? session : undefined;
+      if (!rows[0]) return undefined;
+      await saveProof(rows[0].email);
+      return session;
     },
 
     async start(email) {
@@ -114,7 +188,9 @@ export function createSignIn(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT):
          select $2, $1, now() + interval '${SESSION_DAYS} days' from permitted`,
         [toAddress(email), hashOf(session)],
       );
-      return rowCount === 1 ? session : undefined;
+      if (rowCount !== 1) return undefined;
+      await saveProof(toAddress(email));
+      return session;
     },
 
     async read(session) {
@@ -152,6 +228,7 @@ export function createSignIn(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT):
     },
 
     async forgetExpired() {
+      await pool.query("delete from sign_in_email where sent_at <= now() - interval '1 day'");
       for (const table of ["sign_in_link", "session"]) {
         await pool.query(
           `delete from ${table} where expires_at <= now() or not exists (

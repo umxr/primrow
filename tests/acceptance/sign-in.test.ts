@@ -242,6 +242,29 @@ describe("a link by email", () => {
     expect(mail.mails.filter(({ to }) => to.includes(olive))).toHaveLength(3);
   });
 
+  it("goes to one address 20 times on one day, also when an owner invites it again and again", async () => {
+    const { address, invite, inShopify } = await newShop();
+    const [stranger, last] = [address("stranger"), address("last")];
+    const received = () => mail.mails.filter(({ to }) => to.includes(stranger)).length;
+    // Each removal deletes the links that nobody used, and these have a limit of 3.
+    for (let round = 1; round <= 7; round++) {
+      const { id } = (await (await invite(stranger)).json()) as Person;
+      for (let link = 0; link < 3; link++) expect((await askForLink(stranger)).status).toBe(202);
+      const expected = Math.min(round * 3, 20);
+      await vi.waitUntil(() => received() >= expected, { timeout: 5000 });
+      if (round === 7) break;
+      expect((await inShopify(OWNER, "DELETE", `/v1/people/${id}`)).status).toBe(204);
+    }
+    await invite(last);
+    await askForLink(last);
+    await readToken(last);
+    expect(received()).toBe(20);
+    // After the last one, the person gets no email for one hour. So its link operates until then.
+    const texts = mail.mails.filter(({ to }) => to.includes(stranger)).map(({ text }) => text);
+    expect(texts.at(18)).toContain("for 15 minutes");
+    expect(texts.at(19)).toContain("for 60 minutes");
+  });
+
   it("refuses a client that asks for very many links", async () => {
     const answers = await Promise.all(
       Array.from({ length: 60 }, (_, index) => askForLink(`many${index}@example.com`)),
@@ -825,6 +848,23 @@ it("deletes old addresses when the server starts", async () => {
   } finally {
     await next.crash();
   }
+});
+
+it("does not start without the number of proxies, because all people then share one limit", async () => {
+  const settings = {
+    PUBLIC_URL,
+    SMTP_URL: mail.url,
+    EMAIL_FROM: "Primrow <primrow@example.com>",
+  };
+  const unsure = await createPrimrowServer(database.url, shopify.url, undefined, settings);
+  await expect(unsure.start()).rejects.toThrow("TRUSTED_PROXIES: ");
+  // Shoppers and people can also connect directly to the server.
+  const direct = await createPrimrowServer(database.url, shopify.url, undefined, {
+    ...settings,
+    TRUSTED_PROXIES: "0",
+  });
+  await direct.start();
+  await direct.crash();
 });
 
 it("does not exist without its settings", async () => {
