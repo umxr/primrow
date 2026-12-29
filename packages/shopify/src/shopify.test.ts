@@ -957,6 +957,21 @@ it.each([402, 403, 404, 423])(
   },
 );
 
+it("lets the operator delete a closed store with good tokens after its app left the settings", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await setTokenEnd(publicApp, 2.9);
+  await server.accessToken(installation);
+  expect(await deleteAsInGuide(storeId), "Shopify gave new access").toBe(0);
+
+  const without = startServer({ apps: [customApp] });
+  await setTokenEnd(publicApp, 2.9);
+  await expect(without.accessToken(installation)).rejects.toThrow("no app registration");
+  expect(await deleteAsInGuide(storeId)).toBe(1);
+  await deleteAfter(7);
+  expect(await storesOfShop()).toEqual([]);
+});
+
 it("does not let the operator delete a store when one of its two apps has access", async () => {
   await server.openApp(idToken(publicApp));
   await server.openApp(idToken(customApp));
