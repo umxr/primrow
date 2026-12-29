@@ -60,6 +60,9 @@ export const RARE_USES = 5;
  */
 export const MAX_OLD_LINES = 100_000;
 
+/** The same for all days that are not old yet, together. */
+const MAX_RECENT_LINES = 2_000_000;
+
 /**
  * For each statement of the count of one store. The longest one needs some seconds for a store at its
  * maximum number of events. After a fault of some days, the next count has the events of all these days.
@@ -246,9 +249,13 @@ const linesBetween = (first: string, last: string) => `
   select day, text, 0
   from search_revenue where store_id = $1 and day between ${first} and ${last} and text <> ''`;
 
-/** Only complete months, so that a text has all its numbers of a month or none of them. */
+/**
+ * The months with more lines than the limit $2. Only complete months, so that a text has all its
+ * numbers of a month or none of them.
+ */
 const FULL_MONTHS = `
-  select to_char(month, 'YYYY-MM-DD') as month
+  select to_char(month, 'YYYY-MM-DD') as first,
+         to_char((month + interval '1 month')::date - 1, 'YYYY-MM-DD') as last
   from (
     select date_trunc('month', day::timestamp)::date as month
     from (${linesBetween("'-infinity'", LAST_OLD_DAY)}) line
@@ -257,25 +264,36 @@ const FULL_MONTHS = `
   having count(*) > $2 and (one.month + interval '1 month')::date <= ${TODAY} - ${EVENT_DAYS}
   order by one.month`;
 
-const lastDayOf = (month: string) => `(${month}::date + interval '1 month')::date - 1`;
+/**
+ * The days after the old months, when they have more lines than the limit $2. The next count writes the
+ * numbers of its days again, so these must stay. It never starts on an earlier day than this one.
+ */
+const FULL_RECENT_DAYS = `
+  select to_char(first, 'YYYY-MM-DD') as first, to_char(last, 'YYYY-MM-DD') as last
+  from (
+    select date_trunc('month', (${TODAY} - ${EVENT_DAYS})::timestamp)::date as first,
+           next.day::date - 1 as last
+    from (${firstDayOf("$1")}) next
+  ) recent
+  where (select count(*) from (${linesBetween("recent.first", "recent.last")}) line) > $2`;
 
 /**
- * The texts of the store $1 in the month $2, from the line above the limit $3. A program can make many
- * thousands of lines for one text, one for each currency. Such a text must not push out all others, so
- * it goes first.
+ * The texts of the store $1 between the days $2 and $3, from the line above the limit $4. A program can
+ * make many thousands of lines for one text, one for each currency. Such a text must not push out all
+ * others, so it goes first. One part has $5 lines.
  */
 const LIST_LITTLE_USED = `
   insert into old_text
-  select div(sum(lines) over () - until, $3), text
+  select div(total - until, $5), text
   from (
-    select text, lines,
-           sum(lines) over (order by lines > $3 / 10, uses desc, text collate "C") as until
+    select text, sum(lines) over () as total,
+           sum(lines) over (order by lines > $4 / 10, uses desc, text collate "C") as until
     from (
       select text, count(*) as lines, sum(uses) as uses
-      from (${linesBetween("$2", lastDayOf("$2"))}) line group by 1
+      from (${linesBetween("$2", "$3")}) line group by 1
     ) used
   ) ranked
-  where until > $3`;
+  where until > $4`;
 
 /** Moves the numbers of one part, between two days, to the line without a text. */
 const MOVE = `
@@ -304,18 +322,22 @@ const MOVE = `
   on conflict (store_id, day, market_id, text, currency)
     do update set amount = old.amount + excluded.amount`;
 
-/** The rare texts of a store, or the little used ones of one of its months. */
+/** The rare texts of a store, or the little used ones of a period that has too many lines. */
 interface OldTexts {
   storeId: StoreId;
-  /** The first day. */
-  month?: string;
+  period?: { first: string; last: string; maxLines: number; name: string };
 }
 
 /**
  * Moves the numbers of old texts to the line without a text. One transaction has one part, so that the
  * work of a large month is not lost, and the deletion of a store does not wait for long.
  */
-function createCleaning(pool: Pool, maxLines: number, log: (message: string) => void) {
+function createCleaning(
+  pool: Pool,
+  maxOldLines: number,
+  maxRecentLines: number,
+  log: (message: string) => void,
+) {
   let work: OldTexts[] = [];
   let listedOn: string | undefined;
 
@@ -338,19 +360,25 @@ function createCleaning(pool: Pool, maxLines: number, log: (message: string) => 
     client.query(`begin; set local statement_timeout = '${MAX_CLEANING_TIME}'`);
 
   /** Tells if all parts are done. */
-  const move = ({ storeId, month }: OldTexts, until: number) =>
+  const move = ({ storeId, period }: OldTexts, until: number) =>
     withClient(async (client) => {
       await begin(client);
       await client.query(LIST);
-      await (month
-        ? client.query(LIST_LITTLE_USED, [storeId, month, maxLines])
-        : client.query(LIST_RARE, [storeId, maxLines]));
+      await (period
+        ? client.query(LIST_LITTLE_USED, [
+            storeId,
+            period.first,
+            period.last,
+            period.maxLines,
+            maxOldLines,
+          ])
+        : client.query(LIST_RARE, [storeId, maxOldLines]));
       await client.query("analyze old_text");
       const { rows } = await client.query<{ part: number; first: string; last: string }>(
-        `select part, ${month ? "$1::text" : "$1"} as first,
-                to_char(${month ? lastDayOf("$1") : LAST_OLD_DAY}, 'YYYY-MM-DD') as last
+        `select part, $1::text as first,
+                coalesce($2::text, to_char(${LAST_OLD_DAY}, 'YYYY-MM-DD')) as last
          from old_text group by part order by part`,
-        [month ?? "-infinity"],
+        [period?.first ?? "-infinity", period?.last ?? null],
       );
       await client.query("commit");
       for (const [index, { part, first, last }] of rows.entries()) {
@@ -369,15 +397,27 @@ function createCleaning(pool: Pool, maxLines: number, log: (message: string) => 
       return true;
     });
 
-  const findFullMonths = (storeId: StoreId) =>
+  const findFullPeriods = (storeId: StoreId) =>
     withClient(async (client) => {
-      await begin(client);
-      const { rows } = await client.query<{ month: string }>(FULL_MONTHS, [storeId, maxLines]);
-      await client.query("commit");
-      return rows.map(({ month }) => ({ storeId, month }));
+      const find = async (query: string, maxLines: number, nameOf: (first: string) => string) => {
+        await begin(client);
+        const { rows } = await client.query<{ first: string; last: string }>(query, [
+          storeId,
+          maxLines,
+        ]);
+        await client.query("commit");
+        return rows.map(({ first, last }) => ({
+          storeId,
+          period: { first, last, maxLines, name: nameOf(first) },
+        }));
+      };
+      return [
+        ...(await find(FULL_RECENT_DAYS, maxRecentLines, () => "the last days")),
+        ...(await find(FULL_MONTHS, maxOldLines, (first) => `the month ${first.slice(0, 7)}`)),
+      ];
     });
 
-  /** Each server does this one time a day, because only midnight makes a text old. */
+  /** Each server does this one time a day, because only midnight makes a text old or ends a day. */
   return async () => {
     if (work.length === 0) {
       const { rows } = await pool.query<{ today: string }>(`select ${TODAY}::text as today`);
@@ -388,16 +428,16 @@ function createCleaning(pool: Pool, maxLines: number, log: (message: string) => 
     }
     const until = performance.now() + CLEANING_MS;
     for (let next = work[0]; next; next = work[0]) {
-      const { storeId, month } = next;
+      const { storeId, period } = next;
       let found: OldTexts[] = [];
       let isGood = false;
       try {
         if (!(await move(next, until))) return;
-        if (!month) found = await findFullMonths(storeId);
+        if (!period) found = await findFullPeriods(storeId);
         isGood = true;
       } catch (error) {
         const { code, name } = error as Error & { code?: string };
-        const place = month ? `the month ${month.slice(0, 7)} of store` : "store";
+        const place = period ? `${period.name} of store` : "store";
         log(`The server did not remove the old texts of ${place} ${storeId}: ${code ?? name}`);
       }
       work.splice(0, 1, ...found);
@@ -422,15 +462,22 @@ type Row<Name extends string> = Omit<SearchNumbers, "revenue"> & Record<Name, st
 
 export interface ReportsOptions {
   log?: (message: string) => void;
+  /** For each store, in one month that is old, and in all days after these months. */
   maxOldLines?: number;
+  maxRecentLines?: number;
   /** For each statement of the count of one store. */
   maxCountMs?: number;
 }
 export function createReports(
   pool: Pool,
-  { log = () => {}, maxOldLines = MAX_OLD_LINES, maxCountMs = MAX_COUNT_MS }: ReportsOptions = {},
+  {
+    log = () => {},
+    maxOldLines = MAX_OLD_LINES,
+    maxRecentLines = MAX_RECENT_LINES,
+    maxCountMs = MAX_COUNT_MS,
+  }: ReportsOptions = {},
 ): Reports {
-  const removeOldTexts = createCleaning(pool, maxOldLines, log);
+  const removeOldTexts = createCleaning(pool, maxOldLines, maxRecentLines, log);
   /** The next run counts them last, because a count that ends its connection also ends the run. */
   const failed = new Set<StoreId>();
   return {

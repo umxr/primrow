@@ -131,6 +131,85 @@ async function refuse(text: string, storeId: StoreId) {
   return () => pool.query("drop trigger refuse on search_total");
 }
 
+const daysAgo = (days: number) => `((now() at time zone 'UTC')::date - ${days})`;
+/** The texts of the last days, together with the number of their lines. */
+async function recentLines(from: number, to: number) {
+  const { rows } = await pool.query<{ line: string }>(
+    `select text || ' ' || count(*) as line from search_total
+     where store_id = $1 and day between ${daysAgo(from)} and ${daysAgo(to)} and text <> ''
+     group by text order by text collate "C"`,
+    [store],
+  );
+  return rows.map(({ line }) => line);
+}
+const cleanRecent = (maxRecentLines: number, log?: (line: string) => void) =>
+  createReports(pool, { maxOldLines: MAX, maxRecentLines, ...(log && { log }) }).refresh();
+
+it("keeps a maximum of lines for the days that are not old, and does not touch the last two", async () => {
+  await add(daysAgo(30), ["popular"], { searches: 60 });
+  await add(daysAgo(2), ["popular"], { searches: 60 });
+  await add(daysAgo(30), named(1, 119), { searches: 2 });
+  await add(daysAgo(2), named(120, 160), { searches: 2 });
+  await addRevenue(daysAgo(2), "text 160", ["EUR", "GBP"]);
+  for (const day of [1, 0]) await add(daysAgo(day), named(1, 160), { searches: 1 });
+  await add(lastDay(0), ["old"], { searches: 10 });
+  const before = await numbersOf();
+
+  await cleanRecent(1000);
+  expect(await recentLines(30, 2), "below the maximum").toHaveLength(161);
+  for (let run = 0; run < 2; run++) {
+    await cleanRecent(150);
+    // "popular" has 2 lines, and the others have 1.
+    const kept = ["popular 2", ...named(1, 148).map((text) => `${text} 1`)];
+    expect(await recentLines(30, 2)).toEqual(kept);
+    expect(await recentLines(1, 0)).toEqual(named(1, 160).map((text) => `${text} 2`));
+    expect(await textsOf(0), "a different maximum").toEqual(["old"]);
+    expect(await numbersOf()).toEqual(before);
+  }
+});
+
+it("does not remove a text from a day that the next count reads again", async () => {
+  // The last search of the store was five days ago. The next count thus starts six days ago.
+  await save(store, named(1, 120));
+  await moveBack(store, 5);
+  await createReports(pool).refresh();
+  await add(daysAgo(6), named(1, 120), { searches: 1 });
+  const before = await numbersOf();
+  await cleanRecent(100);
+  expect(await recentLines(6, 5)).toEqual(named(1, 120).map((text) => `${text} 2`));
+
+  await save(store, ["new"]);
+  await cleanRecent(100);
+  expect(await recentLines(6, 5)).toEqual(named(1, 50).map((text) => `${text} 2`));
+  const numbers = async () => (await numbersOf()).slice(0, before.length);
+  expect(await numbers()).toEqual(before);
+  await save(store, ["new"]);
+  await cleanRecent(100);
+  expect(await numbers()).toEqual(before);
+});
+
+it("removes the texts of the last days in parts, and tells a fault without a text", async () => {
+  await add(daysAgo(3), named(1, 600), { searches: 1 });
+  await add(daysAgo(0), ["new"], { searches: 1 });
+  const before = await numbersOf();
+  // 350 lines are too many, so there are four parts. The last one has the text 251.
+  const accept = await refuse("text 251", store);
+  const lines: string[] = [];
+  try {
+    await cleanRecent(250, (line) => lines.push(line));
+  } finally {
+    await accept();
+  }
+  expect(await recentLines(3, 3)).toHaveLength(300);
+  expect(lines).toEqual([
+    `The server did not remove the old texts of the last days of store ${store}: 57014`,
+  ]);
+  expect(await numbersOf()).toEqual(before);
+  await cleanRecent(250);
+  expect(await recentLines(3, 3)).toEqual(named(1, 250).map((text) => `${text} 1`));
+  expect(await numbersOf()).toEqual(before);
+});
+
 it("counts the new events and cleans the other months and stores when one month fails", async () => {
   const other = await newStore();
   for (const storeId of [store, other]) {
