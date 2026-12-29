@@ -49,10 +49,12 @@ export function createKeptOrders(
   pool: Pool,
   readScopes: (storeId: StoreId) => Promise<void>,
 ): KeptOrders {
+  /** A store can have two of our apps. The permission of the one that does not do the work is no help. */
   const isPermitted = async (storeId: StoreId) => {
     const { rowCount } = await pool.query(
-      `select from shopify_shop join shopify_installation on shop = domain
-       where store_id = $1 and tokens is not null and $2 = any(scopes) limit 1`,
+      `select from shopify_shop join shopify_import import on import.shop = domain ${WITH_ACCESS}
+       join shopify_installation app on app.shop = domain and app.client_id = installation.client_id
+       where store_id = $1 and $2 = any(app.scopes)`,
       [storeId, PERMISSION],
     );
     return rowCount === 1;

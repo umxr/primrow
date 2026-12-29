@@ -89,7 +89,7 @@ The server deletes the data of the store itself, 7 days after Shopify told it ab
 - **A different app counts only after Shopify confirms it for this store.** If Shopify refuses it, the opening changes nothing. If Shopify gives no answer, the server deletes the data 14 days after the uninstall in place of 7, so the merchant has time to open the app again. A later refusal does not make this time shorter.
 - For an app that Shopify confirmed before, an opening after the uninstall also stops the deletion when Shopify refuses the connection at that time. There is one exception: Shopify sends `shop/redact` more than 6 hours late, and refuses the connection or the question of the server if the app is installed. The server can then take this message for a new uninstall, also when the merchant already uses the app again. The access of the people then ends until the merchant opens the app. You see the store as `app removed`, and have 7 days to stop the deletion.
 - When Shopify sends only `shop/redact`, and the merchant left in the first 6 hours after they opened the app, the server does not know that they left. The store then has the state `no access`, and [you decide](self-hosting.md#see-which-store-has-a-problem). If Shopify closed the shop, the store can have a late comparison and not `no access`. [The guide](self-hosting.md#delete-the-store-of-a-merchant-who-left) also tells what to do then.
-- A store with two of your apps keeps its data until 7 days after the last uninstall.
+- A store with two of your apps keeps its data until 7 days after the last uninstall. So you can [move a store to a different app](#move-a-store-to-a-different-app).
 - A store that only lost its access to Shopify also keeps its data. [The log names it](self-hosting.md#watch-it).
 - **The uninstall of the last app ends the access of the people.** Their sessions outside of Shopify and all secret keys get status 403, and Primrow sends no email for the sign-in to this store. The search with a public key and the events operate until the deletion, because the theme can still have the blocks of Primrow. The messages to [the webhooks of the merchant](rules.md#get-a-message-for-each-publication) wait. A merchant who opens an app again gets the people, the roles and the keys back in some seconds, but only after Shopify confirms the app.
 - **If all messages of Shopify about the uninstall get lost,** the server does not know that the merchant left, so the access of the people and the secret keys stays. The store gets the state `no access`. Ask the merchant. If they left, [delete the store](self-hosting.md#delete-the-store-of-a-merchant-who-left): this ends the access at once.
@@ -101,6 +101,27 @@ docker compose exec postgres psql -U primrow -c 'select domain from shopify_shop
 ```
 
 Then remove the app from `SHOPIFY_APPS`, and start the server again.
+
+## Move a store to a different app
+
+A store can change from one of your apps to a different one on the same server, for example from your own app to an app of the App Store. The two apps use the same data: the rules, the filters, the people, the keys and the reports stay, and the public key of the theme does not change. The search operates during the full move.
+
+**Do not uninstall the old app first.** Its blocks leave the theme together with it, and shoppers can then see pages without products.
+
+1. Prepare the new app, as in steps 1 to 5 of [Use your own app](#use-your-own-app). It needs its theme blocks, its pixel and **Bulk queries**. Keep the old app in `SHOPIFY_APPS`.
+2. Install the new app on the store and open it. It imports the catalog again. From now on, use only the new app, and do not open the old one. If the import fails, correct the cause and open the new app again. Or uninstall the new app and open the old one: the old app then does the work again. Keep the new app in `SHOPIFY_APPS` for some days after that, so that the server accepts the message about its uninstall.
+3. Wait approximately 5 minutes after the end of the import. The server then gives the address and the key to the blocks of the new app. Open **Primrow in your Shopify theme** in the new app, and continue only when it shows **connected**.
+4. In the Shopify admin, open **Online Store** > **Themes**, and click **Edit theme**. On the search page, add the block **Products and filters** of the new app. It has the usual settings, so set the same number of products and the same options as in the old block. Then remove the old block. Look at the page. You must see one list of products. Click **Save**.
+5. Do step 4 for each template for collections that has Primrow.
+6. Open **App embeds**. Turn on the search suggestions of the new app and set their options again. Turn off those of the old app, and click **Save**.
+7. **Does Primrow count your orders?** In the new app, open **Reports** and click **Count the cart and the orders**. Shopify asks for the permission again, because it belongs to one app. The server then ends the count in the old app, so that no order counts two times. If you do not do this step, the count stops when you uninstall the old app. Until this step, the two apps show the count as **off**, also while the old app counts. To stop it, start it in the new app first, and then click **Stop the count**.
+8. **Does Primrow write the order of a collection to your theme?** In the new app, select one of these collections, open **Order in your Shopify theme**, and click **Give the permission**. This is sufficient for all collections. Until then, the last order stays in Shopify, but it does not follow your changes. You do not have to give the old order back.
+9. Open the search page and a collection page of your shop, and search for a product. Then uninstall the old app.
+10. In the theme editor, look at each template that had Primrow again. The uninstall removes the blocks of the old app. So a template that you forgot in step 5 has no products now: add the new block there.
+
+Keep the old app in `SHOPIFY_APPS` for some days after that, so that the server accepts the messages of Shopify about the uninstall. They do not delete the store, because it has the new app.
+
+We tested this move with a copy of the functions of Shopify, but not with a real store yet.
 
 ## Test on a development store
 

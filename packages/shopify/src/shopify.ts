@@ -9,6 +9,7 @@ import {
   type StoreId,
 } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
+import { WORKING_APP_FIRST } from "./access.ts";
 import {
   exchangeIdToken,
   type Grant,
@@ -22,6 +23,7 @@ import {
 import { markChange, runChanges } from "./changes.ts";
 import { type CollectionOrders, createCollectionOrders } from "./collection-order.ts";
 import { runComparisons } from "./compare.ts";
+import { describeError } from "./errors.ts";
 import { createImports, type ImportStatus } from "./import.ts";
 import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
@@ -579,30 +581,35 @@ export function createShopify({
     return requestGraphql<T>(shop, next.accessToken, query, variables, signal);
   }
 
-  /** The app that a merchant opened last is first. */
+  /** The app that does the work is first. */
   async function findInstallations(storeId: StoreId) {
     const { rows } = await pool.query<Installation>(
-      `select shop, client_id as "clientId" from shopify_installation
-       join shopify_shop on domain = shop
+      `select shopify_installation.shop, shopify_installation.client_id as "clientId"
+       from shopify_installation
+       join shopify_shop on domain = shopify_installation.shop
+       left join shopify_import import on import.shop = domain
        where store_id = $1 and tokens is not null
-       order by confirmed_at desc`,
+       order by ${WORKING_APP_FIRST}`,
       [storeId],
     );
     return rows;
   }
 
-  /** Gives undefined for a store without an installed app. */
-  async function askFor(storeId: StoreId): Promise<Graphql | undefined> {
-    const [installation] = await findInstallations(storeId);
-    if (!installation) return undefined;
-    return async (query, variables) => {
+  const askAs =
+    (installation: Installation): Graphql =>
+    async (query, variables) => {
       try {
         return await graphql(installation, query, variables);
       } catch (error) {
-        // For this function, it is also a missing answer of Shopify.
+        // For the caller, it is also a missing answer of Shopify.
         throw error instanceof NoAccessError ? new ShopifyError(error.message) : error;
       }
     };
+
+  /** Gives undefined for a store without an installed app. */
+  async function askFor(storeId: StoreId): Promise<Graphql | undefined> {
+    const [installation] = await findInstallations(storeId);
+    return installation && askAs(installation);
   }
 
   const createOrderTracking = (url: string): OrderTracking => ({
@@ -611,12 +618,22 @@ export function createShopify({
       return ask ? readPixelState(ask, { keys, storeId, url }) : "off";
     },
     async start(storeId) {
-      const ask = await askFor(storeId);
-      return ask ? keepPixel(ask, { keys, storeId, url }) : "off";
+      const [working, ...others] = await findInstallations(storeId);
+      if (!working) return "off";
+      const state = await keepPixel(askAs(working), { keys, storeId, url });
+      if (state !== "on") return state;
+      for (const other of others) {
+        // The pixel is on, and the next comparison tries this again.
+        await removePixel(askAs(other)).catch((error) =>
+          log(`The pixel of a second app of store ${storeId} stays: ${describeError(error)}`),
+        );
+      }
+      return state;
     },
     async stop(storeId) {
-      const ask = await askFor(storeId);
-      if (ask) await removePixel(ask);
+      for (const installation of await findInstallations(storeId)) {
+        await removePixel(askAs(installation));
+      }
     },
   });
 

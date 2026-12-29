@@ -115,7 +115,14 @@ it("deletes the oldest events of the largest store, and keeps all numbers of the
   const event = { id: randomUUID(), type: "search", text: "lamp", locale: "en", total: 1 };
   const body = { consent: true, session: randomUUID(), country: "GB", events: [event] };
   expect((await large.send("POST", "events", body)).status).toBe(204);
+  // No report has the days of this store yet, so the server must not delete them, although it is large.
+  const late = await newShop();
+  await addDays(late, 1500);
   await restart();
+  await vi.waitFor(async () => expect((await reportOf(late)).total.searches).toBe(DAYS * 1500), {
+    timeout: 15_000,
+    interval: 100,
+  });
   await vi.waitFor(
     async () => expect((await reportOf(large)).total.searches).toBe(DAYS * 1500 + 1),
     { timeout: 15_000, interval: 100 },

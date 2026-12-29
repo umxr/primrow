@@ -20,8 +20,28 @@ export interface StaffMember {
   account_owner: boolean;
 }
 
-/** One store on the false Shopify, with the faults that a test wants. */
-export interface FalseShop {
+/** What Shopify keeps for one app of a store. */
+interface AppOfShop {
+  /** The metafields of the installation of the app, such as "primrow.connection". */
+  appMetafields: Record<string, string>;
+  /** While it is false, the app has no permission to change products and collections. */
+  canWrite: boolean;
+  /**
+   * The permission for a pixel and for the events of the shoppers. Shopify gives the two together, but
+   * a text is the only one that the app has.
+   */
+  canReadEvents: boolean | string;
+  /** The settings are JSON, as the pixel in the storefront gets them. */
+  pixel?: { id: string; settings: string } | undefined;
+  pixelWrites: number;
+  refusesPixel: boolean;
+}
+
+/**
+ * One store on the false Shopify, with the faults that a test wants. Almost all tests have one app, so
+ * the store also has the parts of this app.
+ */
+export interface FalseShop extends AppOfShop {
   store: TestStore;
   /** By user ID. The user "1" owns the account. */
   staff: Record<string, StaffMember>;
@@ -47,8 +67,6 @@ export interface FalseShop {
   pricePages: number[];
   /** The ID of the collection for each page of its products that the app asked for. */
   collectionPages: number[];
-  /** The metafields of the installation of the app, such as "primrow.connection". */
-  appMetafields: Record<string, string>;
   /** The number of the requests that read or changed them. */
   metafieldReads: number;
   metafieldWrites: number;
@@ -64,17 +82,8 @@ export interface FalseShop {
   reorderMs: number;
   /** The number of the next changes of a collection that Shopify does without an answer. */
   lostAnswers: number;
-  /** While it is false, the app has no permission to change products and collections. */
-  canWrite: boolean;
-  /**
-   * The permission for a pixel and for the events of the shoppers. Shopify gives the two together, but
-   * a text is the only one that the app has.
-   */
-  canReadEvents: boolean | string;
-  /** The settings are JSON, as the pixel in the storefront gets them. */
-  pixel?: { id: string; settings: string } | undefined;
-  pixelWrites: number;
-  refusesPixel: boolean;
+  /** Each app that is not the first one of the store, by its client ID. */
+  otherApps: Record<string, AppOfShop>;
   operations: Operation[];
   downloads: { operation: Operation; start: number; headers: IncomingMessage["headers"] }[];
 }
@@ -110,6 +119,19 @@ export async function startFalseShopify(): Promise<FalseShopify> {
   const shops = new Map<string, FalseShop>();
   const secrets: string[] = [];
   const mistakes: string[] = [];
+  /** The app of each access token. */
+  const owners = new Map<string, string>();
+  const firstApps = new Map<FalseShop, string>();
+  function appOf(shop: FalseShop, clientId?: string): AppOfShop {
+    if (!clientId) return shop;
+    if (!firstApps.has(shop)) firstApps.set(shop, clientId);
+    if (firstApps.get(shop) === clientId) return shop;
+    shop.otherApps[clientId] ??= {
+      ...{ appMetafields: {}, canWrite: false, canReadEvents: false },
+      ...{ pixelWrites: 0, refusesPixel: false },
+    };
+    return shop.otherApps[clientId];
+  }
   const secret = (prefix: string) => {
     const value = prefix + randomBytes(16).toString("hex");
     secrets.push(value);
@@ -162,14 +184,14 @@ export async function startFalseShopify(): Promise<FalseShopify> {
   const jobs = new Map<string, { shop: FalseShop; collection: number; isDone: boolean }>();
 
   /** The mutations of a collection. Each one changes the time of the collection. */
-  function toCollectionChanges(shop: FalseShop): Entity {
+  function toCollectionChanges(shop: FalseShop, app: AppOfShop): Entity {
     const refuse = (message: string) => ({
       job: null,
       collection: null,
       userErrors: [{ field: ["id"], message }],
     });
     function find(id: unknown) {
-      if (!shop.canWrite) throw new Refusal("Access denied", "ACCESS_DENIED");
+      if (!app.canWrite) throw new Refusal("Access denied", "ACCESS_DENIED");
       return shop.store.collections.find((each) => gid("Collection", each.id) === id);
     }
     function change(id: number, changes: Partial<TestCollection>) {
@@ -235,55 +257,55 @@ export async function startFalseShopify(): Promise<FalseShopify> {
   }
 
   /** An app has not more than one pixel in a shop. */
-  function toPixelChanges(shop: FalseShop): Entity {
+  function toPixelChanges(app: AppOfShop): Entity {
     const refuse = (code: string) => ({ userErrors: [{ code, message: "The test wants this" }] });
     function find(id?: unknown) {
-      if (!shop.canReadEvents) throw new Refusal("Access denied", "ACCESS_DENIED");
-      if (!shop.pixel || (id && id !== shop.pixel.id)) {
+      if (!app.canReadEvents) throw new Refusal("Access denied", "ACCESS_DENIED");
+      if (!app.pixel || (id && id !== app.pixel.id)) {
         throw new Refusal("No web pixel was found for this app", "RESOURCE_NOT_FOUND");
       }
-      return shop.pixel;
+      return app.pixel;
     }
     function write(id: string, { webPixel }: Record<string, unknown>) {
-      shop.pixelWrites++;
+      app.pixelWrites++;
       const settings = JSON.parse((webPixel as { settings: string }).settings);
       const isWrong = !settings.url || !settings.key || Object.keys(settings).length !== 2;
-      if (shop.refusesPixel || isWrong) return refuse("INVALID_SETTINGS");
-      shop.pixel = { id, settings: JSON.stringify(settings) };
+      if (app.refusesPixel || isWrong) return refuse("INVALID_SETTINGS");
+      app.pixel = { id, settings: JSON.stringify(settings) };
       return { userErrors: [] };
     }
     return {
       webPixel: () => find(),
       webPixelCreate: (input: Record<string, unknown>) => {
-        if (shop.canReadEvents !== true) throw new Refusal("Access denied", "ACCESS_DENIED");
-        return shop.pixel ? refuse("TAKEN") : write(gid("WebPixel", shop.pixelWrites + 1), input);
+        if (app.canReadEvents !== true) throw new Refusal("Access denied", "ACCESS_DENIED");
+        return app.pixel ? refuse("TAKEN") : write(gid("WebPixel", app.pixelWrites + 1), input);
       },
       webPixelUpdate: (input: Record<string, unknown>) => write(find(input.id).id, input),
       webPixelDelete: ({ id }: Record<string, unknown>) => {
         find(id);
-        if (shop.refusesPixel) return refuse("UNABLE_TO_DELETE");
-        shop.pixel = undefined;
+        if (app.refusesPixel) return refuse("UNABLE_TO_DELETE");
+        app.pixel = undefined;
         return { userErrors: [] };
       },
       appRevokeAccessScopes: ({ scopes }: Record<string, unknown>) => {
         const isOptional = (scope: string) => OPTIONAL_SCOPES.includes(scope);
         if (!(scopes as string[]).every(isOptional)) return refuse("CANNOT_REVOKE_REQUIRED_SCOPES");
-        if ((scopes as string[]).includes("write_products")) shop.canWrite = false;
+        if ((scopes as string[]).includes("write_products")) app.canWrite = false;
         if (EVENT_SCOPES.some((scope) => (scopes as string[]).includes(scope))) {
-          shop.canReadEvents = false;
+          app.canReadEvents = false;
         }
         return { userErrors: [] };
       },
     };
   }
 
-  const scopesOf = ({ canWrite, canReadEvents }: FalseShop) => [
+  const scopesOf = ({ canWrite, canReadEvents }: AppOfShop) => [
     ...["read_products", "read_locales", "read_markets", "read_translations", "read_publications"],
     ...(canWrite ? ["write_products"] : []),
     ...EVENT_SCOPES.filter((scope) => canReadEvents === true || canReadEvents === scope),
   ];
 
-  function toOperations(shop: FalseShop): Entity {
+  function toOperations(shop: FalseShop, app: AppOfShop): Entity {
     const find = ({ id }: Record<string, unknown>) => {
       const refusal = shop.refusals.shift();
       if (refusal) throw new Refusal("The test wants this", refusal);
@@ -294,10 +316,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     return {
       currentAppInstallation: () => ({
         id: INSTALLATION,
-        accessScopes: scopesOf(shop).map((handle) => ({ handle })),
+        accessScopes: scopesOf(app).map((handle) => ({ handle })),
         metafield: ({ namespace, key }: Record<string, unknown>) => {
           shop.metafieldReads++;
-          const value = shop.appMetafields[`${namespace}.${key}`];
+          const value = app.appMetafields[`${namespace}.${key}`];
           return value === undefined ? null : { value };
         },
       }),
@@ -308,7 +330,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
             return { userErrors: [{ code: "INVALID", message: "Wrong metafield" }] };
           }
           // Shopify writes the JSON again.
-          shop.appMetafields[`${namespace}.${key}`] = JSON.stringify(JSON.parse(`${value}`));
+          app.appMetafields[`${namespace}.${key}`] = JSON.stringify(JSON.parse(`${value}`));
         }
         return { userErrors: [] };
       },
@@ -399,17 +421,22 @@ export async function startFalseShopify(): Promise<FalseShopify> {
           associated_user: { id: Number(id), locale: "en", collaborator: false, ...shop.staff[id] },
         });
       }
+      const clientId = wanted.get("client_id") ?? undefined;
+      const accessToken = secret("shpat_");
+      if (clientId) owners.set(accessToken, clientId);
       return reply(200, {
-        access_token: secret("shpat_"),
+        access_token: accessToken,
         refresh_token: secret("shprt_"),
-        scope: scopesOf(shop).join(","),
+        scope: scopesOf(appOf(shop, clientId)).join(","),
         expires_in: 3600,
         refresh_token_expires_in: 7_776_000,
       });
     }
-    if (!secrets.includes(String(request.headers["x-shopify-access-token"]))) {
+    const token = String(request.headers["x-shopify-access-token"]);
+    if (!secrets.includes(token)) {
       return reply(401, { errors: "Invalid API key or access token" });
     }
+    const app = appOf(shop, owners.get(token));
     const { query, variables = {} } = JSON.parse(text);
     try {
       if (shop.latency > 0) await sleep(shop.latency);
@@ -429,14 +456,14 @@ export async function startFalseShopify(): Promise<FalseShopify> {
           hold = shop.onCollectionPage?.();
         },
       );
-      const operations = toOperations(shop);
+      const operations = toOperations(shop, app);
       const node = ({ id }: { id: string }) =>
         (id.includes("BulkOperation") ? operations : store).node;
       const root = {
         ...store,
         ...operations,
-        ...toCollectionChanges(shop),
-        ...toPixelChanges(shop),
+        ...toCollectionChanges(shop, app),
+        ...toPixelChanges(app),
         node: (args: { id: string }) => (node(args) as (args: object) => unknown)(args),
       };
       const data = await execute(query, variables, root);
@@ -501,6 +528,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         canReadEvents: false,
         pixelWrites: 0,
         refusesPixel: false,
+        otherApps: {},
       };
       shops.set(domain, shop);
       return shop;

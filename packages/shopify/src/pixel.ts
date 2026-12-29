@@ -89,7 +89,11 @@ export async function keepPixel(graphql: Graphql, options: ConnectionOptions): P
   return "on";
 }
 
-/** Gives the permission back, so that no later comparison makes the pixel again. */
+/**
+ * Gives the permission back, so that no later comparison makes the pixel again. A merchant who moves
+ * to a different app of ours has two for some time, and this must also end the pixel of the first one:
+ * each pixel gives an order its own ID, so the order would count two times.
+ */
 export async function removePixel(graphql: Graphql) {
   const scopes = await readScopes(graphql);
   if (scopes.length === 0) return;

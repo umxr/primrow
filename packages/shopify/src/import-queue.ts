@@ -29,7 +29,14 @@ const queue = (shops: string, condition = "true") => `
 
 const ONE_SHOP = "values ($2, $3)";
 const QUEUE = queue(ONE_SHOP);
-const QUEUE_AFTER_FAILURE = queue(ONE_SHOP, "import.state->>'step' = 'failed'");
+/** A person can open a second app of ours. The app of the failed import keeps the work while it has access. */
+const QUEUE_AFTER_FAILURE = queue(
+  `select $2, coalesce((
+     select client_id from shopify_import join shopify_installation using (shop, client_id)
+     where shop = $2 and tokens is not null
+   ), $3)`,
+  "import.state->>'step' = 'failed'",
+);
 const QUEUE_AFTER_RUN = queue(ONE_SHOP, "import.next_attempt_at is null and import.run_id = $4");
 /**
  * A large collection that waits for a later time is not a reason for an import. Many changes start no

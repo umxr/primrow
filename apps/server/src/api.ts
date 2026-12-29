@@ -676,6 +676,9 @@ function unavailable(c: Context) {
   return c.json({ error: "The service is not available now. Try again later." }, 503);
 }
 
+/** A merchant who moves to a different app has two for some time. Only one of them does the work. */
+const TWO_APPS = "If the store has two Primrow apps, use the one that you installed last.";
+
 export function addApi(
   app: OpenAPIHono,
   {
@@ -1805,7 +1808,7 @@ export function addApi(
         const error =
           result === "too_many"
             ? "Too many collections have an order from Primrow. Turn one off first"
-            : "The app has no permission to change collections. Give it in the app";
+            : `The app has no permission to change collections. Give it in the app. ${TWO_APPS}`;
         return c.json({ error }, 409);
       } catch (error) {
         return databaseFailed(c, error);
@@ -1884,7 +1887,7 @@ export function addApi(
       if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
       const state = await orderTracking.start(c.var.caller.storeId);
       if (state !== "off") return c.json({ state }, 200);
-      const error = "The app has no permission to read the cart and the orders. Give it in the app";
+      const error = `The app has no permission to read the cart and the orders. Give it in the app. ${TWO_APPS}`;
       return c.json({ error }, 409);
     },
   );

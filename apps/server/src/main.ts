@@ -154,8 +154,9 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
 );
 
 const stopping = new AbortController();
-// The answer to a request from before the stop does not tell the client to close its connection. A call of
-// `closeIdleConnections` also cuts an answer that a slow client still reads.
+// The answer to a request from before the stop does not tell the client to close its connection. We do
+// not call `closeIdleConnections` again for this: Node sees a connection as idle after `response.end()`,
+// so it cuts a large answer that a slow client still reads. `server.close()` does this one time too.
 (server as Server).on("request", ({ socket }, response) => {
   response.once("finish", () => stopping.signal.aborted && socket.destroySoon());
 });

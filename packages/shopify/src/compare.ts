@@ -9,7 +9,7 @@ import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { selectMoved } from "./moved-collections.ts";
-import { keepPixel } from "./pixel.ts";
+import { keepPixel, removePixel } from "./pixel.ts";
 import { ImportError, type Plan, readAll, readPlan } from "./plan.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
@@ -48,6 +48,11 @@ const CLAIM_NEXT = `
   where import.shop = next.shop
   returning import.shop, next.client_id as "clientId", run_id as "runId", store_id as "storeId", plan,
     compare_since as since, price_position as "pricePosition", clock_timestamp() as "startedAt"`;
+
+/** A merchant who moves to a different app of ours has two for some time. */
+const FIND_OTHER_APPS = `
+  select client_id as "clientId" from shopify_installation
+  where shop = $1 and client_id <> $2 and tokens is not null`;
 
 /** The search of Shopify can find a change some time later, so the next comparison looks back. */
 const COMPLETE = `
@@ -104,6 +109,15 @@ export async function runComparisons(
 ): Promise<void> {
   const keys = createKeys(pool);
   const catalog = createCatalog(pool);
+  async function keepOnePixel(
+    { shop, clientId, storeId }: Pick<Comparison, "shop" | "clientId" | "storeId">,
+    url: string,
+  ) {
+    const graphql = connectApi({ shop, clientId }, signal);
+    if ((await keepPixel(graphql, { keys, storeId, url })) !== "on") return;
+    const { rows } = await pool.query<{ clientId: string }>(FIND_OTHER_APPS, [shop, clientId]);
+    for (const other of rows) await removePixel(connectApi({ shop, ...other }, signal));
+  }
   async function compare({ since, startedAt, ...comparison }: Comparison) {
     const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
@@ -120,7 +134,7 @@ export async function runComparisons(
         log(`The ${part} of store ${storeId} has no new connection: ${describeError(error)}`);
       };
       await connectTheme(graphql, connection).catch(failed("theme"));
-      await keepPixel(graphql, connection).catch(failed("pixel"));
+      await keepOnePixel(comparison, publicUrl).catch(failed("pixel"));
     }
     const hasSamePlan = isDeepStrictEqual(present, plan);
     const found = hasSamePlan ? await findChanged(graphql, since) : undefined;
