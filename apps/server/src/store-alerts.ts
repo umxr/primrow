@@ -3,7 +3,7 @@ import { isImporting, isPresent, type StoreState } from "./store-states.ts";
 
 /**
  * What the regular check knows from the last time. All its numbers are times in milliseconds, but not
- * the ones in the codes.
+ * the ones in the codes and in the ISO times.
  */
 export interface Memory {
   /** The first check after the server did not answer for some time. */
@@ -21,8 +21,8 @@ interface KnownStore {
   told: string[];
   /** The first check without a problem, after the operator got one. */
   goodSince?: number;
-  /** The last check found no app, and the operator knows when the server deletes the store. */
-  isRemoved?: true;
+  /** The last check found no app, and the operator got this time of the deletion. It is an ISO time. */
+  deletionAt?: string;
 }
 
 const MINUTE = 60_000;
@@ -84,16 +84,17 @@ export function findNews(
     // The merchant can remove the app and the store, and then the problem is gone too.
     const state = byId.get(id);
     let known: KnownStore = last?.stores[id] ?? { since: {}, told: [] };
-    const deletionAt = state?.shop?.deletionAt;
-    if (deletionAt && !known.isRemoved) {
+    const deletionAt = state?.shop?.deletionAt?.toISOString();
+    // The merchant can come back and leave again between two checks. The time is then a later one.
+    if (deletionAt && deletionAt > (known.deletionAt ?? "")) {
       // The earlier problems have no meaning now, but their end is not good news. After a restore, the
       // server can be wrong about this store, and only the operator can find that.
-      known = { since: {}, told: [APP_REMOVED], isRemoved: true };
+      known = { since: {}, told: [APP_REMOVED], deletionAt };
       removedLines.push(
-        `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${deletionAt.toISOString()}. After a restore, ask the merchant first, as docs/self-hosting.md tells.`,
+        `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${deletionAt}. After a restore, ask the merchant first, as docs/self-hosting.md tells.`,
       );
     }
-    if (!state && known.isRemoved) {
+    if (!state && known.deletionAt) {
       // The first line already gave the time, so only the end of a late deletion is news.
       if (known.told.some((code) => code !== APP_REMOVED))
         goodLines.push(`Store ${id} is deleted.`);
@@ -125,7 +126,7 @@ export function findNews(
         memory.stores[id] = {
           ...{ since, told },
           ...(badSince !== undefined && { badSince }),
-          ...(deletionAt && { isRemoved: true }),
+          ...(deletionAt && { deletionAt }),
         };
       }
       continue;

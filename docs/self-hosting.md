@@ -144,13 +144,15 @@ A merchant who still uses Primrow opens the app, and this stops the deletion. Yo
 
 ### Delete the store of a merchant who left
 
-Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
+Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. Ask the merchant first, and let the server run for one hour before you use it.
 
 ```sh
-docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
+docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and not exists (select from shopify_installation where shop = domain and access_expires_at > now() - interval '2 days'))"
 ```
 
-The answer `UPDATE 0` means that nothing changed. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+The answer `UPDATE 0` means that nothing changed. The command does nothing when an app of the store had access to Shopify in the last 2 days, because a store in use gets new access each hour. So you cannot delete a store in use with a wrong ID. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+
+**Did Shopify close or freeze the shop?** Shopify can then refuse each question, also the one about the access. The store does not get `no access`, but has the problem that Primrow cannot compare it with Shopify. If the merchant left, use the same command 2 days after the last comparison. Do other stores have the same problem? Then the cause is probably your server and not the shop, so do not use the command.
 
 **To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above.
 
@@ -223,7 +225,7 @@ These stores are good: a new store whose first import runs, a store without the 
 **When a store lost its app,** use this command together with the log:
 
 - `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
-- `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
+- `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`. Shopify gives 30 days after the uninstall, so do not wait too long.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
 
