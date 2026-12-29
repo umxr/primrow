@@ -207,7 +207,7 @@ If you remove a person and they come back later, they get a new entry in the lis
 **API keys** connect Primrow to a storefront or a program. For a Shopify theme, Primrow makes the key `Theme` itself. Do not delete it. When a developer asks you for a key, an owner writes a **Name**, selects the **Type**, and clicks **Create key**:
 
 - **Public:** for the pages of your own storefront. All people can read it there, and it can only search and send events.
-- **Secret:** only for the server of your developer. It can change your rules and your filters, so protect it as a password. Primrow shows it only one time. If you lose it, click **Delete** and **Confirm: delete**, and make a new one.
+- **Secret:** only for the server of your developer. It can change the search of your store, for example the rules and the filters, so protect it as a password. Primrow shows it only one time. If you lose it, click **Delete** and **Confirm: delete**, and make a new one.
 
 The list shows who made each key. It shows nothing for a key that Primrow made itself, and for a key from before Primrow recorded this. The page cannot name such a key when a person leaves, so examine it yourself.
 

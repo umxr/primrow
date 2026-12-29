@@ -3091,7 +3091,7 @@ export interface components {
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             name: string;
             /**
-             * @description A public key can only search and send events. A secret key can also change the rules
+             * @description A public key can only search and send events. A secret key can also change the search of the store
              * @enum {string}
              */
             type: "public" | "secret";

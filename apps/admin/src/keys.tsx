@@ -67,7 +67,7 @@ export function ApiKeys(props: ApiKeysProps) {
     });
   }
 
-  function remove({ id }: ApiKey, event: MouseEvent) {
+  function remove({ id, name }: ApiKey, event: MouseEvent) {
     if (selectedId !== id) return setSelectedId(id);
     if (!isDecision(event)) return;
     run(async () => {
@@ -79,6 +79,12 @@ export function ApiKeys(props: ApiKeysProps) {
       changeKeys((keys) => keys.filter((key) => key.id !== id));
       // The button with the focus goes away.
       heading.current?.focus();
+      // A different owner can have made keys, and the merchant must see them.
+      await readKeys().catch(() => {
+        throw new Error(
+          `The key “${name}” is deleted. But the list below can be old, so load this page again.`,
+        );
+      });
     });
   }
 
@@ -120,7 +126,7 @@ export function ApiKeys(props: ApiKeysProps) {
         <>
           <p role="alert">
             Save this secret key now, because Primrow cannot show it again. Keep it on your server.
-            A person who has it can change the rules and the filters of your store.
+            A person who has it can change the search of your store.
           </p>
           <label>
             Secret key “{newSecret.name}”{" "}

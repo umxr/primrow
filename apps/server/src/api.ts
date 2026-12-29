@@ -507,7 +507,7 @@ const NamedProducts = z
 
 const KeyType = z.enum(["public", "secret"]).openapi({
   description:
-    "A public key can only search and send events. A secret key can also change the rules",
+    "A public key can only search and send events. A secret key can also change the search of the store",
 });
 const NewKey = z
   .object({
