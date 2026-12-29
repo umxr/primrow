@@ -26,9 +26,11 @@ interface Facts {
   import?: Record<string, string>;
   installations?: Record<string, string>[];
   change?: Record<string, string>;
+  /** The access ended, although the server does not delete the store. */
+  isClosed?: boolean;
 }
 
-async function stateOf({ import: job, installations = [{}], change }: Facts) {
+async function stateOf({ import: job, installations = [{}], change, isClosed }: Facts) {
   const shop = `${randomUUID()}.myshopify.com`;
   const storeId = await createCatalog(pool).createStore({ defaultLocale: "en" });
   const insert = (table: string, values: Record<string, string>) =>
@@ -57,8 +59,8 @@ async function stateOf({ import: job, installations = [{}], change }: Facts) {
     `select ${hasLeft("store.id")} as "hasLeft" from store where id = $1`,
     [storeId],
   );
-  expect(rows, "the access ends for the same stores as the deletion").toEqual([
-    { hasLeft: state?.deletionAt !== undefined },
+  expect(rows, "the access ends for each store that the server deletes").toEqual([
+    { hasLeft: isClosed ?? state?.deletionAt !== undefined },
   ]);
   return { ...state, problem: state?.problem?.code, isDelay: state?.problem?.isDelay ?? false };
 }
@@ -216,7 +218,7 @@ it.each<[string, Facts, string | undefined]>([
   ],
   [
     "an opening after the uninstall, as after a restore",
-    { installations: [{ ...REMOVED, opened_at: "now()" }] },
+    { installations: [{ ...REMOVED, opened_at: "now()" }], isClosed: true },
     "no_access",
   ],
 ])("%s", async (_name, facts, problem) => {
