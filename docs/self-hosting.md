@@ -141,7 +141,7 @@ When the new version does not start in 10 minutes, the command brings back the o
 
 The disk needs space for the database three more times: one for the copy, one for the way back, and one for the changes from the time of the start.
 
-- **Did the update change `shopify.app.toml` or `extensions`?** Then also do [the steps for an older app](shopify.md#use-your-own-app).
+- **Did the update change `shopify.app.toml` or `extensions`?** Then also do [the steps after an update](shopify.md#use-your-own-app).
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:
   - `scripts/server.sh back` brings back the old version and its data from before the update. It saves the present data first.
   - `scripts/server.sh keep` keeps the present version and the present data.

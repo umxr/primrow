@@ -38,5 +38,5 @@ api_version = "2026-10"
   include_fields = [ "id", "admin_graphql_api_id", "updated_at" ]
 
 [build]
-# On the development store only, `shopify app dev` replaces application_url with its own URL.
+# With true, `shopify app dev` replaces application_url with its own URL on the development store.
 automatically_update_urls_on_dev = true
