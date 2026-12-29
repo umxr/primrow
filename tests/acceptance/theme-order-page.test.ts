@@ -61,6 +61,15 @@ const button = (name: string) => part().getByRole("button", { name });
 /** The state is always visible. The text and the buttons are visible after a click on it. */
 const show = (state: string) =>
   part().getByText(`Order in your Shopify theme: ${state}`).click(IN_TIME);
+/** The text of the page after "Publish", for the list that is open. */
+const published = (time: string) =>
+  page
+    .getByRole("status")
+    .filter({ hasText: /^Published\./ })
+    .filter({ hasText: time })
+    .waitFor();
+const IN_THE_LIST = "after 10 seconds at most";
+const IN_THE_THEME = "usually in less than a minute";
 const told = (role: "alert" | "status", text: string) =>
   part().getByRole(role).filter({ hasText: text }).waitFor({ timeout: IN_TIME.timeout });
 
@@ -120,26 +129,34 @@ it("asks for the permission, and gives the theme the order until the person turn
   await page.keyboard.press("Enter");
   await part().getByText("hidden products").waitFor();
   await part().getByText("only when your collection pages use the usual product list").waitFor();
+  // After the click, it is too late for a merchant who does not read the text again.
+  await part().getByText("Before you uninstall the app, give the old order back").waitFor();
+  await published(IN_THE_LIST);
   await button(TURN_ON).focus();
   await page.keyboard.press("Enter");
   await told("status", "Your theme shows the order of the published rules");
   expect(shop.shown()).toEqual(products(3, 1, 2));
   expect(asked).toEqual([["write_products"]]);
   await part().getByText("before you uninstall").waitFor();
+  // The server compares the order in Shopify again only after 15 seconds or more.
+  await published(IN_THE_THEME);
 
   // Each collection has its own state, and a search has none.
   await page.getByRole("button", { name: /^Winter/ }).click();
   await show("off");
   await button(TURN_ON).waitFor();
+  await published(IN_THE_LIST);
   await page.getByLabel("Search text").fill("lamp");
   await page.getByRole("button", { name: "Show", exact: true }).click();
   await page.getByRole("heading", { name: /lamp/ }).waitFor();
   expect(await part().count()).toBe(0);
   await page.getByRole("button", { name: /^Summer/ }).click();
   await show("on");
+  await published(IN_THE_THEME);
   await button(TURN_OFF).focus();
   await page.keyboard.press("Enter");
   await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  await published(IN_THE_LIST);
   expect(shop.shown()).toEqual(products(1, 2, 3));
   // The button that had the focus is gone, and the next Tab key must not start at the top.
   expect(await part().evaluate((node) => node.contains(document.activeElement))).toBe(true);
