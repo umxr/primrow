@@ -3748,6 +3748,9 @@ export interface components {
                 /** @description The status of the answer */
                 status?: number;
             };
+            /** @description The IDs of the people who led to this webhook. The last one made it, or made its key. The one before invited this person, and so on. Absent when the server does not know them */
+            ledBy?: string[];
+            madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             url: string;
             /** @description The number of messages that your server did not accept until now */
             waiting: number;

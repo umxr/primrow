@@ -20,6 +20,8 @@ interface Webhook {
   url: string;
   createdAt: string;
   waiting: number;
+  madeBy?: { type: "person" | "key"; id: string };
+  ledBy?: string[];
   secret?: string;
   lastAttempt?: { at: string; status?: number; error?: string };
 }
@@ -123,6 +125,8 @@ it("sends a signed message for each publication, and for no other change", async
     url: address,
     createdAt: expect.any(String),
     waiting: 0,
+    madeBy: { type: "key", id: expect.any(String) },
+    ledBy: [expect.any(String)],
   });
   expect(Buffer.from(secret.replace(/^whsec_/, ""), "base64")).toHaveLength(32);
   await save();
@@ -303,6 +307,59 @@ it("gives the webhooks only to an owner, and shows the secret one time", async (
   await sleep(1500);
   expect(messages).toEqual([]);
   for (const text of [secret, address, "token=abc"]) expect(server.log).not.toContain(text);
+});
+
+it("tells who made each webhook, also after the key and the person are gone", async () => {
+  const ask = async (method: string, path: string, body?: object, user = OWNER) => {
+    const init = { method, ...(body && { body: JSON.stringify(body) }) };
+    const response = await server.asMerchant(shop.domain, `/v1/${path}`, init, user);
+    expect(response.status, `${method} ${path}`).toBeLessThan(300);
+    return response.status === 204 ? undefined : await response.json();
+  };
+  expect((await server.openApp(shop.domain, EDITOR)).status).toBe(200);
+  const { people } = (await ask("GET", "people")) as { people: { id: string; isYou: boolean }[] };
+  const [owner, second] = [true, false].map((you) => people.find(({ isYou }) => isYou === you)?.id);
+  await ask("PUT", `people/${second}`, { role: "owner" });
+
+  const byPerson = (await ask("POST", "webhooks", { url: address })) as Webhook;
+  expect(byPerson).toMatchObject({ madeBy: { type: "person", id: owner }, ledBy: [owner] });
+  // The key hides the person, so the answer must also tell who made the key.
+  const newKey = { type: "secret", name: "Second" };
+  const key = (await ask("POST", "keys", newKey, EDITOR)) as { id: string; key: string };
+  const response = await shop.send("POST", "webhooks", { url: address }, key.key);
+  const byKey = (await response.json()) as Webhook;
+  expect(byKey).toMatchObject({ madeBy: { type: "key", id: key.id }, ledBy: [second] });
+
+  await ask("DELETE", `keys/${key.id}`);
+  await ask("PUT", `people/${second}`, { role: "viewer" });
+  expect((await list()).map(({ id, madeBy, ledBy }) => ({ id, madeBy, ledBy }))).toEqual([
+    { id: byPerson.id, madeBy: { type: "person", id: owner }, ledBy: [owner] },
+    { id: byKey.id, madeBy: { type: "key", id: key.id }, ledBy: [second] },
+  ]);
+});
+
+it("makes no webhook for a request that started before its key or its role was gone", async () => {
+  const send = (path: string, method: string, body?: object, user = OWNER) => {
+    const init = { method, ...(body && { body: JSON.stringify(body) }) };
+    return server.asMerchant(shop.domain, `/v1/${path}`, init, user);
+  };
+  const made = await send("keys", "POST", { type: "secret", name: "Late" });
+  const { id, key } = (await made.json()) as { id: string; key: string };
+  const byKey = await server.hold("/v1/webhooks", "POST", { url: address }, { key });
+  expect((await send(`keys/${id}`, "DELETE")).status).toBe(204);
+  expect(await byKey()).toBe(401);
+
+  expect((await server.openApp(shop.domain, EDITOR)).status).toBe(200);
+  const { people } = (await (await send("people", "GET")).json()) as {
+    people: { id: string; isYou: boolean }[];
+  };
+  const second = `people/${people.find(({ isYou }) => !isYou)?.id}`;
+  expect((await send(second, "PUT", { role: "owner" })).status).toBe(200);
+  const from = { shop: shop.domain, user: EDITOR };
+  const byPerson = await server.hold("/v1/webhooks", "POST", { url: address }, from);
+  expect((await send(second, "PUT", { role: "editor" })).status).toBe(200);
+  expect(await byPerson()).toBe(403);
+  expect(await list()).toEqual([]);
 });
 
 it("refuses an address that cannot operate, and more than 10 webhooks", async () => {

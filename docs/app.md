@@ -177,7 +177,7 @@ Primrow keeps 100 versions. Each saved change uses a number, but only a publicat
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | **viewer** | Read all views                                                                                                                                |
 | **editor** | Also change and publish the rules, the synonyms, the redirects and the filters, and change the order in the theme and the count of the orders |
-| **owner**  | Also change the roles, invite people, and make and delete keys                                                                                |
+| **owner**  | Also change the roles, invite people, make and delete keys, and delete webhooks                                                               |
 
 The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor. To change this, an owner selects a different **Role**, and clicks **Save**.
 
@@ -189,11 +189,11 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 - For a person with the mark **Invited**, click **Remove**, and then **Confirm: remove**.
 - If the check mark is already off, select the role **viewer**, and click **Save**. If the person is a viewer already, there is nothing to save, and the page shows no message. Then look for the name after "invited by" and "made by" in the two lists.
 
-The page then tells you which people and which API keys this person leaves. **The message stays while something is left,** also when you change a different person, permit the sign-in of this person again, or open a different view. It goes when nothing is left, when the person is an owner again, when you click **Close the message**, or when you load the page again.
+The page then tells you which people, which API keys and which webhooks this person leaves. **The message stays while something is left,** also when you change a different person, permit the sign-in of this person again, or open a different view. It goes when nothing is left, when the person is an owner again, when you click **Close the message**, or when you load the page again.
 
 **The people whom this person invited keep their access,** because they can work for you. The page names them with their roles. It also names the people whom these people invited. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer.
 
-**Examine also the role and the sign-in of each other person in the list.** Do this also when the page names no person and no key.
+**Examine also the role and the sign-in of each other person in the list.** Do this also when the page names no person, no key and no webhook.
 
 After the message is gone, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
 
@@ -211,6 +211,8 @@ A person can also use a secret key that a different person made. If this person 
 
 If you remove a person and they come back later, they get a new entry in the list. Their old keys then still show "a person without access now".
 
+**The webhooks of this person also continue.** A webhook sends a message to an address each time somebody publishes the rules. The message has no data of shoppers and no rules, only the number of the version. The page names the webhooks that this person made, also with a secret key, and those of the people whom they invited. It names them also after a lower role. Ask your developer if a program needs these messages. If not, click **Delete** and **Confirm: delete** below **Webhooks**. **A webhook stays when you delete the key that made it,** and the list then shows "made by a deleted key". The page cannot name a webhook from before Primrow recorded the maker, or from a key without a known maker. It also cannot know when a person used the key of a different person. So look at each address in the list.
+
 **A lower role does not change the keys of a person.** A secret key can do more than an editor or a viewer. When you select one of these roles for a person, the page names the secret keys that come from them or from the people whom they invited. If the person must not have this access, replace these keys as above. The page does not name public keys here, because they can only search and send events. It names them when you took away the sign-in of this person before.
 
 **API keys** connect Primrow to a storefront or a program. For a Shopify theme, Primrow makes the key `Theme` itself. Do not delete it. When a developer asks you for a key, an owner writes a **Name**, selects the **Type**, and clicks **Create key**:
@@ -219,6 +221,8 @@ If you remove a person and they come back later, they get a new entry in the lis
 - **Secret:** only for the server of your developer. It can change the search of your store, for example the rules and the filters, so protect it as a password. Primrow shows it only one time. If you lose it, click **Delete** and **Confirm: delete**, and make a new one.
 
 The list shows who made each key. It shows nothing for a key that Primrow made itself, and for a key from before Primrow recorded this. The page cannot name such a key when a person leaves, so examine it yourself.
+
+**Webhooks** come from [a program of your developer](rules.md#get-a-message-for-each-publication). Only an owner sees this list, and only when the store has a webhook. It shows who made each one. It shows nothing for a webhook from before Primrow recorded this.
 
 ## If something is wrong
 

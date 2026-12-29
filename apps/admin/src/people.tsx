@@ -4,6 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { ApiKey } from "./keys.tsx";
 import type { CallServer } from "./server.ts";
+import { addressOf, type Webhook } from "./webhooks.tsx";
 
 const ROLES = ["owner", "editor", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
@@ -160,13 +161,14 @@ function PersonRow(props: RowProps) {
   );
 }
 
-/** A person who has less access now. The page then tells which keys and people this person leaves. */
+/** A person who has less access now. The page then tells what this person leaves. */
 interface LimitedPerson {
   personId: string;
   /** The new role. Absent when the person must have no access. */
   role?: Role;
   /** The page could not read the keys after the change. */
   hasUnknownKeys: boolean;
+  hasUnknownWebhooks: boolean;
 }
 
 /** What the page tells after a change. */
@@ -215,35 +217,60 @@ function textOfInvited({ personId }: LimitedPerson, people: Person[]) {
   return ` The people whom this person invited, directly or through a different person, still have access: ${names}. Examine if each of them still needs it.`;
 }
 
-/** Empty when nothing is left. */
-function textsOfLeft({ limited }: Message, people: Person[], keys: ApiKey[]) {
-  if (!limited) return [];
-  return [textOfInvited(limited, people), textOfKeys(limited, keys)].filter(Boolean);
+/** The webhooks of a person also continue. */
+function textOfWebhooks(
+  { personId, hasUnknownWebhooks }: LimitedPerson,
+  { webhooks, isOwner }: Lists,
+) {
+  // After an owner gave up the role, the page cannot show the webhooks.
+  if (!isOwner) return "";
+  if (hasUnknownWebhooks) {
+    return " Primrow cannot tell now if this person made webhooks that still send messages. Load this page again, and look at the list below.";
+  }
+  const left = webhooks.filter(({ ledBy }) => ledBy?.includes(personId));
+  if (left.length === 0) return "";
+  const names = left.map((webhook) => `“${addressOf(webhook)}”`).join(", ");
+  return ` The webhooks that come from this person, or from the people whom this person invited, continue to send messages until an owner deletes them below: ${names}. Before you delete a webhook, make sure that no program of yours needs its messages.`;
 }
 
-interface PeopleProps {
-  callServer: CallServer;
+interface Lists {
   people: Person[];
+  keys: ApiKey[];
+  webhooks: Webhook[];
   isOwner: boolean;
+}
+/** Empty when nothing is left. */
+function textsOfLeft({ limited }: Message, lists: Lists) {
+  if (!limited) return [];
+  return [
+    textOfInvited(limited, lists.people),
+    textOfKeys(limited, lists.keys),
+    textOfWebhooks(limited, lists),
+  ].filter(Boolean);
+}
+
+interface PeopleProps extends Lists {
+  callServer: CallServer;
   /** The server has a sign-in outside of Shopify. */
   hasSignIn: boolean;
   /** Reads the people again. */
   onChange: () => Promise<void>;
-  keys: ApiKey[];
   /** Reads the API keys again. */
   readKeys: () => Promise<void>;
+  readWebhooks: () => Promise<void>;
   /** The newest one is first. Without names of keys and people, because the lists can change later. */
   messages: Message[];
   setMessages: Dispatch<SetStateAction<Message[]>>;
 }
 
 export function People(props: PeopleProps) {
-  const { callServer, people, isOwner, hasSignIn, onChange, keys, readKeys } = props;
+  const { callServer, people, isOwner, hasSignIn, onChange } = props;
+  const { readKeys, readWebhooks } = props;
   const { messages, setMessages } = props;
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const isOpen = (message: Message) => textsOfLeft(message, people, keys).length > 0;
+  const isOpen = (message: Message) => textsOfLeft(message, props).length > 0;
   const visible = messages.filter((message, index) => index === 0 || isOpen(message));
 
   /** Gives false when the server refused the work. */
@@ -270,15 +297,16 @@ export function People(props: PeopleProps) {
     return done !== undefined;
   }
 
-  /** Call this only after the change, because the person can make a key until then. */
-  const limit = async ({ id }: Person, role?: Role): Promise<LimitedPerson> => ({
-    personId: id,
-    ...(role && { role }),
-    hasUnknownKeys: await readKeys().then(
-      () => false,
-      () => true,
-    ),
-  });
+  /** Call this only after the change, because the person can make a key or a webhook until then. */
+  async function limit({ id }: Person, role?: Role): Promise<LimitedPerson> {
+    const [ofKeys, ofWebhooks] = await Promise.allSettled([readKeys(), readWebhooks()]);
+    return {
+      personId: id,
+      ...(role && { role }),
+      hasUnknownKeys: ofKeys.status === "rejected",
+      hasUnknownWebhooks: ofWebhooks.status === "rejected",
+    };
+  }
 
   const save = (person: Person, changes: Changes) =>
     run(async () => {
@@ -304,14 +332,15 @@ export function People(props: PeopleProps) {
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const isDone = await run(async () => {
+    await run(async () => {
       const data = Object.fromEntries(new FormData(form));
       const { email } = await callServer<Person>("POST", "/v1/people", data);
+      // Not later, because the owner can write the next address while the page reads the list again.
+      form.reset();
       return {
         text: `${email} can now sign in at ${location.origin}. Tell this person, because Primrow sends no invitation.`,
       };
     });
-    if (isDone) form.reset();
   }
 
   return (
@@ -321,7 +350,7 @@ export function People(props: PeopleProps) {
       </h2>
       <p className="detail">
         A viewer reads all. An editor also changes the filters and the rules. An owner also changes
-        the people and the API keys.
+        the people, the API keys and the webhooks.
       </p>
       {isOwner && hasSignIn && (
         <p className="detail">
@@ -339,7 +368,7 @@ export function People(props: PeopleProps) {
         {visible.map((message) => (
           <span className="message" key={message.personId ?? "invitation"}>
             {message.text}
-            {textsOfLeft(message, people, keys).map((text) => (
+            {textsOfLeft(message, props).map((text) => (
               <span className="part" key={text}>
                 {text}
               </span>

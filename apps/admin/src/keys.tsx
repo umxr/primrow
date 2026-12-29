@@ -4,6 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
+import type { ChangeList } from "./server-list.ts";
 
 export interface ApiKey {
   id: string;
@@ -24,8 +25,7 @@ interface ApiKeysProps {
   keys: ApiKey[];
   /** Reads the keys again. */
   readKeys: () => Promise<void>;
-  /** Shows a change that the server made already. */
-  changeKeys: (change: (keys: ApiKey[]) => ApiKey[]) => void;
+  changeKeys: ChangeList<ApiKey>;
 }
 
 export function ApiKeys(props: ApiKeysProps) {
@@ -113,7 +113,14 @@ export function ApiKeys(props: ApiKeysProps) {
             {isOwner && selectedId === key.id && (
               <>
                 {" "}
-                <button type="button" onClick={() => setSelectedId(undefined)}>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    setSelectedId(undefined);
+                    // This button goes away.
+                    focusOn(event.currentTarget.previousElementSibling as HTMLElement);
+                  }}
+                >
                   Keep it
                 </button>
                 <span role="status"> All pages and servers with this key lose their access.</span>

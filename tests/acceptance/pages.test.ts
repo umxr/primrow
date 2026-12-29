@@ -885,6 +885,28 @@ describe("the people", () => {
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
   });
 
+  it("come by an invitation also while the page reads the list after the one before", async () => {
+    const { domain, address, find } = await newShop();
+    await openInShopify(domain, OLIVE);
+    let release = () => {};
+    const isReleased = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/v1/people", async (route) => {
+      if (route.request().method() === "GET") await isReleased;
+      await route.continue();
+    });
+    const email = section("People").getByLabel("Email");
+    await email.fill(address("first"));
+    await button("Invite").click();
+    await told("status", `${address("first")} can now sign in`);
+    await email.fill(address("second"));
+    release();
+    await button("Invite").click();
+    await told("status", `${address("second")} can now sign in`);
+    expect(await find("second")).toBeDefined();
+  });
+
   it("leave their API keys behind, and the page tells the owner which ones", async () => {
     const { domain, address, invite, ask, find } = await newShop();
     const guest = address("guest");
@@ -912,6 +934,125 @@ describe("the people", () => {
     const headers = { authorization: `Bearer ${secret}` };
     const answer = await fetch(`${server.url}/v1/keys`, { headers });
     expect(answer.status, "a website can use the key").toBe(200);
+  });
+
+  const webhookRow = (host: string) =>
+    section("Webhooks").getByRole("listitem").filter({ hasText: host });
+  const hasFocus = (locator: Locator) =>
+    vi.waitUntil(() => locator.evaluate((element) => element === document.activeElement), WAIT);
+
+  it("leave their webhooks behind, and the page tells the owner which ones", async () => {
+    const { domain, address, invite, ask, change } = await newShop();
+    const guest = address("guest");
+    await invite(guest, "owner");
+    const answer = page.waitForResponse("**/v1/webhooks");
+    await signIn(guest);
+    await answer;
+    await section("API keys").getByRole("heading").waitFor();
+    expect(await section("Webhooks").count(), "a part that most shops do not need").toBe(0);
+
+    const add = async (host: string, send: (body: object) => Promise<Response>) =>
+      expect((await send({ url: `https://${host}/primrow?token=abc` })).status).toBe(201);
+    await add("own.example.com", (body) => ask("POST", "/v1/webhooks", body));
+    await section("API keys").getByLabel("Name").fill("Server");
+    await section("API keys").getByLabel("Type").selectOption("secret");
+    await button("Create key").click();
+    const secret = await page.getByLabel("Secret key “Server”").inputValue();
+    await add("key.example.com", (body) =>
+      fetch(`${server.url}/v1/webhooks`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+
+    await openInShopify(domain, OLIVE);
+    await webhookRow("own.example.com").getByText("made by Olive Example").waitFor();
+    await webhookRow("key.example.com").getByText("made by the key “Server”").waitFor();
+    await button(`Remove ${guest}`).click();
+    await button(`Confirm: remove ${guest}`).click();
+    await told("status", /webhooks .* continue .*: “https:\/\/key\.example\.com\/primrow”/);
+    expect(await message(), "a webhook of a different person").not.toContain("own.example.com");
+    // The webhook does not go away with its key.
+    await deleteKey("Server");
+    await webhookRow("key.example.com").getByText("made by a deleted key").waitFor();
+    await vi.waitFor(async () => expect(await message()).not.toContain("API keys that"), WAIT);
+    expect(await message()).toContain("key.example.com");
+
+    await button(/^Delete the webhook .*key\.example\.com/).click();
+    await button("Keep it").click();
+    await hasFocus(button(/^Delete the webhook .*key\.example\.com/));
+    await page.keyboard.press("Enter");
+    await button(/^Confirm: delete the webhook .*key\.example\.com/).click();
+    await gone(webhookRow("key.example.com"));
+    await hasFocus(section("Webhooks").getByRole("heading"));
+    await vi.waitFor(async () => expect(await message()).not.toContain("key.example.com"), WAIT);
+    await webhookRow("own.example.com").waitFor();
+
+    // Only an owner can read the addresses.
+    await change("Eda", { signIn: true });
+    await signIn(address("eda"));
+    await section("API keys").waitFor();
+    expect(await section("Webhooks").count()).toBe(0);
+  });
+
+  it("leave their webhooks behind also after a lower role, with those of the people they invited", async () => {
+    const { domain, address, ask, change } = await newShop();
+    await change("Eda", { role: "owner" });
+    // For a person of Shopify without the other sign-in, the role is the only thing to change.
+    const guest = { email: address("guest"), role: "owner" };
+    expect((await ask("POST", "/v1/people", guest, EDA)).status).toBe(201);
+    const url = "https://eda.example.com/";
+    expect((await ask("POST", "/v1/webhooks", { url }, EDA)).status).toBe(201);
+    await signIn(guest.email);
+    const made = await page.evaluate(async () => {
+      const { stores } = await (await fetch("/auth/session")).json();
+      return fetch("/v1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json", "primrow-store": stores[0].id },
+        body: JSON.stringify({ url: "https://guest.example.com/" }),
+      }).then(({ status }) => status);
+    });
+    expect(made).toBe(201);
+
+    await openInShopify(domain, OLIVE);
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told(
+      "status",
+      /^Saved: Eda Example\. .*webhooks .*: “https:\/\/eda\.example\.com\/”, “https:\/\/guest\.example\.com\/”/,
+    );
+
+    // A different owner is faster.
+    const { webhooks } = (await (await ask("GET", "/v1/webhooks")).json()) as {
+      webhooks: { id: string; url: string }[];
+    };
+    const id = webhooks.find((webhook) => webhook.url === url)?.id;
+    expect((await ask("DELETE", `/v1/webhooks/${id}`)).status).toBe(204);
+    await button(/^Delete the webhook .*eda/).click();
+    await button(/^Confirm: delete the webhook .*eda/).click();
+    await gone(webhookRow("eda.example.com"));
+    await hasFocus(section("Webhooks").getByRole("heading"));
+
+    // The page of a person who is no owner now has no list of webhooks.
+    await change("Vic", { role: "owner" });
+    await page.reload();
+    await page.getByLabel("Role of Olive Example").selectOption("viewer");
+    await button("Save Olive Example").click();
+    await told("status", "Saved: Olive Example.");
+    await gone(section("Webhooks"));
+    expect(await message()).not.toContain("webhooks");
+  });
+
+  it("lose their access also when the page cannot read the webhooks", async () => {
+    const { domain, address, invite, find } = await newShop();
+    await invite(address("guest"), "owner");
+    await openInShopify(domain, OLIVE);
+    await page.route("**/v1/webhooks", (route) => route.abort());
+    await button(`Remove ${address("guest")}`).click();
+    await button(`Confirm: remove ${address("guest")}`).click();
+    await told("status", "has no access now. Primrow cannot tell now if this person made webhooks");
+    expect(await find("guest")).toBeUndefined();
   });
 
   /** A guest with the role owner, who made the secret key "First" on the page. */

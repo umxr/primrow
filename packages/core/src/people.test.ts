@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Pool } from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -7,6 +8,8 @@ import {
   createCatalog,
   createKeys,
   createPeople,
+  createVault,
+  createWebhooks,
   inTransaction,
   type Keys,
   type Login,
@@ -124,6 +127,51 @@ it("keeps the maker of a key and the inviters after the maker is gone, and has n
     madeBy: { type: "person", id: guest.id },
     invitedBy: [owner.id],
   });
+});
+
+it("keeps the people behind a webhook, and makes none for an owner or a key that is gone", async () => {
+  const webhooks = createWebhooks(pool, createVault(randomBytes(32)));
+  const url = "https://example.com/";
+  const store = await newStore();
+  const owner = inApp(await add(store, "First"));
+  const guest = await people.invite(store, { email: "guest@example.com", role: "owner" }, owner);
+  const person = { id: guest.id, isOutsidePlatform: true };
+  const key = await keys.create(store, { type: "secret", name: "Server", madeBy: person });
+  const old = await keys.create(store, { type: "secret", name: "Old" });
+  const other = await newStore();
+
+  const byPerson = { madeBy: { type: "person", id: guest.id }, ledBy: [owner.id, guest.id] };
+  const byKey = { madeBy: { type: "key", id: key.id }, ledBy: [owner.id, guest.id] };
+  expect(await webhooks.create(store, url, { person })).toMatchObject(byPerson);
+  expect(await webhooks.create(store, url, { keyId: key.id })).toMatchObject(byKey);
+  await webhooks.create(store, url, { keyId: old.id });
+  await webhooks.create(store, url);
+  await expect(webhooks.create(other, url, { keyId: key.id })).rejects.toThrow(UnknownStoreError);
+
+  await people.remove(store, guest.id, owner);
+  await keys.remove(store, key.id);
+  await expect(webhooks.create(store, url, { person })).rejects.toThrow(NotOwnerError);
+  await expect(webhooks.create(store, url, { keyId: key.id })).rejects.toThrow(UnknownStoreError);
+  const all = await webhooks.list(store);
+  expect(all).toMatchObject([byPerson, byKey, { madeBy: { type: "key", id: old.id } }, {}]);
+  expect(all[2], "the server does not know who made the key").not.toHaveProperty("ledBy");
+  expect(all[3]).not.toHaveProperty("madeBy");
+  expect(all[3]).not.toHaveProperty("ledBy");
+});
+
+it("makes a new webhook wait for the deletion of its key", async () => {
+  const webhooks = createWebhooks(pool, createVault(randomBytes(32)));
+  const store = await newStore();
+  const { id } = await keys.create(store, { type: "secret", name: "Server" });
+  let made: Promise<unknown> | undefined;
+  await inTransaction(pool, async (client) => {
+    await client.query("delete from api_key where id = $1", [id]);
+    made = webhooks.create(store, "https://example.com/", { keyId: id });
+    made.catch(() => {});
+    await sleep(300);
+  });
+  await expect(made).rejects.toThrow(UnknownStoreError);
+  expect(await webhooks.list(store)).toEqual([]);
 });
 
 it("keeps all who led to an invitation, also when the invited person comes from the platform", async () => {

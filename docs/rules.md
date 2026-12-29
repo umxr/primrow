@@ -147,7 +147,8 @@ The answer has a `secret`. Save it immediately, because the server does not show
 - One message can come two times, for example after a network fault. The header `webhook-id` is then the same.
 - Shoppers can get the old rules for 10 seconds after the message.
 - A rule with a start or an end sends no message at these times, because nobody publishes something then. The published version has the times.
-- `GET /v1/webhooks` tells the last attempt and the number of messages that wait. `DELETE /v1/webhooks/{id}` removes a webhook. A store can have 10.
+- `GET /v1/webhooks` tells the last attempt and the number of messages that wait. `DELETE /v1/webhooks/{id}` removes a webhook. A store can have 10. An owner also sees and deletes them [in the app](app.md#people-and-keys).
+- **A webhook continues after the deletion of the key that made it,** and after its maker lost the access. In the list, `madeBy` has the ID of the person or the key. `ledBy` has the IDs of the people behind it: the last one made the webhook or its key, and the one before invited this person. They are absent when Primrow does not know them.
 
 The address must start with `https://` and be on the public internet. Thus a merchant cannot use your server to reach your private network. When you know all merchants of your server, you can set `WEBHOOKS_TO_PRIVATE_ADDRESSES=true` to permit private addresses and `http://`.
 
