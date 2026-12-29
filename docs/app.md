@@ -204,8 +204,8 @@ Do this when shoppers see wrong products, and before you uninstall the app. It t
 4. Hide Primrow: point to **Apps**, and click its eye. If a different app is also in **Apps**, open the section and hide only **Products and filters**.
 5. Look at the page. You must see one list of products. Click **Save**.
 6. Do steps 2 to 5 for the collection pages. In Dawn, the name of the product list is **Product grid**. If your theme has more than one template for collections, do it for each one that has Primrow.
-7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If your theme has its own suggestions, turn them on. Click **Save**.
-8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. Click **Give the old order back** for each of these collections.
+7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If your theme has its own suggestions, turn them on. In Dawn, they are in **Theme settings** > **Search behavior**. Click **Save**.
+8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. Click **Give the old order back** for each of these collections. If the app does not open, do this when the server operates again, and before you uninstall the app.
 
 **Do not only uninstall the app.** You hid the product list of the theme when you added Primrow. Without step 3, shoppers then see a page without products.
 

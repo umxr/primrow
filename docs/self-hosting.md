@@ -207,34 +207,44 @@ A number that is too low makes all shoppers one client with a small limit. The s
 
 ## When a shop has a fault
 
-First make the shop good again, then look for the cause. Select the first case that is true:
+First make the shop good again, then look for the cause. Wrong prices are wrong products too.
 
-| What shoppers see                                | What to do                                                                                            | Who          |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ------------ |
-| Wrong products after a change of the rules       | [Bring the last good version back](app.md#history)                                                    | The merchant |
-| Wrong products in one shop                       | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
-| Wrong products in all shops, or a very slow shop | Stop the server                                                                                       | You          |
-| The products of Shopify                          | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
+| What shoppers see                          | What to do                                                                                            | Who          |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ------------ |
+| Wrong products after a change of the rules | [Bring the last good version back](app.md#history)                                                    | The merchant |
+| Wrong products in only one shop            | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
+| Wrong products in all shops                | [Stop the server](#stop-primrow-for-all-shops)                                                        | You          |
+| The products of Shopify                    | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
 
 You cannot change the theme of a merchant, so agree with each merchant before the start who does it, and how you reach this person.
 
-**To stop Primrow for all shops:**
+**Tell the merchant** four things: what shoppers saw and from when to when, what they see now, what the merchant must do, and when you write again. Write again at that time, also when you have no news. Do not send the log or the table of `stores`, because they can contain other shops.
+
+**After the correction of one shop,** let the merchant turn Primrow on again, and look at the search page and at one collection page together.
+
+### Stop Primrow for all shops
+
+**Does a shop use its own storefront, without the blocks of a theme?** It gets no products from Primrow after the stop. Tell its developer first.
 
 ```sh
 docker compose stop server
 ```
 
-Each theme with the blocks then shows the products of Shopify. The merchants change nothing. Your own storefront needs its own plan. The app does not open, and an order that Primrow wrote to Shopify stays. Correct the fault, or [go back to the version before the last update](#update). Then start the server:
+- Each theme with the blocks then shows the products of Shopify, without the filters and the search suggestions of Primrow. The merchants change nothing.
+- The app does not open. An order that Primrow wrote to a theme stays, and nobody can change it in the app.
+- The server stays stopped, also after a restart of the computer. The commands `update` and `restore` of `scripts/server.sh` start it again.
 
-```sh
-docker compose start server
-```
+Correct the fault, then start the server. The command depends on the correction:
 
-The server then compares the catalog with Shopify, and gets the changes that it did not receive.
+| What you changed                                   | How to start                                                                                              |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Nothing                                            | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env` |
+| The settings in `.env`                             | `docker compose up --detach --wait`                                                                       |
+| The version, or [an older copy](#6-save-your-data) | `scripts/server.sh update` or `restore`. They start the server themselves                                 |
 
-**Tell the merchant** four things: what shoppers saw and from when to when, what they see now, what the merchant must do, and when you write again. Write again at that time, also when you have no news. Do not send the log or the table of `stores`, because they can contain other shops.
+**All shops show Primrow again as soon as the server answers.** Look at one shop immediately. If the products are still wrong, stop the server again.
 
-**After the correction,** look at the search page and at one collection page of the shop. Then let the merchant turn Primrow on again.
+The server then compares the catalog with Shopify, and gets the changes from the time of the stop. A large catalog needs more time. After a stop of some hours, a product that a merchant deleted can stay in the search until the import of the next day.
 
 ## What this guide does not give you
 
