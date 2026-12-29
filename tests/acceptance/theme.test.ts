@@ -629,6 +629,29 @@ it("shows the full focus frame of each value while the list scrolls", async () =
   expect(await tags.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
 });
 
+it("uses the full width in a theme that makes each block as small as its content", async () => {
+  // The section of the theme Horizon, with the element that Shopify puts around the block of an app.
+  const section = (style: string) =>
+    usual.layout.replace(
+      "{block}",
+      `<div id="section" style="display: flex; ${style}">
+         <div class="shopify-block shopify-app-block">{block}</div>
+       </div>`,
+    );
+  const widthOf = async (selector: string) =>
+    (await page.locator(selector).boundingBox())?.width ?? 0;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const style of ["flex-direction: column; align-items: flex-start", "flex-wrap: wrap"]) {
+    theme.layout = section(style);
+    for (const connection of [usual.connection, undefined]) {
+      theme.connection = connection;
+      await go("/collections/summer");
+      await waitForTitles(connection ? [ATTACK, "Linen shirt", "Linen shirt blue"] : FROM_SHOPIFY);
+      expect(await widthOf("primrow-results"), style).toBe(await widthOf("#section"));
+    }
+  }
+});
+
 it("keeps the place of a filter that goes away and comes back", async () => {
   const shown = async () =>
     (await page.locator("legend:visible").allTextContents()).map((text) => text.trim());
