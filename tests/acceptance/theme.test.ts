@@ -643,7 +643,7 @@ it("keeps the space between a picture and its title in a theme that removes it",
   expect(title.y - picture.y - picture.height).toBeCloseTo(8, 0);
 });
 
-it("shows a full border around each field in a theme that changes only its color", async () => {
+it("shows a full border and the text size of the theme in each field", async () => {
   // The default border of a browser has two dark and two light sides. Horizon makes the light ones white.
   const rule = "<style>input { border-color: rgb(200, 200, 200); }</style>";
   theme.layout = usual.layout.replace("</head>", `${rule}</head>`);
@@ -651,8 +651,12 @@ it("shows a full border around each field in a theme that changes only its color
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   const fields = [page.getByLabel("Minimum"), page.getByLabel("Maximum"), page.getByLabel("Trier")];
   for (const field of fields) {
-    const style = await field.evaluate((one) => getComputedStyle(one).borderStyle);
-    expect(style, String(field)).toBe("solid");
+    const style = await field.evaluate((one) => {
+      const { borderStyle, fontSize } = getComputedStyle(one);
+      return { borderStyle, fontSize };
+    });
+    // An iPhone makes the page larger when a field has a text below 16 pixels.
+    expect(style, String(field)).toEqual({ borderStyle: "solid", fontSize: "16px" });
   }
 });
 
