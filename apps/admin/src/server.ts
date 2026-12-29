@@ -34,7 +34,7 @@ export function textOfFailedSave(error: unknown): string {
   const isRefusal = error instanceof ServerError && error.status < 500 && error.status !== 429;
   return isRefusal
     ? text
-    : `${text} Your last changes can be lost. Look at the page, and make them again if they are not there.`;
+    : `${text.replace(/\.$/, "")}. Your last changes can be lost. Look at the page, and make them again if they are not there.`;
 }
 
 /** The browser gives only a technical text when there is no connection. */
