@@ -32,9 +32,9 @@ A person can also sign in at the address of your server, with a link in an email
 - `POST /auth/link` sends the link. It operates one time, and usually for 15 minutes. `POST /auth/session` uses it and sets a cookie for 14 days.
 - With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.
 - One client can ask for 30 links at once, and then for one each 5 seconds. A sign-in with a link also uses this limit. A sign-in with Google has its own limit of the same size. Without `TRUSTED_PROXIES`, all people would share the limit, so the server then refuses to start.
-- One address gets three emails in 15 minutes at most, if the person does not use the links. It gets 20 emails in 24 hours, and then one each hour. The links of these last emails operate for 60 minutes, so the newest email always has a link that operates until you use it.
-- The people whom one merchant invited, and who never signed in, get 100 emails together in 24 hours. The other people do not use this number. A new person who gets no email can try again the next day, or [sign in with Google](#sign-in-with-google).
-- Primrow does not tell a person that a limit is the reason, because the answer of `POST /auth/link` is always the same. For these limits, it keeps a hash of each address for 24 hours, also after you removed the person.
+- While three links of one address can still be used, the address gets no more emails. It gets 20 emails in 24 hours, and then one each hour. The links of these last emails operate for 60 minutes, so there is a link while you wait for the next email. When an owner removes a person and invites them again, the old links end but the number stays. The person can then wait for an hour.
+- The new people whom one merchant invited get 100 emails together in 24 hours. After the first sign-in of a person, their emails do not use this number. A new person who gets no email can try again the next day, or [sign in with Google](#sign-in-with-google).
+- Primrow does not tell a person that a limit is the reason, because the answer of `POST /auth/link` is always the same. For these limits, it keeps a hash of each address for approximately 24 hours, also after you removed the person.
 
 ### Sign in with Google
 
