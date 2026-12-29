@@ -11,7 +11,7 @@ import {
   type Rule,
   splitRules,
 } from "./rules.ts";
-import { type CallServer, isStale } from "./server.ts";
+import { type CallServer, isStale, textOfFailedSave } from "./server.ts";
 import { momentOf, type Times } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
@@ -250,7 +250,7 @@ export function useList(
         shownFailures.current++;
         const text = isStale(error)
           ? "A different person changed the rules at the same time, so your last changes are not saved. Look at the new rules, then make your changes again."
-          : (error as Error).message;
+          : textOfFailedSave(error);
         tellLost(text);
         throw new Error(text);
       } finally {
