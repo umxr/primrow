@@ -1177,6 +1177,19 @@ it("ends the access also when the message comes after an opening without an answ
   expect(await isClosed()).toBe(false);
 });
 
+it("keeps the store for a token from after the uninstall and before its late message", {
+  timeout: 20_000,
+}, async () => {
+  await server.openApp(tokenFrom(30));
+  await passDays(1);
+  await sendWebhook(publicApp, "app/uninstalled", new Date(Date.now() - 20_000));
+  shopify.tokenFailures = [...NO_ANSWER];
+  await expect(server.openApp(tokenFrom(10))).rejects.toThrow();
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
 it("gives the access back at once when the merchant comes back in the same second", async () => {
   await server.openApp(tokenFrom(30));
   await nextSecond();
