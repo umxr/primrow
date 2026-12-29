@@ -48,6 +48,7 @@ export type {
   ShopperContext,
   ShopperProduct,
   ShopperVariant,
+  StoreCondition,
   StoreId,
   Variant,
 } from "./model.ts";

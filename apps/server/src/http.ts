@@ -6,6 +6,16 @@ export const Failure = z.object({ error: z.string() }).openapi("Failure");
 export const content = <T extends z.ZodType>(schema: T) => ({ "application/json": { schema } });
 export const failure = (description: string) => ({ description, content: content(Failure) });
 
+/** Only for a caller with a valid key or session. The text must not name the store. */
+export const refuseAfterRemoval = (c: Context) =>
+  c.json(
+    {
+      error:
+        "The merchant removed Primrow from this store. To use it again, open Primrow on your e-commerce platform",
+    },
+    403,
+  );
+
 export const bearerTokenOf = (c: Context) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 

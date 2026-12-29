@@ -6,6 +6,7 @@ import {
   callFromSession,
   endSession,
   readSession,
+  ServerError,
   type Session,
   startSession,
 } from "./server.ts";
@@ -138,6 +139,8 @@ export function OutsideShopify() {
     } catch (error) {
       if (number !== newest.current) return true;
       setError((error as Error).message);
+      // The merchant removed the app. The person can sign in for a different store.
+      if (error instanceof ServerError && error.status === 403) setSession("none");
       return false;
     }
   }, []);

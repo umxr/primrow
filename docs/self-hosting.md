@@ -135,6 +135,12 @@ scripts/server.sh stores
 
 Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store. Shopify gives 30 days from the uninstall, so do not wait too long.
 
+**The access of the people and of the secret keys follows the copy.** For each store, there are three cases:
+
+- **The merchant left before the copy:** the access stays closed. If this merchant came back after the copy, they must open the app one time. Until then, all requests with a secret key get status 403.
+- **The merchant left after the copy:** the copy does not know it, so the sessions and the secret keys operate again. They stop when Shopify sends a message about the uninstall again. If no message comes, the store gets the state `no access`, because Shopify refuses its old tokens, but the access stays. Ask the merchant of each store with this state. If the merchant left, [use the command below](#delete-the-store-of-a-merchant-who-left) at once, because it also ends the access.
+- **The merchant still uses the app:** nothing changes.
+
 **In the first days after that, ask the merchant of each store that gets `app removed`** if they still use Primrow. The server then plans to delete the store after 7 days, and it can be wrong in two cases:
 
 - **The copy does not know an app.** The merchant changed to a second app of yours after the copy, and then removed the first one. The server knows only the first app, so it thinks that the merchant left. This can also occur later, until the merchant opens the second app one time.
@@ -154,7 +160,7 @@ docker compose exec postgres psql -U primrow -c "update shopify_installation set
 
 The answer `UPDATE 0` means that nothing changed. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
 
-**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above.
+**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above. This does not give the access back to the people and the secret keys. For that, the merchant must open the app.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = 'ID-OF-THE-STORE'"

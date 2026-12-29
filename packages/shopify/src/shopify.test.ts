@@ -13,6 +13,7 @@ import { startPostgres, type TestDatabase } from "../../../tests/acceptance/post
 import {
   createShopify,
   deleteRemovedStores,
+  hasLeft,
   type Installation,
   InvalidIdTokenError,
   migrations,
@@ -607,6 +608,7 @@ const passDays = (days: number) =>
        confirmed_at = confirmed_at - $2 * interval '1 day',
        opened_at = opened_at - $2 * interval '1 day',
        removed_at = removed_at - $2 * interval '1 day',
+       uninstalled_at = uninstalled_at - $2 * interval '1 day',
        scopes_at = scopes_at - $2 * interval '1 day'
      where shop = $1`,
     [shop, days],
@@ -1113,6 +1115,235 @@ it("keeps the store when Shopify confirms the new app later", { timeout: 20_000 
   expect(await storesOfShop()).toEqual([storeId]);
   await deleteAfter(0.1);
   expect(await storesOfShop()).toEqual([]);
+});
+
+/** The access of the people and of the secret keys ended. */
+const isClosed = async () =>
+  (
+    await pool.query(
+      `select ${hasLeft("store.id")} as closed from store
+       join shopify_shop on store_id = store.id where domain = $1`,
+      [shop],
+    )
+  ).rows[0].closed;
+/** A token from this number of seconds before the present. */
+const tokenFrom = (seconds: number, app = publicApp) => {
+  const nbf = Math.floor(Date.now() / 1000) - seconds;
+  return idToken(app, { nbf, exp: nbf + 60 });
+};
+/** The next second starts, so that a time in full seconds is newer than all times before. */
+const nextSecond = () => sleep(1001 - (Date.now() % 1000));
+
+it.each([
+  { answer: "a refusal of the token", failures: [400] },
+  { answer: "a refusal", failures: [403] },
+  { answer: "no answer", failures: NO_ANSWER },
+])(
+  "changes nothing for a token from before the uninstall and $answer",
+  {
+    timeout: 20_000,
+  },
+  async ({ failures }) => {
+    await server.openApp(tokenFrom(30));
+    await sendWebhook(publicApp, "app/uninstalled");
+    expect(await isClosed()).toBe(true);
+    shopify.tokenFailures = [...failures];
+    await expect(server.openApp(tokenFrom(20))).rejects.toThrow();
+    expect(await isClosed()).toBe(true);
+    // The message comes again after that.
+    await sendWebhook(publicApp, "app/uninstalled", inHours(-0.001));
+    await deleteAfter(6.9);
+    expect(await isClosed()).toBe(true);
+    expect(await storesOfShop()).toHaveLength(1);
+    await deleteAfter(0.1);
+    expect(await storesOfShop()).toEqual([]);
+  },
+);
+
+it.each([20, 0])(
+  "ends the access when the message about the uninstall comes after a refused token from %i seconds ago",
+  async (seconds) => {
+    await server.openApp(tokenFrom(30));
+    await passDays(1);
+    await nextSecond();
+    const token = tokenFrom(seconds);
+    const uninstalledAt = new Date();
+    shopify.uninstall();
+    shopify.tokenFailures = [400];
+    await expect(server.openApp(token)).rejects.toThrow(InvalidIdTokenError);
+    await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+    expect(await isClosed()).toBe(true);
+    await deleteAfter(7);
+    expect(await storesOfShop()).toEqual([]);
+  },
+);
+
+it("waits with the deletion for a newer token, but gives the access back only with new tokens", {
+  timeout: 30_000,
+}, async () => {
+  await server.openApp(tokenFrom(30));
+  const [storeId] = await storesOfShop();
+  const uninstalledAt = new Date();
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  // The merchant comes back in the same second, or later.
+  for (const pause of [async () => {}, nextSecond]) {
+    await pause();
+    await openRefused(publicApp, ...NO_ANSWER);
+    await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+    expect(await isClosed(), "Shopify did not confirm it").toBe(true);
+    expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
+    expect(await storesOfShop()).toEqual([storeId]);
+  }
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  expect(await isClosed(), "an old message").toBe(false);
+
+  await sendWebhook(publicApp, "app/uninstalled");
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(7);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("ends the access also when the message comes after an opening without an answer", {
+  timeout: 20_000,
+}, async () => {
+  await server.openApp(tokenFrom(30));
+  const [storeId] = await storesOfShop();
+  const uninstalledAt = new Date();
+  shopify.uninstall();
+  await pool.query(
+    "update shopify_installation set access_expires_at = now() - interval '1 hour' where shop = $1",
+    [shop],
+  );
+  await nextSecond();
+  await openRefused(publicApp, ...NO_ANSWER);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(30);
+  expect(await storesOfShop(), "a newer token says that the app is there").toEqual([storeId]);
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+});
+
+it("keeps the store for a token from after the uninstall and before its late message", {
+  timeout: 20_000,
+}, async () => {
+  await server.openApp(tokenFrom(30));
+  await passDays(1);
+  await sendWebhook(publicApp, "app/uninstalled", new Date(Date.now() - 20_000));
+  shopify.tokenFailures = [...NO_ANSWER];
+  await expect(server.openApp(tokenFrom(10))).rejects.toThrow();
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
+it("uses the time of the last uninstall, and keeps the time of the deletion", async () => {
+  await server.openApp(tokenFrom(50));
+  await passDays(1);
+  const uninstall = (seconds: number) =>
+    sendWebhook(publicApp, "app/uninstalled", new Date(Date.now() - seconds * 1000));
+  await uninstall(40);
+  await passDays(1);
+  await uninstall(10);
+  expect(await daysToDeletion()).toBeCloseTo(6, 1);
+  // An older message comes again, and changes nothing.
+  await uninstall(40);
+  shopify.tokenFailures = [400];
+  await expect(server.openApp(tokenFrom(20))).rejects.toThrow(InvalidIdTokenError);
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(6);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("deletes the store when Shopify refuses a token of the same second after the message", async () => {
+  await server.openApp(tokenFrom(30));
+  await passDays(1);
+  await nextSecond();
+  await sendWebhook(publicApp, "app/uninstalled");
+  shopify.tokenFailures = [400];
+  await expect(server.openApp(tokenFrom(0))).rejects.toThrow(InvalidIdTokenError);
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(7);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+/** The clock of Shopify is 4 seconds ahead. Gives a full second of it. */
+const shopifySecond = async () => {
+  await nextSecond();
+  return Math.floor(Date.now() / 1000) * 1000 + 4000;
+};
+
+it("ends the access and deletes the store also when the clock of Shopify is ahead", async () => {
+  const second = await shopifySecond();
+  await server.openApp(tokenFrom(-4));
+  await sendWebhook(publicApp, "app/uninstalled", new Date(second + 1500));
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toHaveLength(1);
+  await deleteAfter(0.2);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("does not delete the store when the uninstall and the return have the same second", async () => {
+  await server.openApp(tokenFrom(30));
+  const [storeId] = await storesOfShop();
+  await passDays(1);
+  const second = await shopifySecond();
+  // The merchant removed the app 0.7 seconds after the start of this second, and came back after 0.9.
+  await server.openApp(tokenFrom(-4));
+  const uninstalledAt = new Date(second + 700);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  expect(await isClosed(), "the uninstall is possibly the last event").toBe(true);
+  expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+});
+
+it("gives the access back at once when the merchant comes back in the same second", async () => {
+  await server.openApp(tokenFrom(30));
+  await nextSecond();
+  const uninstalledAt = new Date();
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+  await sendWebhook(publicApp, "app/uninstalled", uninstalledAt);
+  expect(await isClosed()).toBe(false);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
+it("gives no access back for a new app before Shopify confirms it", {
+  timeout: 20_000,
+}, async () => {
+  await server.openApp(idToken(publicApp));
+  await sendWebhook(publicApp, "app/uninstalled");
+  for (const failures of [[403], [400], NO_ANSWER] satisfies Failure[][]) {
+    await openRefused(customApp, ...failures);
+    expect(await isClosed()).toBe(true);
+  }
+  await server.openApp(idToken(customApp));
+  expect(await isClosed()).toBe(false);
+});
+
+it("keeps the access of a store that only lost its tokens, and does not give it back with a restore", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  shopify.uninstall();
+  await expect(server.graphql(installation, "{ shop { id } }")).rejects.toThrow(NoAccessError);
+  expect(await isClosed()).toBe(false);
+
+  await server.openApp(idToken(publicApp));
+  await sendWebhook(publicApp, "app/uninstalled");
+  // scripts/server.sh does this after a restore.
+  await pool.query("update shopify_installation set opened_at = now() where shop = $1", [shop]);
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toHaveLength(1);
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
 });
 
 it("lets the last of two openings at the same time decide about a new app", {
