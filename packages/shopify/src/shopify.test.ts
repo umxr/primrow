@@ -1282,7 +1282,7 @@ it("ends the access and deletes the store also when the clock of Shopify is ahea
   expect(await isClosed()).toBe(true);
   await deleteAfter(6.9);
   expect(await storesOfShop()).toHaveLength(1);
-  await deleteAfter(0.1);
+  await deleteAfter(0.2);
   expect(await storesOfShop()).toEqual([]);
 });
 
