@@ -44,25 +44,71 @@ it("writes the configuration with the same permissions and webhooks", async () =
   expect(app).toMatch(/^automatically_update_urls_on_dev = false$/m);
   expect(sections(app)).toBe(sections(development));
   expect(sections(app)).toContain("shop/redact");
+  // Shopify refuses an app with theme blocks that does not tell which servers it uses.
+  expect(app).toContain('[network_access]\nallowed_sources = [ "https://search.example.org" ]\n');
   const [, developmentId = "none"] = /^client_id = "(.*)"$/m.exec(development) ?? [];
   expect(app).not.toContain(developmentId);
 });
 
-it("brings the new permissions of a new version, and keeps the values of the app", async () => {
+it("brings the new permissions and webhooks of a new version, and keeps the values", async () => {
   await make("shop-one", ID, "https://search.example.org");
   await writeFile(join(folder, FILE), (await read()).replace('"Primrow"', '"Search for Shop One"'));
+  // An app from before this version does not have the section.
+  await writeFile(join(folder, FILE), (await read()).replace(/\[network_access\]\n.*\n/, ""));
   const development = await read("shopify.app.toml");
   await writeFile(
     join(folder, "shopify.app.toml"),
-    development.replace("read_products,", "read_products,read_new_things,"),
+    development
+      .replace("read_products,", "read_products,read_new_things,")
+      .replace('"products/create",', '"products/create", "new_things/create",'),
   );
-  const { code, text } = await make("shop-one");
-  expect(code, text).toBe(0);
+  // Both forms of the command update a file that is there.
+  for (const values of [[], [ID, "https://search.example.org"]]) {
+    const { code, text } = await make("shop-one", ...values);
+    expect(code, text).toBe(0);
+    const app = await read();
+    expect(app).toContain("read_new_things");
+    expect(app).toContain("new_things/create");
+    expect(app).toContain(`client_id = "${ID}"`);
+    expect(app).toContain('name = "Search for Shop One"');
+    expect(app).toContain('application_url = "https://search.example.org"');
+    expect(app).toContain("automatically_update_urls_on_dev = false");
+    expect(app.match(/allowed_sources = \[ "https:\/\/search\.example\.org" \]/g)).toHaveLength(1);
+  }
+});
+
+it("changes the address in each place", async () => {
+  await make("shop-one", ID, "https://old.example.org");
+  await make("shop-one", ID, "https://new.example.org:8443");
   const app = await read();
-  expect(app).toContain("read_new_things");
-  expect(app).toContain(`client_id = "${ID}"`);
-  expect(app).toContain('name = "Search for Shop One"');
-  expect(app).toContain('application_url = "https://search.example.org"');
+  expect(app).not.toContain("old.example.org");
+  expect(app.match(/https:\/\/new\.example\.org:8443"/g)).toHaveLength(2);
+});
+
+it("keeps an app for tests on a computer, and other forms of TOML", async () => {
+  await make("shop-one", ID, "https://search.example.org");
+  const changed = (await read())
+    .replace(
+      /^automatically_update_urls_on_dev = false$/m,
+      "automatically_update_urls_on_dev = true",
+    )
+    .replace(/^name = .*$/m, 'name="My tests"');
+  await writeFile(join(folder, FILE), changed);
+  expect((await make("shop-one")).code).toBe(0);
+  const app = await read();
+  expect(app).toMatch(/^automatically_update_urls_on_dev = true$/m);
+  expect(app).toMatch(/^name = "My tests"$/m);
+});
+
+it.each([
+  ["client ID", /^client_id = .*$/m, 'client_id = "x"'],
+  ["address", /^application_url = .*$/m, 'application_url = "http://search.example.org"'],
+])("refuses an update of a file with a wrong %s", async (_, line, wrong) => {
+  await make("shop-one", ID, "https://search.example.org");
+  const before = (await read()).replace(line, wrong);
+  await writeFile(join(folder, FILE), before);
+  expect((await make("shop-one")).code).not.toBe(0);
+  expect(await read()).toBe(before);
 });
 
 it("does not give the file of one merchant to the app of another", async () => {
@@ -81,7 +127,14 @@ it.each([
   ["a secret in the place of the ID", ["shop-one", `shpss_${ID}`, "https://search.example.org"]],
   ["an address without encryption", ["shop-one", ID, "http://search.example.org"]],
   ["an address with a path", ["shop-one", ID, "https://search.example.org/app"]],
+  ["an address with a query", ["shop-one", ID, "https://search.example.org/?a=1"]],
+  ["an address with a hash", ["shop-one", ID, "https://search.example.org/#a"]],
+  ["a number address", ["shop-one", ID, "https://192.0.2.1"]],
+  ["a long number address", ["shop-one", ID, "https://[2001:db8::1]"]],
+  ["the address of this computer", ["shop-one", ID, "https://localhost"]],
   ["no address", ["shop-one", ID]],
+  ["a name with other characters", ["My Shop", ID, "https://search.example.org"]],
+  ["an ID that is too short", ["shop-one", ID.slice(1), "https://search.example.org"]],
 ])("refuses %s, and writes nothing", async (_, options) => {
   const { code, text } = await make(...options);
   expect(code).not.toBe(0);
@@ -90,7 +143,17 @@ it.each([
   expect(await readdir(folder)).toEqual(["shopify.app.toml"]);
 });
 
+it("tells where to run the command", async () => {
+  await rm(join(folder, "shopify.app.toml"));
+  const { code, text } = await make("shop-one", ID, "https://search.example.org");
+  expect(code).not.toBe(0);
+  expect(text).toContain("root folder");
+  expect(text).not.toContain("node:fs");
+});
+
 it("does not let Git publish the name of a merchant", async () => {
   expect((await run("git", ["check-ignore", FILE], root)).text.trim()).toBe(FILE);
-  expect((await run("git", ["check-ignore", "shopify.app.toml"], root)).code).toBe(1);
+  // Without --no-index, Git says no for each file that it already has.
+  const own = await run("git", ["check-ignore", "--no-index", "shopify.app.toml"], root);
+  expect(own.code).toBe(1);
 });
