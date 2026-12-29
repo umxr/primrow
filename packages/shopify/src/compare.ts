@@ -61,10 +61,14 @@ const SAVE_END = `
   update shopify_import set compared_at = clock_timestamp()
   where shop = $1 and run_id = $2 and next_attempt_at is null`;
 
-/** An import that is active uses the reads of the last day, and no import is active here. */
+/**
+ * An import that is active uses the reads of the last day, and no import is active here. A change that
+ * the server gave up stays until a read or the next import, so that the operator learns about it.
+ */
 const FORGET_OLD_READS = `
   delete from shopify_change
-  where shop = $1 and due_at is null and coalesce(read_at, marked_at) < now() - interval '1 day'`;
+  where shop = $1 and due_at is null and unread_since is null
+    and coalesce(read_at, marked_at) < now() - interval '1 day'`;
 
 /** Without the quotes, Shopify reads only the hour of the time. */
 const changedSince = (type: string, since: Date, fields = "") => `query ($after: String) {
