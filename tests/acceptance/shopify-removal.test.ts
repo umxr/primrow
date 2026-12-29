@@ -13,6 +13,7 @@ import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 
 const DAY = 24 * 60;
 const MINUTE = 1;
+const TIME = /\d{4}-\d\d-\d\dT[\d:.]+Z/;
 
 let database: TestDatabase;
 let engineUrl: string;
@@ -154,14 +155,15 @@ it("does not delete the data at shop/redact, and does not start the 7 days again
   const { domain, storeId, pass, isStored } = await installShop();
   const { length } = server.log;
   expect((await server.uninstall(domain)).status).toBe(200);
+  // The background work can also write a line about this store, but without a time.
   const readLines = () =>
     server.log
       .slice(length)
       .split("\n")
-      .filter((line) => line.includes(storeId));
+      .filter((line) => line.includes(storeId) && TIME.test(line));
   // The operator can then stop a wrong deletion.
   await vi.waitUntil(() => readLines().length > 0, { timeout: 2000 });
-  const [time = ""] = readLines()[0]?.match(/\d{4}-\d\d-\d\dT[\d:.]+Z/) ?? [];
+  const [time = ""] = readLines()[0]?.match(TIME) ?? [];
   const minutes = (Date.parse(time) - Date.now()) / 60_000;
   expect(Math.abs(minutes - 7 * DAY)).toBeLessThan(MINUTE);
 
