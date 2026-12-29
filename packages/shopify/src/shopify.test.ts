@@ -812,18 +812,70 @@ it("keeps a store that loses its access after shop/redact came for the installed
   expect(await storesOfShop()).toHaveLength(1);
 });
 
-it("keeps the store of an old copy, also when an old webhook comes again", async () => {
+it.each([
+  { copy: "without the app", hasLeft: true },
+  { copy: "with the app", hasLeft: false },
+])("keeps the store of an old copy $copy when an old webhook comes", async ({ hasLeft }) => {
   await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
-  await sendWebhook(publicApp, "app/uninstalled");
+  if (hasLeft) await sendWebhook(publicApp, "app/uninstalled");
   await passDays(9);
   // scripts/server.sh does this, because the merchant possibly came back after the copy.
   await pool.query("update shopify_installation set opened_at = now() where shop = $1", [shop]);
-  await sendWebhook(publicApp, "app/uninstalled", inHours(-24));
-  await sendWebhook(publicApp, "shop/redact", inHours(24));
-  await passDays(7);
-  expect(await deleteRemoved()).toContain(`Store ${storeId} has no access to Shopify`);
+  shopify.uninstall();
+  await sendWebhook(publicApp, "app/uninstalled", inHours(-1));
+  await sendWebhook(publicApp, "shop/redact", inHours(47));
+  expect(await deleteAfter(7)).toContain(`Store ${storeId} has no access to Shopify`);
   expect(await storesOfShop()).toEqual([storeId]);
+
+  await sendWebhook(publicApp, "app/uninstalled");
+  await deleteAfter(7);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("does not use the time of a removal from before the last tokens", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  // An older version of the server does not know `removed_at`, and saved a return and an uninstall.
+  await pool.query(
+    `update shopify_installation set tokens = null, access_expires_at = null, opened_at = null,
+       removed_at = confirmed_at - interval '8 days'
+     where shop = $1`,
+    [shop],
+  );
+  expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
+  expect(await storesOfShop()).toEqual([storeId]);
+});
+
+it("marks a change only for an app with access, and imports all when the merchant comes back", async () => {
+  const change = (app: App, id: number) => sendWebhook(app, "products/update", new Date(), { id });
+  const countChanges = async () =>
+    (await pool.query("select from shopify_change where shop = $1", [shop])).rowCount;
+  const readRun = async () =>
+    (await pool.query("select run_id, client_id from shopify_import where shop = $1", [shop]))
+      .rows[0];
+  const installation = await server.openApp(idToken(publicApp));
+  // The owner of a custom app can sign an ID token for the shop of another. Shopify refuses it.
+  shopify.tokenFailures = [400];
+  await expect(server.openApp(idToken(customApp))).rejects.toThrow(InvalidIdTokenError);
+  await change(customApp, 1);
+  expect(await countChanges()).toBe(0);
+  await change(publicApp, 2);
+  expect(await countChanges()).toBe(1);
+
+  shopify.uninstall();
+  await expect(server.graphql(installation, "{ shop { id } }")).rejects.toThrow(NoAccessError);
+  await change(publicApp, 3);
+  expect(await countChanges()).toBe(1);
+  for (const app of [publicApp, customApp]) {
+    const before = await readRun();
+    await server.openApp(idToken(app));
+    const after = await readRun();
+    expect(after.client_id).toBe(app.clientId);
+    expect(after.run_id, "a new import reads each product again").not.toBe(before.run_id);
+    await change(app, 4);
+  }
+  expect(await countChanges()).toBe(2);
 });
 
 it("writes no data from a message of the database to the log", async () => {
@@ -969,7 +1021,7 @@ it("deletes the other stores when it cannot delete the first one", {
     await waitForLock();
     // The import has this lock, and changes the store after that.
     await blocker.query("select from store where id = $1 for update nowait", [storeIds[0]]);
-    expect(await deletion).toContain(`Store ${storeIds[0]} is not deleted`);
+    expect(await deletion).toContain(`Store ${storeIds[0]} is busy`);
   } finally {
     await blocker.query("rollback");
     blocker.release();

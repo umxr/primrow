@@ -20,6 +20,8 @@ fi
 place="$(mktemp -d)"
 project="primrow-server-test-$part-$$"
 export COMPOSE_PROJECT_NAME="$project" PRIMROW_PORT=0 PRIMROW_COPIES="$place/copies"
+export SHOPIFY_APPS=app:secret ENCRYPTION_KEY
+ENCRYPTION_KEY="$(openssl rand -base64 32)"
 mkdir "$place/origin" "$place/bin"
 git ls-files -z --cached --others --exclude-standard | tar --null -cf - -T - | tar -xf - -C "$place/origin"
 cleanup() {
@@ -83,24 +85,47 @@ copies() { find "$PRIMROW_COPIES" -maxdepth 1 -name '*.dump' | sort; }
 count() { wc -l | tr -d ' '; }
 databases() { sql "select string_agg(datname, ' ' order by datname) from pg_database where datname like 'primrow%'"; }
 
-# In this data, a merchant removed the app 9 days ago. They possibly came back after that. Without a
-# correction, the server deletes such a store as soon as it starts.
+# In this data, the first merchant removed the app 9 days ago, and the second one has the app. Each of them
+# possibly removed the app after that, and came back.
 leaver=00000000-0000-4000-8000-000000000001
-leave() {
-  sql "insert into store (id, default_locale) values ('$leaver', 'en');
-    insert into shopify_shop values ('leaver.myshopify.com', '$leaver');
-    insert into shopify_installation (shop, client_id, scopes, scopes_at, confirmed_at, removed_at)
-    values ('leaver.myshopify.com', 'app', '{}', now(), now() - interval '10 days', now() - interval '9 days')"
+user=00000000-0000-4000-8000-000000000002
+add_merchants() {
+  sql "insert into store (id, default_locale) values ('$leaver', 'en'), ('$user', 'en');
+    insert into shopify_shop values ('leaver.myshopify.com', '$leaver'), ('user.myshopify.com', '$user');
+    insert into shopify_installation
+      (shop, client_id, tokens, access_expires_at, scopes, scopes_at, confirmed_at, opened_at, removed_at)
+    values
+      ('leaver.myshopify.com', 'app', null, null, '{}', now(), now() - interval '10 days', null, now() - interval '9 days'),
+      ('user.myshopify.com', 'app', '\\x00', now(), '{}', now(), now() - interval '4 days', now() - interval '4 days', null)"
 }
-# Waits until the server that started now tells what it does with the store. Then counts the store, but
-# only with a new time of its opening, because an old message of Shopify can remove it with an old time.
-leavers() {
-  for _ in $(seq 60); do
-    if docker compose logs --since "$(started)" server | grep -E "$leaver (has no access|is deleted, 7)" >/dev/null; then break; fi
-    sleep 1
+webhook() { # shop, topic, age
+  local at sign
+  at="$(sql "select to_char(now() at time zone 'utc' - interval '$3', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")"
+  sign="$(printf '{}' | openssl dgst -sha256 -hmac secret -binary | base64)"
+  curl -s -o /dev/null -w '%{http_code}' --data '{}' -H 'content-type: application/json' \
+    -H "x-shopify-shop-domain: $1.myshopify.com" -H "x-shopify-topic: $2" -H "x-shopify-triggered-at: $at" \
+    -H "x-shopify-hmac-sha256: $sign" "http://$(docker compose port server 3000)/shopify/webhooks"
+}
+# The messages about an uninstall one hour ago. The second one comes 48 hours after the uninstall, but
+# the server uses only its time, so it can come now.
+old_messages() {
+  for shop in leaver user; do
+    echo "$(webhook $shop app/uninstalled '1 hour') $(webhook $shop shop/redact '-47 hours')"
+  done | sort -u
+}
+# 7 days pass, and the server starts again. This waits until it tells what it does with these stores, and
+# gives the shops that still have data.
+after_a_week() {
+  sql "update shopify_installation set confirmed_at = confirmed_at - interval '7 days',
+    opened_at = opened_at - interval '7 days', removed_at = removed_at - interval '7 days'"
+  docker compose restart server 2>/dev/null
+  for id in "$@"; do
+    for _ in $(seq 60); do
+      if docker compose logs --since "$(started)" server | grep -E "$id (has no access|is deleted, 7)" >/dev/null; then break; fi
+      sleep 1
+    done
   done
-  sql "select count(*) from store join shopify_shop on store_id = id join shopify_installation on shop = domain
-    where id = '$leaver' and opened_at > now() - interval '1 hour'"
+  sql "select string_agg(split_part(domain, '.', 1), ' ' order by domain) from shopify_shop"
 }
 
 # The root of a disk has a folder that only the system can read.
@@ -112,7 +137,7 @@ expect "the store has products" yes "$(yes_if [ -n "$products_before" ])"
 data_before="$(data)"
 
 if [ "$part" = data ]; then
-  leave
+  add_merchants
   data_before="$(data)"
   scripts/server.sh copy
   copy="$(copies)"
@@ -175,7 +200,8 @@ if [ "$part" = data ]; then
   scripts/server.sh restore "$copy"
   expect "the store has its data again" "$data_before" "$(data)"
   expect "the store finds the same products" "$products_before" "$(products)"
-  expect "a restore does not delete the store of a merchant who left before the copy" 1 "$(leavers)"
+  expect "the server gets old messages after a restore" "200 200" "$(old_messages)"
+  expect "they delete no store of the copy" "leaver user" "$(after_a_week $leaver $user)"
   expect "no second database stays" primrow "$(databases)"
 
   # Each restore also saves the data that it replaces.
@@ -203,17 +229,13 @@ if [ "$part" = data ]; then
   remove_store() {
     sql "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop
       where shop = domain and tokens is null and store_id = '$leaver'"
-    sql "update shopify_installation set removed_at = removed_at - interval '7 days'"
   }
   remove_store
   sql "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = '$leaver'"
-  docker compose restart server 2>/dev/null
-  expect "the operator can stop the deletion of a store" 1 "$(leavers)"
+  expect "a merchant removes the app after the restore" 200 "$(webhook user app/uninstalled '0 hours')"
+  expect "the server deletes this store, and the operator can stop a deletion" leaver "$(after_a_week $leaver $user)"
   remove_store
-  docker compose restart server 2>/dev/null
-  leavers >/dev/null
-  expect "the operator can delete the store of a merchant who really left" 0 \
-    "$(sql "select count(*) from store where id = '$leaver'")"
+  expect "the operator can delete the store of a merchant who really left" "" "$(after_a_week $leaver)"
 
   # Old copies, in a folder that has a second name.
   for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
@@ -291,7 +313,7 @@ expect "all files are as before" "$files_before" "$(files)"
 port="$(docker compose port server 3000)"
 export PRIMROW_PORT="${port##*:}"
 docker compose up --detach --wait 2>/dev/null
-leave
+add_merchants
 data_second="$(data)"
 origin revert --no-edit HEAD >/dev/null
 good="$(origin rev-parse HEAD)"
@@ -328,7 +350,8 @@ back() {
   expect "the old version finds the same products" "$products_before" "$(products)"
 }
 back
-expect "the way back does not delete the store of a merchant who left before the update" 1 "$(leavers)"
+expect "the server gets old messages after the way back" "200 200" "$(old_messages)"
+expect "they delete no store of the old data" "leaver user" "$(after_a_week $leaver $user)"
 
 # The connection to the server closes while the new version waits after it changed the data.
 edit 's/^process.exit(1);$/await new Promise(() => setInterval(() => {}, 1000));/' apps/server/src/main.ts
@@ -375,6 +398,9 @@ expect "after a good update, the newest 14 copies stay" 14 "$(copies | count)"
 expect "the data of the merchant is complete" 2 "$(sql "select count(*) from api_key")"
 expect "the good version finds the same products" "$products_before" "$(products)"
 expect "no second database stays" primrow "$(databases)"
+
+expect "a merchant removes the app after the way back" 200 "$(webhook user app/uninstalled '0 hours')"
+expect "the server deletes only this store" leaver "$(after_a_week $leaver $user)"
 
 # The connection closed, but the new version started and merchants use it.
 echo "$second" >"$(git rev-parse --git-path primrow-update)"
