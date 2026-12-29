@@ -241,7 +241,7 @@ The list shows who made each key. It shows nothing for a key that Primrow made i
 - **Shoppers see wrong products.** Is a rule the cause? [Bring the last good version back](#history). If not, [turn Primrow off in your theme](#turn-primrow-off-in-your-theme), and tell the person who operates the server.
 - **Shoppers do not see your change.** Click **Publish**. If only a collection page is wrong, read [The usual collection pages of your theme](#the-usual-collection-pages-of-your-theme).
 - **A product is not in the list.** Look at **Hidden products** and **Pinned, but not in this list**, below the products. In Shopify, the product must be active, in the Online Store, and in the market.
-- **"A different person changed the rules at the same time."** Your last change is not saved. Look at the new list, then make the change again. The message stays until you change something, also after **Publish**.
+- **"A different person changed the rules at the same time."** Your last change is not saved. Look at the new list, then make the change again. The message stays after **Publish**. It goes when you make a change or open a list.
 - **The report is empty.** Complete the [first steps](#first-steps). Without the consent in your cookie banner, Primrow does not count a shopper.
 - **"The search engine of Primrow does not operate."** Your theme shows the products of Shopify in that time. Tell the person who operates the server.
 - **"The database of Primrow does not operate."** You cannot save your work. Shoppers can search for one hour at most, so tell the person who operates the server immediately.

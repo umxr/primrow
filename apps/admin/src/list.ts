@@ -323,6 +323,8 @@ export function useList(
       changed !== undefined ||
       (view !== undefined && !view.draft.published && view.draft.version > 0),
     error: error ?? lost,
+    /** The error is about a lost change, and not about the list that the person selected. */
+    isLost: error === undefined && lost !== undefined,
     isBusy: waiting > 0,
     change,
     publish,
