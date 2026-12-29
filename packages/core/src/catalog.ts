@@ -166,6 +166,11 @@ export interface StoreCatalog {
   ): Promise<ShopperCollection | undefined>;
 }
 
+/**
+ * For a list that a person reads. The usual order of the database can be very slow, and the order "C"
+ * puts "Ä" after "Z".
+ */
+const BY_TITLE = 'lower(title) collate "und-x-icu", id';
 /** Counts only the products of the page, because a store can have thousands of collections. */
 const FIND_COLLECTIONS = `
   with found as materialized (
@@ -177,7 +182,7 @@ const FIND_COLLECTIONS = `
       ) > 0
       and ($5::text[] is null or collection.id = any($5))
   ), page as (
-    select * from found order by lower(title), id limit $3 offset $4
+    select * from found order by ${BY_TITLE} limit $3 offset $4
   )
   select (select count(*)::int from found) as total,
     (select coalesce(
@@ -189,7 +194,7 @@ const FIND_COLLECTIONS = `
             select count(*) from collection_product
             where store_id = $1 and collection_id = page.id
           )
-        ) order by lower(title), id
+        ) order by ${BY_TITLE}
       ),
       '[]'
     ) from page) as collections`;
@@ -477,11 +482,17 @@ export function createCatalog(pool: Pool): Catalog {
       return id;
     },
     async deleteStore(storeId, client) {
-      await (client ?? pool).query(
-        `with deleted as (delete from store where id = $1 returning id)
-         insert into deleted_store select id from deleted`,
-        [storeId],
-      );
+      const work = async (client: PoolClient) => {
+        // A count of the reports locks its lines before the stores. With this lock, one of the two
+        // waits for the other or does not start.
+        await lockInTransaction(client, "report", "all", "shared");
+        await client.query(
+          `with deleted as (delete from store where id = $1 returning id)
+           insert into deleted_store select id from deleted`,
+          [storeId],
+        );
+      };
+      await (client ? work(client) : inTransaction(pool, work));
     },
     async listStores() {
       const { rows } = await pool.query<{ id: StoreId; defaultLocale: Locale }>(

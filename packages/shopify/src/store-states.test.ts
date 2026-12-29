@@ -258,6 +258,19 @@ it("gives the time of the deletion only for a store that the server deletes", as
   });
   const days = ((deletionAt?.getTime() ?? 0) - Date.now()) / 86_400_000;
   expect(days, "it counts from the last app").toBeCloseTo(7, 1);
+
+  // Shopify never confirmed the second app, so its removal has no effect on the time.
+  for (const second of [{ tokens: "null" }, REMOVED]) {
+    const unconfirmed = await stateOf({
+      installations: [
+        { ...REMOVED, ...removedAgo("2 days") },
+        { ...second, confirmed_at: "'-infinity'" },
+      ],
+    });
+    expect(unconfirmed.problem).toBeUndefined();
+    const left = ((unconfirmed.deletionAt?.getTime() ?? 0) - Date.now()) / 86_400_000;
+    expect(left).toBeCloseTo(12, 1);
+  }
   for (const installations of [[{}], [REMOVED, {}], [{ tokens: "null" }]]) {
     expect(await stateOf({ installations })).not.toHaveProperty("deletionAt");
   }

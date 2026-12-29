@@ -464,3 +464,17 @@ it("operates when Primrow does not accept the events", async () => {
   await product("Linen shirt").click();
   await page.waitForURL(/\/products\//);
 });
+
+it("does not send an event again after the limit of the store", async () => {
+  await addShopify(true);
+  await context.route("**/v1/events*", (route) =>
+    route.fulfill({ status: 429, headers: { "retry-after": "1" }, json: { error: "Too many" } }),
+  );
+  await search("linen");
+  await vi.waitFor(() => expect(sent).toHaveLength(1), WAIT);
+  // The browser and the script both know the time after which a new attempt is permitted.
+  await page.waitForTimeout(2500);
+  await search("linen");
+  await pause();
+  expect(sent).toHaveLength(1);
+});

@@ -45,7 +45,8 @@ jobs:
       - run: pnpm audit --audit-level high
 
   smoke:
-    runs-on: ubuntu-latest
+    # As the servers of infra/.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +57,8 @@ jobs:
       - run: ./infra/demo/test.sh
       # A server for real stores, with a false S3.
       - run: ./infra/store/test.sh
+      # It changes the computer of CI, so it is after the other tests with containers.
+      - run: ./infra/store/protect-test.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.14.5

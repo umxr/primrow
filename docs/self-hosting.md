@@ -125,6 +125,8 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
+**An older copy also brings back what somebody deleted after it:** people and their sessions, roles, keys and webhooks, and the stores of merchants who left, as the next part tells. The server keeps no list of these changes. So tell the owner of each store the time of the copy, and ask them to look at [the people](people.md), the keys and the webhooks immediately.
+
 **After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it does not count an uninstall that is in the copy, and each store stays. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. When the server finds that such a store has no access, this command shows it as a problem with `no access`, with its ID and its shop:
 
 ```sh
@@ -213,6 +215,7 @@ A store has a problem in these cases:
 - Shopify does not accept the access of the app now, but sent no message about an uninstall.
 - Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
 - Shopify did not answer a full comparison for 30 minutes.
+- The store reached [its maximum number of events](#limit-the-events-of-a-store) today or yesterday, so its reports are not complete. The search operates.
 - The server did not delete a store with `app removed` one day after its time. Search the ID of the store in the log, which has the reason each hour. Shopify gives 30 days after the uninstall.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
@@ -222,7 +225,7 @@ These stores are good: a new store whose first import runs, a store without the 
 
 **When a store lost its app,** use this command together with the log:
 
-- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
+- `app removed`: the server deletes the store [7 days after the uninstall, or 14 days in one case](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
 - `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
@@ -247,7 +250,23 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 - `1` or more: each proxy must add the address of its client at the end of the header `X-Forwarded-For`. Make sure that all requests come through the proxies. A person who goes around them can write a false address.
 - Not set: all shoppers of a store are one client. One of them can then use the limits of the others of the same store. The shoppers of other stores have their own limits.
 
-A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](reports.md#tell-primrow-what-the-shoppers-do) of the last minute. The next request of the same type removes the older addresses. The server does not write them to its log.
+A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds, and for up to 24 hours after an [event](reports.md#tell-primrow-what-the-shoppers-do). The next request of the same type removes the older addresses. The server does not write them to its log or its database.
+
+## Limit the events of a store
+
+All people can see the public key of a storefront, so they can also send false events. The server thus keeps 200,000 events at most for each store and day in UTC. A shop with 50,000 visits each day needs approximately 50,000 events.
+
+The server keeps an event for 90 days. In our measurement, a usual event needs approximately 280 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. A store that reaches the maximum on each day thus needs approximately 5 GB of the disk for usual events, and 50 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 13 GB more for usual events, and 250 GB more for the longest ones when all are different.
+
+When a store has more real events, write a higher number into `.env`, and start Primrow again as in step 3:
+
+```
+MAX_EVENTS_PER_DAY=500000
+```
+
+1000 is the smallest possible number. The number is for each store, so calculate the space for all your stores together.
+
+One address can use only a part of the number. For this, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). With a number that is too low, many shoppers share one part, and the reports miss the events above it without a sign. Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
 
 ## When a shop has a fault
 

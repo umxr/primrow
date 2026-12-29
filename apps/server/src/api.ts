@@ -51,7 +51,7 @@ import { HTTPException } from "hono/http-exception";
 import { createBodyReader, LARGE_REQUESTS, MAX_SMALL_BODY_BYTES, readBody } from "./body-reader.ts";
 import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
-import { countLines, EVENTS_DESCRIPTION, NewEvents } from "./events.ts";
+import { countLines, EVENTS_DESCRIPTION, MAX_LINES, NewEvents } from "./events.ts";
 import {
   FILTER_RULES,
   FIXED_FILTERS,
@@ -98,6 +98,11 @@ const RATE = { perSecond: 100, burst: 200 };
 const EVENT_RATE = { perSecond: 5, burst: 300 };
 /** For all shoppers together, when the server does not know their addresses. */
 const STORE_EVENT_RATE = { perSecond: 100, burst: 2000 };
+/** One address gets this part of the events of a store at once, and again during the next 24 hours. */
+const ADDRESS_PART = 1 / 20;
+const DAY_S = 86_400;
+/** For all stores together. A name stays for 24 hours, so there are many. They need 35 MB. */
+const MAX_ADDRESSES = 200_000;
 /** For one key. The cache of the keys knows the mark before the next attempt. */
 const LIVE_MARK_RATE = { perSecond: 0.1, burst: 1 };
 const RETRY_AFTER_S = 5;
@@ -163,6 +168,8 @@ export interface ApiDependencies {
   webhooksToPrivate?: boolean;
   /** The number of proxies in front of the server. Without it, all shoppers of a store are one client. */
   trustedProxies?: number | undefined;
+  /** For one store. `events` has the same limit. */
+  maxEventsPerDay: number;
   logins: PersonLogin[];
   /** Gets only IDs and error codes. */
   log?: ((message: string) => void) | undefined;
@@ -738,6 +745,7 @@ export function addApi(
     webhooks,
     webhooksToPrivate = false,
     trustedProxies,
+    maxEventsPerDay,
     logins,
     log = () => {},
   }: ApiDependencies,
@@ -766,6 +774,12 @@ export function addApi(
   const limitEventRequests = createRateLimiter(RATE);
   const limitEvents = createRateLimiter(EVENT_RATE);
   const limitStoreEvents = createRateLimiter(STORE_EVENT_RATE);
+  // Each correct request must be possible.
+  const addressPart = Math.max(MAX_LINES, maxEventsPerDay * ADDRESS_PART);
+  const limitAddressDay = createRateLimiter(
+    { perSecond: addressPart / DAY_S, burst: addressPart },
+    MAX_ADDRESSES,
+  );
   const limitLiveMarks = createRateLimiter(LIVE_MARK_RATE);
 
   let logAgainAt = 0;
@@ -1225,14 +1239,15 @@ export function addApi(
         }
         const count = countLines(all);
         const waitS =
-          shopper === undefined
+          (shopper === undefined
             ? limitStoreEvents(id, count)
-            : limitEvents(`${id} ${shopper}`, count);
+            : limitEvents(`${id} ${shopper}`, count) ||
+              limitAddressDay(`${storeId} ${shopper}`, count)) ||
+          (await events.save(storeId, { session, market }, all));
         if (waitS > 0) {
           c.header("Retry-After", String(Math.ceil(waitS)));
           return c.json({ error: "Too many events" }, 429);
         }
-        await events.save(storeId, { session, market }, all);
         return c.body(null, 204);
       } catch (error) {
         // The cache keeps a deleted key for some seconds.

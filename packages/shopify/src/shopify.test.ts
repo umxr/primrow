@@ -1,6 +1,12 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createCatalog, migrate, type StoreId } from "@primrow/core";
+import {
+  createCatalog,
+  createEvents,
+  migrate,
+  type StoreId,
+  UnknownStoreError,
+} from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -749,6 +755,50 @@ it("keeps the store of a merchant who comes back while the deletion waits", asyn
   expect(await storesOfShop()).toEqual([storeId]);
 });
 
+it("deletes the removed stores while events arrive, also when one of them stays locked", async () => {
+  const events = createEvents(pool, 200_000);
+  const save = (id: StoreId) =>
+    events.save(id, { session: randomUUID(), market: "uk" }, [
+      { id: randomUUID(), type: "cart", product: "1", quantity: 1 },
+    ]);
+  const ids: StoreId[] = [];
+  // The deletion starts with the store that waits for the longest time.
+  for (const days of [9, 8]) {
+    shop = `events-${days}-${shop}`;
+    await server.openApp(idToken(publicApp));
+    const [id] = await storesOfShop();
+    if (!id) throw new Error("The shop has no store");
+    await save(id);
+    ids.push(id);
+    await sendWebhook(publicApp, "app/uninstalled");
+    await passDays(days);
+  }
+  const [first, second] = ids as [StoreId, StoreId];
+  const deleteWhileLocked = async (work: () => Promise<unknown>) => {
+    const blocker = await pool.connect();
+    await blocker.query("begin");
+    await blocker.query("select from event where store_id = $1 for update", [first]);
+    const deletion = deleteRemoved();
+    await waitForLock();
+    await work();
+    await blocker.query("rollback");
+    blocker.release();
+    return deletion;
+  };
+
+  const log = await deleteWhileLocked(() => sleep(6000));
+  expect(log).toContain(`Store ${first} is busy`);
+  expect(log).toContain(`Store ${second} is deleted`);
+
+  let saved: Promise<unknown> | undefined;
+  const next = await deleteWhileLocked(async () => {
+    saved = save(first).catch((error) => error);
+    await waitForLock(2);
+  });
+  expect(next).toContain(`Store ${first} is deleted`);
+  expect(await saved).toBeInstanceOf(UnknownStoreError);
+});
+
 it("deletes all or nothing when the deletion stops in the middle, and continues later", async () => {
   await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
@@ -935,34 +985,140 @@ it("writes no data from a message of the database to the log", async () => {
   }
 });
 
-it.each([
-  { answer: "a refusal", failures: [403] },
-  { answer: "a refusal of the ID token", failures: [400] },
-  { answer: "no answer", failures: ["no answer", "no answer", "no answer"] },
-] satisfies {
-  answer: string;
-  failures: Failure[];
-}[])(
-  "keeps a store when the merchant changed to a different app and Shopify gives $answer",
-  async ({ failures }) => {
-    await server.openApp(idToken(publicApp));
-    const [storeId] = await storesOfShop();
-    await sendWebhook(publicApp, "app/uninstalled");
-    await passDays(1.98);
-    shopify.tokenFailures = [...failures];
-    await expect(server.openApp(idToken(customApp))).rejects.toThrow();
-    await sendWebhook(publicApp, "shop/redact", inHours(0.5));
-    expect(await storesOfShop()).toEqual([storeId]);
-    await passDays(30);
-    expect(await deleteRemoved()).toContain(`Store ${storeId} has no access to Shopify`);
-    expect(await storesOfShop()).toEqual([storeId]);
+const NO_ANSWER: Failure[] = ["no answer", "no answer", "no answer"];
+const openRefused = async (app: App, ...failures: Failure[]) => {
+  shopify.tokenFailures = failures;
+  await expect(server.openApp(idToken(app))).rejects.toThrow();
+};
+const appsOfShop = async () =>
+  (
+    await pool.query("select client_id from shopify_installation where shop = $1 order by 1", [
+      shop,
+    ])
+  ).rows.map((row) => row.client_id);
 
-    // Now the merchant also removes the second app.
-    await sendWebhook(customApp, "app/uninstalled");
-    await deleteAfter(7);
+it.each([400, 401, 403, 404])(
+  "does not count the opening of a new app that Shopify refuses with %i",
+  async (status) => {
+    await server.openApp(idToken(publicApp));
+    await openRefused(customApp, status);
+    expect(await appsOfShop(), "while the first app is installed").toEqual(["public-app"]);
+    await sendWebhook(publicApp, "app/uninstalled");
+    await deleteAfter(6.9);
+    await openRefused(customApp, status);
+    expect(await storesOfShop()).toHaveLength(1);
+    await deleteAfter(0.1);
     expect(await storesOfShop()).toEqual([]);
   },
 );
+
+it("keeps the opening of an app that Shopify confirmed before, also after a refusal", async () => {
+  await server.openApp(idToken(publicApp));
+  await server.openApp(idToken(customApp));
+  await sendWebhook(publicApp, "app/uninstalled");
+  await sendWebhook(customApp, "app/uninstalled");
+  await openRefused(customApp, 403);
+  expect(await appsOfShop()).toEqual(["custom-app", "public-app"]);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
+it("gives 14 days in place of 7 when Shopify gives no answer for a new app", {
+  timeout: 20_000, // The pauses between the tries need some seconds.
+}, async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await passDays(6.9);
+  await openRefused(customApp, ...NO_ANSWER);
+  expect(await deleteAfter(7)).toContain(`Store ${storeId} has no app now`);
+  expect(await storesOfShop(), "7 days after the opening").toEqual([storeId]);
+
+  // Neither a later opening nor a message about the new app moves this time.
+  await openRefused(customApp, ...NO_ANSWER);
+  await sendWebhook(customApp, "app/uninstalled");
+  await openRefused(customApp, ...NO_ANSWER);
+  await deleteAfter(0.05);
+  expect(await storesOfShop()).toEqual([storeId]);
+  expect(await deleteAfter(0.1)).toContain(`Store ${storeId} is deleted, 14 days after`);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("keeps the store when Shopify confirms the new app later", { timeout: 20_000 }, async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await openRefused(customApp, ...NO_ANSWER);
+  await passDays(13);
+  await server.openApp(idToken(customApp));
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+
+  // The app only loses its access now, so the operator must decide.
+  shopify.uninstall();
+  const installation = { clientId: customApp.clientId, shop };
+  await expect(server.graphql(installation, "{ shop { id } }")).rejects.toThrow(NoAccessError);
+  expect(await deleteAfter(30)).toContain(`Store ${storeId} has no access to Shopify`);
+  await sendWebhook(customApp, "app/uninstalled");
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await deleteAfter(0.1);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("lets the last of two openings at the same time decide about a new app", {
+  timeout: 20_000,
+}, async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  const openTwo = async (...failures: Failure[]) => {
+    shopify.tokenFailures = failures;
+    // PostgreSQL gives the lock in the sequence of the requests. So both openings are saved before
+    // Shopify gets the request of the first one.
+    const blocker = await pool.connect();
+    await blocker.query("begin");
+    await blocker.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [shop]);
+    const first = server.openApp(idToken(customApp)).catch((error) => error);
+    await waitForLock();
+    const second = otherServer.openApp(idToken(customApp)).catch((error) => error);
+    await waitForLock(2);
+    await blocker.query("rollback");
+    blocker.release();
+    return Promise.all([first, second]);
+  };
+  await openTwo(403, 403);
+  expect(await appsOfShop(), "two refusals").toEqual(["public-app"]);
+
+  await openTwo(403, ...NO_ANSWER);
+  await deleteAfter(8);
+  expect(await storesOfShop(), "a refusal and no answer").toEqual([storeId]);
+
+  const [, opened] = await openTwo(403);
+  expect(opened).toEqual({ clientId: customApp.clientId, shop });
+  await deleteAfter(30);
+  expect(await storesOfShop(), "a refusal and a confirmation").toEqual([storeId]);
+});
+
+it("keeps the store for some days when the server stops before Shopify confirms a new app", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await passDays(7);
+  const { asked, answer } = holdShopify();
+  const opening = server.openApp(idToken(customApp)).catch((error) => error);
+  await asked;
+  await pool.query(
+    "select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted",
+  );
+  await deleteRemoved();
+  answer();
+  expect(await opening).toBeInstanceOf(Error);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await deleteAfter(0.1);
+  expect(await storesOfShop()).toEqual([]);
+});
 
 it("keeps the store of a merchant who comes back when the server stops during the opening", async () => {
   await server.openApp(idToken(publicApp));

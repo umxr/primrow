@@ -27,10 +27,11 @@ import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
 import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
-import { describeWait, findShopsWithoutAccess, lockShop } from "./removal.ts";
+import { describeWait, findShopsWithoutAccess, IS_UNCONFIRMED, lockShop } from "./removal.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
+  InvalidIdTokenError,
   type ShopDomain,
   verifyIdToken,
   verifyWebhook,
@@ -366,25 +367,26 @@ export function createShopify({
 
     // The clock of Shopify can be some seconds ahead, and its webhooks have the time of that clock.
     const now = () => new Date(Math.max(Date.now(), issuedAt.getTime()));
-    // The ID token proves that the app is installed. This has its own transaction, so that the proof
-    // stays when Shopify gives no tokens or the server stops. An app without a row gets one, because
-    // the merchant can change from one of our apps to a different one.
+    const openedAt = now();
+    // This has its own transaction, so that the opening stays when Shopify gives no tokens or the server
+    // stops. An app without a row gets one, because the merchant can change from one of our apps to a
+    // different one. Only Shopify can confirm such an app, and until then its row counts less.
     await withShopLock(shop, (client) =>
       client.query(
         `insert into shopify_installation
            (shop, client_id, scopes, scopes_at, confirmed_at, opened_at)
-         select domain, $2, '{}', $3, $3, $3 from shopify_shop where domain = $1
+         select domain, $2, '{}', $3, '-infinity', $3 from shopify_shop where domain = $1
          on conflict (shop, client_id) do update set
            opened_at = greatest(shopify_installation.opened_at, excluded.opened_at),
            removed_at = null`,
-        [shop, installation.clientId, now()],
+        [shop, installation.clientId, openedAt],
       ),
     );
 
-    await withShopLock(shop, async (client) => {
+    const refusal = await withShopLock(shop, async (client) => {
       // A different request can complete the work while this one waits.
       const stored = await readAccess(client, installation);
-      if (isCurrent(stored)) return;
+      if (isCurrent(stored)) return undefined;
       const requestedAt = new Date();
       const confirmedAt = now();
       let grant: Grant;
@@ -393,15 +395,28 @@ export function createShopify({
       } catch (error) {
         // The merchant can continue to work while Shopify has a problem.
         const isTransient = error instanceof ShopifyError && error.isTransient;
-        if (isTransient && isUsable(installation, stored)) return;
-        throw error;
+        if (isTransient && isUsable(installation, stored)) return undefined;
+        const isRefusal =
+          error instanceof InvalidIdTokenError ||
+          (error instanceof ShopifyError && error.isRefusal);
+        if (!isRefusal) throw error;
+        // A later opening waits for its own answer, so its row stays.
+        await client.query(
+          `delete from shopify_installation
+           where shop = $1 and client_id = $2 and opened_at <= $3 and ${IS_UNCONFIRMED}`,
+          [shop, installation.clientId, openedAt],
+        );
+        // An error from here would take the deletion back.
+        return error;
       }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
       await saveGrant(client, installation, grant, requestedAt, confirmedAt);
       const isNewInstallation = !stored;
       if (isNewInstallation) await queueImport(client, installation);
+      return undefined;
     });
+    if (refusal) throw refusal;
     return installation;
   }
 
