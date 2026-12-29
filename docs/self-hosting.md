@@ -301,7 +301,7 @@ When a store has more real events on one day, increase the number for each store
 MAX_EVENTS_PER_DAY=500000
 ```
 
-1000 is the smallest possible number. The reports then also keep more lines, and need more space.
+1000 is the smallest possible number. With a larger number, the reports also keep [more lines](reports.md#see-what-the-shoppers-search), and need more space. With a smaller number, they keep fewer lines: at the next start, the server removes the least used texts of a store above the new maximum, and they do not come back. The totals stay.
 
 One address can use only a part of the number. For this, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). With a number that is too low, many shoppers share one part, and the reports miss the events above it without a sign. Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
 

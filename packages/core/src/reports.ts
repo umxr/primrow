@@ -280,14 +280,15 @@ const FULL_RECENT_DAYS = `
 /**
  * The texts of the store $1 between the days $2 and $3, from the line above the limit $4. A program can
  * make many thousands of lines for one text, one for each currency. Such a text must not push out all
- * others, so it goes first. One part has $5 lines.
+ * others, so it goes first when it has more than half of the limit. A popular text also has many lines,
+ * one for each day and market, but much fewer than that. One part has $5 lines.
  */
 const LIST_LITTLE_USED = `
   insert into old_text
   select div(total - until, $5), text
   from (
     select text, sum(lines) over () as total,
-           sum(lines) over (order by lines > $4 / 10, uses desc, text collate "C") as until
+           sum(lines) over (order by lines > $4 / 2, uses desc, text collate "C") as until
     from (
       select text, count(*) as lines, sum(uses) as uses
       from (${linesBetween("$2", "$3")}) line group by 1
@@ -318,6 +319,7 @@ const MOVE = `
   insert into search_revenue as old (store_id, day, market_id, text, currency, amount)
   select store_id, day, market_id, '', currency, sum(amount)
   from gone join search_revenue using (store_id, day, market_id, text)
+  where search_revenue.store_id = $1 and search_revenue.day between $2 and $3
   group by 1, 2, 3, 5
   on conflict (store_id, day, market_id, text, currency)
     do update set amount = old.amount + excluded.amount`;
@@ -356,8 +358,11 @@ function createCleaning(
       client.release(!isGood);
     }
   }
+  /** Without the setting for the joins, PostgreSQL can compare each line with each text. See COUNT. */
   const begin = (client: PoolClient) =>
-    client.query(`begin; set local statement_timeout = '${MAX_CLEANING_TIME}'`);
+    client.query(
+      `begin; set local statement_timeout = '${MAX_CLEANING_TIME}'; set local enable_nestloop = off`,
+    );
 
   /** Tells if all parts are done. */
   const move = ({ storeId, period }: OldTexts, until: number) =>
