@@ -503,7 +503,12 @@ it("forgets a rare text after its events are away, but keeps its numbers", async
 
 it("counts texts in all scripts as fast as English ones", async () => {
   // This also waits for the markets of the store.
-  await visit(0, [{ search: "english", as: "a", total: 1 }], { store: other });
+  const words = ["zebra", "english", "ärmel"];
+  await visit(
+    0,
+    words.map((search) => ({ search, as: search, total: 1 })),
+    { store: other },
+  );
   const session = randomUUID();
   for (let first = 0; first < 300; first += 10) {
     const events = Array.from({ length: 10 }, (_, at) => {
@@ -525,5 +530,8 @@ it("counts texts in all scripts as fast as English ones", async () => {
   const today = { from: dayBefore(0), limit: "1000" };
   const isCounted = async () => (await read(today, other)).total.clicked;
   await expect.poll(isCounted, { timeout: 10_000 }).toBe(300);
-  expect((await read(today, other)).texts).toHaveLength(301);
+  const texts = (await read(today, other)).texts.map(({ text }) => text);
+  expect(texts).toHaveLength(303);
+  // A person reads this list, so equal numbers have the order of a dictionary.
+  expect(texts.filter((text) => words.includes(text))).toEqual(["ärmel", "english", "zebra"]);
 }, 40_000);
