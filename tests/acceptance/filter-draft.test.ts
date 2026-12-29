@@ -222,6 +222,13 @@ it("accepts the largest rules and the largest filters together", async () => {
   const { version, published: _, ...read } = await draft();
   expect(await statusOf(JSON.stringify({ ...read, basedOn: version }))).toEqual([200, undefined]);
 
+  // A program can write spaces into the filters. The rules do not become larger with them.
+  const spaces = " ".repeat(150_000);
+  const formatted = JSON.stringify({ rules, filters: [] }).replace(/\[\]}$/, `[${spaces}]}`);
+  expect(formatted.length).toBeGreaterThan(1_100_000);
+  expect(await statusOf(formatted)).toEqual([200, undefined]);
+  expect((await statusOf(JSON.stringify({ rules, filters })))[0]).toBe(200);
+
   // Without this limit, the server would keep the filters, and the page could not send all of it.
   const tooLarge = JSON.stringify({ rules }).padEnd(1_000_001);
   expect((await statusOf(tooLarge))[0], "only rules").toBe(413);
@@ -231,6 +238,11 @@ it("accepts the largest rules and the largest filters together", async () => {
   const largeFilters = [{ name: COLOR, groups: [{ ...BLUE, labels }] }];
   const refused = await statusOf(JSON.stringify({ rules: [], filters: largeFilters }));
   expect(refused).toEqual([400, expect.stringMatching(/^filters: .*200 kB/)]);
+  // Each of these characters has three bytes.
+  const chinese = values.map((_, index) => String(index).padStart(140, "蓝"));
+  const inBytes = [{ name: COLOR, groups: [{ value: "Blue", values: chinese }] }];
+  expect(JSON.stringify(inBytes).length).toBeLessThan(100_000);
+  expect(await statusOf(JSON.stringify({ rules: [], filters: inBytes }))).toEqual(refused);
   expect((await draft()).filters).toEqual(filters);
 });
 

@@ -546,7 +546,8 @@ it("tells the limits in clear words", async () => {
 
 it("puts the focus near an entry that goes away, and a held key removes only one", async () => {
   const shop = await newShop();
-  const green = { value: "Green", values: ["Olive", "Mint", "Lime"] };
+  const labels = { fr: "Vert", de: "Grün" };
+  const green = { value: "Green", labels, values: ["Olive", "Mint", "Lime"] };
   await shop.save({ name: "vendor" }, { name: COLOR, groups: [green] }, { name: "price" });
   await open(shop);
   const waitForFocus = (expected: string) =>
@@ -569,13 +570,26 @@ it("puts the focus near an entry that goes away, and a held key removes only one
   await holdEnter();
   await button("Remove Olive from Green").waitFor({ state: "detached" });
   await waitForFocus("value");
-  expect(await group("Green").getByRole("listitem").count()).toBe(2);
+  expect(await group("Green").getByRole("listitem").count()).toBe(4);
+  await button("Remove fr: Vert from Green").focus();
+  await holdEnter();
+  await button("Remove fr: Vert from Green").waitFor({ state: "detached" });
+  await waitForFocus("locale");
+  expect(await group("Green").getByRole("listitem").count()).toBe(3);
   await button("Remove the group Green").focus();
   await holdEnter();
   await waitForFocus("Groups of Color");
   await button("Remove Vendor").focus();
   await holdEnter();
   await waitForNames("Color", "Price");
+  await waitForFocus("Filters");
+  // The form goes away with the last filter that a person can add.
+  await button("Add the filter").focus();
+  while (await another().isVisible()) {
+    const before = (await names()).length;
+    await page.keyboard.press("Enter");
+    await vi.waitFor(async () => expect(await names()).toHaveLength(before + 1), WAIT);
+  }
   await waitForFocus("Filters");
 });
 
