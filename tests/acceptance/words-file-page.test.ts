@@ -377,6 +377,12 @@ it.each<[string, string | Buffer, RegExp]>([
     /1,000/,
   ],
   ["is very large", `Search texts,Also finds\n${"x".repeat(1_100_000)}`, /too large/],
+  [
+    // The request has more characters than the file.
+    "is smaller than 1 MB, but has very many rows",
+    `Search texts,Also finds\n${"sofa,couch\n".repeat(30_000)}`,
+    /1 MB.*1,000 entries/,
+  ],
 ])("explains why it cannot use a file that %s", async (_, content, reason) => {
   unchanged ??= newShop();
   const shop = await unchanged;
