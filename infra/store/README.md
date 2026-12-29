@@ -87,7 +87,7 @@ sudo /opt/primrow/scripts/server.sh update
 
 **Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
 
-1. Update the server as above, and use `terragrunt apply`. It shows the `alerts_topic`. The alert `does-not-check-stores` can come one time, until you complete step 2.
+1. Update the server as above, and use `terragrunt apply`. It shows the `alerts_topic`. The alert `does-not-check-stores` comes until you complete step 2.
 2. On the server, write the settings and the regular check:
 
    ```sh
@@ -95,19 +95,25 @@ sudo /opt/primrow/scripts/server.sh update
    echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' | sudo tee -a /etc/cron.d/primrow
    ```
 
+   Without news, no email shows that the topic is correct. With a wrong topic, the alert `does-not-check-stores` comes after the first news, and the news stays on the server until you correct the topic.
+
 ## When you get an alert
 
-| Alert                    | Cause                                                      | First step                                                                                                         |
-| ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `news about your stores` | A store has a problem, or is good again                    | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
-| `does-not-check-stores`  | Nobody examined the stores for 15 minutes                  | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                       |
-| `does-not-answer`        | Primrow did not answer for 5 minutes                       | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
-| `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
-| The cost                 | The account costs too much in this month                   | The page **Billing and Cost Management** in the AWS console                                                        |
+| Alert                    | Cause                                                                            | First step                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `news about your stores` | A store has a problem, or is good again                                          | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
+| `does-not-check-stores`  | In 15 minutes, 2 of 3 checks of the stores failed, or their email did not go out | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                       |
+| `does-not-answer`        | Primrow did not answer for 5 minutes                                             | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
+| `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free                       | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
+| The cost                 | The account costs too much in this month                                         | The page **Billing and Cost Management** in the AWS console                                                        |
 
 You get an email again when a problem ends. Only the cost has none.
 
 The server examines the stores every 5 minutes. It sends the email about a store at the second check with the same problem, so you get it 5 to 10 minutes after the problem starts. [The guide](../../docs/self-hosting.md#see-which-store-has-a-problem) tells what a problem is. One email can have many stores, and the same problem gives no second email. The email has the ID of the store and not its name, because it goes through AWS.
+
+When AWS refuses an email, the server keeps the news and sends it again with each check. Until then, it sends no signal, so you get `does-not-check-stores`. An email can then come two times, but no news gets lost.
+
+An update stops the server while it copies and changes the database. In our test with little data, this needs 2 seconds. One check that fails gives no alert. When the stop is longer than 5 minutes, because the database is large, `does-not-answer` and `does-not-check-stores` can come. Both end after the update.
 
 ## Go back to a copy
 
