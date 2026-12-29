@@ -145,7 +145,7 @@ The disk needs space for the database three more times: one for the copy, one fo
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:
   - `scripts/server.sh back` brings back the old version and its data from before the update. It saves the present data first.
   - `scripts/server.sh keep` keeps the present version and the present data.
-- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then go back to the copy that the update made. The changes since the update get lost. `git reflog` shows the IDs, and the name of a copy has its time.
+- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then [go back to the copy](#6-save-your-data) from before the update that you do not want. It is not the newest copy, because each `update` makes one. The changes since that update get lost. `git reflog` shows the IDs, and the name of a copy has its time.
 - **Is the disk almost full?** `docker image prune` removes the images of old versions.
 
 ## Watch it
@@ -209,12 +209,12 @@ A number that is too low makes all shoppers one client with a small limit. The s
 
 First make the shop good again, then look for the cause. Wrong prices are wrong products too.
 
-| What shoppers see                          | What to do                                                                                            | Who          |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ------------ |
-| Wrong products after a change of the rules | [Bring the last good version back](app.md#history)                                                    | The merchant |
-| Wrong products in only one shop            | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
-| Wrong products in all shops                | [Stop the server](#stop-primrow-for-all-shops)                                                        | You          |
-| The products of Shopify                    | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
+| What shoppers see                                   | What to do                                                                                            | Who          |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------ |
+| Wrong products after a change of the rules          | [Bring the last good version back](app.md#history)                                                    | The merchant |
+| Wrong products in only one shop                     | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
+| Wrong products, or a very slow search, in all shops | [Stop the server](#stop-primrow-for-all-shops)                                                        | You          |
+| The products of Shopify                             | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
 
 You cannot change the theme of a merchant, so agree with each merchant before the start who does it, and how you reach this person.
 
@@ -236,15 +236,21 @@ docker compose stop server
 
 Correct the fault, then start the server. The command depends on the correction:
 
-| What you changed                                   | How to start                                                                                              |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Nothing                                            | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env` |
-| The settings in `.env`                             | `docker compose up --detach --wait`                                                                       |
-| The version, or [an older copy](#6-save-your-data) | `scripts/server.sh update` or `restore`. They start the server themselves                                 |
+| What you changed or want                                | How to start                                                                                                                                                                                                              |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing                                                 | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env`                                                                                                                 |
+| The settings in `.env`                                  | `docker compose up --detach --wait`                                                                                                                                                                                       |
+| You want a newer version, which has the correction      | `scripts/server.sh update`                                                                                                                                                                                                |
+| You want the version before the last update             | `scripts/server.sh update <ID>`, and then `scripts/server.sh restore <file>` with the copy from before the bad update. The changes since that update get lost. [Update](#update) tells where you find the ID and the copy |
+| You want [an older copy](#6-save-your-data) of the data | `scripts/server.sh restore <file>`                                                                                                                                                                                        |
+
+`update` and `restore` start the server themselves. After an update that caused the fault, `update` without an ID builds the same version again.
 
 **All shops show Primrow again as soon as the server answers.** Look at one shop immediately. If the products are still wrong, stop the server again.
 
 The server then compares the catalog with Shopify, and gets the changes from the time of the stop. A large catalog needs more time. After a stop of some hours, a product that a merchant deleted can stay in the search until the import of the next day.
+
+Then [tell each merchant](#when-a-shop-has-a-fault) what occurred.
 
 ## What this guide does not give you
 
