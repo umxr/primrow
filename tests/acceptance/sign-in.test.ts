@@ -342,16 +342,21 @@ describe("a session", () => {
     const cookie = await signIn(olive);
     const store = (await readSession(cookie)).stores[0]?.id as string;
     const wrong = () => `__Host-primrow_session=${randomBytes(32).toString("base64url")}`;
-    const attack = (path: string, count: number) =>
-      Promise.all(Array.from({ length: count }, () => send(path, { cookie: wrong(), store })));
+    const attack = (path: string, count: number, method = "GET") =>
+      Promise.all(
+        Array.from({ length: count }, () => send(path, { method, cookie: wrong(), store })),
+      );
 
     const answers = await attack("/v1/filters", 300);
     const refused = answers.filter(({ status }) => status === 429);
     expect(answers.filter(({ status }) => status === 401).length).toBeLessThan(150);
     expect(refused.length).toBeGreaterThan(150);
     expect(Number(refused[0]?.headers.get("retry-after"))).toBeGreaterThan(0);
-    // The page of the sign-in reads the same table.
-    expect((await attack("/auth/session", 20)).map(({ status }) => status)).toContain(429);
+    // The page of the sign-in uses the same table.
+    for (const method of ["GET", "DELETE"]) {
+      const statuses = (await attack("/auth/session", 30, method)).map(({ status }) => status);
+      expect(statuses, method).toContain(429);
+    }
 
     const attacks = [];
     for (let count = 0; count < 10; count++) {
@@ -361,6 +366,9 @@ describe("a session", () => {
     const newCookie = await signIn(eda);
     attacks.push(attack("/v1/filters", 30));
     expect((await send("/v1/filters", { cookie: newCookie, store })).status, "new").toBe(200);
+    const signOut = await send("/auth/session", { method: "DELETE", cookie: newCookie });
+    expect(signOut.status).toBe(204);
+    expect((await send("/v1/filters", { cookie: newCookie, store })).status, "ended").toBe(401);
     await Promise.all(attacks);
     client++;
     expect((await attack("/v1/filters", 1))[0]?.status, "a different address").toBe(401);
