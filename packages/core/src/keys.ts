@@ -45,6 +45,8 @@ export interface Keys {
   findOwner(key: string): Promise<KeyOwner | undefined>;
   /** Remembers the first time only. Changes nothing for a key that does not exist. */
   markLive(id: string): Promise<void>;
+  /** Tells if a key of the store has the mark. */
+  hasLive(storeId: StoreId): Promise<boolean>;
 }
 
 export const MAX_KEYS = 50;
@@ -131,6 +133,14 @@ export function createKeys(pool: Pool): Keys {
          where id = (select id from api_key where id = $1 and live_at is null for update skip locked)`,
         [id],
       );
+    },
+
+    async hasLive(storeId) {
+      const { rowCount } = await pool.query(
+        "select from api_key where store_id = $1 and live_at is not null limit 1",
+        [storeId],
+      );
+      return rowCount === 1;
     },
   };
 }
