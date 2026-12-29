@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import {
@@ -214,14 +215,21 @@ const MAX_STOP_MS = 5000;
 async function stop() {
   if (stopping.signal.aborted) return;
   stopping.abort();
+  // Else a client that sends its next request immediately, such as a proxy, keeps its connection until
+  // the end, and the server then cuts its requests.
+  server.prependListener("request", (_: unknown, response: ServerResponse) => {
+    response.setHeader("connection", "close");
+  });
   // An import can wait for a long statement, and the indexer for the search engine. The next server
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
+  // The other parts must stop also when this fails.
+  const saveUse = () =>
+    usage.save().catch(() => log("The server did not save the number of the last searches"));
   await Promise.all([
-    new Promise((resolve) => server.close(resolve)).then(() =>
-      // The other parts must stop also when this fails.
-      usage.save().catch(() => log("The server lost the number of the last searches")),
-    ),
+    // One client can hold its connection until the end, so the first save does not wait for it.
+    saveUse(),
+    new Promise((resolve) => server.close(resolve)).then(saveUse),
     shopifyJobs,
     indexer,
     webhookJobs,

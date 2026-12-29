@@ -1,3 +1,4 @@
+import { connect, createServer, type Socket } from "node:net";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -22,6 +23,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 const newStore = () => createCatalog(pool).createStore({ defaultLocale: "en" });
@@ -47,6 +49,7 @@ it("adds the counts of all servers, and saves each one only one time", async () 
 });
 
 it("counts a search for the month in UTC in which it occurred", async () => {
+  vi.stubEnv("TZ", "America/New_York");
   const usage = createUsage(pool);
   setTime("2026-12-31T23:59:59.999Z");
   usage.count(store, "searches");
@@ -116,6 +119,79 @@ it("keeps the count while it gets no connection", async () => {
   await usage.save();
   await small.end();
   expect((await searchesOf()).map(([, searches]) => searches)).toEqual([1]);
+});
+
+it("keeps the count when the database refuses the statement", async () => {
+  const usage = createUsage(pool);
+  usage.count(store, "searches");
+  await pool.query("alter table store_usage rename to store_usage_away");
+  try {
+    await expect(usage.save()).rejects.toThrow("store_usage");
+  } finally {
+    await pool.query("alter table store_usage_away rename to store_usage");
+  }
+  usage.count(store, "searches");
+  await usage.save();
+  expect((await searchesOf()).map(([, searches]) => searches)).toEqual([2]);
+});
+
+it("continues after a connection that ends during the save", async () => {
+  const { hostname, port } = new URL(database.url);
+  const sockets: Socket[] = [];
+  const proxy = createServer((client) => {
+    const server = connect(Number(port), hostname);
+    for (const [one, other] of [
+      [client, server],
+      [server, client],
+    ] as const) {
+      sockets.push(one);
+      one.on("error", () => {});
+      one.on("close", () => other.destroy());
+      one.pipe(other);
+    }
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const url = new URL(database.url);
+  url.hostname = "127.0.0.1";
+  url.port = String((proxy.address() as { port: number }).port);
+  const far = new Pool({ connectionString: url.href });
+  const usage = createUsage(far);
+  usage.count(store, "searches");
+  const client = await pool.connect();
+  try {
+    await client.query("begin; lock table store_usage in access exclusive mode");
+    const saving = expect(usage.save()).rejects.toThrow("Connection terminated");
+    await vi.waitFor(async () => {
+      const waiting = "select from pg_stat_activity where wait_event_type = 'Lock'";
+      expect((await pool.query(waiting)).rowCount).toBe(1);
+    });
+    for (const socket of sockets) socket.destroy();
+    // Without a listener for the error, the process of this test ends here.
+    await saving;
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
+  usage.count(store, "suggestions");
+  await usage.save();
+  expect((await createUsage(pool).read(store)).months).toMatchObject([{ suggestions: 1 }]);
+  await far.end();
+  proxy.close();
+});
+
+it("does not stop two servers that save the same stores in a different order", async () => {
+  const stores = await Promise.all(Array.from({ length: 200 }, newStore));
+  const servers = [createUsage(pool), createUsage(pool)];
+  for (let round = 0; round < 15; round++) {
+    for (const [index, usage] of servers.entries()) {
+      for (const id of index === 0 ? stores : stores.toReversed()) usage.count(id, "searches");
+    }
+    await Promise.all(servers.map((usage) => usage.save()));
+  }
+  // A store that the other server locks waits for the next save.
+  for (const usage of servers) await usage.save();
+  const { rows } = await pool.query("select distinct searches::int from store_usage");
+  expect(rows).toEqual([{ searches: 30 }]);
 });
 
 it("does not count two times when the answer of the database is lost", async () => {

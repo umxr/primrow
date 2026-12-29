@@ -2825,7 +2825,7 @@ export interface paths {
         };
         /**
          * Read how much the store uses Primrow
-         * @description Each correct answer for a shopper counts, also the next page of a list and a page with a filter. A preview, the draft of the rules and a refused request do not count. The numbers have all shoppers, and a new search is in them after some seconds.
+         * @description Each correct answer for a shopper counts, also the next page of a list and a page with a filter. A preview, the draft of the rules, a refused request and a request that the client cancels do not count. The numbers have all shoppers, and a new search is in them after some seconds.
          */
         get: {
             parameters: {
@@ -3795,7 +3795,7 @@ export interface components {
                 /** @description The answers with suggestions while a shopper writes */
                 suggestions: number;
             }[];
-            /** @description The products of the store now */
+            /** @description The products of the store now, also the ones that shoppers cannot see */
             products: number;
         };
         Synonym: {

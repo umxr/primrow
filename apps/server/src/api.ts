@@ -1080,9 +1080,17 @@ export function addApi(
     });
   }
 
-  /** The work of the merchant with the draft is no use by a shopper. */
-  function countUse({ storeId }: Caller, use: Use, rules: Wanted["rules"]) {
-    if (!rules) usage.count(storeId, use);
+  /**
+   * The work of the merchant with the draft is no use by a shopper. A theme cancels its request when
+   * the shopper continues to write.
+   */
+  function countUse(
+    { req, var: { caller } }: { req: { method: string; raw: Request }; var: { caller: Caller } },
+    use: Use,
+    rules: Wanted["rules"],
+  ) {
+    if (rules || req.method === "HEAD" || req.raw.signal.aborted) return;
+    usage.count(caller.storeId, use);
   }
 
   const answerPage = (
@@ -1094,7 +1102,7 @@ export function addApi(
     answer(c, c.var.caller, { rules, country, market }, async (visit) => {
       const { result } = await readPage(c.var, list, visit, { countGroups: true });
       if (live && result.total > 0) markLive(c.var.caller);
-      countUse(c.var.caller, use, rules);
+      countUse(c, use, rules);
       return { ...result, page };
     });
 
@@ -1213,7 +1221,7 @@ export function addApi(
         const rules = active?.forText(text, query.locale, at);
         const all = { ...query, market, text, rules, synonyms: active?.synonyms };
         const products = await engine.complete(c.var.caller.storeId, all, inTurn);
-        countUse(c.var.caller, "suggestions", query.rules);
+        countUse(c, "suggestions", query.rules);
         return { products };
       });
     },

@@ -4,7 +4,7 @@ const count = (description: string) => z.number().int().openapi({ description })
 
 export const StoreUsage = z
   .object({
-    products: count("The products of the store now"),
+    products: count("The products of the store now, also the ones that shoppers cannot see"),
     months: z
       .array(
         z.object({
@@ -21,4 +21,4 @@ export const StoreUsage = z
   .openapi("StoreUsage");
 
 export const USAGE_DESCRIPTION =
-  "Each correct answer for a shopper counts, also the next page of a list and a page with a filter. A preview, the draft of the rules and a refused request do not count. The numbers have all shoppers, and a new search is in them after some seconds.";
+  "Each correct answer for a shopper counts, also the next page of a list and a page with a filter. A preview, the draft of the rules, a refused request and a request that the client cancels do not count. The numbers have all shoppers, and a new search is in them after some seconds.";

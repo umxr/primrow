@@ -49,15 +49,15 @@ curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&on
 
 ## See how much your store uses Primrow
 
-**Use of your store** at the end of **Reports** shows, for each of the last 12 months, how many pages Primrow gave to your shoppers. It also shows the number of your products. A program can read the same numbers with a secret key:
+**Use of your store** at the end of **Reports** shows, for each of the last 12 months, how many pages Primrow gave to your shoppers. It also shows the number of your products, with the ones that shoppers cannot see, such as drafts. A program can read the same numbers with a secret key:
 
 ```sh
 curl "http://localhost:3000/v1/usage" -H "Authorization: Bearer sk_..."
 ```
 
 - **What counts:** each correct answer of `/v1/search` is in `searches`, of `/v1/collections/{id}/products` in `collections`, and of `/v1/autocomplete` in `suggestions`. The next page of a list, a page with a filter and a page without products count too.
-- **What does not count:** a preview, the draft of the rules, and a request that the server refuses.
-- **All shoppers** are in these numbers, also the ones who do not permit the analytics. So the numbers are higher than the searches of the report. Primrow keeps only the numbers, and nothing about a shopper.
+- **What does not count:** a preview, the draft of the rules, a request that the server refuses, and a request that the client cancels before the answer. A theme cancels its request for suggestions when the shopper continues to write.
+- **All shoppers** are in these numbers, also the ones who do not permit the analytics. So the numbers are usually higher than the searches of the report. Primrow keeps only the numbers, and nothing about a shopper.
 - **Programs:** all people can see the public key of your storefront, so a search by a program with this key counts too.
-- **Time:** a month is a month in UTC. The server saves the numbers every 10 seconds. When it stops without a warning, the searches of these seconds are missing. It never counts a search two times.
+- **Time:** a month is a month in UTC. The count starts when your server gets the first version with it, so the first month can have too few searches. The server saves the numbers every 10 seconds. When it stops without a warning, or loses the connection to its database during this, the searches of these seconds are missing. It never counts a search two times.
 - **No limit:** these numbers stop nothing. Primrow has no maximum number of searches or products.

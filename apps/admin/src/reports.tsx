@@ -222,7 +222,7 @@ function StoreUse({ callServer }: Pick<OrderTrackingProps, "callServer">) {
       {data && (
         <p>
           Your store has {numberOf(data.products)} {data.products === 1 ? "product" : "products"} in
-          Primrow.
+          Primrow. This number also has the products that shoppers cannot see, such as drafts.
         </p>
       )}
       {data?.months.length === 0 && <p>Primrow has not counted a search yet.</p>}
@@ -252,8 +252,8 @@ function StoreUse({ callServer }: Pick<OrderTrackingProps, "callServer">) {
       )}
       <p className="detail">
         This table has all shoppers, also the ones who do not permit the analytics. Each page that
-        Primrow gives counts, also the next page of a list or a page with a filter. The numbers are
-        thus higher than the searches of the report. A month is a month in UTC.
+        Primrow gives counts, also the next page of a list or a page with a filter. So these numbers
+        are not the searches of the report, and are usually higher. A month is a month in UTC.
       </p>
     </>
   );

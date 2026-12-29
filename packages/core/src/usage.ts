@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import { DatabaseError, type Pool } from "pg";
 import type { StoreId } from "./model.ts";
 
 /** What a shopper gets: a page of a search, a page of a collection, or suggestions for a text. */
@@ -17,8 +17,8 @@ export interface Usage {
   /** Counts only in the memory, so a search does not wait for the database. */
   count(storeId: StoreId, use: Use): void;
   /**
-   * Adds the counts to the ones of the other servers. A count can get lost when the server or the
-   * database stops, but it never counts two times, because a merchant must not pay for our fault.
+   * Adds the counts to the ones of the other servers. A count can get lost with the connection or the
+   * server, but it never counts two times, because a merchant must not pay for our fault.
    */
   save(): Promise<void>;
   read(storeId: StoreId): Promise<StoreUsage>;
@@ -53,6 +53,9 @@ const SAVE = `
   select id from store
   where id in (select store_id from new) and id not in (select id from locked)`;
 
+/** The database undid the statement. After a lost connection or a stop, nobody knows this. */
+const isRefused = (error: unknown) => error instanceof DatabaseError && error.severity === "ERROR";
+
 type Line = Counts & { store_id: StoreId; month: string };
 
 export function createUsage(pool: Pool): Usage {
@@ -75,19 +78,25 @@ export function createUsage(pool: Pool): Usage {
     async save() {
       if (lines.size === 0) return;
       const client = await pool.connect();
-      // After this, nobody knows if a failed statement saved the counts, so they do not come back.
+      // Without a listener, a lost connection stops the process. The statement also rejects.
+      const ignore = () => {};
+      client.on("error", ignore);
       const sent = lines;
       lines = new Map();
+      let isGood = false;
       try {
         const { rows } = await client.query<{ id: StoreId }>(SAVE, [
           JSON.stringify([...sent.values()]),
         ]);
         const skipped = new Set(rows.map(({ id }) => id));
         for (const line of sent.values()) if (skipped.has(line.store_id)) add(line);
-        client.release();
+        isGood = true;
       } catch (error) {
-        client.release(true);
+        if (isRefused(error)) for (const line of sent.values()) add(line);
         throw error;
+      } finally {
+        client.off("error", ignore);
+        client.release(!isGood);
       }
     },
     async read(storeId) {
