@@ -132,13 +132,13 @@ it("ends the sessions and the secret keys with the uninstall, but not the search
   expect((await search(secret, other)).status).toBe(200);
   const key = { type: "secret", name: "Held" };
   const held = [
-    await server.hold("/v1/filters", "PUT", { filters: [] }, { key: secret }),
+    await server.hold("/v1/rules/draft", "PUT", { rules: [] }, { key: secret }),
     await server.hold("/v1/keys", "POST", key, { headers: { ...session, origin: PUBLIC_URL } }),
   ];
 
   expect((await server.uninstall(domain)).status).toBe(200);
   for (const each of [server, other]) {
-    for (const path of ["/v1/keys", "/v1/rules/draft", "/v1/filters"]) {
+    for (const path of ["/v1/keys", "/v1/rules/draft"]) {
       await expectRemoved(await send(path, session, undefined, each), id, domain);
       await expectRemoved(await send(path, bearer(secret), undefined, each), id, domain);
     }

@@ -333,11 +333,12 @@ fieldset {
   margin: 0.5rem 0;
 }
 .values li {
-  padding: 0.1rem 0.2rem 0.1rem 0.6rem;
+  padding: 0.1rem 0.6rem;
   background: #ebebeb;
   border-radius: 0.5rem;
 }
 .values button {
+  margin-right: -0.4rem;
   min-width: 1.5rem;
   min-height: 1.5rem;
   padding: 0 0.4rem;

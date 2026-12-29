@@ -182,8 +182,8 @@ it("brings the same store back to the first state when it runs again", async () 
     });
   }
   await expect.poll(() => titlesOf("zebra"), IN_TIME).toHaveLength(2);
-  await send("PUT", "filters", { filters: [{ name: "vendor" }] });
   const { version } = await send("PUT", "rules/draft", {
+    filters: [{ name: "vendor" }],
     rules: [{ queries: ["snowboard"], hide: [{ products: ["all-mountain-snowboard"] }] }],
   });
   await send("POST", "rules/publish", { version });

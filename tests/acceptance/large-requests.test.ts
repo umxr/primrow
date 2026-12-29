@@ -240,7 +240,7 @@ it("gives a short answer to a body with many faults", async () => {
   const filters = [
     { name: "option.Color", groups: [{ value: "Blue", values: Array(90_000).fill(0) }] },
   ];
-  const refused = await shop.send("PUT", "filters", { filters });
+  const refused = await shop.send("PUT", "rules/draft", { rules: [], filters });
   expect(refused.status).toBe(400);
   const { error } = (await refused.json()) as { error: string };
   expect(error).toContain("filters.0.groups.0.values.0");

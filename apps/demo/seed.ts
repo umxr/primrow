@@ -5,7 +5,6 @@ import {
   createKeys,
   createMarkets,
   createRuleSets,
-  createStoreFilters,
   inTransaction,
   type KeyType,
   migrate,
@@ -58,10 +57,9 @@ async function writeContents(pool: pg.Pool, storeId: StoreId) {
   await store.saveProducts(products);
   await store.completeMarkets();
   await store.removeNotSavedSince(rows[0].now);
-  await createStoreFilters(pool).save(storeId, filters);
 
   const ruleSets = createRuleSets(pool);
-  const { version } = await ruleSets.saveDraft(storeId, published);
+  const { version } = await ruleSets.saveDraft(storeId, { ...published, filters });
   await ruleSets.publish(storeId, version);
 }
 

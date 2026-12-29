@@ -81,7 +81,7 @@ interface HistoryProps {
   onLost: (message: string) => void;
 }
 
-/** Here a person sees who changed the rules, and brings an old version back. */
+/** Here a person sees who changed the draft, and brings an old version back. */
 export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
   const [versions, setVersions] = useState<Version[]>();
   const [keys, setKeys] = useState<{ id: string; name: string }[]>();
@@ -179,8 +179,8 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
         History
       </h2>
       <p className="detail">
-        Each publication of the rules, the synonyms and the redirects. Each saved change uses a
-        number, but only a publication is in this list. The filters have no history.
+        Each publication of the rules, the synonyms, the redirects and the filters. Each saved
+        change uses a number, but only a publication is in this list.
       </p>
       {error && <p role="alert">{error}</p>}
       {!versions && !error && <p>Reading the history…</p>}

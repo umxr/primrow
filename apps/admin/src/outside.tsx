@@ -11,7 +11,6 @@ import {
   startSession,
 } from "./server.ts";
 import { Store } from "./store.tsx";
-import { mayLeave } from "./unsaved.ts";
 
 const LINK = "#sign-in=";
 /** The browser remembers the store that the person selected. */
@@ -88,7 +87,6 @@ function SignedIn({ session, onEnd }: { session: Session; onEnd: () => void }) {
             <select
               value={storeId}
               onChange={({ target }) => {
-                if (!mayLeave()) return;
                 localStorage.setItem(SELECTED_STORE, target.value);
                 setSelected(target.value);
               }}
@@ -109,7 +107,7 @@ function SignedIn({ session, onEnd }: { session: Session; onEnd: () => void }) {
         <button
           type="button"
           onClick={() => {
-            if (mayLeave()) endSession().then(onEnd, (error: Error) => setError(error.message));
+            endSession().then(onEnd, (error: Error) => setError(error.message));
           }}
         >
           Sign out
@@ -154,7 +152,7 @@ export function OutsideShopify() {
     const read = () => {
       const token = takeToken();
       // The person can also use the link in a different tab, and then go on here.
-      if (token && mayLeave()) setToken(token);
+      if (token) setToken(token);
       const problem = takeProblem();
       if (problem) setError(problem);
     };

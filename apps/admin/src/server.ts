@@ -1,5 +1,3 @@
-import { hasUnsavedWork } from "./unsaved.ts";
-
 /** App Bridge. The server adds it only when the page opens in the Shopify admin. */
 export interface AppBridge {
   idToken(): Promise<string>;
@@ -36,7 +34,7 @@ export const withoutPlace = (text: string) =>
  */
 export function textOfFailedSave(error: unknown): string {
   if (isTooLarge(error)) {
-    return "Your change is not saved, because the draft is then too large. All rules, synonyms and redirects together can have 1 MB.";
+    return "Your change is not saved, because the draft is then too large. All rules, synonyms and redirects together can have 1 MB, and the filters 200 kB.";
   }
   const text = withoutPlace((error as Error).message);
   // An answer that the page cannot read has the status of a success.
@@ -86,19 +84,12 @@ export const callFromShopify =
     return read(response);
   };
 
-const SESSION_ENDED =
-  "Your session ended. Open Primrow in a different tab and sign in. Then do your last action here again. The filters that you did not save are still on this page.";
-
 /** The browser adds the cookie of the session. */
 export const callFromSession =
   (storeId: string, onNoAccess: () => void): CallServer =>
   async (method, path, data) => {
     const response = await ask(path, request(method, data, { "primrow-store": storeId }));
-    if (response.status === 401) {
-      // The page for the sign-in would remove the work.
-      if (hasUnsavedWork()) throw new ServerError(SESSION_ENDED, 401);
-      onNoAccess();
-    }
+    if (response.status === 401) onNoAccess();
     return read(response);
   };
 

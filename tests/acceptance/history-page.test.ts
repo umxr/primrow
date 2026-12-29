@@ -195,6 +195,52 @@ it("tells what each version changed", async () => {
   ]);
 });
 
+it("tells what each version changed in the filters, and brings the old ones back", async () => {
+  const shop = await newShop();
+  const color = (...groups: object[]) => ({ name: "option.Color", groups });
+  const blue = { value: "Blue", labels: { fr: "Bleu" }, values: ["Navy", "Sky"] };
+  const red = { value: "Red", values: ["Ruby"] };
+  const green = { value: "Green", values: ["Mint"] };
+  const versions = [
+    [{ name: "vendor" }, color(blue, red)],
+    [
+      color({ ...blue, labels: { fr: "Bleue" }, values: ["Navy", "Teal"] }, green),
+      { name: "price" },
+    ],
+    [
+      { name: "price" },
+      color(green, { ...blue, labels: { fr: "Bleue" }, values: ["Navy", "Teal"] }),
+    ],
+    [],
+  ];
+  for (const filters of versions) await shop.publish([], { filters });
+  // A program that knows only rules changes no filter.
+  await shop.publish([]);
+  await open(shop);
+  await waitForVersions(5, 4, 3, 2, 1);
+  expect(await changesOf(5)).toEqual(["The same rules as the version before it."]);
+  expect(await changesOf(4)).toEqual(["Filter removed: Price", "Filter removed: Color"]);
+  expect(await changesOf(3)).toEqual([
+    "Filter Color: The groups have a different order.",
+    "The filters have a different order.",
+  ]);
+  expect(await changesOf(2)).toEqual([
+    "Filter added: Price",
+    "Filter removed: Vendor",
+    "Filter Color: Group added: Green (Mint). Group removed: Red. The group “Blue” now has: Teal. The group “Blue” no longer has: Sky. The group “Blue” has other names in other languages.",
+  ]);
+  expect(await changesOf(1)).toEqual([
+    "Filter added: Vendor",
+    "Filter added: Color",
+    "Filter Color: Group added: Blue (Navy, Sky). Group added: Red (Ruby).",
+  ]);
+
+  await button("Bring version 1 back").click();
+  await button("Confirm: bring version 1 back").click();
+  await waitForVersions(6, 5, 4, 3, 2, 1);
+  expect(await shop.draft()).toMatchObject({ published: true, filters: versions[0] });
+});
+
 it("tells the titles of more collections than one answer of the server has", async () => {
   const ids = Array.from({ length: 101 }, (_, place) => place + 1);
   const shop = await newShop(

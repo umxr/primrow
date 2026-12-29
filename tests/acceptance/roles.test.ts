@@ -159,7 +159,6 @@ describe("the permitted actions", () => {
   const PLACE = "market=1&locale=en";
   /** Each action, and the roles that can do it. */
   const ACTIONS: [method: string, path: string, body: unknown, roles: Role[]][] = [
-    ["GET", "/v1/filters", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/filters/available", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/draft", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/rules/versions", undefined, ["owner", "editor", "viewer"]],
@@ -187,7 +186,6 @@ describe("the permitted actions", () => {
     ["DELETE", "/v1/order-tracking", undefined, ["owner", "editor"]],
     ["GET", "/v1/keys", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/people", undefined, ["owner", "editor", "viewer"]],
-    ["PUT", "/v1/filters", { filters: [] }, ["owner", "editor"]],
     ["PUT", "/v1/rules/draft", RULES, ["owner", "editor"]],
     ["POST", "/v1/rules/publish", { version: 0 }, ["owner", "editor"]],
     ["POST", "/v1/rules/versions/1/restore", {}, ["owner", "editor"]],
@@ -271,7 +269,7 @@ it("refuses a very large body on each endpoint that a person can use", async () 
 describe("a change of a role", () => {
   it("operates immediately, in both directions", async () => {
     const { send, setRole } = await shopWithRoles();
-    const save = async () => (await send(VIC, "PUT", "/v1/filters", { filters: [] })).status;
+    const save = async () => (await send(VIC, "PUT", "/v1/rules/draft", { rules: [] })).status;
     expect(await save()).toBe(403);
     expect((await setRole(OWNER, "Vic", "editor")).status).toBe(200);
     expect(await save()).toBe(200);
@@ -280,8 +278,7 @@ describe("a change of a role", () => {
   });
 
   it.each([
-    ["PUT", "/v1/filters", { filters: [{ name: "vendor" }] }],
-    ["PUT", "/v1/rules/draft", { rules: [] }],
+    ["PUT", "/v1/rules/draft", { rules: [], filters: [{ name: "vendor" }] }],
     ["POST", "/v1/rules/publish", { version: 1 }],
   ])("also stops a request that the person started before: %s %s", async (method, path, body) => {
     const { domain, send, setRole } = await shopWithRoles();
@@ -357,7 +354,7 @@ it("stops a request that a server started before the owner deleted its key", asy
   expect(await open(OWNER)).toBe(200);
   const made = await send(OWNER, "POST", "/v1/keys", { type: "secret", name: "Test" });
   const { id, key } = (await made.json()) as { id: string; key: string };
-  const late = await server.hold("/v1/filters", "PUT", { filters: [] }, { key });
+  const late = await server.hold("/v1/rules/draft", "PUT", { rules: [] }, { key });
   expect((await send(OWNER, "DELETE", `/v1/keys/${id}`)).status).toBe(204);
   expect(await late()).toBe(401);
 });

@@ -10,7 +10,6 @@ import {
   createReports,
   createRuleSets,
   createSignIn,
-  createStoreFilters,
   createUsage,
   createVault,
   createWebhooks,
@@ -38,7 +37,7 @@ const config = loadConfig(process.env);
 
 const connect = (options?: PoolConfig) => connectDatabase(config.DATABASE_URL, options);
 const database = connect();
-// A search checks its key, its filters and its rules here. Without an answer in 2 seconds, it continues with
+// A search checks its key and its rules here. Without an answer in 2 seconds, it continues with
 // the last check.
 const keyDatabase = connect({ max: 4, connectionTimeoutMillis: 1000, query_timeout: 1000 });
 // A connection can wait many seconds for Shopify, and a search must not wait for it. Two imports can
@@ -119,10 +118,6 @@ const app = createApp({
     people: createPeople(database),
     markets: { ...createMarkets(database), read: createMarkets(keyDatabase).read },
     catalog: createCatalog(database),
-    storeFilters: {
-      ...createStoreFilters(database),
-      read: createStoreFilters(keyDatabase).read,
-    },
     ruleSets: {
       ...createRuleSets(database),
       readNewer: createRuleSets(keyDatabase).readNewer,

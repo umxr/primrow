@@ -9,7 +9,6 @@ import {
   type RuleSets,
   type SignIn,
   type StoreCatalog,
-  type StoreFilters,
   type StoreId,
   UnknownStoreError,
 } from "@primrow/core";
@@ -35,7 +34,7 @@ const person = { cookie: "primrow_session=a", origin: "http://localhost" };
 const saveWithKey = {
   method: "PUT",
   headers: { "content-type": "application/json", authorization: `Bearer ${secretKey}` },
-  body: `{"filters":[]}`,
+  body: `{"rules":[]}`,
 };
 
 const noProducts = async () => ({ products: [], total: 0 });
@@ -43,11 +42,9 @@ function start({
   search = noProducts,
   complete = async () => [],
   listCollection = noProducts,
-  readStoreFilters = async () => ({ version: 0, filters: [] }),
   readRules = async () => ({ version: 0, content: { rules: [] } }),
   readDraft = async () => ({ version: 0, published: true, rules: [] }),
   saveDraft = async () => ({ version: 1, published: false, rules: [] }),
-  saveStoreFilters = async () => ({ version: 1, filters: [] }),
   readMarkets = async () => ({ byCountry: new Map() }),
   listMarkets = async () => [],
   markRules = async () => new Map(),
@@ -60,11 +57,9 @@ function start({
     Pick<SearchEngine, "search" | "complete" | "listCollection" | "markRules" | "listFilters">
   > & {
     store?: Partial<StoreCatalog>;
-    readStoreFilters?: StoreFilters["read"];
     readRules?: RuleSets["readNewer"];
     readDraft?: RuleSets["readDraft"];
     saveDraft?: RuleSets["saveDraft"];
-    saveStoreFilters?: StoreFilters["save"];
     readMarkets?: Markets["read"];
     listMarkets?: Markets["list"];
     saveEvents?: Events["save"];
@@ -85,7 +80,6 @@ function start({
   const engine = { search, complete, listCollection, markRules, listFilters };
   const catalog = { forStore: () => store as StoreCatalog };
   const turns = createTurns(limitsFor(4), 50);
-  const storeFilters = { read: readStoreFilters, save: saveStoreFilters };
   const ruleSets = { readNewer: readRules, readDraft, saveDraft } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets, list: listMarkets };
   const people = { findRole: async () => "owner" } as Partial<People> as People;
@@ -99,7 +93,7 @@ function start({
   const reports = { read: vi.fn() };
   const usage = { count: vi.fn(), read: vi.fn() };
   const api = {
-    ...{ keys, people, storeFilters, markets, catalog, ruleSets, events, reports, usage },
+    ...{ keys, people, markets, catalog, ruleSets, events, reports, usage },
     ...{ engine, turns },
     maxEventsPerDay: 200_000,
   };
@@ -247,35 +241,19 @@ it("activates only some unsaved rules at the same time, also for small requests"
 it("saves only some changes of a store at the same time, also small ones", async () => {
   let running = 0;
   let most = 0;
-  const save = async <T>(saved: T) => {
-    most = Math.max(most, ++running);
-    await setTimeout(1);
-    running--;
-    return saved;
-  };
   const { app } = start({
-    saveDraft: () => save({ version: 1, published: false, rules: [] }),
-    saveStoreFilters: () => save({ version: 1, filters: [] }),
+    saveDraft: async () => {
+      most = Math.max(most, ++running);
+      await setTimeout(1);
+      running--;
+      return { version: 1, published: false, rules: [] };
+    },
   });
-  for (const [path, change] of [
-    ["/v1/rules/draft", { rules: [] }],
-    ["/v1/filters", { filters: [] }],
-  ] as const) {
-    most = 0;
-    const send = () =>
-      app.request(path, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
-        body: JSON.stringify(change),
-      });
-    const answers = await Promise.all(Array.from({ length: 40 }, send));
-    expect(
-      answers.map(({ status }) => status),
-      path,
-    ).toEqual(Array(40).fill(200));
-    expect(most, path).toBeGreaterThan(1);
-    expect(most, path).toBeLessThanOrEqual(4);
-  }
+  const save = () => app.request("/v1/rules/draft", saveWithKey);
+  const answers = await Promise.all(Array.from({ length: 40 }, save));
+  expect(answers.map(({ status }) => status)).toEqual(Array(40).fill(200));
+  expect(most).toBeGreaterThan(1);
+  expect(most).toBeLessThanOrEqual(4);
 });
 
 it("gives the list of the possible filters its turns, and refuses too many of them", async () => {
@@ -567,35 +545,35 @@ it("keeps all large bodies together below 200 MB", () => {
 
 it("refuses a change with a deleted secret key immediately, although it can search for some seconds", async () => {
   const valid = { ...owners };
-  const saveStoreFilters = vi.fn<StoreFilters["save"]>();
-  const { app } = start({ findOwner: async (key) => valid[key], saveStoreFilters });
+  const saveDraft = vi.fn<RuleSets["saveDraft"]>();
+  const { app } = start({ findOwner: async (key) => valid[key], saveDraft });
   const headers = { authorization: `Bearer ${secretKey}` };
   expect((await app.request("/v1/keys", { headers })).status).toBe(200);
   delete valid[secretKey];
-  expect((await app.request("/v1/filters", saveWithKey)).status).toBe(401);
-  expect(saveStoreFilters).not.toHaveBeenCalled();
+  expect((await app.request("/v1/rules/draft", saveWithKey)).status).toBe(401);
+  expect(saveDraft).not.toHaveBeenCalled();
   const search = await app.request("/v1/search?market=uk&locale=en", { headers });
   expect(search.status, "from the cache").toBe(200);
 });
 
 it("refuses each use of a secret key after the merchant left, and gives a wrong key no hint", async () => {
   let hasLeft = true;
-  const saveStoreFilters = vi.fn<StoreFilters["save"]>();
+  const saveDraft = vi.fn<RuleSets["saveDraft"]>();
   const findOwner: Keys["findOwner"] = async (key) => {
     const owner = owners[key];
     return owner && { ...owner, ...(hasLeft && owner.type === "secret" && { hasLeft }) };
   };
-  const { app, read } = start({ findOwner, saveStoreFilters });
+  const { app, read } = start({ findOwner, saveDraft });
   const headers = { authorization: `Bearer ${secretKey}` };
   const removed = { error: expect.stringMatching(/removed .*open Primrow/i) };
   for (const answer of [
     await app.request("/v1/keys", { headers }),
     await app.request("/v1/search?market=uk&locale=en", { headers }),
-    await app.request("/v1/filters", saveWithKey),
+    await app.request("/v1/rules/draft", saveWithKey),
   ]) {
     expect([answer.status, await answer.json()]).toEqual([403, removed]);
   }
-  expect(saveStoreFilters).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
   expect((await read()).status, "the shoppers").toBe(200);
   const wrong = { authorization: `Bearer ${secretKey.slice(0, -1)}x` };
   const refused = await app.request("/v1/keys", { headers: wrong });
@@ -603,7 +581,7 @@ it("refuses each use of a secret key after the merchant left, and gives a wrong 
 
   // The cache still has the key from before the uninstall.
   hasLeft = false;
-  const next = start({ findOwner, saveStoreFilters });
+  const next = start({ findOwner, saveDraft });
   expect((await next.app.request("/v1/keys", { headers })).status).toBe(200);
   hasLeft = true;
   expect((await next.app.request("/v1/keys", { headers })).status).toBe(403);
@@ -654,41 +632,33 @@ it("gives the engine the filters and the groups of the store, also while the dat
   const search = vi.fn(noProducts);
   const groups = [{ value: "Blue", values: ["Navy"] }];
   const saved = [{ name: "option.Color", groups }, { name: "price" }];
-  const readStoreFilters = vi.fn<StoreFilters["read"]>(async () => ({
-    version: 1,
-    filters: saved,
-  }));
+  const readRules = vi.fn(async (_: StoreId, _state: string, known?: number) =>
+    known === 1 ? { version: 1 } : { version: 1, content: { rules: [], filters: saved } },
+  );
   vi.useFakeTimers({ toFake: ["performance"] });
-  const { app, read } = start({ search, readStoreFilters });
-  const address = `/v1/search?key=${publicKey}&market=uk&locale=en`;
-  await app.request(`${address}&filter.price.min=1`);
-  expect(readStoreFilters, "this search does not need them").not.toHaveBeenCalled();
-
+  const { read } = start({ search, readRules });
   const color = { by: "option", name: "Color" };
-  const counts = [{ by: "vendor" }, color, { by: "price" }];
+  const counts = [color, { by: "vendor" }, { by: "price" }];
   const query = expect.objectContaining({ counts, groups: [{ filter: color, groups }] });
+  const address = `/v1/search?key=${publicKey}&market=uk&locale=en`;
+  const { app } = start({ search, readRules });
   for (const isDown of [false, true]) {
-    if (isDown) readStoreFilters.mockRejectedValue(new Error("no database"));
-    const response = await app.request(`${address}&count=vendor&count=store&count=price`);
+    if (isDown) readRules.mockRejectedValue(new Error("no database"));
+    const response = await app.request(`${address}&count=option.Color&count=vendor&count=store`);
     expect(response.status).toBe(200);
     expect(search).toHaveBeenLastCalledWith(storeId, query, expect.any(Function));
     vi.advanceTimersByTime(6000);
   }
-  expect(readStoreFilters).toHaveBeenCalledTimes(2);
-
-  const down = start({ search, readStoreFilters });
-  expect((await down.read({ count: "vendor" })).status, "nobody knows the groups").toBe(503);
-  expect(down.log).toHaveBeenCalledOnce();
-  expect((await read({ "filter.option.Color": "Blue" })).status).toBe(200);
+  expect(readRules).toHaveBeenCalledTimes(2);
+  expect((await read({ count: "vendor" })).status, "nobody knows the groups").toBe(503);
 });
 
 it("limits the groups of a store, and refuses a broken character", async () => {
   const { app } = start();
   const save = (filters: object[]) =>
-    app.request("/v1/filters", {
-      method: "PUT",
-      headers: { "content-type": "application/json", authorization: `Bearer ${secretKey}` },
-      body: JSON.stringify({ filters }),
+    app.request("/v1/rules/draft", {
+      ...saveWithKey,
+      body: JSON.stringify({ rules: [], filters }),
     });
   const withGroups = (perFilter: number) =>
     ["vendor", "type", "tag", "option.Color"].map((name) => ({
