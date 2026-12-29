@@ -57,7 +57,10 @@ it("remembers only the first use of a key by the shoppers", async () => {
   ];
   const time = async () =>
     (await pool.query("select live_at from api_key where id = $1", [one.id])).rows[0].live_at;
+  expect(await keys.hasLive(store)).toBe(false);
   await keys.markLive(one.id);
+  expect(await keys.hasLive(store)).toBe(true);
+  expect(await keys.hasLive(await newStore())).toBe(false);
   const first = await time();
   await keys.markLive(one.id);
   expect(await time()).toEqual(first);
