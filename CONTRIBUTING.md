@@ -49,7 +49,7 @@ pnpm dev            # server on port 3000, admin on port 5173
 | `pnpm check`    | Install, lint, type checks, tests and build    |
 | `pnpm smoke`    | Start the full system in Docker and examine it |
 | `pnpm speed`    | Search in 250,000 products. Fails above 50 ms  |
-| `pnpm ci:local` | All CI jobs but `speed`, at the same time      |
+| `pnpm ci:local` | All CI jobs but `speed` and `safari`           |
 | `pnpm format`   | Correct the format of all files                |
 
 GitHub also runs the tests of the shopper pages in WebKit, the engine of Safari and of each browser on an iPhone. To run them on your computer, download WebKit one time:
