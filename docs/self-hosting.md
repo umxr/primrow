@@ -13,11 +13,11 @@ This guide goes from an empty server to a storefront that searches with Primrow.
 ## 2. Get the code and write the settings
 
 ```sh
-git clone https://github.com/umxr/primrow.git
-cd primrow
-printf 'POSTGRES_PASSWORD=%s\nPUBLIC_URL=%s\nTRUSTED_PROXIES=1\n' \
-  "$(openssl rand -hex 24)" https://search.example.com > .env
-chmod 600 .env
+git clone https://github.com/umxr/primrow.git &&
+  cd primrow &&
+  printf 'POSTGRES_PASSWORD=%s\nPUBLIC_URL=%s\nTRUSTED_PROXIES=1\n' \
+    "$(openssl rand -hex 24)" https://search.example.com > .env &&
+  chmod 600 .env
 ```
 
 Write your own domain into `PUBLIC_URL`.
@@ -117,8 +117,8 @@ scripts/server.sh restore ~/primrow-copies/2027-01-31-030000.dump
 It replaces the present database, and saves it as a new copy first. If it cannot save it, the present database stays in PostgreSQL with the name `primrow_replaced`. The next `restore` and `update` then stop until you delete this database. Save it first:
 
 ```sh
-(umask 077 && docker compose exec -T postgres pg_dump -U primrow --format=custom primrow_replaced > ~/replaced.dump)
-docker compose exec postgres dropdb -U primrow primrow_replaced
+(umask 077 && docker compose exec -T postgres pg_dump -U primrow --format=custom primrow_replaced > ~/replaced.dump) &&
+  docker compose exec postgres dropdb -U primrow primrow_replaced
 ```
 
 It refuses a copy from a newer version of Primrow, because an older version does not know its tables. Update first.

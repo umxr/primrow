@@ -31,4 +31,10 @@ EOT
 fi
 # Docker Compose uses the domain of this shell before the one in the file.
 unset PRIMROW_DOMAIN
-docker compose up --build --detach --wait
+# Docker Hub and npm can be away for a moment, and nobody looks at the first start of a new server.
+for _ in 1 2 3; do
+  docker compose up --build --detach --wait && exit
+  sleep 20
+done
+echo "Primrow did not start. The cause is above." >&2
+exit 1

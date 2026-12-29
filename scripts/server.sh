@@ -87,12 +87,13 @@ save() {
   copy="$new"
   echo "Saved $copy"
 }
-# Only after a success, because many tries of a command would replace the older copies.
+# Keeps the newest $1 copies. Only after a success, because many tries of a command would replace the
+# older ones.
 remove_old_copies() {
   local old
   # The names have the date, so their order is the order of the time.
   printf '%s\n' "$copies"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].dump |
-    sort -r | tail -n "+$((KEPT + 1))" |
+    sort -r | tail -n "+$(($1 + 1))" |
     while read -r old; do [ "$old" = "$copy" ] || rm -f "$old" || true; done
 }
 
@@ -222,7 +223,7 @@ restore() {
     stop "The copy $1 is not used. The cause is above."
   fi
   start || stop "This server has the data of $1, but it does not start."
-  remove_old_copies
+  remove_old_copies "$KEPT"
   echo "This server has the data of $1"
 }
 
@@ -354,7 +355,7 @@ update() {
   if save && disconnect && database createdb -U primrow --template=primrow primrow_before; then
     if start; then
       complete
-      remove_old_copies
+      remove_old_copies "$KEPT"
       return
     fi
     docker compose logs --tail 40 server >&2 || true
@@ -420,8 +421,10 @@ main() {
   case "$1" in
     copy)
       save
-      remove_old_copies
+      # While S3 refuses the copies, the only ones are here. But without a limit, they fill the disk.
+      remove_old_copies "$((2 * KEPT))"
       send
+      remove_old_copies "$KEPT"
       exit
       ;;
     back | keep) [ -n "$old" ] || stop "No update is open" ;;

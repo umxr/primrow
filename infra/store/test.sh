@@ -79,7 +79,17 @@ expect "a start that stops leaves no settings" no "$(yes_if [ -e .env ])"
 
 export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/" \
   ALERTS_URL="$aws/" ALERTS_TOPIC=arn:aws:sns:us-east-1:123456789012:primrow-store
-infra/store/start.sh
+# Docker Hub does not answer for a moment, or for a long time. This `sleep` needs no time.
+mkdir "$place/away"
+printf '#!/bin/sh\ncase "$*" in "compose up"*) echo try >>"%s"; [ ! -e "%s" ] && grep -qx tried "%s" || { echo tried >>"%s"; exit 1; } ;; esac\nexec %s "$@"\n' \
+  "$place/tries" "$place/no-hub" "$place/tries" "$place/tries" "$(command -v docker)" >"$place/away/docker"
+printf '#!/bin/sh\n' >"$place/away/sleep"
+chmod +x "$place/away/docker" "$place/away/sleep"
+touch "$place/no-hub"
+expect "a start without Docker Hub ends with an error" no "$(PATH="$place/away:$PATH" yes_if infra/store/start.sh)"
+rm "$place/tries" "$place/no-hub"
+PATH="$place/away:$PATH" infra/store/start.sh
+expect "the first start tries again" 2 "$(grep -c '^try$' "$place/tries")"
 # The next commands of a person know only the file.
 unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL ALERTS_URL ALERTS_TOPIC
 status() {
@@ -140,11 +150,17 @@ expect "no command shows the key" no "$(yes_if grep -q secret-of-copies <<<"$sho
 
 rm "$place/received/signal.body"
 sleep 1 # The name of a copy has its second.
+for day in $(seq 10 28); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump" "$PRIMROW_COPIES/2020-02-$day-030000.dump"; done
+kept() { find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' '; }
 touch "$place/received/broken"
 expect "a copy that AWS refuses is an error" no "$(yes_if scripts/server.sh copy)"
 expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
-expect "the copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' ')"
+expect "this copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' -size +0 | wc -l | tr -d ' ')"
+expect "more of the older ones stay too, but they cannot fill the disk" 28 "$(kept)"
 rm "$place/received/broken"
+sleep 1
+expect "the next copy arrives" yes "$(yes_if scripts/server.sh copy)"
+expect "the newest 14 copies then stay" 14 "$(kept)"
 
 # One store with a failed import. The server has no app, so nothing changes this state.
 sql() { docker compose exec -T postgres psql -U primrow -qAt -v ON_ERROR_STOP=1 -c "$1"; }
