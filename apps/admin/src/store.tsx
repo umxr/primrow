@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useFilters } from "./filters.ts";
 import { Filters } from "./filters-page.tsx";
+import { HelpLink } from "./help.tsx";
 import { History } from "./history.tsx";
 import { ApiKeys } from "./keys.tsx";
 import { Merchandising } from "./merchandising.tsx";
@@ -19,6 +20,15 @@ const VIEWS = {
   people: "People and keys",
 };
 export type ViewName = keyof typeof VIEWS;
+/** The part of the documentation about each view. */
+const HELP: Record<ViewName, string> = {
+  merchandising: "rules/",
+  words: "rules/#synonyms",
+  filters: "filters/#select-the-filters-of-the-storefront-and-group-their-values",
+  reports: "reports/#see-what-the-shoppers-search",
+  history: "rules/#publish-the-draft",
+  people: "people/",
+};
 /** The browser remembers the view that the person used last. */
 const SELECTED_VIEW = "primrow-view";
 
@@ -99,6 +109,9 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
             {VIEWS[name]}
           </button>
         ))}
+        <HelpLink about={VIEWS[view]} part={HELP[view]}>
+          Help
+        </HelpLink>
       </nav>
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}

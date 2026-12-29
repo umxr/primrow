@@ -96,6 +96,10 @@ nav button {
   background: none;
   border-color: transparent;
 }
+nav a {
+  margin-left: auto;
+  padding: 0.35rem 0.7rem;
+}
 button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: default;
