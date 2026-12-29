@@ -186,10 +186,12 @@ async function signIn(email: string) {
 }
 
 /**
- * The page of an owner reads the webhooks last, after it shows the people. When the person loses the
- * access before that, this read gets a refusal, and the page changes without an action of the test.
+ * The page of an owner reads the webhooks and the state of the store last, after it shows the people.
+ * When the person loses the access before that, such a read gets a refusal, and the page changes
+ * without an action of the test.
  */
-const lastRead = () => page.waitForResponse("**/v1/webhooks");
+const lastRead = () =>
+  Promise.all(["webhooks", "store"].map((path) => page.waitForResponse(`**/v1/${path}`)));
 
 /** The logo in the title of the page. */
 const logo = () => page.getByRole("heading", { level: 1, name: "Primrow" }).locator("img");
@@ -253,7 +255,10 @@ it("tells the merchant that the operator stopped Primrow for the store", async (
   const id = await shopifyDriver.findStoreId(database.url, domain);
   expect((await server.switchStore("stop", id)).code).toBe(0);
   await openInShopify(domain, VIC);
-  await told("alert", /Primrow is stopped for your store.*products of Shopify.*change the rules/);
+  await told(
+    "alert",
+    /Primrow is stopped for your store.*no products from Primrow.*An owner or an editor can/,
+  );
 
   expect((await server.switchStore("start", id)).code).toBe(0);
   const isRead = page.waitForResponse("**/v1/store");
