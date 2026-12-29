@@ -180,11 +180,11 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 - For a person with the mark **Invited**, click **Remove**, and then **Confirm: remove**.
 - If the check mark is already off, select the role **viewer**, and click **Save**. If the person is a viewer already, there is nothing to save, and the page shows no message. Then look for the name after "invited by" and "made by" in the two lists.
 
-The page then tells you which people and which API keys this person leaves. **The message stays while something is left,** also when you change a different person or open a different view. It goes when nothing is left, when you click **Close the message**, or when you load the page again.
+The page then tells you which people and which API keys this person leaves. **The message stays while something is left,** also when you change a different person, permit the sign-in of this person again, or open a different view. It goes when nothing is left, when the person is an owner again, when you click **Close the message**, or when you load the page again.
 
 **The people whom this person invited keep their access,** because they can work for you. The page names them with their roles. It also names the people whom these people invited. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer.
 
-Examine also the role and the sign-in of each other person in the list.
+**Examine also the role and the sign-in of each other person in the list.** Do this also when the page names no person and no key.
 
 After the message is gone, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
 

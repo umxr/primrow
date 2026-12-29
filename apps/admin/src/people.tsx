@@ -244,6 +244,7 @@ export function People(props: PeopleProps) {
   const [isBusy, setIsBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const isOpen = (message: Message) => textsOfLeft(message, people, keys).length > 0;
+  const visible = messages.filter((message, index) => index === 0 || isOpen(message));
 
   /** Gives false when the server refused the work. */
   async function run(work: () => Promise<Message>) {
@@ -281,20 +282,15 @@ export function People(props: PeopleProps) {
 
   const save = (person: Person, changes: Changes) =>
     run(async () => {
-      await callServer("PUT", `/v1/people/${person.id}`, changes);
+      // From the answer, because a different owner can have changed the role.
+      const { role } = await callServer<Person>("PUT", `/v1/people/${person.id}`, changes);
       const saved = { text: `Saved: ${person.name}.`, personId: person.id };
-      // Do not compare with the old role, because a different owner can have changed it.
-      const isLimited = changes.role && changes.role !== "owner";
+      if (changes.signIn === false) return { ...saved, limited: await limit(person) };
+      const before = messages.find(({ personId }) => personId === person.id)?.limited;
+      if (role === "owner" || !(changes.role || before)) return saved;
       // The role is only one of the steps when the person leaves. Then all keys are important.
-      const isLeaving =
-        changes.signIn === false ||
-        (!changes.signIn &&
-          messages.some(
-            ({ personId, limited }) => personId === person.id && limited && !limited.role,
-          ));
-      return isLimited || changes.signIn === false
-        ? { ...saved, limited: await limit(person, isLeaving ? undefined : changes.role) }
-        : saved;
+      const isLeaving = before && !before.role && !changes.signIn;
+      return { ...saved, limited: await limit(person, isLeaving ? undefined : role) };
     });
   const remove = (person: Person) =>
     run(async () => {
@@ -340,19 +336,17 @@ export function People(props: PeopleProps) {
         </p>
       )}
       <p role="status">
-        {messages
-          .filter((message, index) => index === 0 || isOpen(message))
-          .map((message) => (
-            <span className="message" key={message.personId ?? "invitation"}>
-              {message.text}
-              {textsOfLeft(message, people, keys).map((text) => (
-                <span className="part" key={text}>
-                  {text}
-                </span>
-              ))}
-            </span>
-          ))}
-        {messages.some(isOpen) && (
+        {visible.map((message) => (
+          <span className="message" key={message.personId ?? "invitation"}>
+            {message.text}
+            {textsOfLeft(message, people, keys).map((text) => (
+              <span className="part" key={text}>
+                {text}
+              </span>
+            ))}
+          </span>
+        ))}
+        {visible.some((each) => isOpen(each) || (each.limited && !each.limited.role)) && (
           <span className="message">
             {" "}
             Examine also the role and the sign-in of each other person in the list.
