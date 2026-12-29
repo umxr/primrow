@@ -618,11 +618,10 @@ export function createShopify({
       return ask ? readPixelState(ask, { keys, storeId, url }) : "off";
     },
     async start(storeId) {
-      const ask = await askFor(storeId);
-      if (!ask) return "off";
-      const state = await keepPixel(ask, { keys, storeId, url });
+      const [working, ...others] = await findInstallations(storeId);
+      if (!working) return "off";
+      const state = await keepPixel(askAs(working), { keys, storeId, url });
       if (state !== "on") return state;
-      const [, ...others] = await findInstallations(storeId);
       for (const other of others) {
         // The pixel is on, and the next comparison tries this again.
         await removePixel(askAs(other)).catch((error) =>
