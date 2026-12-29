@@ -673,6 +673,14 @@ const Key = z
       .optional()
       .openapi({ description: "Only the answer to a new key contains a secret key" }),
     createdAt: z.iso.datetime(),
+    madeBy: AuthorAnswer.optional().openapi({
+      description:
+        "The person or the key that made this key. Absent for a key that Primrow made itself, and for a key from before the server recorded this",
+    }),
+    personId: z.string().optional().openapi({
+      description:
+        "The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person",
+    }),
   })
   .openapi("ApiKey");
 const toKeyAnswer = <T extends ApiKey>({ createdAt, ...key }: T) => ({
@@ -1791,7 +1799,7 @@ export function addApi(
       ...forMerchants("owner"),
       request: { body: { content: content(NewKey), required: true } },
       responses: {
-        201: { description: "The new key", content: content(Key.required()) },
+        201: { description: "The new key", content: content(Key.required({ key: true })) },
         400: failure("The request is not valid"),
         409: failure("The store has too many keys. Delete one first"),
         413: failure("The request is too large"),
