@@ -210,7 +210,7 @@ An update stops the server while it copies and changes the database. In our test
 
 ## Space for the events
 
-This server keeps 20,000 events at most for each store and day, and not the usual 200,000, because its disk has only 80 GB. This is sufficient for a store with approximately 20,000 visits each day. A store that reaches the maximum on each day needs approximately 2 GB of the disk for usual events, together with the 14 copies. False events with the longest possible text need up to 30 GB, and up to 50 GB after two years, because the server keeps the texts of the searches longer.
+This server keeps 20,000 events at most for each store and day, and not the usual 200,000, because its disk has only 80 GB. This is sufficient for a store with approximately 20,000 visits each day. A store that reaches the maximum on each day needs approximately 1 GB of the disk for usual events, together with the 3 copies on the server. False events with the longest possible text need up to 11 GB, and up to 20 GB after two years, because the server keeps the texts of the searches longer. When S3 refuses the copies for two weeks, the server has 14 copies. It then needs up to 2 GB for usual events, and up to 50 GB for the longest ones.
 
 One address can send only 5% of the number at once, thus 1,000 events, and the same part again during the next 24 hours. When many shoppers of one store share an address, for example in an office, the reports miss the events above it. No alert tells this.
 
@@ -218,7 +218,9 @@ The number is for each store, so [calculate the space again](../../docs/self-hos
 
 ## Go back to a copy
 
-The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
+S3 has the copy of each day for 30 days. The newest 3 of these are also on the server in `/root/primrow-copies`.
+
+A copy that is only on the server stays longer. This is a copy that S3 refused, or one that `update` or `restore` made. It stays until 14 newer copies exist. While S3 refuses the copies, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
 
 ```sh
 sudo ls /root/primrow-copies
@@ -230,7 +232,7 @@ Select one, and write its name into this command:
 sudo /opt/primrow/scripts/server.sh restore /root/primrow-copies/2027-01-31-030000.dump
 ```
 
-An older copy also [brings back old access](../../docs/self-hosting.md#6-save-your-data).
+An older copy also [brings back old access](../../docs/self-hosting.md#6-save-your-data). If you need a copy that is only in S3, use steps 5 and 6 below.
 
 **When the server is lost,** make a new one and use the copies in S3. We did not try this with a real account yet.
 

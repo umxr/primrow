@@ -190,7 +190,29 @@ rm "$place/no-copy" "$place/received/broken"
 disk_has 80
 for day in $(seq 10 28); do touch "$PRIMROW_COPIES/2020-01-$day-030000.dump"; done
 expect "the next copy arrives" yes "$(yes_if copy)"
-expect "the newest 14 copies then stay" 14 "$(kept)"
+expect "S3 has the first copy, so the server deletes it, and keeps the others of the newest 14" "13 no" \
+  "$(kept) $(yes_if [ -e "$copy" ])"
+
+# S3 does not have the 12 older ones. They stay until 14 newer copies exist, also when S3 has all of these.
+printf '#!/bin/sh\ncat "%s/now"\n' "$place" >"$place/disk/date"
+chmod +x "$place/disk/date"
+copy_at() {
+  echo "$1" >"$place/now"
+  copy >/dev/null 2>&1 || echo "The copy $1 failed" >&2
+}
+for day in 10 11 12; do copy_at "2098-01-$day-030000"; done
+newest() { find "$PRIMROW_COPIES" -name '2098-*.dump' -exec basename {} \; | sort | tr '\n' ' '; }
+expect "the server keeps only the newest 3 that S3 has" \
+  "2098-01-10-030000.dump 2098-01-11-030000.dump 2098-01-12-030000.dump " "$(newest)"
+expect "the ones that S3 does not have stay" 12 "$(kept)"
+touch "$place/received/broken"
+copy_at "2098-01-13-030000" 2>/dev/null
+rm "$place/received/broken"
+for day in $(seq 14 24); do copy_at "2098-01-$day-030000"; done
+expect "14 copies later, the oldest ones are not on the server" \
+  "2098-01-13-030000.dump 2098-01-22-030000.dump 2098-01-23-030000.dump 2098-01-24-030000.dump " "$(newest)"
+expect "no copy stays without an end" 4 "$(kept)"
+rm "$place/disk/date"
 
 # One store with a failed import. The server has no app, so nothing changes this state.
 sql() { docker compose exec -T postgres psql -U primrow -qAt -v ON_ERROR_STOP=1 -c "$1"; }
