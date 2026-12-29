@@ -184,7 +184,7 @@ The page then tells you which people and which API keys this person leaves. **Th
 
 **The people whom this person invited keep their access,** because they can work for you. The page names them with their roles. It also names the people whom these people invited. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer.
 
-Examine also the role and the sign-in of each other person in the list, because an owner can change them. The page does not show who did it.
+Examine also the role and the sign-in of each other person in the list.
 
 After the message is gone, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
 

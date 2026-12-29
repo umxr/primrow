@@ -76,7 +76,7 @@ export interface People {
 }
 
 export const MAX_PEOPLE = 500;
-/** Each person and each key has a copy of these IDs, so a list without a limit can fill the memory. */
+/** Each person and each key has a copy of these IDs, so the lists must stay small. */
 export const MAX_INVITERS = 100;
 
 export class NotOwnerError extends Error {
