@@ -327,12 +327,46 @@ it("tells the truth while the rule is on its way, and in an order by price", asy
 });
 
 it("shows that a slow search is on its way, also from an error page", async () => {
+  // In CI, this failed two times with the opacity 1. A slow computer can make no new pictures of the page
+  // for some seconds, and a transition then does not continue. So this goes to its end itself.
   const main = page.getByRole("main");
-  const look = () =>
-    main.evaluate((one) => [one.getAttribute("aria-busy"), getComputedStyle(one).opacity]);
+  let longestMs = 0;
+  const look = async () => {
+    const { transitions, ...now } = await main.evaluate((one) => {
+      const start = getComputedStyle(one).opacity;
+      const transitions = one.getAnimations().map((transition) => {
+        const { currentTime, effect } = transition;
+        const endTime = Number(effect?.getComputedTiming().endTime);
+        transition.finish();
+        return { currentTime, endTime };
+      });
+      // A file that did not arrive also has a place in this list, but no rules.
+      const rules = [...document.styleSheets].map((file) => {
+        try {
+          return file.cssRules.length;
+        } catch {
+          return 0;
+        }
+      });
+      return {
+        isBusy: one.getAttribute("aria-busy"),
+        opacity: getComputedStyle(one).opacity,
+        transitions,
+        facts: { start, rules, visible: document.visibilityState },
+      };
+    });
+    longestMs = Math.max(longestMs, ...transitions.map(({ endTime }) => endTime));
+    // One line, because Vitest shows only the lines next to a difference.
+    return { ...now, facts: JSON.stringify({ ...now.facts, transitions }) };
+  };
+  const state = (isBusy: string, opacity: string) => ({
+    isBusy,
+    opacity,
+    facts: expect.any(String),
+  });
   for (const path of ["/search?q=coffee", "/unknown"]) {
     await go(path);
-    expect(await look(), path).toEqual(["false", "1"]);
+    expect(await look(), path).toEqual(state("false", "1"));
     const isFree = Promise.withResolvers<void>();
     await page.route("**/v1/search?*", async (route) => {
       await isFree.promise;
@@ -340,10 +374,12 @@ it("shows that a slow search is on its way, also from an error page", async () =
     });
     await page.getByRole("combobox", { name: "Search" }).fill("couch");
     await page.getByRole("combobox", { name: "Search" }).press("Enter");
-    await vi.waitFor(async () => expect(await look(), path).toEqual(["true", "0.5"]), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(state("true", "0.5")), WAIT);
+    // A shopper must see the change soon.
+    expect(longestMs, path).toBeLessThanOrEqual(500);
     isFree.resolve();
     await vi.waitFor(async () => expect(await titlesOf(page)).toContain("Corner Sofa Bed"), WAIT);
-    await vi.waitFor(async () => expect(await look(), path).toEqual(["false", "1"]), WAIT);
+    await vi.waitFor(async () => expect(await look(), path).toEqual(state("false", "1")), WAIT);
     await page.unroute("**/v1/search?*");
   }
 });
