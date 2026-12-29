@@ -1,4 +1,3 @@
-import { getConnInfo } from "@hono/node-server/conninfo";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   type ApiKey,
@@ -49,8 +48,8 @@ import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { createBodyReader, LARGE_REQUESTS, MAX_SMALL_BODY_BYTES, readBody } from "./body-reader.ts";
-import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
-import { clientOf } from "./client-address.ts";
+import { CheckError, createCheckedCache, keep, WrongKeysError } from "./checked-cache.ts";
+import { clientOfRequest } from "./client-address.ts";
 import { countLines, EVENTS_DESCRIPTION, MAX_LINES, NewEvents } from "./events.ts";
 import {
   FILTER_RULES,
@@ -816,8 +815,9 @@ export function addApi(
     c: Context,
     token: string,
     types: Caller["type"][],
+    client: string | undefined,
   ): Promise<Caller | undefined> {
-    const owner = await findOwner(token);
+    const owner = await findOwner(token, client);
     if (owner || !types.includes("person")) return owner;
     for (const { findPerson, isOutsidePlatform } of logins) {
       const person = await findPerson(c);
@@ -831,11 +831,9 @@ export function addApi(
   const refuseRole = (c: Context, least: Role) =>
     c.json({ error: `Your role does not permit this. You need the role "${least}"` }, 403);
 
-  /** The server of a merchant has one address and searches for many shoppers. */
-  function shopperOf(c: Context, { type }: Caller) {
-    if (type !== "public" || trustedProxies === undefined) return undefined;
-    const socket = getConnInfo(c).remote.address;
-    return clientOf({ socket, forwardedFor: c.req.header("x-forwarded-for") }, trustedProxies);
+  function refuseRate(c: Context, waitS: number, error: string) {
+    c.header("Retry-After", String(Math.ceil(waitS)));
+    return c.json({ error }, 429);
   }
 
   /**
@@ -845,27 +843,30 @@ export function addApi(
   const allow = (types: Caller["type"][], least: Role = "viewer", limit = limitRequests) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
       const inAddress = c.req.query("key");
+      // Only a page of a storefront needs a key in the address.
+      const token = bearerTokenOf(c) ?? (types.includes("public") ? inAddress : undefined) ?? "";
+      // Only an answer for a public key is for shoppers. All others are for merchants.
+      if (!token.startsWith("pk_")) c.header("Cache-Control", "no-store");
       if (inAddress?.startsWith("sk_")) {
         const error = "Send a secret key only in the Authorization header. Replace this key";
         return c.json({ error }, 401);
       }
-      // Only a page of a storefront needs a key in the address.
-      const token = bearerTokenOf(c) ?? (types.includes("public") ? inAddress : undefined) ?? "";
+      const client = clientOfRequest(c, trustedProxies);
       let caller: Caller | undefined;
       try {
-        caller = await findCaller(c, token, types);
+        caller = await findCaller(c, token, types, client);
       } catch (error) {
+        if (error instanceof WrongKeysError)
+          return refuseRate(c, error.waitS, "Too many wrong keys");
         if (error instanceof HTTPException) throw error;
         return databaseFailed(c, error);
       }
       if (!caller) return c.json({ error: "The key is not valid" }, 401);
 
-      const shopper = shopperOf(c, caller);
+      // The server of a merchant has one address and searches for many shoppers.
+      const shopper = caller.type === "public" ? client : undefined;
       const waitS = limit(shopper === undefined ? caller.id : `${caller.id} ${shopper}`);
-      if (waitS > 0) {
-        c.header("Retry-After", String(Math.ceil(waitS)));
-        return c.json({ error: "Too many requests" }, 429);
-      }
+      if (waitS > 0) return refuseRate(c, waitS, "Too many requests");
       if (caller.hasLeft) return refuseAfterRemoval(c);
       if (!types.includes(caller.type)) {
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
@@ -893,7 +894,7 @@ export function addApi(
             if (now.hasLeft) return refuseAfterRemoval(c);
           }
           if (caller.role && hasBody) {
-            const now = await findCaller(c, token, types);
+            const now = await findCaller(c, token, types, client);
             if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
             if (now.hasLeft) return refuseAfterRemoval(c);
             if (!hasRole(now.role, least)) return refuseRole(c, least);

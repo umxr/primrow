@@ -4,6 +4,7 @@ import { type Shopify, ShopifyError } from "@primrow/shopify";
 import { HTTPException } from "hono/http-exception";
 import { type ApiDependencies, addApi } from "./api.ts";
 import { refuseInput } from "./http.ts";
+import { createSessionLimit } from "./session-limit.ts";
 import { addEmbeddedPage, addShopifyRoutes, shopifyLogin } from "./shopify.ts";
 import { addSignInRoutes, type SignInDependencies, sessionLogin } from "./sign-in.ts";
 
@@ -74,6 +75,20 @@ function withTimeout(check: DependencyCheck, ms: number): Promise<void> {
   return Promise.race([check(), promise]).finally(() => clearTimeout(timer));
 }
 
+/** Tells it one time, and without the address. */
+function warnAboutProxy(app: OpenAPIHono, log: (message: string) => void = () => {}) {
+  let isTold = false;
+  app.use(async (c, next) => {
+    if (!isTold && c.req.header("x-forwarded-for") !== undefined) {
+      isTold = true;
+      log(
+        "A request has the header X-Forwarded-For, but the setting TRUSTED_PROXIES is absent. Set it to the number of proxies in front of the server, or to 0 when there is none. Until then, the server cannot see who sends a request: all shoppers of a store share one limit, and one client can use it up.",
+      );
+    }
+    await next();
+  });
+}
+
 export function createApp({
   checks,
   onCheckError,
@@ -104,6 +119,9 @@ export function createApp({
     await next();
   });
 
+  const trustedProxies = api?.trustedProxies;
+  if (api && trustedProxies === undefined) warnAboutProxy(app, log);
+
   app.openapi(healthRoute, (c) => c.body(null, 200));
 
   app.openapi(readyRoute, async (c) => {
@@ -122,23 +140,31 @@ export function createApp({
     return c.json({ ready, dependencies: Object.fromEntries(entries) }, ready ? 200 : 503);
   });
 
-  if (shopify) addShopifyRoutes(app, shopify, log);
+  const sessionLimit = createSessionLimit(trustedProxies);
+  if (shopify) addShopifyRoutes(app, shopify, { trustedProxies, log });
   if (signIn) {
     const nameStores: SignInDependencies["nameStores"] = async (ids) =>
       shopify?.nameStores(ids) ?? new Map();
-    addSignInRoutes(app, { ...signIn, nameStores, trustedProxies: api?.trustedProxies, log });
+    addSignInRoutes(app, { ...signIn, sessionLimit, nameStores, trustedProxies, log });
   }
   if (api) {
     const logins = [
       ...(shopify ? [shopifyLogin(shopify)] : []),
-      ...(signIn ? [sessionLogin(signIn)] : []),
+      ...(signIn ? [sessionLogin({ ...signIn, sessionLimit })] : []),
     ];
     addApi(app, { ...api, logins, log });
   }
 
-  app.doc31("/openapi.json", {
-    openapi: "3.1.0",
-    info: { title: "Primrow API", version: "0.0.0" },
+  let description: string | undefined;
+  app.get("/openapi.json", (c) => {
+    // The routes do not change after the start, and this needs some milliseconds.
+    description ??= JSON.stringify(
+      app.getOpenAPI31Document({
+        openapi: "3.1.0",
+        info: { title: "Primrow API", version: "0.0.0" },
+      }),
+    );
+    return c.body(description, 200, { "Content-Type": "application/json" });
   });
 
   if (adminDir) {

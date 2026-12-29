@@ -1,10 +1,12 @@
 // UMA-307: a person signs in at the address of the server, without the Shopify admin.
+import { randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type MailServer, startMailServer } from "./mail-server.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { sendMany } from "./requests.ts";
 import type { TimeDriver } from "./shopify-collections.test.ts";
 import { type FalseShopify, type StaffMember, startFalseShopify } from "./shopify-server.ts";
 import type { TestStore } from "./shopify-store.ts";
@@ -336,6 +338,42 @@ describe("a session", () => {
       people: Person[];
     };
     expect(list.people.filter(({ isYou }) => isYou)).toMatchObject([{ email: one.eda }]);
+  });
+
+  it("operates while the same address sends many wrong sessions, which have a limit", async () => {
+    const { olive, eda } = await shopWithSignIn();
+    const cookie = await signIn(olive);
+    const store = (await readSession(cookie)).stores[0]?.id as string;
+    const wrong = () => `__Host-primrow_session=${randomBytes(32).toString("base64url")}`;
+    const attack = (path: string, count: number, method = "GET") =>
+      sendMany(count, () => send(path, { method, cookie: wrong(), store }));
+
+    const answers = await attack("/v1/filters", 300);
+    const refused = answers.filter(({ status }) => status === 429);
+    // A slow computer accepts more of them, because the limit is for a time.
+    expect(answers.filter(({ status }) => status === 401).length).toBeLessThan(250);
+    expect(refused.length).toBeGreaterThan(50);
+    expect(Number(refused[0]?.headers.get("retry-after"))).toBeGreaterThan(0);
+    // The page of the sign-in uses the same table.
+    for (const method of ["GET", "DELETE"]) {
+      const statuses = (await attack("/auth/session", 200, method)).map(({ status }) => status);
+      expect(statuses, method).toContain(429);
+    }
+
+    const attacks = [];
+    for (let count = 0; count < 10; count++) {
+      attacks.push(attack("/v1/filters", 30));
+      expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
+    }
+    const newCookie = await signIn(eda);
+    attacks.push(attack("/v1/filters", 30));
+    expect((await send("/v1/filters", { cookie: newCookie, store })).status, "new").toBe(200);
+    const signOut = await send("/auth/session", { method: "DELETE", cookie: newCookie });
+    expect(signOut.status).toBe(204);
+    expect((await send("/v1/filters", { cookie: newCookie, store })).status, "ended").toBe(401);
+    await Promise.all(attacks);
+    client++;
+    expect((await attack("/v1/filters", 1))[0]?.status, "a different address").toBe(401);
   });
 
   it("does not replace a token or a key that is wrong", async () => {

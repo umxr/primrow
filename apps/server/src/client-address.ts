@@ -1,4 +1,6 @@
 import { isIPv4, isIPv6 } from "node:net";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import type { Context } from "hono";
 
 /**
  * The network of an IPv6 address. One person usually has a full network of addresses. The URL
@@ -34,3 +36,24 @@ export function clientOf(
   if (isIPv4(address)) return address;
   return isIPv6(address) ? networkOf(address.replace(/%.*$/, "")) : socket;
 }
+
+/**
+ * The network of a client that can belong to one customer. A provider can give 65,536 networks of
+ * IPv6 to a customer, and each of them is a different client. An IPv4 address stays as it is.
+ */
+export const siteOf = (client: string) => client.split(":").slice(0, 3).join(":");
+
+/**
+ * Gives undefined without the setting. All clients can then have the address of one proxy, and a
+ * limit for it would let one client stop the others.
+ */
+export const clientOfRequest = (c: Context, trustedProxies: number | undefined) =>
+  trustedProxies === undefined
+    ? undefined
+    : clientOf(
+        {
+          socket: getConnInfo(c).remote.address,
+          forwardedFor: c.req.header("x-forwarded-for"),
+        },
+        trustedProxies,
+      );

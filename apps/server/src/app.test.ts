@@ -50,6 +50,19 @@ it("GET /openapi.json describes each route", async () => {
   expect(Object.keys(document.paths)).toEqual(["/healthz", "/readyz"]);
 });
 
+it("makes the text of /openapi.json one time", async () => {
+  const app = createApp({ checks: {} });
+  const make = vi.spyOn(app, "getOpenAPI31Document");
+  const read = async () => {
+    const response = await app.request("/openapi.json");
+    expect(response.headers.get("content-type")).toMatch("application/json");
+    return response.text();
+  };
+  const first = await read();
+  expect(await read()).toBe(first);
+  expect(make).toHaveBeenCalledOnce();
+});
+
 describe("with Shopify", () => {
   const registration = { clientId: "client-id", secret: "app-secret" };
   // The pool never connects, because these requests stop before the database.

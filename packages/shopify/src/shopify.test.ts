@@ -21,6 +21,7 @@ import {
   NoAccessError,
   ShopifyError,
   type ShopifyOptions,
+  WrongSignatureError,
 } from "./index.ts";
 import { findShopsWithoutAccess } from "./removal.ts";
 
@@ -502,6 +503,41 @@ it("deletes the store after the last shop/redact of two apps without an uninstal
   await sendWebhook(publicApp, "shop/redact", inHours(55));
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
+});
+
+it("does not let the secret of one app act on the shop of a different app", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  await pool.query(
+    `insert into shopify_collection_order (shop, collection_id, failure, attempts, due_at)
+     values ($1, '1', 'no_permission', 5, now() + interval '1 hour')`,
+    [shop],
+  );
+  const attempts = async () =>
+    (await pool.query("select attempts from shopify_collection_order where shop = $1", [shop]))
+      .rows[0].attempts;
+  const attack = async () => {
+    await sendWebhook(customApp, "app/scopes_update", new Date(), { current: [] });
+    await server.closeSteps(idToken(customApp));
+    return {
+      attempts: await attempts(),
+      needsSteps: await server.needsSteps(idToken(customApp)),
+      import: await server.readImport({ clientId: customApp.clientId, shop }),
+    };
+  };
+  const nothing = { attempts: 5, needsSteps: false, import: undefined };
+  expect(await attack(), "an app that was never on the shop").toEqual(nothing);
+
+  await server.openApp(idToken(customApp));
+  await sendWebhook(customApp, "app/uninstalled");
+  expect(await attack(), "an app that is not on the shop now").toEqual(nothing);
+
+  // The app of the shop can do all of it.
+  expect(await server.needsSteps(idToken(publicApp))).toBe(true);
+  expect(await server.readImport(installation)).toBeDefined();
+  await sendWebhook(publicApp, "app/scopes_update", new Date(), { current: [] });
+  expect(await attempts()).toBe(0);
+  await server.closeSteps(idToken(publicApp));
+  expect(await server.needsSteps(idToken(publicApp))).toBe(false);
 });
 
 it("does not take a change of the scopes as proof of new tokens", async () => {
@@ -1640,4 +1676,34 @@ it("deletes the other stores when it cannot delete the first one", {
   expect(await countThem()).toBe(0);
   const indexes = await pool.query("select from deleted_store where id = any($1)", [storeIds]);
   expect(indexes.rowCount, "the indexer deletes the index of each store").toBe(3);
+});
+
+it("finds the apps of a webhook by its shop, and tries the other secrets only when it can", async () => {
+  const headers = (domain: string) => new Headers({ "x-shopify-shop-domain": domain });
+  expect(await server.findWebhookApps(headers(shop)), "an unknown shop").toEqual([]);
+  await server.openApp(idToken(publicApp));
+  const first = await server.findWebhookApps(headers(shop.toUpperCase()));
+  expect(first).toEqual([publicApp.clientId]);
+  for (const wrong of [new Headers(), headers(""), headers(`${shop}.example.com`)]) {
+    expect(await server.findWebhookApps(wrong)).toEqual([]);
+  }
+
+  const send = (app: App, options?: object) => {
+    const body = "{}";
+    const signed = headers(shop);
+    signed.set("x-shopify-topic", "customers/redact");
+    signed.set(
+      "x-shopify-hmac-sha256",
+      createHmac("sha256", app.secret).update(body).digest("base64"),
+    );
+    return server.receiveWebhook(signed, Buffer.from(body), options);
+  };
+  await send(publicApp, { first, onlyFirst: true });
+  await expect(send(customApp, { first, onlyFirst: true })).rejects.toThrow(WrongSignatureError);
+  await send(customApp, { first });
+  await send(customApp);
+
+  // Shopify sends `shop/redact` after the uninstall.
+  await sendWebhook(publicApp, "app/uninstalled", inHours(1));
+  expect(await server.findWebhookApps(headers(shop))).toEqual(first);
 });
