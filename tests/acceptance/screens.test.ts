@@ -604,6 +604,18 @@ describe("the draft", () => {
     expect((await shop.draft()).published).toBe(false);
   });
 
+  it("tells why a change of a very large draft is not saved", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    await page.route("**/v1/rules/draft", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({ status: 413, json: { error: "The request is too large" } })
+        : route.continue(),
+    );
+    await ruleOf(HAT).selectOption("Pin");
+    await told("alert", /not saved.*1 MB/);
+  });
+
   it("tells that a change is lost when the server is busy", async () => {
     const shop = await newShop();
     await openSummer(shop);

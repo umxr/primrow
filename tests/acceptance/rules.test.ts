@@ -615,8 +615,8 @@ it("prepares a new draft one time for many previews at the same time", async () 
   const all = await Promise.all(
     Array.from({ length: 40 }, () => withDraft("search", { q: "shirt" })),
   );
-  // One preparation for each preview needs 4 seconds or more.
-  expect(performance.now() - started).toBeLessThan(2000);
+  // One preparation for each preview needs 4 seconds or more. A busy computer of CI needed 2.1.
+  expect(performance.now() - started).toBeLessThan(3000);
   for (const results of all) expect(idsOf(results)[0]).toBe(4);
 
   // A preview after a change must never show the draft from before.

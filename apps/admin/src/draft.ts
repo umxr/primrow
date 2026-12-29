@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Draft } from "./rules.ts";
-import { type CallServer, isStale, ServerError, textOfFailedSave, withoutPlace } from "./server.ts";
+import { type CallServer, isStale, textOfFailedSave, withoutPlace } from "./server.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
-
-/** The server refuses a large request before it reads it, so it cannot tell the cause. */
-const textOf = (error: unknown) =>
-  error instanceof ServerError && error.status === 413
-    ? "Your change is not saved, because the draft is then too large. All rules, synonyms and redirects together can have 1 MB."
-    : textOfFailedSave(error);
 
 /**
  * Reads the draft, and saves each change of it. The requests go one after the other, because each
@@ -64,7 +58,7 @@ export function useDraft(callServer: CallServer, onLost: (message: string) => vo
         const text = isStale(error)
           ? textOfStale
           : isChange
-            ? textOf(error)
+            ? textOfFailedSave(error)
             : withoutPlace((error as Error).message);
         // Before the next click, because the page shows the new draft already.
         flushSync(() => setError(text));
