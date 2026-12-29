@@ -1319,6 +1319,27 @@ it("waits with the deletion for a newer token, but gives the access back only wi
   expect(await storesOfShop()).toEqual([]);
 });
 
+it("ends the access of a merchant who came back when shop/redact is late, until they open the app", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await nextSecond();
+  await server.openApp(idToken(publicApp));
+  await passDays(2.5);
+  expect(await isClosed()).toBe(false);
+
+  shopify.graphqlFailures = [403];
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+});
+
 it("ends the access also when the message comes after an opening without an answer", {
   timeout: 20_000,
 }, async () => {
