@@ -240,6 +240,7 @@ A store has a problem in these cases:
 - Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
 - Shopify did not answer a full comparison for 30 minutes.
 - The store reached [its maximum number of events](#limit-the-events-of-a-store) today or yesterday, so its reports are not complete. The search operates.
+- The server did not count the new events of a store for 1 hour, so its reports are old. Search the ID of the store in the log, which has the reason every 10 minutes. The next count that is good has all these events.
 - The server did not delete a store with `app removed` one day after its time. Search the ID of the store in the log, which has the reason each hour. Shopify gives 30 days after the uninstall.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
@@ -280,7 +281,7 @@ A number that is too low makes all shoppers one client with a small limit. After
 
 All people can see the public key of a storefront, so they can also send false events. The server thus keeps 200,000 events at most for each store and day in UTC. A shop with 50,000 visits each day needs approximately 50,000 events.
 
-The server keeps an event for 90 days. In our measurement, a usual event needs approximately 280 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. A store that reaches the maximum on each day thus needs approximately 5 GB of the disk for usual events, and 50 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 13 GB more for usual events, and 250 GB more for the longest ones when all are different.
+The server keeps an event for 90 days. In our measurement, a usual event needs approximately 300 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. A store that reaches the maximum on each day thus needs approximately 5 GB of the disk for usual events, and 50 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 13 GB more for usual events, and 250 GB more for the longest ones when all are different.
 
 When a store has more real events, write a higher number into `.env`, and start Primrow again as in step 3:
 

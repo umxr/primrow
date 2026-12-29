@@ -3,7 +3,14 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { avoidMidnight } from "../../../tests/acceptance/midnight.ts";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
-import { createCatalog, createEvents, createReports, migrate, type StoreId } from "./index.ts";
+import {
+  createCatalog,
+  createEvents,
+  createReports,
+  findLateReports,
+  migrate,
+  type StoreId,
+} from "./index.ts";
 
 let database: TestDatabase;
 let pool: Pool;
@@ -237,4 +244,218 @@ it("stops the cleaning without a connection, and continues with the other stores
   isLost = false;
   await reports.refresh();
   expect(await left()).toBe(1);
+});
+
+const searchFor = (text: string) =>
+  ({ id: randomUUID(), type: "search", text, locale: "en", total: 1 }) as const;
+/** Each text is a different visit. */
+async function save(storeId: StoreId, texts: string[]) {
+  const events = createEvents(pool, 1000);
+  for (const text of texts) {
+    await events.save(storeId, { session: randomUUID(), market: "uk" }, [searchFor(text)]);
+  }
+}
+async function countsOf(storeId: StoreId) {
+  const { rows } = await pool.query<{ line: string }>(
+    `select concat_ws(' ', (now() at time zone 'UTC')::date - day, text, searches, clicked, ordered,
+              (select sum(amount) from search_revenue as revenue
+               where (revenue.store_id, revenue.day, revenue.text) = (total.store_id, total.day, total.text))
+            ) as line
+     from search_total as total where store_id = $1 order by 1`,
+    [storeId],
+  );
+  return rows.map(({ line }) => line);
+}
+/** The new totals of these texts wait for the test, or fail there. */
+async function onInsert(text: string, action: string) {
+  await pool.query(
+    `create or replace function stop_count() returns trigger language plpgsql as $$
+     begin
+       if new.text = '${text}' then ${action}; end if;
+       return new;
+     end $$;
+     create trigger stop_count before insert on search_total for each row execute function stop_count()`,
+  );
+  return () => pool.query("drop trigger stop_count on search_total");
+}
+const waitFor = (count: number, condition: string) =>
+  vi.waitFor(async () => {
+    const { rowCount } = await pool.query(
+      `select from pg_stat_activity where datname = current_database() and ${condition}`,
+    );
+    expect(rowCount).toBe(count);
+  });
+
+it("stops the count of a store after its time, and counts the others", async () => {
+  const [slow, other] = [store, await newStore()];
+  await save(slow, ["slow", "hat"]);
+  await save(other, ["hat", "hat", "hat"]);
+  const accept = await onInsert("slow", "perform pg_sleep(60)");
+  const lines: string[] = [];
+  try {
+    await createReports(pool, { log: (line) => lines.push(line), maxCountMs: 300 }).refresh();
+  } finally {
+    await accept();
+  }
+  expect(await countsOf(other)).toEqual(["0 hat 3 0 0"]);
+  expect(await countsOf(slow), "all numbers of a store or none").toEqual([]);
+  expect(lines).toEqual([`The server did not count the searches of store ${slow}: 57014`]);
+
+  await createReports(pool).refresh();
+  expect(await countsOf(slow)).toEqual(["0 hat 1 0 0", "0 slow 1 0 0"]);
+  expect(await countsOf(other)).toEqual(["0 hat 3 0 0"]);
+});
+
+it("continues with the other stores after it lost its connection in the middle", async () => {
+  const [first, second, third] = [store, await newStore(), await newStore()];
+  await save(first, ["hat"]);
+  await save(second, ["slow", "hat"]);
+  await save(third, ["hat", "hat", "hat"]);
+  const accept = await onInsert("slow", "perform pg_sleep(60)");
+  const lines: string[] = [];
+  const reports = createReports(pool, { log: (line) => lines.push(line) });
+  const run = reports.refresh().then(
+    () => "done",
+    () => "lost",
+  );
+  await waitFor(1, "wait_event = 'PgSleep'");
+  await pool.query(
+    "select pg_terminate_backend(pid) from pg_stat_activity where wait_event = 'PgSleep'",
+  );
+  expect(await run).toBe("lost");
+  await accept();
+  expect(lines, "not one line for each store").toEqual([]);
+  expect(await countsOf(first)).toEqual(["0 hat 1 0 0"]);
+  expect([await countsOf(second), await countsOf(third)]).toEqual([[], []]);
+
+  await reports.refresh();
+  expect(await countsOf(first)).toEqual(["0 hat 1 0 0"]);
+  expect(await countsOf(second)).toEqual(["0 hat 1 0 0", "0 slow 1 0 0"]);
+  expect(await countsOf(third)).toEqual(["0 hat 3 0 0"]);
+});
+
+it("counts each event one time with more than one server, also with an older version", async () => {
+  const stores = [store, await newStore(), await newStore()];
+  for (const storeId of stores) await save(storeId, ["hat", "coat"]);
+  // The older version has this lock while it counts all stores.
+  const old = await pool.connect();
+  const lines: string[] = [];
+  try {
+    await old.query("select pg_advisory_lock(hashtextextended('all', 5))");
+    const servers = [1, 2, 3].map(() =>
+      createReports(pool, { log: (line) => lines.push(line) }).refresh(),
+    );
+    await waitFor(1, "wait_event = 'advisory'");
+    expect(await countsOf(store)).toEqual([]);
+    await old.query("select pg_advisory_unlock_all()");
+    await Promise.all(servers);
+  } finally {
+    old.release(true);
+  }
+  expect(lines).toEqual([]);
+  for (const storeId of stores) {
+    expect(await countsOf(storeId)).toEqual(["0 coat 1 0 0", "0 hat 1 0 0"]);
+  }
+});
+
+it("gives the same numbers after the change of the day as one count of all events", async () => {
+  const events = createEvents(pool, 1000);
+  const visit = { session: randomUUID(), market: "uk" };
+  const [late, next] = [searchFor("late"), searchFor("next")];
+  const [day, time] = ["(now() at time zone 'UTC')::date", "at time zone 'UTC'"];
+  const setTime = (id: string, at: string) =>
+    pool.query(`update event set at = (${at}) ${time} where id = $1`, [id]);
+
+  await events.save(store, visit, [late]);
+  await setTime(late.id, `${day} - 1 + time '23:59'`);
+  await createReports(pool).refresh();
+  expect(await countsOf(store)).toEqual(["1 late 1 0 0"]);
+
+  // The visit continues after midnight. Its order counts for the day of the search.
+  const click = {
+    id: randomUUID(),
+    type: "click",
+    search: late.id,
+    product: "1",
+    position: 1,
+  } as const;
+  const products = [{ product: "1", quantity: 1, amount: "5.10" }];
+  const order = { id: randomUUID(), type: "order", currency: "GBP", products } as const;
+  await events.save(store, visit, [click, order, next]);
+  for (const [minute, { id }] of [click, order, next].entries()) {
+    await setTime(id, `${day} + time '00:01' + interval '${minute} minutes'`);
+  }
+  const all = ["0 next 1 0 0", "1 late 1 1 1 5.10"];
+  for (let run = 0; run < 2; run++) {
+    await createReports(pool).refresh();
+    expect(await countsOf(store)).toEqual(all);
+  }
+  await pool.query("delete from search_total");
+  await createReports(pool).refresh();
+  expect(await countsOf(store)).toEqual(all);
+});
+
+it("lets the deletion of a store wait only for the count of the same store", async () => {
+  const [counted, other] = [store, await newStore()];
+  await save(counted, ["hat"]);
+  await createReports(pool).refresh();
+  await save(counted, ["hat"]);
+  await save(other, ["hat", "hat"]);
+  const catalog = createCatalog(pool);
+  const lines: string[] = [];
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("select from search_total where store_id = $1 for update", [counted]);
+    const counting = createReports(pool, { log: (line) => lines.push(line) }).refresh();
+    await waitFor(1, "wait_event_type = 'Lock'");
+    await catalog.deleteStore(other);
+    expect((await catalog.listStores()).map(({ id }) => id)).toEqual([counted]);
+
+    const deletion = catalog.deleteStore(counted);
+    await waitFor(2, "wait_event_type = 'Lock'");
+    await client.query("commit");
+    await Promise.all([counting, deletion]);
+  } finally {
+    client.release();
+  }
+  expect(lines).toEqual([]);
+  expect(await catalog.listStores()).toEqual([]);
+});
+
+it("deletes the totals that are too old, also when each count fails", async () => {
+  await save(store, ["bad"]);
+  await add("(now() at time zone 'UTC')::date - interval '26 months'", ["ancient"]);
+  const accept = await onInsert("bad", "raise exception 'bad'");
+  try {
+    await createReports(pool).refresh();
+  } finally {
+    await accept();
+  }
+  expect(await countsOf(store)).toEqual([]);
+});
+
+it("finds a store whose events wait for a count, and not one without new events", async () => {
+  const [late, quiet, over] = [store, await newStore(), await newStore()];
+  await save(late, ["hat"]);
+  await save(over, ["hat"]);
+  expect(await findLateReports(pool), "the next count is in some minutes").toEqual(new Set());
+  const lastCount = (storeId: StoreId, day: string, at: string) =>
+    pool.query(`update event_day set day = ${day}, counted_at = ${at} where store_id = $1`, [
+      storeId,
+    ]);
+  const today = "(now() at time zone 'UTC')::date";
+  await lastCount(late, today, "now() - interval '61 minutes'");
+  // The last count of this day was after its end.
+  await lastCount(over, `${today} - 5`, `(${today} - 4)::timestamp at time zone 'UTC'`);
+  expect(await findLateReports(pool)).toEqual(new Set([late]));
+  await lastCount(
+    over,
+    `${today} - 5`,
+    `(${today} - 4)::timestamp at time zone 'UTC' - interval '1 s'`,
+  );
+  expect(await findLateReports(pool)).toEqual(new Set([late, over]));
+  await createReports(pool).refresh();
+  expect(await findLateReports(pool)).toEqual(new Set());
+  expect(await countsOf(quiet)).toEqual([]);
 });

@@ -123,8 +123,11 @@ it("refuses the events of a store during its deletion, and does not stop the del
 });
 
 it("does not stop the deletion of a store with a count of the reports", async () => {
-  const result = await duringDeletion(() => createReports(pool).refresh());
+  const lines: string[] = [];
+  const log = (line: string) => lines.push(line);
+  const result = await duringDeletion(() => createReports(pool, { log }).refresh());
   expect(result).toEqual({ status: "fulfilled", value: undefined });
+  expect(lines).toEqual([]);
 });
 
 it("does not wait for the events of a store during its deletion to delete the old ones", async () => {

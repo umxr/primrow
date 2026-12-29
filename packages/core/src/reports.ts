@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from "pg";
 import { EVENT_DAYS, TODAY } from "./events.ts";
-import { tryLock, tryLockInTransaction } from "./lock.ts";
+import { lockInTransaction, tryLock, tryLockInTransaction } from "./lock.ts";
 import type { StoreId } from "./model.ts";
+import { inTransactionOf } from "./transaction.ts";
 
 /** The number of searches. A search is one text in one visit. After midnight in UTC, it is a new one. */
 export interface SearchNumbers {
@@ -40,8 +41,9 @@ export interface ReportOptions {
 export interface Reports {
   read(storeId: StoreId, options: ReportOptions): Promise<SearchReport>;
   /**
-   * Counts the new events, and deletes the totals that are too old. Then it removes old texts with few
-   * uses, for a limited time. The next run continues.
+   * Counts the new events of each store, and deletes the totals that are too old. Then it removes old
+   * texts with few uses, for a limited time. The next run continues. A store with a fault gets a line
+   * in the log, and does not stop the others.
    */
   refresh(): Promise<void>;
 }
@@ -58,16 +60,33 @@ export const RARE_USES = 5;
  */
 export const MAX_OLD_LINES = 100_000;
 
-/** A count of all stores needs some seconds. A longer one must not use the database without an end. */
-const MAX_COUNT_TIME = "5min";
+/**
+ * For one store, which needs some seconds at its maximum number of events. After a fault of some days,
+ * the next count has the events of all these days.
+ */
+const MAX_COUNT_MS = 120_000;
 /** For each statement that removes old texts. One part needs some seconds. */
 const MAX_CLEANING_TIME = "2min";
 /** After this time, the next count is more important than the old texts. */
 const CLEANING_MS = 60_000;
 
 /**
- * Counts each day again from its events, so that a second run gives the same numbers. An order goes
- * to the last click on the same product in the same visit, and to the day of the search of this click.
+ * The server deletes the oldest events during a day, and a new count of an older day would be too
+ * small.
+ */
+const FIRST_FULL_DAY = `${TODAY} - ${EVENT_DAYS - 2}`;
+
+/** A busy store comes after the others, so they do not wait for it. */
+const STORES = `
+  select id from store
+  order by (
+    select sum(saved) from event_day where store_id = store.id and day >= ${TODAY} - 1
+  ) nulls first`;
+
+/**
+ * Counts each day of the store $2 again from its events, so that a second run gives the same numbers.
+ * An order goes to the last click on the same product in the same visit, and to the day of the search
+ * of this click.
  *
  * A program can send many thousands of events in one visit. A join of the clicks with the orders
  * would then need the square of this number, so "led" reads the actions one time in their order:
@@ -78,7 +97,8 @@ const COUNT = `
     select *, count(*) filter (where type = 'click') over (
              partition by store_id, session, product_id order by at, type <> 'click', id, line
            ) as clicks
-    from event where type <> 'search' and at >= $1::timestamp at time zone 'UTC'
+    from event
+    where store_id = $2 and type <> 'search' and at >= $1::timestamp at time zone 'UTC'
   ), led as materialized (
     select store_id, type, currency, amount, first_value(search_id) over (
              partition by store_id, session, product_id, clicks order by at, type <> 'click', id, line
@@ -94,7 +114,7 @@ const COUNT = `
            case when text is null then id else session end as visit,
            outcome.search_id is not null as clicked, carted, ordered
     from event left join outcome on (event.store_id, id) = (outcome.store_id, outcome.search_id)
-    where type = 'search' and at >= $1::timestamp at time zone 'UTC'
+    where event.store_id = $2 and type = 'search' and at >= $1::timestamp at time zone 'UTC'
   ), once as (
     select store_id, day, market_id, text, count(total) > 0 as searched,
            bool_or(total = 0) as without_results, bool_or(partial and total > 0) as partial,
@@ -124,6 +144,54 @@ const COUNT = `
   group by 1, 2, 3, 4, 5
   on conflict (store_id, day, market_id, text, currency) do update set amount = excluded.amount
   where old.amount <> excluded.amount`;
+
+/** Stops with an error when the store needs too much time. The totals then stay as they were. */
+async function countStore(client: PoolClient, storeId: StoreId, maxMs: number) {
+  await client.query(`set local statement_timeout = ${maxMs}`);
+  // An older version of the server has this lock while it counts all stores.
+  await lockInTransaction(client, "report", "all", "shared");
+  // A deletion locks the store first and then its lines. With the same sequence, the two cannot wait
+  // for each other. A store that is in its deletion needs no count.
+  const { rowCount } = await client.query(
+    "select from store where id = $1 for key share skip locked",
+    [storeId],
+  );
+  if (rowCount === 0) return;
+  // A visit can go past midnight, so the day before the last one can also have new actions.
+  const { rows } = await client.query<{ day: string }>(
+    `select to_char(greatest(max(day) - 1, ${FIRST_FULL_DAY}), 'YYYY-MM-DD') as day
+     from search_total where store_id = $1`,
+    [storeId],
+  );
+  const day = rows[0]?.day;
+  await client.query(COUNT, [day, storeId]);
+  await client.query(
+    "update event_day set counted_at = now() where store_id = $1 and day >= $2::date",
+    [storeId, day],
+  );
+}
+
+async function deleteOldTotals(client: PoolClient) {
+  await client.query(`set local statement_timeout = ${MAX_COUNT_MS}`);
+  // The deletion of a store locks the same lines in a different order. The next run gets them.
+  if (!(await tryLockInTransaction(client, "report", "all"))) return;
+  for (const table of ["search_total", "event_day"]) {
+    await client.query(
+      `delete from ${table} where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
+    );
+  }
+}
+
+/** Gives the stores with events that wait for a count for more than one hour. */
+export async function findLateReports(pool: Pool): Promise<Set<StoreId>> {
+  // A day that is over needs only one more count.
+  const { rows } = await pool.query<{ id: StoreId }>(
+    `select distinct store_id as id from event_day
+     where day >= ${FIRST_FULL_DAY} and counted_at < now() - interval '1 hour'
+       and counted_at < (day + 1)::timestamp at time zone 'UTC'`,
+  );
+  return new Set(rows.map(({ id }) => id));
+}
 
 /** The last day whose events are away in full. The days before have no new count. */
 const LAST_OLD_DAY = `${TODAY} - ${EVENT_DAYS + 1}`;
@@ -332,10 +400,12 @@ type Row<Name extends string> = Omit<SearchNumbers, "revenue"> & Record<Name, st
 export interface ReportsOptions {
   log?: (message: string) => void;
   maxOldLines?: number;
+  /** For one store. */
+  maxCountMs?: number;
 }
 export function createReports(
   pool: Pool,
-  { log = () => {}, maxOldLines = MAX_OLD_LINES }: ReportsOptions = {},
+  { log = () => {}, maxOldLines = MAX_OLD_LINES, maxCountMs = MAX_COUNT_MS }: ReportsOptions = {},
 ): Reports {
   const removeOldTexts = createCleaning(pool, maxOldLines, log);
   return {
@@ -398,27 +468,25 @@ export function createReports(
     },
 
     async refresh() {
-      // Two servers would write the same lines in a different order. A deletion of a store has this lock too.
-      const lock = await tryLock(pool, "report", "all");
-      if (!lock) return;
+      // One server is sufficient. Two of them would do the same work.
+      const run = await tryLock(pool, "report", "run");
+      if (!run) return;
+      const { client } = run;
       try {
-        // After an error, the release closes the connection, and this also ends the transaction.
-        await lock.client.query(`begin; set local statement_timeout = '${MAX_COUNT_TIME}'`);
-        // A visit can go past midnight, so the day before the last one can also have new actions. The
-        // server deletes the oldest events during a day, and a new count of this day would be too small.
-        const { rows } = await lock.client.query<{ day: string }>(
-          `select to_char(greatest(max(day) - 1, ${TODAY} - ${EVENT_DAYS - 2}), 'YYYY-MM-DD') as day
-         from search_total`,
-        );
-        await lock.client.query(COUNT, [rows[0]?.day]);
-        for (const table of ["search_total", "event_day"]) {
-          await lock.client.query(
-            `delete from ${table} where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
-          );
+        const { rows: stores } = await client.query<{ id: StoreId }>(STORES);
+        for (const { id } of stores) {
+          try {
+            await inTransactionOf(client, () => countStore(client, id, maxCountMs));
+          } catch (error) {
+            // This also fails when the database does not answer. The lock is then lost, so the run stops.
+            await client.query("select 1");
+            const { code, name } = error as Error & { code?: string };
+            log(`The server did not count the searches of store ${id}: ${code ?? name}`);
+          }
         }
-        await lock.client.query("commit");
+        await inTransactionOf(client, () => deleteOldTotals(client));
       } finally {
-        await lock.release();
+        await run.release();
       }
       // A fault here must not remove the count.
       await removeOldTexts();

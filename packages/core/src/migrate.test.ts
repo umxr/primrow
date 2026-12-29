@@ -60,7 +60,11 @@ it("applies a file of a second package that has the same name, also after a late
   expect((await database.schema()).join("\n")).toContain("column public.extra.id text");
 });
 
-it("adds the inviters while an older server deletes the keys and then the people of a store", async () => {
+/**
+ * Applies the files from `first` while an older server is in the middle of a transaction. The files
+ * wait for its first statement, and its second one must not wait for them.
+ */
+async function migrateDuring(first: string, [start, table, end]: [string, string, string]) {
   const other = await startPostgres();
   const pool = new Pool({ connectionString: other.url });
   const directory = await mkdtemp(join(tmpdir(), "primrow-"));
@@ -68,21 +72,21 @@ it("adds the inviters while an older server deletes the keys and then the people
   try {
     const all = new URL("../migrations/", import.meta.url);
     for (const file of await readdir(all)) {
-      if (file < "0025") await cp(new URL(file, all), join(directory, file));
+      if (file < first) await cp(new URL(file, all), join(directory, file));
     }
     await migrate(pool, { prefix: "", folder: pathToFileURL(`${directory}/`) });
     await client.query("begin");
-    await client.query("delete from api_key");
+    await client.query(start);
     const migration = migrate(pool);
     migration.catch(() => {});
     const isWaiting = async () =>
       (
         await pool.query(
-          "select from pg_locks where relation = 'api_key'::regclass and not granted",
+          `select from pg_locks where relation = '${table}'::regclass and not granted`,
         )
       ).rowCount === 1;
     while (!(await isWaiting())) await sleep(20);
-    await client.query("delete from person");
+    await client.query(end);
     await client.query("commit");
     await migration;
   } finally {
@@ -91,4 +95,21 @@ it("adds the inviters while an older server deletes the keys and then the people
     await rm(directory, { recursive: true });
     await other.stop();
   }
-}, 30_000);
+}
+
+it(
+  "adds the inviters while an older server deletes the keys and then the people of a store",
+  () => migrateDuring("0025", ["delete from api_key", "api_key", "delete from person"]),
+  30_000,
+);
+
+it(
+  "changes the events while an older server saves some, which reads the number of the day first",
+  () =>
+    migrateDuring("0028", [
+      "select from event_day",
+      "event_day",
+      "delete from event; delete from event_day",
+    ]),
+  30_000,
+);
