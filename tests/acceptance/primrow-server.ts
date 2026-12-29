@@ -6,8 +6,23 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const app = { id: "app-id", secret: "app-secret" };
+export type App = typeof app;
 
-export interface PrimrowServer {
+/** What Shopify and the admin page of one app send. */
+interface AppRequests {
+  /**
+   * The admin page does this when a merchant opens the app. The first time installs it. The user is
+   * the ID of a person in the Shopify admin, and "1" owns the account.
+   */
+  openApp(shop: string, user?: string): Promise<Response>;
+  /** Sends a request to the API as the admin page of this merchant does. */
+  asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
+  uninstall(shop: string): Promise<Response>;
+  /** Sends a webhook as Shopify does. */
+  sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
+}
+
+export interface PrimrowServer extends AppRequests {
   /** The process, to measure its memory. */
   readonly pid: number | undefined;
   /** All text that the server wrote. */
@@ -17,16 +32,11 @@ export interface PrimrowServer {
   crash(): Promise<void>;
   /** Asks the server to stop, as a new release does, and gives its exit code. */
   stop(): Promise<number | null>;
-  /**
-   * The admin page does this when a merchant opens the app. The first time installs it. The user is
-   * the ID of a person in the Shopify admin, and "1" owns the account.
-   */
-  openApp(shop: string, user?: string): Promise<Response>;
+  /** The same for a different app, which `SHOPIFY_APPS` must also have. */
+  of(app: App): AppRequests;
   readImport(shop: string): Promise<Response>;
   /** The token that App Bridge gives to the admin page. */
   idToken(shop: string, user?: string): string;
-  /** Sends a request to the API as the admin page of this merchant does. */
-  asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
   /**
    * Sends the headers and the first byte of the body, and gives a function that sends the other
    * bytes and gives the status. The request comes from a user in the Shopify admin, from a server
@@ -38,9 +48,6 @@ export interface PrimrowServer {
     body: object,
     from: { shop: string; user: string } | { key: string } | { headers: Record<string, string> },
   ): Promise<() => Promise<number>>;
-  uninstall(shop: string): Promise<Response>;
-  /** Sends a webhook as Shopify does. */
-  sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
   /**
    * Runs the command that shows the state of each store, as the operator of the server does. It is a
    * different process, so it also operates while the server is stopped.
@@ -112,12 +119,12 @@ export async function createPrimrowServer(
     return code as number | null;
   }
 
-  function idToken(shop: string, user = "1") {
+  function idToken(shop: string, user = "1", { id, secret } = app) {
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       iss: `https://${shop}/admin`,
       dest: `https://${shop}`,
-      aud: app.id,
+      aud: id,
       sub: user,
       nbf: now - 5,
       iat: now - 5,
@@ -126,10 +133,10 @@ export async function createPrimrowServer(
     const content = [{ typ: "JWT", alg: "HS256" }, claims]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .join(".");
-    return `${content}.${createHmac("sha256", app.secret).update(content).digest("base64url")}`;
+    return `${content}.${createHmac("sha256", secret).update(content).digest("base64url")}`;
   }
 
-  function sendWebhook(shop: string, topic: string, payload: object) {
+  function sendWebhook({ secret }: App, shop: string, topic: string, payload: object) {
     const body = JSON.stringify(payload);
     return fetch(`${url}/shopify/webhooks`, {
       method: "POST",
@@ -139,15 +146,35 @@ export async function createPrimrowServer(
         "x-shopify-shop-domain": shop,
         "x-shopify-webhook-id": randomBytes(8).toString("hex"),
         "x-shopify-triggered-at": new Date().toISOString(),
-        "x-shopify-hmac-sha256": createHmac("sha256", app.secret).update(body).digest("base64"),
+        "x-shopify-hmac-sha256": createHmac("sha256", secret).update(body).digest("base64"),
       },
       body,
     });
   }
 
+  const of = (one: App): AppRequests => ({
+    openApp: (shop, user) =>
+      fetch(`${url}/shopify/session`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${idToken(shop, user, one)}` },
+      }),
+    asMerchant: (shop, path, init = {}, user) =>
+      fetch(`${url}${path}`, {
+        ...init,
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${idToken(shop, user, one)}`,
+        },
+      }),
+    uninstall: (shop) => sendWebhook(one, shop, "app/uninstalled", { shop_domain: shop }),
+    sendWebhook: (shop, topic, payload) => sendWebhook(one, shop, topic, payload),
+  });
+
   return {
+    ...of(app),
+    of,
     url,
-    idToken,
+    idToken: (shop, user) => idToken(shop, user),
     get pid() {
       return server?.pid;
     },
@@ -206,23 +233,8 @@ export async function createPrimrowServer(
         return response.statusCode ?? 0;
       };
     },
-    openApp: (shop, user) =>
-      fetch(`${url}/shopify/session`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${idToken(shop, user)}` },
-      }),
     readImport: (shop) =>
       fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
-    asMerchant: (shop, path, init = {}, user) =>
-      fetch(`${url}${path}`, {
-        ...init,
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${idToken(shop, user)}`,
-        },
-      }),
-    uninstall: (shop) => sendWebhook(shop, "app/uninstalled", { shop_domain: shop }),
-    sendWebhook,
     async listStores(options = [], input = "") {
       const command = spawn(
         process.execPath,
