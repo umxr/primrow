@@ -421,6 +421,34 @@ it("does not lose an uninstall when Shopify gives no answer about the app", asyn
   expect(webhookLog).toHaveLength(1);
 });
 
+it("keeps a merchant who came back in the 2 minutes before a late message, also when the shop is closed", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  for (const status of [402, 403, 404, 423]) {
+    shopify.graphqlFailures = [status];
+    // Shopify ended the older tokens. The ones of this opening are newer than the uninstall.
+    const message = sendWebhook(publicApp, "app/uninstalled", new Date(Date.now() - 60_000));
+    await expect(message, `${status}`).rejects.toThrow(ShopifyError);
+  }
+  await expect(server.accessToken(installation)).resolves.toBeTruthy();
+  await deleteAfter(7);
+  expect(await storesOfShop()).toHaveLength(1);
+});
+
+it("does not lose an uninstall after the clock of the server went back", async () => {
+  await server.openApp(idToken(publicApp));
+  await pool.query(
+    `update shopify_installation set
+       confirmed_at = confirmed_at + interval '1 minute',
+       opened_at = opened_at + interval '1 minute',
+       scopes_at = scopes_at + interval '1 minute'
+     where shop = $1`,
+    [shop],
+  );
+  await sendWebhook(publicApp, "app/uninstalled");
+  await deleteAfter(7.1);
+  expect(await storesOfShop()).toEqual([]);
+});
+
 it("does not let the time of a webhook refuse the later openings", async () => {
   await server.openApp(idToken(publicApp));
   await sendWebhook(publicApp, "app/uninstalled", inHours(365 * 24));

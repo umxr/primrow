@@ -108,6 +108,10 @@ export function claimedShopOf(headers: Headers): string | undefined {
   return SHOP_DOMAIN.test(shop) ? shop : undefined;
 }
 
+/** Not for lists and objects: one with many levels stops `String` with an error. */
+const toText = (value: unknown) =>
+  typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+
 /** Each wrong secret needs one calculation with the full body, so the sequence is important. */
 export function verifyWebhook(
   headers: Headers,
@@ -124,7 +128,7 @@ export function verifyWebhook(
 
   const topic = headers.get("x-shopify-topic") ?? "";
   const triggeredAt = new Date(headers.get("x-shopify-triggered-at") ?? "");
-  const signedShop = String(payload.shop_domain ?? payload.myshopify_domain ?? "").toLowerCase();
+  const signedShop = (toText(payload.shop_domain ?? payload.myshopify_domain) ?? "").toLowerCase();
   if (TOPICS_ABOUT_THE_END.includes(topic) && !SHOP_DOMAIN.test(signedShop)) {
     throw new InvalidWebhookError("The payload does not tell the shop");
   }
@@ -134,7 +138,7 @@ export function verifyWebhook(
     topic,
     clientId: app.clientId,
     shop: signedShop || String(headers.get("x-shopify-shop-domain")),
-    shopId: shopId === undefined ? undefined : String(shopId),
+    shopId: toText(shopId),
     triggeredAt: Number.isNaN(triggeredAt.getTime()) ? new Date() : triggeredAt,
     payload,
   };

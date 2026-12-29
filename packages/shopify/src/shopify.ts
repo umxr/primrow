@@ -202,6 +202,13 @@ const UNINSTALL_BEFORE_REDACT_MS = 54 * 3_600_000;
  */
 const MAX_MINUTES_AHEAD = 2;
 
+/**
+ * Shopify does not sign the time of a message. An uninstall in the future would refuse each later opening
+ * until then. Use this before the question to Shopify, because the merchant can come back after it.
+ */
+const notInFuture = (time: Date) =>
+  new Date(Math.min(time.getTime(), Date.now() + CLOCK_DIFFERENCE_S * 1000));
+
 /** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
 const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];
 
@@ -363,14 +370,10 @@ export function createShopify({
    * time, or when an earlier message did it. An opening after that time stays, and stops the deletion.
    * The time of the removal is the present: a late message then deletes nothing immediately, and Shopify
    * does not sign the time in the header. When the clock of Shopify is ahead, the last tokens can be newer
-   * than the present, and the removal must not be older than they are. A time in the future would refuse
-   * each later opening until then.
+   * than the present, and the removal must not be older than they are.
    */
-  async function markRemoved(installation: Installation, toldAt: Date) {
+  async function markRemoved(installation: Installation, uninstalledAt: Date) {
     const { clientId, shop } = installation;
-    const uninstalledAt = new Date(
-      Math.min(toldAt.getTime(), Date.now() + CLOCK_DIFFERENCE_S * 1000),
-    );
     const found = await withShopLock(shop, async (client) => {
       await removeTokens(client, installation, uninstalledAt);
       const { rowCount } = await client.query(
@@ -671,17 +674,20 @@ export function createShopify({
     };
   }
 
-  /** Throws when Shopify gives no answer about it. */
-  async function isInstalled(installation: Installation) {
+  /**
+   * Throws when Shopify gives no answer about it. Usually, a closed shop and tokens that we cannot read
+   * count as "not installed". With `onlyWithoutTokens`, only the end of the tokens does.
+   */
+  async function isInstalled(installation: Installation, { onlyWithoutTokens = false } = {}) {
     try {
       await graphql(installation, "{ shop { id } }");
       return true;
     } catch (error) {
-      const hasNoAccess =
-        error instanceof NoAccessError ||
+      if (error instanceof NoAccessError) return false;
+      const isClosed =
         error instanceof UnreadableTokensError ||
         (error instanceof ShopifyError && NO_ANSWER_ABOUT_ACCESS.includes(error.status ?? 0));
-      if (!hasNoAccess) throw error;
+      if (onlyWithoutTokens || !isClosed) throw error;
       return false;
     }
   }
@@ -689,17 +695,22 @@ export function createShopify({
   /** The message can be an old one with a new time, so only Shopify knows if the app is installed. */
   async function processUninstall(webhook: Webhook) {
     const { shop, clientId, triggeredAt } = webhook;
+    const toldAt = notInFuture(triggeredAt);
     const { rows } = await pool.query<{ uninstalledAt: Date; isAfterTokens: boolean }>(
       `select greatest(confirmed_at, $3) as "uninstalledAt", confirmed_at < $3 as "isAfterTokens"
        from shopify_installation
        where shop = $1 and client_id = $2
          and confirmed_at <= $3::timestamptz + interval '${MAX_MINUTES_AHEAD} minutes'`,
-      [shop, clientId, triggeredAt],
+      [shop, clientId, toldAt],
     );
     // Without a row, the merchant came back after this uninstall, or the store is gone.
     if (!rows[0]) return;
     const { uninstalledAt, isAfterTokens } = rows[0];
-    if (!(await isInstalled(webhook))) return markRemoved(webhook, uninstalledAt);
+    // Tokens that are newer than the message are of a merchant who came back, or our clock was ahead. Only
+    // the end of these tokens tells the difference, because a merchant who came back can close the shop.
+    if (!(await isInstalled(webhook, { onlyWithoutTokens: !isAfterTokens }))) {
+      return markRemoved(webhook, uninstalledAt);
+    }
     // The tokens possibly end some seconds after the message. Shopify sends it again after an error.
     if (isAfterTokens) {
       throw new ShopifyError("Shopify accepts the tokens of an app that a webhook calls removed");
@@ -724,12 +735,16 @@ export function createShopify({
           );
         });
 
-      case "shop/redact":
+      case "shop/redact": {
+        // Only the opening of a merchant who came back is newer than this time.
+        const uninstalledAt = notInFuture(
+          new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS),
+        );
         // The merchant can come back in the 48 hours before this webhook, and the webhook of the
         // uninstall can get lost. Thus only Shopify knows if the app is installed.
         if (await isInstalled(webhook)) return;
-        // Only the opening of a merchant who came back is newer than this time.
-        return markRemoved(webhook, new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS));
+        return markRemoved(webhook, uninstalledAt);
+      }
 
       // customers/data_request and customers/redact need no work: we store no data of customers.
       default:
