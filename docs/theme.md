@@ -14,6 +14,8 @@ The folder `extensions/storefront` has two blocks for a Shopify theme. One shows
 
 The links open the theme that your shoppers see. Each click on a link for the products adds one more block. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.
 
+We tested the blocks with the Shopify themes Dawn and Horizon. A theme from before 2021 usually has no place for the products: [see what operates then](app.md#your-theme-is-too-old).
+
 The server connects the blocks approximately 5 minutes after the import of the catalog. It makes a public key with the name `Theme` and writes it into a metafield of the app, together with `PUBLIC_URL`. A store can have 50 keys, so delete one if the store has no space for this key. The app shows the state of the connection.
 
 The step **Show Primrow to your shoppers** is complete after the first page of products that Primrow gives to your published theme. A page in the theme editor or in a preview does not count. The blocks tell this with `live=true` in the address of the search, also without the consent of the shopper. The server saves only the time of the first one, with the key of the theme, and nothing about the shopper. Did you deploy the app with an older version of Primrow? Deploy it again, because the old blocks do not send `live=true`.

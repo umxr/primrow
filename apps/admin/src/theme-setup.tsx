@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HelpLink } from "./help.tsx";
 import type { CallServer } from "./server.ts";
 
 type State = "live" | "connected" | "waiting" | "no_address" | "too_many_keys";
@@ -146,6 +147,10 @@ export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
           theme has its own suggestions, turn them off.
         </li>
       </ul>
+      <p>
+        If the editor does not show “Products and filters” after the first link, your theme is too
+        old for it. <HelpLink about="Your theme is too old" part="app/#your-theme-is-too-old" />
+      </p>
     </details>
   );
 }
