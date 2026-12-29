@@ -1137,24 +1137,31 @@ describe("the people", () => {
     await button("Sign out").click();
     await signIn(address("eda"));
     await createKey("Second", "secret");
+    await page.getByLabel("Role of Vic Example").selectOption("owner");
+    await button("Save Vic Example").click();
+    await told("status", "Saved: Vic Example.");
 
     await openInShopify(domain, OLIVE);
     // The row stays after the message, and an owner also sees it when the guest removed the own entry.
-    const eda = page.getByRole("row").filter({ hasText: "Eda Example" });
+    const eda = page.getByRole("row").filter({ has: page.getByLabel("Role of Eda Example") });
     await eda.getByText(`access from ${guest}`).waitFor();
     await removeGuest();
     await eda.getByText("access from a person without access now").waitFor();
+    // Two people can give the sign-in to each other. The list must not hide the one before them.
+    const vic = page.getByRole("row").filter({ has: page.getByLabel("Role of Vic Example") });
+    await vic.getByText("access from Eda Example").waitFor();
+    await vic.getByText("also from a person without access now").waitFor();
+    expect(await eda.textContent(), "the row tells it already").not.toContain("also from");
     await told("status", "a higher role or the sign-in from this person");
-    await told("status", "still have access: “Eda Example” (owner).");
+    await told("status", "still have access: “Eda Example” (owner), “Vic Example” (owner).");
     await told("status", "“First” (secret), “Second” (secret)");
-    expect(await message(), "nobody gave more to this person").not.toContain("Vic Example");
 
     await page.getByLabel("Role of Eda Example").selectOption("viewer");
     await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
     await button("Save Eda Example").click();
     await told("status", "Saved: Eda Example.");
     await gone(button("Save Eda Example"));
-    expect(await message()).not.toContain("still have access");
+    await told("status", "still have access: “Vic Example” (owner).");
     expect(await eda.textContent()).not.toContain("access from");
   });
 
