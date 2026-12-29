@@ -1567,7 +1567,10 @@ async function openAndChange(change: string) {
   await waitForLock(2);
   await blocker.query("rollback");
   await isNext;
-  expect((await other.query(change, [customApp.clientId])).rowCount).toBe(1);
+  expect(
+    (await other.query(`${change} where shop = $1 and client_id = $2`, [shop, customApp.clientId]))
+      .rowCount,
+  ).toBe(1);
   await other.query("commit");
   blocker.release();
   other.release();
@@ -1580,7 +1583,7 @@ it("keeps the store after an opening without an answer when Shopify refuses a di
   await sendWebhook(publicApp, "app/uninstalled");
   shopify.tokenFailures = [...NO_ANSWER];
   // The refusal does this.
-  await openAndChange("delete from shopify_installation where client_id = $1");
+  await openAndChange("delete from shopify_installation");
   await openRefused(customApp, 403);
 
   await deleteAfter(13.9);
@@ -1595,9 +1598,7 @@ it("keeps the store when Shopify refuses an opening, and the server stops during
   await sendWebhook(publicApp, "app/uninstalled");
   shopify.tokenFailures = [403];
   // The later opening is saved, and its server then stops.
-  await openAndChange(
-    "update shopify_installation set opened_at = clock_timestamp() where client_id = $1",
-  );
+  await openAndChange("update shopify_installation set opened_at = clock_timestamp()");
 
   await deleteAfter(13.9);
   expect(await storesOfShop()).toEqual([storeId]);
