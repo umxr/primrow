@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { connectDatabase } from "../../apps/server/src/database.ts";
 import { driver as shopifyDriver } from "../../packages/shopify/src/acceptance-driver.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -19,18 +20,24 @@ const COLLECTION = `collections/${encodeURIComponent(gid("Collection", 1))}/prod
 let database: TestDatabase;
 let shopify: FalseShopify;
 let server: PrimrowServer;
+let engineUrl: string;
 let shops = 0;
+
+const ENCRYPTION_KEY = randomBytes(32).toString("base64");
+const makeServer = (databaseUrl: string, apps: (typeof OLD)[]) =>
+  createPrimrowServer(databaseUrl, shopify.url, engineUrl, (url) => ({
+    TRUSTED_PROXIES: "1",
+    PUBLIC_URL: url,
+    ENCRYPTION_KEY,
+    SHOPIFY_APPS: apps.map(({ id, secret }) => `${id}:${secret}`).join(","),
+  }));
 
 beforeAll(async () => {
   const [postgres, engine] = await Promise.all([startPostgres(), shareOpenSearch()]);
   database = postgres;
+  engineUrl = engine.url;
   shopify = await startFalseShopify();
-  server = await createPrimrowServer(database.url, shopify.url, engine.url, (url) => ({
-    TRUSTED_PROXIES: "1",
-    PUBLIC_URL: url,
-    ENCRYPTION_KEY: randomBytes(32).toString("base64"),
-    SHOPIFY_APPS: [OLD, NEW].map(({ id, secret }) => `${id}:${secret}`).join(","),
-  }));
+  server = await makeServer(database.url, [OLD, NEW]);
   await server.start();
 }, 120_000);
 afterAll(async () => {
@@ -39,8 +46,8 @@ afterAll(async () => {
 });
 
 /** A store with the old app: a theme that is connected, and a pixel. */
-async function newShop() {
-  const shop = await installShop(server, shopify, `move-${++shops}.myshopify.com`, {
+async function newShop(by = server, databaseUrl = database.url) {
+  const shop = await installShop(by, shopify, `move-${++shops}.myshopify.com`, {
     locales: [{ locale: "en", published: true }],
     markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
     definitions: [],
@@ -48,13 +55,13 @@ async function newShop() {
     collections: [{ id: 1, title: "Summer", productIds: [1, 2, 3] }],
   });
   shop.source.canReadEvents = true;
-  await compareUntil(shop, () => expect(shop.source.pixel).toBeDefined());
+  await compareUntil(shop, () => expect(shop.source.pixel).toBeDefined(), databaseUrl);
   await vi.waitFor(async () => expect((await shop.get(COLLECTION)).total).toBe(3), WAIT);
   return shop;
 }
-const compareUntil = ({ domain }: Shop, isTrue: () => void) =>
+const compareUntil = ({ domain }: Shop, isTrue: () => void, databaseUrl = database.url) =>
   vi.waitFor(async () => {
-    await shopifyDriver.requestComparison(database.url, domain, "recent");
+    await shopifyDriver.requestComparison(databaseUrl, domain, "recent");
     isTrue();
   }, WAIT);
 const newAppIn = ({ source }: Shop) => {
@@ -285,4 +292,53 @@ it("asks for the permission of the new app before it orders a collection on Shop
   newAppIn(shop).canWrite = true;
   expect((await order(next, "PUT")).status).toBeLessThan(300);
   await vi.waitFor(async () => expect(await order(next, "GET")).toMatchObject(isWritten), WAIT);
+});
+
+it("tells about an app that the operator removed from the settings too early", {
+  timeout: 90_000,
+}, async () => {
+  // A different database, because the usual server knows both apps and would do the work.
+  await database.run("create database early");
+  const url = database.url.replace(/[^/]*$/, "early");
+  const pool = connectDatabase(url);
+  const before = await makeServer(url, [OLD, NEW]);
+  const after = await makeServer(url, [NEW]);
+  try {
+    await before.start();
+    const moved = await newShop(before, url);
+    const forgotten = await newShop(before, url);
+    const id = await shopifyDriver.findStoreId(url, forgotten.domain);
+    expect((await before.of(NEW).openApp(moved.domain)).status).toBe(200);
+    const next = newAppIn(moved);
+    next.canReadEvents = true;
+    const count = (by: PrimrowServer, method: string) =>
+      by.of(NEW).asMerchant(moved.domain, "/v1/order-tracking", { method });
+    expect((await count(before, "PUT")).status).toBe(200);
+    // Shopify did not delete the pixel of the old app.
+    const pixel = { id: gid("WebPixel", 9), settings: next.pixel?.settings ?? "" };
+    Object.assign(moved.source, { canReadEvents: true, pixel });
+    await before.crash();
+    // A token of Shopify is good for one hour, also without the settings of its app.
+    await pool.query("update shopify_installation set access_expires_at = now()");
+    await after.start();
+
+    // The present app stops. Only the merchant can stop the old one.
+    const end = await count(after, "DELETE");
+    const { error } = (await end.json()) as { error: string };
+    expect([end.status, error]).toEqual([409, expect.stringContaining("Shopify admin")]);
+    expect([next.pixel, next.canReadEvents]).toEqual([undefined, false]);
+    expect(moved.source.pixel).toEqual(pixel);
+    expect(await (await count(after, "GET")).json()).toEqual({ state: "off" });
+
+    // The operator searches the ID of a store with a problem in the log.
+    const lines = () => after.log.split("\n").filter((line) => line.includes(id));
+    await compareUntil(
+      forgotten,
+      () => expect(lines().join()).toContain(`no app registration ${OLD.id}`),
+      url,
+    );
+    expect(after.log).not.toContain(forgotten.domain);
+  } finally {
+    await Promise.all([before.crash(), after.crash(), pool.end()]);
+  }
 });
