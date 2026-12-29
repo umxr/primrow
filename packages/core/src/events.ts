@@ -60,6 +60,14 @@ function canBePersonal(text: string, isFound: boolean) {
   return plain.includes("@") || (!isFound && LONG_NUMBER.test(plain));
 }
 
+/**
+ * The totals have one line for each currency, so a false name must not make a new line. The last three
+ * are in use, but not in the list of Node.
+ */
+const CURRENCIES = new Set([...Intl.supportedValuesOf("currency"), "JEP", "KID", "VED"]);
+/** The code of ISO 4217 for no currency. The order and its amount stay, and a person sees "¤20.00". */
+const UNKNOWN_CURRENCY = "XXX";
+
 /** Gives the lines of the table. The database gives each one its time. */
 function linesOf(event: ShopperEvent): object[] {
   const { id, type } = event;
@@ -77,10 +85,12 @@ function linesOf(event: ShopperEvent): object[] {
     }
     case "cart":
       return [{ id, line: 0, type, product_id: event.product, quantity: event.quantity }];
-    case "order":
+    case "order": {
+      const currency = CURRENCIES.has(event.currency) ? event.currency : UNKNOWN_CURRENCY;
       return event.products.map(({ product, quantity, amount }, line) => ({
-        ...{ id, line, type, product_id: product, quantity, amount, currency: event.currency },
+        ...{ id, line, type, product_id: product, quantity, amount, currency },
       }));
+    }
   }
 }
 

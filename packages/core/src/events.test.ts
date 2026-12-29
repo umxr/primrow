@@ -210,3 +210,21 @@ it("deletes all old events, also when they need more than one group", async () =
   const { rows } = await pool.query("select text from event where session = $1", [visit.session]);
   expect(rows).toEqual([{ text: "new" }]);
 });
+
+it.each([
+  ["GBP", "GBP"],
+  // Shopify has these ones, and the list of Node does not.
+  ["JEP", "JEP"],
+  ["VED", "VED"],
+  ["XXX", "XXX"],
+  ["USDC", "XXX"],
+  ["QQQ", "XXX"],
+])("keeps an order in %s with the currency %s", async (currency, kept) => {
+  const visit = newVisit();
+  const products = [{ product: "1", quantity: 1, amount: "20.5" }];
+  await events.save(store, visit, [{ id: randomUUID(), type: "order", currency, products }]);
+  const { rows } = await pool.query("select currency, amount from event where session = $1", [
+    visit.session,
+  ]);
+  expect(rows).toEqual([{ currency: kept, amount: "20.5" }]);
+});
