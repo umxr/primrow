@@ -225,8 +225,15 @@ it("suggests products, filters them and shows one", async () => {
 
   await go("/search?q=shirt");
   const pictures = page.getByRole("list", { name: "Products" }).locator("img");
+  // A browser can wait with a picture until it is near the screen.
   const areShown = () =>
-    pictures.evaluateAll((all) => all.map((one) => (one as HTMLImageElement).naturalWidth > 0));
+    pictures.evaluateAll((all) =>
+      all.map((one) => {
+        const isShown = (one as HTMLImageElement).naturalWidth > 0;
+        if (!isShown) one.scrollIntoView();
+        return isShown;
+      }),
+    );
   await vi.waitFor(async () => expect(new Set(await areShown())).toEqual(new Set([true])), WAIT);
   await openFilters();
   await page.getByRole("checkbox", { name: /^Shirts/ }).check();
