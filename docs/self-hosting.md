@@ -125,23 +125,17 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
-**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it deletes no store because of an uninstall from before you went back, also when the message of Shopify comes later. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. The log names each of these stores each hour, from the time when the server finds that it has no access:
+**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it deletes no store because of an uninstall from before you went back, also when the message of Shopify comes later. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. When the server finds that such a store has no access, this command shows it as a problem with `no access`, with its ID and its shop:
 
 ```sh
-docker compose logs --since 1h server | grep "no access to Shopify"
-```
-
-This command shows the shop of each ID:
-
-```sh
-docker compose exec postgres psql -U primrow -c 'select store_id, domain from shopify_shop'
+scripts/server.sh stores
 ```
 
 Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store. Shopify gives 30 days from the uninstall, so do not wait too long.
 
 ### Delete the store of a merchant who left
 
-Use this command with the ID of the store from the log. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
+Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
@@ -183,7 +177,6 @@ The disk needs space for the database three more times: one for the copy, one fo
 - `/readyz` gives the status 200 when the database and the search engine operate, and 503 when one of them does not. Let a monitor read it.
 - `scripts/server.sh stores` shows [the state of each store](#see-which-store-has-a-problem).
 - `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
-- The log has the ID of each store that lost its last app, with the time of [the deletion](shopify.md#when-a-store-leaves), at once and then each hour. It also has the ID of each store that the server deleted. Each hour, it has the ID of each store that has no access to Shopify, but that the server does not delete by itself. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left).
 - `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
 - Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before the first start. It applies only to new containers.
 
@@ -210,7 +203,14 @@ A store has a problem in these cases:
 - Shopify did not answer a full comparison for 30 minutes.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
+After a long stop of Shopify, a large collection can have late changes for some hours, although nothing is wrong.
+
 These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store whose merchant removed the app. The merchant sees the missing channel in the app.
+
+**When a store lost its app,** use this command together with the log:
+
+- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). You need to do nothing. This command does not show the time of the deletion, but the log has it at once and then each hour, with the ID of the store. The log also tells when the store is deleted.
+- `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
 

@@ -15,13 +15,17 @@ const DAYS_AFTER_UNINSTALL = 7;
 export const lockShop = (client: PoolClient, shop: string) =>
   client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [shop]);
 
+/**
+ * SQL: this app has a saved uninstall, and no opening after it. Tokens can be newer than `removed_at`
+ * when an old version of the server, which does not know it, used the database. It is never null.
+ */
+export const IS_REMOVED = `(tokens is null and opened_at is null
+  and coalesce(removed_at >= confirmed_at, false))`;
+
 interface ShopWithoutAccess {
   shop: string;
   storeId: StoreId;
-  /**
-   * Null when an app of the shop has no saved uninstall, or an opening after it. Tokens can be newer
-   * than `removed_at` when an old version of the server, which does not know it, used the database.
-   */
+  /** Null when an app of the shop is not removed, or when nobody knows it. */
   deletionAt: Date | null;
   isDue: boolean | null;
 }
@@ -32,7 +36,7 @@ export async function findShopsWithoutAccess(database: Pool | PoolClient, shop?:
     `select *, "deletionAt" <= now() as "isDue"
      from (
        select domain as shop, store_id as "storeId",
-         case when bool_and(opened_at is null and coalesce(removed_at >= confirmed_at, false))
+         case when bool_and(${IS_REMOVED})
            then max(removed_at) + $2 * interval '1 day'
          end as "deletionAt"
        from shopify_shop join shopify_installation on shop = domain

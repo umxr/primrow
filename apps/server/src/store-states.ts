@@ -107,7 +107,7 @@ export async function readStoreStates(
     const delay = delays.get(id) ?? null;
     const isImporting = shop?.import === "running";
     const isBuilding = indexes?.isBuilding ?? false;
-    // Shopify asks us to delete the data 48 hours after the uninstall. Until then, nobody uses it.
+    // The server deletes the data 7 days after the uninstall. Until then, nobody uses it.
     const isRemoved = shop?.import === "app removed";
     const problems = isRemoved
       ? []

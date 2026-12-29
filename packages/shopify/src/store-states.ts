@@ -2,6 +2,7 @@ import type { StoreId, StoreProblem } from "@primrow/core";
 import type { Pool } from "pg";
 import { MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR } from "./import.ts";
 import type { ImportFailure } from "./plan.ts";
+import { IS_REMOVED } from "./removal.ts";
 
 /** What the operator of the server must know about one shop. */
 export interface ShopState {
@@ -45,7 +46,10 @@ const FAILURES: Record<Exclude<ImportFailure, "no_online_store">, [text: string,
     "Open the app in the Dev Dashboard of Shopify, and turn on bulk queries in its access requests.",
   ],
   access_denied: ["The app does not have all its permissions.", ASK_MERCHANT],
-  no_access: ["Shopify stopped the access of the app.", ASK_MERCHANT],
+  no_access: [
+    "Shopify stopped the access of the app.",
+    `${ASK_MERCHANT} If the merchant left, delete the store, as docs/self-hosting.md tells.`,
+  ],
   unusable_file: [
     "The file from Shopify is not complete, or has too many wrong items.",
     LOOK_AT_LOG,
@@ -72,8 +76,8 @@ interface Row {
 }
 
 /**
- * An uninstall removes the tokens and the time of the last opening. Without only the tokens, Shopify
- * refused them, and nobody told us about an uninstall.
+ * The server deletes a store 7 days after the uninstall of its last app. Without access and without a
+ * known uninstall, it keeps the store, and the operator must decide.
  *
  * The age of a change starts at `unread_since`. It is in the future for a large collection that waits
  * on purpose. `due_at` cannot tell the age, because it moves after each refusal of Shopify. A change
@@ -88,7 +92,7 @@ const READ_STATES = `
   join shopify_import import on import.shop = domain
   cross join lateral (
     select coalesce(bool_or(tokens is not null), false) as "hasAccess",
-      coalesce(bool_and(tokens is null and opened_at is null), true) as "isRemoved"
+      coalesce(bool_and(${IS_REMOVED}), true) as "isRemoved"
     from shopify_installation where shop = domain
   ) installation
   cross join lateral (
