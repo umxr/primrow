@@ -53,7 +53,7 @@ async function stateOf({ import: job, installations = [{}], change }: Facts) {
     await insert("shopify_change", { shop: `'${shop}'`, item_id: `'${PRODUCT}'`, ...change });
   }
   const state = (await readShopStates(pool)).get(storeId);
-  return { ...state, problem: state?.problem?.code };
+  return { ...state, problem: state?.problem?.code, isDelay: state?.problem?.isDelay ?? false };
 }
 const ago = (time: string) => `now() - interval '${time}'`;
 /** The merchant changed it 5 hours ago. A large one is due only at its turn. */
@@ -185,6 +185,23 @@ it.each<[string, Facts, string | undefined]>([
   ],
 ])("%s", async (_name, facts, problem) => {
   expect((await stateOf(facts)).problem).toBe(problem);
+});
+
+it("tells which problems are late work, because a stop of the server also causes them", async () => {
+  const late: Facts[] = [
+    { import: { next_import_at: ago("2 hours") } },
+    { change: { unread_since: ago("11 minutes") } },
+    { import: { compared_at: ago("35 minutes") } },
+  ];
+  const others: Facts[] = [
+    { import: failed("unusable_file") },
+    { import: { state: running, next_attempt_at: "now()", attempts: "10" } },
+    { installations: [{ tokens: "null" }] },
+  ];
+  const areDelays = (facts: Facts[]) =>
+    Promise.all(facts.map(async (each) => (await stateOf(each)).isDelay));
+  expect(await areDelays(late)).toEqual([true, true, true]);
+  expect(await areDelays(others)).toEqual([false, false, false]);
 });
 
 it("gives the ages in seconds, and no age for work that waits on purpose", async () => {

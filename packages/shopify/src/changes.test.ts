@@ -532,6 +532,29 @@ async function compareNow(shop: TestShop) {
   await stop();
 }
 
+it("does not count a comparison that Shopify refuses at the first request", async () => {
+  const shop = await new TestShop().install();
+  await pool.query(
+    "update shopify_import set compared_at = now() - interval '40 minutes' where shop = $1",
+    [shop.domain],
+  );
+  const { graphql } = shop;
+  let requests = 0;
+  shop.graphql = () => {
+    requests++;
+    return Promise.reject(new ShopifyError("Shopify refused a query with 503", 503));
+  };
+  const stop = startServer([shop], runComparisons);
+  await waitUntil(() => log.length > 0);
+  await stop();
+  expect(requests).toBe(1);
+  expect(await stateOf(shop)).toMatchObject({ problem: { code: "comparison_late" } });
+
+  shop.graphql = graphql;
+  await compareNow(shop);
+  expect((await stateOf(shop))?.problem).toBeUndefined();
+});
+
 it("keeps a change that the server gave up until something reads it", async () => {
   const shop = await new TestShop().install();
   const longAgo = { updatedAt: new Date(Date.now() - 3_600_000) };
