@@ -313,6 +313,32 @@ it.each([
   await waitForRows("Synonyms", "sofa = couch");
 });
 
+it("tells that a change can be lost when the answer is broken", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.route("**/v1/rules/draft", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 200, contentType: "application/json", body: '{"version":' })
+      : route.continue(),
+  );
+  await button("Remove: sofa = couch").click();
+  await told("alert", "The server gave no answer. Your last changes can be lost.");
+});
+
+it("does not speak about lost changes after a publication that failed", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  await waitForRows("Synonyms", "sofa = couch");
+  await page.route("**/v1/rules/publish", (route) =>
+    route.fulfill({ status: 503, json: { error: "The service is busy. Try again later." } }),
+  );
+  await button("Publish").click();
+  await told("alert", /^The service is busy\. Try again later\.$/);
+});
+
 it("does not speak about lost changes when the server refuses only the text", async () => {
   const shop = await newShop();
   await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
