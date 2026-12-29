@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
-import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
+import { createPrimrowServer, type PrimrowServer, uninstallOf } from "./primrow-server.ts";
 import type { TimeDriver } from "./shopify-collections.test.ts";
 import type { ShopifyDriver } from "./shopify-import.test.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
@@ -201,4 +201,59 @@ it("does not delete the data at shop/redact, and does not start the 7 days again
   await pass(1 * DAY);
   await startUntilDeleted(storeId, [await newServer()]);
   expect(await isStored()).toBe(false);
+});
+
+/** The status of a request of the admin page. Without access to Shopify, it is 404. */
+const statusOf = async (domain: string) =>
+  (await server.asMerchant(domain, "/shopify/theme")).status;
+
+it("takes the shop of an uninstall only from the part of the message that Shopify signs", async () => {
+  const [leaver, user] = [await installShop(), await installShop()];
+  // Each of these is a correct message of Shopify, but its headers tell something different.
+  const product = { id: 1, title: "Lamp", handle: "lamp" };
+  for (const topic of ["app/uninstalled", "shop/redact"]) {
+    expect((await server.sendWebhook(user.domain, topic, product)).status, topic).toBe(401);
+  }
+  await server.endTokens(leaver.domain);
+  const message = uninstallOf(leaver.domain);
+  const response = await server.sendWebhook(user.domain, "app/uninstalled", message);
+  expect(response.status).toBe(200);
+  expect(await statusOf(leaver.domain)).toBe(404);
+
+  await user.pass(30 * DAY);
+  await leaver.pass(7 * DAY);
+  await startUntilDeleted(leaver.storeId, [await newServer()]);
+  expect(await user.isStored()).toBe(true);
+  expect(await statusOf(user.domain)).toBe(200);
+});
+
+it("ends the access only when Shopify does not accept the tokens now", async () => {
+  const { domain, storeId } = await installShop();
+  expect((await server.uninstall(domain)).status).toBe(200);
+  expect((await server.openApp(domain)).status).toBe(200);
+  // The old message comes again, and tells a new time. Shopify does not sign the time.
+  const send = (time?: Date) =>
+    server.sendWebhook(domain, "app/uninstalled", uninstallOf(domain), time);
+  // Shopify then sends it again later, because the tokens possibly end some seconds after the message.
+  for (const time of [new Date(), new Date(Date.now() + DAY * 60_000)]) {
+    expect((await send(time)).status).toBe(502);
+  }
+  expect(await statusOf(domain)).toBe(200);
+
+  await server.endTokens(domain);
+  const { length } = server.log;
+  expect((await send()).status).toBe(200);
+  expect(await statusOf(domain)).toBe(404);
+  await vi.waitFor(() => expect(linesAbout(storeId, server.log.slice(length))[0]).toMatch(TIME));
+});
+
+it("does not lose an uninstall when the clock of the server is one minute ahead", async () => {
+  const { domain, storeId } = await installShop();
+  await server.endTokens(domain);
+  const { length } = server.log;
+  const time = new Date(Date.now() - MINUTE * 60_000);
+  const message = uninstallOf(domain);
+  expect((await server.sendWebhook(domain, "app/uninstalled", message, time)).status).toBe(200);
+  expect(await statusOf(domain)).toBe(404);
+  await vi.waitFor(() => expect(linesAbout(storeId, server.log.slice(length))[0]).toMatch(TIME));
 });

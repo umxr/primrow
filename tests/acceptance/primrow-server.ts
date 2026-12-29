@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 const app = { id: "app-id", secret: "app-secret" };
 export type App = typeof app;
 
+/** The payload of the webhook for an uninstall is the shop, and has other names than the other webhooks. */
+export const uninstallOf = (shop: string) => ({ id: 1, domain: shop, myshopify_domain: shop });
+
 /** What Shopify and the admin page of one app send. */
 interface AppRequests {
   /**
@@ -17,9 +20,15 @@ interface AppRequests {
   openApp(shop: string, user?: string): Promise<Response>;
   /** Sends a request to the API as the admin page of this merchant does. */
   asMerchant(shop: string, path: string, init?: RequestInit, user?: string): Promise<Response>;
+  /** Shopify ends the tokens of the app, and then sends the webhook. */
   uninstall(shop: string): Promise<Response>;
-  /** Sends a webhook as Shopify does. */
-  sendWebhook(shop: string, topic: string, payload: object): Promise<Response>;
+  /** Shopify ends the tokens of the app, but its webhook gets lost. */
+  endTokens(shop: string): Promise<void>;
+  /**
+   * Sends a webhook as Shopify does. The signature is only of the payload, so `shop`, `topic` and the
+   * time are what the sender tells.
+   */
+  sendWebhook(shop: string, topic: string, payload: object, triggeredAt?: Date): Promise<Response>;
 }
 
 export interface PrimrowServer extends AppRequests {
@@ -137,7 +146,13 @@ export async function createPrimrowServer(
     return `${content}.${createHmac("sha256", secret).update(content).digest("base64url")}`;
   }
 
-  function sendWebhook({ secret }: App, shop: string, topic: string, payload: object) {
+  function sendWebhook(
+    { secret }: App,
+    shop: string,
+    topic: string,
+    payload: object,
+    triggeredAt = new Date(),
+  ) {
     const body = JSON.stringify(payload);
     return fetch(`${url}/shopify/webhooks`, {
       method: "POST",
@@ -146,11 +161,20 @@ export async function createPrimrowServer(
         "x-shopify-topic": topic,
         "x-shopify-shop-domain": shop,
         "x-shopify-webhook-id": randomBytes(8).toString("hex"),
-        "x-shopify-triggered-at": new Date().toISOString(),
+        "x-shopify-triggered-at": triggeredAt.toISOString(),
         "x-shopify-hmac-sha256": createHmac("sha256", secret).update(body).digest("base64"),
       },
       body,
     });
+  }
+
+  async function endTokens({ id }: App, shop: string) {
+    const response = await fetch(`${shopifyUrl}/test/uninstall`, {
+      method: "POST",
+      headers: { "x-test-shop": shop },
+      body: id,
+    });
+    if (!response.ok) throw new Error(`The false Shopify has no shop ${shop}`);
   }
 
   const of = (one: App): AppRequests => ({
@@ -167,8 +191,12 @@ export async function createPrimrowServer(
           authorization: `Bearer ${idToken(shop, user, one)}`,
         },
       }),
-    uninstall: (shop) => sendWebhook(one, shop, "app/uninstalled", { shop_domain: shop }),
-    sendWebhook: (shop, topic, payload) => sendWebhook(one, shop, topic, payload),
+    async uninstall(shop) {
+      await endTokens(one, shop);
+      return sendWebhook(one, shop, "app/uninstalled", uninstallOf(shop));
+    },
+    endTokens: (shop) => endTokens(one, shop),
+    sendWebhook: (...message) => sendWebhook(one, ...message),
   });
 
   return {

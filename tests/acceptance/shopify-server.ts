@@ -121,6 +121,8 @@ export async function startFalseShopify(): Promise<FalseShopify> {
   const mistakes: string[] = [];
   /** The app of each access token. */
   const owners = new Map<string, string>();
+  /** Each access token and refresh token that operates, with its app and its shop. */
+  const alive = new Map<string, string>();
   const firstApps = new Map<FalseShop, string>();
   function appOf(shop: FalseShop, clientId?: string): AppOfShop {
     if (!clientId) return shop;
@@ -404,8 +406,16 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     const reply = (status: number, body: object) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 
-    const shop = shops.get(String(request.headers["x-test-shop"]));
+    const domain = String(request.headers["x-test-shop"]);
+    const shop = shops.get(domain);
     if (!shop) return reply(404, { errors: "Not Found" });
+    // Only the tests use this address.
+    if (path.pathname === "/test/uninstall") {
+      for (const [token, owner] of alive) {
+        if (owner === `${text} ${domain}`) alive.delete(token);
+      }
+      return reply(200, {});
+    }
     if (path.pathname === "/admin/oauth/access_token") {
       const wanted = new URLSearchParams(text);
       if (wanted.get("requested_token_type")?.endsWith(":online-access-token")) {
@@ -422,18 +432,21 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         });
       }
       const clientId = wanted.get("client_id") ?? undefined;
-      const accessToken = secret("shpat_");
+      const old = wanted.get("refresh_token");
+      if (old && !alive.has(old)) return reply(401, { error: "invalid_grant" });
+      const [accessToken, refreshToken] = [secret("shpat_"), secret("shprt_")];
       if (clientId) owners.set(accessToken, clientId);
+      for (const token of [accessToken, refreshToken]) alive.set(token, `${clientId} ${domain}`);
       return reply(200, {
         access_token: accessToken,
-        refresh_token: secret("shprt_"),
+        refresh_token: refreshToken,
         scope: scopesOf(appOf(shop, clientId)).join(","),
         expires_in: 3600,
         refresh_token_expires_in: 7_776_000,
       });
     }
     const token = String(request.headers["x-shopify-access-token"]);
-    if (!secrets.includes(token)) {
+    if (!alive.has(token)) {
       return reply(401, { errors: "Invalid API key or access token" });
     }
     const app = appOf(shop, owners.get(token));
