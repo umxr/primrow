@@ -1,4 +1,5 @@
 import { createRateLimiter } from "./rate-limiter.ts";
+import { createWrongLimiter } from "./wrong-limiter.ts";
 
 /** A change operates after this time and one query, which must be less than 10 seconds together. */
 const CHECK_AGAIN_MS = 5000;
@@ -11,8 +12,6 @@ const MAX_KNOWN = 10_000;
 const MAX_WRONG = 1000;
 /** For what this process does not know, so that random API keys cannot fill the database. */
 const NEW_KEYS = { perSecond: 200, burst: 400 };
-/** For one client, so that it cannot use up the limit of all. */
-export const WRONG_KEYS = { perSecond: 10, burst: 100 };
 
 /** Nobody knows the value now. */
 export class CheckError extends Error {
@@ -59,7 +58,7 @@ export function createCheckedCache<T extends object>(
   const wrong = new Map<string, number>();
   const checks = new Map<string, Promise<T | undefined>>();
   const limitNewKeys = createRateLimiter(NEW_KEYS);
-  const limitWrongKeys = createRateLimiter(WRONG_KEYS);
+  const limitWrongKeys = createWrongLimiter();
 
   async function check(key: string) {
     const checkedAt = performance.now();

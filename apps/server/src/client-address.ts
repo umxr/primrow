@@ -38,6 +38,12 @@ export function clientOf(
 }
 
 /**
+ * The network of a client that can belong to one customer. A provider can give 65,536 networks of
+ * IPv6 to a customer, and each of them is a different client. An IPv4 address stays as it is.
+ */
+export const siteOf = (client: string) => client.split(":").slice(0, 3).join(":");
+
+/**
  * Gives undefined without the setting. All clients can then have the address of one proxy, and a
  * limit for it would let one client stop the others.
  */

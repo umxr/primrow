@@ -13,20 +13,13 @@ import {
 import type { Context } from "hono";
 import type { PersonLogin } from "./api.ts";
 import { createBodyReader, readBody } from "./body-reader.ts";
-import { clientOfRequest } from "./client-address.ts";
+import { clientOfRequest, siteOf } from "./client-address.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
-import { createRateLimiter } from "./rate-limiter.ts";
+import { createWrongLimiter } from "./wrong-limiter.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 /** All webhooks together. The signature is of the full body, so the server must read it first. */
 export const MAX_WEBHOOKS_BYTES = 40 * MAX_WEBHOOK_BYTES;
-/**
- * For one client, because each wrong signature needs one calculation for each app. All shops share the
- * addresses of Shopify, also those of the apps of other companies. Thus this never refuses a webhook
- * with the correct signature of an app that is on its shop.
- */
-const WRONG_SIGNATURES = { perSecond: 10, burst: 100 };
-
 const Session = z
   .object({
     shop: z.string(),
@@ -186,7 +179,12 @@ export function addShopifyRoutes(
   });
 
   const webhooks = createBodyReader({ total: MAX_WEBHOOKS_BYTES, perOwner: Infinity });
-  const limitWrongSignatures = createRateLimiter(WRONG_SIGNATURES);
+  /**
+   * Each wrong signature needs one calculation for each app. All shops share the addresses of Shopify,
+   * also those of the apps of other companies. Thus this never refuses a webhook with the correct
+   * signature of an app that is on its shop.
+   */
+  const limitWrongSignatures = createWrongLimiter();
   // Not in the API description, because only Shopify can sign a request to this route.
   app.post("/shopify/webhooks", async (c) => {
     const client = clientOfRequest(c, trustedProxies);
@@ -199,7 +197,10 @@ export function addShopifyRoutes(
     const earlyWaitS = readWaitS();
     if (first.length === 0 && earlyWaitS > 0) return refuse(earlyWaitS);
     // Shopify sends a refused webhook again.
-    const read = await readBody(c, webhooks, { owner: "", maxSize: MAX_WEBHOOK_BYTES });
+    const read = await readBody(c, webhooks, {
+      owner: siteOf(client ?? ""),
+      maxSize: MAX_WEBHOOK_BYTES,
+    });
     if ("refusal" in read) return read.refusal;
     let waitS = 0;
     try {

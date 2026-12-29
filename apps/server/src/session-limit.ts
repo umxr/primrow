@@ -1,8 +1,8 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { keep, WRONG_KEYS } from "./checked-cache.ts";
+import { keep } from "./checked-cache.ts";
 import { clientOfRequest } from "./client-address.ts";
-import { createRateLimiter } from "./rate-limiter.ts";
+import { createWrongLimiter } from "./wrong-limiter.ts";
 
 const MAX_KNOWN = 10_000;
 
@@ -16,7 +16,7 @@ export type SessionLimit = ReturnType<typeof createSessionLimit>;
  */
 export function createSessionLimit(trustedProxies: number | undefined) {
   const known = new Map<string, true>();
-  const limitWrong = createRateLimiter(WRONG_KEYS);
+  const limitWrong = createWrongLimiter();
   const remember = (session: string) => keep(known, session, true, MAX_KNOWN);
 
   return {

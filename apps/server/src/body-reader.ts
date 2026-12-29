@@ -21,8 +21,9 @@ interface Body {
  * body still permits a full memory, because a client can open many requests.
  *
  * Only bytes that arrived use the limits, because a client can promise a length and send nothing.
- * When there is no space, the body that started first must go. Thus clients that hold their bodies
- * cannot stop the others.
+ * When there is no space, the body that started first must go, but only one of an owner that uses the
+ * average or more. Thus owners that hold their bodies cannot stop the others. To refuse the owner with
+ * the most memory would be wrong: when many owners hold small bodies, it is the one that works.
  */
 export function createBodyReader(limits: { total: number; perOwner: number }) {
   const owners = new Map<string, number>();
@@ -34,7 +35,7 @@ export function createBodyReader(limits: { total: number; perOwner: number }) {
     const more = bytes - body.counted;
     body.counted = bytes;
     used += more;
-    const own = (owners.get(body.owner) ?? 0) + more;
+    const own = usedBy(body.owner) + more;
     if (own > 0) owners.set(body.owner, own);
     else owners.delete(body.owner);
   }
@@ -44,10 +45,23 @@ export function createBodyReader(limits: { total: number; perOwner: number }) {
     body.buffer = new Uint8Array(0);
     count(body, 0);
   }
-  function refuseFirst(refusal: Refusal, owner?: string) {
+  function refuseFirst(refusal: Refusal, canGo: (body: Body) => boolean) {
     for (const body of arriving) {
-      if (owner === undefined || body.owner === owner) return refuse(body, refusal);
+      if (canGo(body)) {
+        refuse(body, refusal);
+        return true;
+      }
     }
+    return false;
+  }
+  const usedBy = (owner: string) => owners.get(owner) ?? 0;
+  function makeSpace() {
+    const least = used / owners.size / 2;
+    // An owner that uses more can have only complete bodies.
+    return (
+      refuseFirst("total", ({ owner }) => usedBy(owner) >= least) ||
+      refuseFirst("total", () => true)
+    );
   }
 
   /** The full buffer uses memory, and not only the part with content. */
@@ -59,8 +73,9 @@ export function createBodyReader(limits: { total: number; perOwner: number }) {
     arriving.add(body);
     count(body, grown.byteLength);
     // This body is one of those that can go, so each loop has an end.
-    while ((owners.get(body.owner) ?? 0) > limits.perOwner) refuseFirst("perOwner", body.owner);
-    while (used > limits.total) refuseFirst("total");
+    const isOwn = ({ owner }: Body) => owner === body.owner;
+    while (usedBy(body.owner) > limits.perOwner) refuseFirst("perOwner", isOwn);
+    while (used > limits.total) makeSpace();
   }
 
   return {
