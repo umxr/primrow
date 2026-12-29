@@ -1,7 +1,7 @@
 // A stranger without a key or a secret cannot stop the requests of the others.
 import { createHmac, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
@@ -21,7 +21,11 @@ let shop: Shop;
 
 beforeAll(async () => {
   [database, shopify] = await Promise.all([startPostgres(), startFalseShopify()]);
-  const settings = { TRUSTED_PROXIES: "1" };
+  const settings = {
+    TRUSTED_PROXIES: "1",
+    // The first app changes its secret now. The second app is on no shop.
+    SHOPIFY_APPS: "app-id:app-secret,app-id:other-app-secret,second-app:second-secret",
+  };
   server = await createPrimrowServer(database.url, shopify.url, undefined, settings);
   await server.start();
   withoutSetting = await createPrimrowServer(database.url, shopify.url);
@@ -90,8 +94,10 @@ it("accepts the correct keys while one address sends many wrong keys", {
   for (const text of [STRANGER, ...wrong]) expect(server.log).not.toContain(text);
 });
 
-function sendWebhook(address: string, secret: string, count = 1, to = server) {
-  const body = JSON.stringify({ shop_domain: DOMAIN });
+const UNKNOWN_SHOP = "unknown.myshopify.com";
+
+function sendWebhook(address: string, secret: string, count = 1, to = server, shop = UNKNOWN_SHOP) {
+  const body = JSON.stringify({ shop_domain: shop });
   const signature = createHmac("sha256", secret).update(body).digest("base64");
   const send = async () => {
     const response = await fetch(`${to.url}/shopify/webhooks`, {
@@ -99,6 +105,7 @@ function sendWebhook(address: string, secret: string, count = 1, to = server) {
       headers: {
         "x-forwarded-for": address,
         "x-shopify-topic": "customers/redact",
+        "x-shopify-shop-domain": shop,
         "x-shopify-hmac-sha256": signature,
       },
       body,
@@ -135,13 +142,32 @@ it("refuses the webhooks of an address that sends many wrong signatures", {
   expect(await sendWebhook(address, "wrong"), "after a quiet time").toEqual([401]);
 });
 
-it("never limits correct webhooks, because many stores share the addresses of Shopify", {
+it("accepts each correct webhook of a known shop from an address with too many wrong ones", {
   timeout: TEST_MS,
 }, async () => {
+  // All stores share the addresses of Shopify, also those that use a different server.
   const address = "192.0.2.12";
-  await sendWebhook(address, "wrong", 50);
-  const statuses = await webhooksOfShopify(address, 500);
-  expect(new Set(statuses)).toEqual(new Set([200]));
+  const send = (secret: string, shop: string, count = 1) =>
+    sendWebhook(address, secret, count, server, shop);
+  // A correct webhook uses nothing of the limit.
+  expect(new Set(await send("app-secret", DOMAIN, 500))).toEqual(new Set([200]));
+  const waitForLimit = async (shop: string) => {
+    await send("wrong", shop, 200);
+    await vi.waitFor(async () => expect(await send("wrong", shop)).toEqual([429]));
+  };
+
+  await waitForLimit(UNKNOWN_SHOP);
+  expect(new Set(await send("app-secret", DOMAIN, 100))).toEqual(new Set([200]));
+  expect(await send("other-app-secret", DOMAIN), "the other secret of the app").toEqual([200]);
+  // Shopify sends these again. They have no work, because the server knows no installation.
+  await waitForLimit(DOMAIN);
+  expect(await send("app-secret", UNKNOWN_SHOP), "a shop without data").toEqual([429]);
+  expect(await send("second-secret", DOMAIN), "an app without an installation").toEqual([429]);
+  expect(await send("app-secret", DOMAIN)).toEqual([200]);
+
+  await sleep(1000);
+  expect(await send("app-secret", UNKNOWN_SHOP), "after a quiet time").toEqual([200]);
+  expect(await send("second-secret", DOMAIN)).toEqual([200]);
 });
 
 it("tells once in the log that the setting for the proxy is absent", {
