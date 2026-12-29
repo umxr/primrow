@@ -15,7 +15,11 @@ import {
   migrate,
 } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
-import { createShopify, migrations as shopifyMigrations } from "@primrow/shopify";
+import {
+  createShopify,
+  deleteRemovedStores,
+  migrations as shopifyMigrations,
+} from "@primrow/shopify";
 import type { PoolConfig } from "pg";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
@@ -189,6 +193,10 @@ function repeat(minutes: number, task: string, run: () => Promise<unknown>) {
 }
 repeat(60, "delete the old sessions", signIn.forgetExpired);
 repeat(60, "delete the old events", events.forgetOld);
+// Also without `shopify`, because the operator can remove the last app before its store is deleted.
+repeat(60, "delete the stores without the app", () =>
+  deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
+);
 repeat(10, "count the searches", createReports(eventDatabase).refresh);
 
 /** Docker kills a container after 10 seconds. */

@@ -31,6 +31,10 @@ export const driver: ShopifyDriver & ComparisonDriver & TimeDriver = {
         "update shopify_change set due_at = due_at - $2 * interval '1 minute' where shop = $1",
         [shop, minutes],
       );
+      await pool.query(
+        "update shopify_installation set removed_at = removed_at - $2 * interval '1 minute' where shop = $1",
+        [shop, minutes],
+      );
     } finally {
       await pool.end();
     }

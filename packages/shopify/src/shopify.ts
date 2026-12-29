@@ -26,6 +26,7 @@ import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
 import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
+import { deleteStore, lockShop } from "./removal.ts";
 import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
@@ -217,7 +218,7 @@ export function createShopify({
   function withShopLock<T>(shop: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
     const result = (queues.get(shop) ?? Promise.resolve()).then(() =>
       inTransaction(pool, async (client) => {
-        await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [shop]);
+        await lockShop(client, shop);
         return work(client);
       }),
     );
@@ -271,7 +272,8 @@ export function createShopify({
          scopes = excluded.scopes,
          scopes_at = excluded.scopes_at,
          confirmed_at = excluded.confirmed_at,
-         opened_at = greatest(shopify_installation.opened_at, excluded.opened_at)`,
+         opened_at = greatest(shopify_installation.opened_at, excluded.opened_at),
+         removed_at = null`,
       [
         installation.shop,
         installation.clientId,
@@ -310,15 +312,20 @@ export function createShopify({
     );
   }
 
-  /** An opening from before the uninstall does not prove that the app is installed. */
-  async function forgetOpening(
+  /**
+   * Only for a message of Shopify about an uninstall, after `removeTokens`. Does nothing when the
+   * merchant opened the app after that time, or when an earlier message did it. The time of the
+   * removal is the present: a late message then deletes nothing immediately, and Shopify does not
+   * sign the time in the header.
+   */
+  async function markRemoved(
     client: PoolClient,
     { clientId, shop }: Installation,
     uninstalledAt: Date,
   ) {
     await client.query(
-      `update shopify_installation set opened_at = null
-       where shop = $1 and client_id = $2 and opened_at <= $3`,
+      `update shopify_installation set opened_at = null, removed_at = now()
+       where shop = $1 and client_id = $2 and opened_at <= $3 and tokens is null`,
       [shop, clientId, uninstalledAt],
     );
   }
@@ -351,16 +358,18 @@ export function createShopify({
       try {
         grant = await exchangeIdToken(shop, app, idToken);
       } catch (error) {
-        if (!(error instanceof ShopifyError && error.isTransient)) throw error;
-        // We have no new tokens, but the ID token proves that the app is installed.
+        if (!(error instanceof ShopifyError)) throw error;
+        // We have no new tokens, but the ID token proves that the app is installed. Shopify can also
+        // refuse them because of our settings, such as a wrong secret or IP address.
         await client.query(
-          `update shopify_installation set opened_at = greatest(opened_at, $3)
+          `update shopify_installation
+           set opened_at = greatest(opened_at, $3), removed_at = null
            where shop = $1 and client_id = $2`,
           [shop, installation.clientId, issuedAt],
         );
         // The merchant can continue to work while Shopify has a problem. An error that we throw
         // here removes the proof from the database.
-        return isUsable(installation, stored) ? undefined : error;
+        return error.isTransient && isUsable(installation, stored) ? undefined : error;
       }
       const known = await client.query("select from shopify_shop where domain = $1", [shop]);
       if (known.rowCount === 0) await createStoreFor(client, shop, grant.accessToken);
@@ -525,7 +534,7 @@ export function createShopify({
    */
   async function deleteStoreOf({ clientId, shop }: Installation, uninstalledAt: Date) {
     await withShopLock(shop, async (client) => {
-      await forgetOpening(client, { clientId, shop }, uninstalledAt);
+      await markRemoved(client, { clientId, shop }, uninstalledAt);
       const { rows } = await client.query<{ store_id: StoreId }>(
         `select store_id from shopify_shop
          join shopify_installation on shop = domain
@@ -536,9 +545,7 @@ export function createShopify({
         [shop, clientId],
       );
       if (!rows[0]) return;
-      // The work on the items also locks this row before the store.
-      await client.query("select from shopify_import where shop = $1 for update", [shop]);
-      await catalog.deleteStore(rows[0].store_id, client);
+      await deleteStore(client, catalog, shop, rows[0].store_id);
     });
   }
 
@@ -548,7 +555,7 @@ export function createShopify({
       case "app/uninstalled":
         return withShopLock(shop, async (client) => {
           await removeTokens(client, webhook, triggeredAt);
-          await forgetOpening(client, webhook, triggeredAt);
+          await markRemoved(client, webhook, triggeredAt);
         });
 
       case "app/scopes_update":
