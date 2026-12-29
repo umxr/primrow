@@ -358,7 +358,7 @@ it("ends the order also when the merchant refuses the permission", async () => {
   await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
   await shop.permit(false);
   await shop.open(() => false);
-  await show("on");
+  await told("alert", "Primrow has no permission");
   await button(TURN_OFF).click();
   await told("alert", "gives the old order back when it has the permission");
   await part().getByText("Order in your Shopify theme: problem").waitFor(IN_TIME);
