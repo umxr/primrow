@@ -63,7 +63,7 @@ Do your collection pages show the usual product list of your theme, and not the 
 
 **This click changes your shop immediately,** without **Publish**. The page then has the order of the rules that you published last.
 
-- After each **Publish**, the new order is usually there in less than a minute.
+- After each **Publish**, and after an old version comes back, the new order is usually there in less than a minute.
 - A hidden product stays on the page, in the last place.
 - The order is the same in all markets.
 - When you move a product by hand in Shopify, Primrow puts it back.

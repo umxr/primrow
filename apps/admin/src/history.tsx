@@ -4,6 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
+import { hasThemeOrder, timeOfChange } from "./theme-order.tsx";
 import { timeOf } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
@@ -100,7 +101,12 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
   const [keys, setKeys] = useState<{ id: string; name: string }[]>();
   const [error, setError] = useState<string>();
   /** The version that comes back with the next click, and what goes away then. */
-  const [selected, setSelected] = useState<{ version: number; draft: Draft; replaces?: number }>();
+  const [selected, setSelected] = useState<{
+    version: number;
+    draft: Draft;
+    replaces?: number;
+    isInTheme: boolean;
+  }>();
   const [isRestoring, setIsRestoring] = useState(false);
   const isBusy = useRef(false);
   const tellLost = useLost(onLost);
@@ -145,15 +151,17 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
     try {
       if (selected?.version !== version) {
         // A different person can publish after this page opened, and the person must see it.
-        const [draft, all] = await Promise.all([
+        const [draft, all, isInTheme] = await Promise.all([
           callServer<Draft>("GET", "/v1/rules/draft"),
           load(),
+          hasThemeOrder(callServer),
         ]);
         if (isGone(version, all)) {
           setSelected(undefined);
           return setError(`Version ${version} is gone. Primrow keeps ${MAX_VERSIONS} versions.`);
         }
-        return setSelected({ version, draft, ...(all[0] && { replaces: all[0].version }) });
+        const replaces = all[0] && { replaces: all[0].version };
+        return setSelected({ version, draft, isInTheme, ...replaces });
       }
       const { draft, replaces } = selected;
       const data = { basedOn: draft.version, replaces };
@@ -231,7 +239,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
                 <p role="status" className="note">
                   {isRestoring
                     ? `Bringing version ${version} back…`
-                    : `Shoppers then get version ${version} after 10 seconds at most.`}
+                    : `Shoppers then get version ${version} ${timeOfChange(selected.isInTheme)}.`}
                   {!isRestoring &&
                     !selected.draft.published &&
                     " The changes that nobody published go away."}

@@ -75,7 +75,7 @@ function ListState({ bar, collectionId, ...others }: ListStateProps) {
   const theme = useOrder(others.callServer, collectionId);
   return (
     <>
-      <DraftBar {...bar} isInTheme={theme.isOn} />
+      <DraftBar {...bar} isInTheme={theme.isInTheme} />
       {collectionId && (
         <ThemeOrder {...others} canEdit={bar.canEdit} {...{ collectionId, theme }} />
       )}

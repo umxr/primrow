@@ -15,6 +15,23 @@ interface CollectionOrders {
   collections: CollectionOrder[];
 }
 
+const isOn = ({ state }: CollectionOrder) => state !== "ending";
+
+/** When shoppers get a change of the rules. Primrow writes the order for a theme to Shopify later. */
+export const timeOfChange = (isInTheme: boolean) =>
+  isInTheme ? "usually in less than a minute" : "after 10 seconds at most";
+
+/** Tells if a collection of the store has its order in the theme. */
+export async function hasThemeOrder(callServer: CallServer): Promise<boolean> {
+  try {
+    const { collections } = await callServer<CollectionOrders>("GET", "/v1/collection-orders");
+    return collections.some(isOn);
+  } catch (error) {
+    // This server has no connection to Shopify. Without an answer, the longer time is the safe one.
+    return !(error instanceof ServerError && error.status === 501);
+  }
+}
+
 /** The server needs some seconds to write an order. */
 const READ_AGAIN_MS = 2000;
 const READ_AGAIN_AFTER_FAILURE_MS = 10_000;
@@ -83,8 +100,7 @@ export function useOrder(callServer: CallServer, collectionId: string | undefine
     return () => clearTimeout(timer);
   }, [isDone, answers, read, pause]);
 
-  const isOn = order !== undefined && order.state !== "ending";
-  return { orders, order, isOn, error, read };
+  return { orders, order, isInTheme: order !== undefined && isOn(order), error, read };
 }
 
 const STATES = { waiting: "starts…", written: "on", failed: "problem", ending: "stops…" };
@@ -110,7 +126,7 @@ interface ThemeOrderProps {
 /** Gives the collection page of the Shopify theme the order of the published rules, or stops it. */
 export function ThemeOrder(props: ThemeOrderProps) {
   const { callServer, canEdit, askPermission, collectionId, theme, onLost } = props;
-  const { orders, order, isOn, error: readError, read } = theme;
+  const { orders, order, isInTheme, error: readError, read } = theme;
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   /** The person opens and closes it. Before that, only a problem opens it. */
@@ -149,7 +165,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
       if (error instanceof ServerError && error.status !== 404) throw error;
       const now = await read();
       const found = now?.collections.find(({ id }) => id === collectionId);
-      const isWanted = found !== undefined && found.state !== "ending";
+      const isWanted = found !== undefined && isOn(found);
       if (!now || isWanted !== (method === "PUT")) throw error;
     }
   }
@@ -200,7 +216,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
         {state === "written" && "Your theme shows the order of the published rules."}
         {state === "ending" && !failure && "Primrow gives the old order back to Shopify…"}
       </p>
-      {isOn ? (
+      {isInTheme ? (
         <p className="detail">
           Primrow writes each change usually in less than a minute. It also puts products back that
           you move in Shopify. Turn this off before you uninstall the app, because Primrow cannot
@@ -216,6 +232,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
               shows hidden products at the end.
             </p>
             <p className="detail">
+              “Show this order in your theme” changes your shop immediately, without “Publish”.
               Before you uninstall the app, give the old order back, because Primrow cannot do it
               after that.
             </p>
@@ -230,11 +247,11 @@ export function ThemeOrder(props: ThemeOrderProps) {
       {canEdit && (
         <div className="buttons">
           {failure === "not_permitted" && askPermission && (
-            <button type="button" aria-disabled={isBusy} onClick={isOn ? turnOn : turnOff}>
+            <button type="button" aria-disabled={isBusy} onClick={isInTheme ? turnOn : turnOff}>
               Give the permission
             </button>
           )}
-          {isOn && (
+          {isInTheme && (
             <button type="button" aria-disabled={isBusy} onClick={turnOff}>
               Give the old order back
             </button>
