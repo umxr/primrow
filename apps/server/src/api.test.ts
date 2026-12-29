@@ -7,6 +7,7 @@ import {
   type Markets,
   type People,
   type RuleSets,
+  type SignIn,
   type StoreCatalog,
   type StoreFilters,
   type StoreId,
@@ -27,6 +28,14 @@ const secretKey = `sk_${"b".repeat(32)}`;
 const owners: Record<string, KeyOwner> = {
   [publicKey]: { id: "1", type: "public", storeId, isLive: false },
   [secretKey]: { id: "2", type: "secret", storeId, isLive: false },
+};
+
+/** The session of an owner. */
+const person = { cookie: "primrow_session=a", origin: "http://localhost" };
+const saveWithKey = {
+  method: "PUT",
+  headers: { "content-type": "application/json", authorization: `Bearer ${secretKey}` },
+  body: `{"filters":[]}`,
 };
 
 const noProducts = async () => ({ products: [], total: 0 });
@@ -79,27 +88,29 @@ function start({
   const storeFilters = { read: readStoreFilters, save: saveStoreFilters };
   const ruleSets = { readNewer: readRules, readDraft, saveDraft } as Partial<RuleSets> as RuleSets;
   const markets = { read: readMarkets, list: listMarkets };
-  // Without a platform, the server has no people.
-  const people = {} as People;
+  const people = { findRole: async () => "owner" } as Partial<People> as People;
+  const findPerson: SignIn["findPerson"] = async () => ({ id: "4", storeId });
+  const signIn = {
+    signIn: { findPerson } as Partial<SignIn> as SignIn,
+    sendEmail: async () => {},
+    publicUrl: "http://localhost",
+  };
   const events = { save: saveEvents, forgetOld: async () => {} };
   const reports = { read: vi.fn() };
   const api = {
     ...{ keys, people, storeFilters, markets, catalog, ruleSets, events, reports, engine, turns },
     maxEventsPerDay: 200_000,
   };
-  const app = createApp({ checks: {}, api, log, onError });
+  const app = createApp({ checks: {}, api, signIn, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
     app.request(
       `${path}?${new URLSearchParams({ key: publicKey, market: "uk", locale: "en", ...parameters })}`,
     );
+  /** Only a person can make a key. */
   const post = (body: string, headers: Record<string, string> = {}) =>
     app.request("/v1/keys", {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${secretKey}`,
-        ...headers,
-      },
+      headers: { "content-type": "application/json", ...person, ...headers },
       body,
     });
   return { app, read, post, log, onError };
@@ -552,37 +563,37 @@ it("keeps all large bodies together below 200 MB", () => {
   expect(perOwner / 1_000_000, "large changes of one store together").toBeGreaterThanOrEqual(5);
 });
 
-it("refuses a deleted secret key for the keys immediately, although it can search for some seconds", async () => {
+it("refuses a change with a deleted secret key immediately, although it can search for some seconds", async () => {
   const valid = { ...owners };
-  const create = vi.fn<Keys["create"]>();
-  const { app, post } = start({ findOwner: async (key) => valid[key], create });
+  const saveStoreFilters = vi.fn<StoreFilters["save"]>();
+  const { app } = start({ findOwner: async (key) => valid[key], saveStoreFilters });
   const headers = { authorization: `Bearer ${secretKey}` };
   expect((await app.request("/v1/keys", { headers })).status).toBe(200);
   delete valid[secretKey];
-  expect((await post(`{"type":"secret","name":"Attack"}`)).status).toBe(401);
-  expect(create).not.toHaveBeenCalled();
+  expect((await app.request("/v1/filters", saveWithKey)).status).toBe(401);
+  expect(saveStoreFilters).not.toHaveBeenCalled();
   const search = await app.request("/v1/search?market=uk&locale=en", { headers });
   expect(search.status, "from the cache").toBe(200);
 });
 
 it("refuses each use of a secret key after the merchant left, and gives a wrong key no hint", async () => {
   let hasLeft = true;
-  const create = vi.fn<Keys["create"]>();
+  const saveStoreFilters = vi.fn<StoreFilters["save"]>();
   const findOwner: Keys["findOwner"] = async (key) => {
     const owner = owners[key];
     return owner && { ...owner, ...(hasLeft && owner.type === "secret" && { hasLeft }) };
   };
-  const { app, read, post } = start({ findOwner, create });
+  const { app, read } = start({ findOwner, saveStoreFilters });
   const headers = { authorization: `Bearer ${secretKey}` };
   const removed = { error: expect.stringMatching(/removed .*open Primrow/i) };
   for (const answer of [
     await app.request("/v1/keys", { headers }),
     await app.request("/v1/search?market=uk&locale=en", { headers }),
-    await post(`{"type":"secret","name":"Attack"}`),
+    await app.request("/v1/filters", saveWithKey),
   ]) {
     expect([answer.status, await answer.json()]).toEqual([403, removed]);
   }
-  expect(create).not.toHaveBeenCalled();
+  expect(saveStoreFilters).not.toHaveBeenCalled();
   expect((await read()).status, "the shoppers").toBe(200);
   const wrong = { authorization: `Bearer ${secretKey.slice(0, -1)}x` };
   const refused = await app.request("/v1/keys", { headers: wrong });
@@ -590,7 +601,7 @@ it("refuses each use of a secret key after the merchant left, and gives a wrong 
 
   // The cache still has the key from before the uninstall.
   hasLeft = false;
-  const next = start({ findOwner, create });
+  const next = start({ findOwner, saveStoreFilters });
   expect((await next.app.request("/v1/keys", { headers })).status).toBe(200);
   hasLeft = true;
   expect((await next.app.request("/v1/keys", { headers })).status).toBe(403);
@@ -610,7 +621,7 @@ it("asks the client to try again when the database cannot read or change the key
     for (const response of [
       await app.request("/v1/keys", { headers }),
       await post(`{"type":"public","name":"a"}`),
-      await app.request("/v1/keys/1", { method: "DELETE", headers }),
+      await app.request("/v1/keys/1", { method: "DELETE", headers: person }),
     ]) {
       expect(response.status).toBe(503);
       expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);

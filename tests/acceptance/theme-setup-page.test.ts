@@ -101,7 +101,8 @@ it("tells when the theme has its connection", async () => {
       keys: { id: string; name: string }[];
     };
     for (const { id } of keys.filter(({ name }) => name === "Theme")) {
-      expect((await shop.send("DELETE", `keys/${id}`)).status).toBe(204);
+      const path = `/v1/keys/${id}`;
+      expect((await server.asMerchant(shop.domain, path, { method: "DELETE" })).status).toBe(204);
     }
     await page.reload();
     await part().getByText(`${SUMMARY}: not connected yet`).waitFor();
@@ -138,7 +139,8 @@ it("tells what the merchant must do when the server cannot connect the theme", a
 
   // The shop has two keys of the test.
   for (let count = 2; count < 50; count++) {
-    const made = await shop.send("POST", "keys", { type: "public", name: `Key ${count}` });
+    const body = JSON.stringify({ type: "public", name: `Key ${count}` });
+    const made = await server.asMerchant(shop.domain, "/v1/keys", { method: "POST", body });
     expect(made.status).toBe(201);
   }
   context = await browser.newContext();

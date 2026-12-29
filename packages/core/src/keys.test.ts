@@ -104,31 +104,6 @@ it("removes only a key of the same store, and all keys of a deleted store", asyn
   });
 });
 
-it("keeps the maker of a key after the maker is gone, and has none for an old key", async () => {
-  const store = await newStore();
-  const old = await keys.create(store, { type: "secret", name: "Old" });
-  const next = await keys.create(store, { type: "public", name: "Next", madeBy: { key: old.id } });
-  expect(old).not.toHaveProperty("madeBy");
-  expect(next.madeBy).toEqual({ type: "key", id: old.id });
-  expect((await keys.list(store))[0]).not.toHaveProperty("madeBy");
-  await keys.remove(store, old.id);
-  expect(await keys.list(store)).toEqual([next]);
-  expect(next, "nobody knows the person of the old key").not.toHaveProperty("personId");
-});
-
-it("lets only a key that exists make a different key", async () => {
-  const store = await newStore();
-  const { id } = await keys.create(store, { type: "secret", name: "Server" });
-  const next = { type: "secret", name: "Next", madeBy: { key: id } } as const;
-  await keys.create(store, next);
-  await expect(keys.create(await newStore(), next), "a different store").rejects.toMatchObject({
-    name: "UnknownKeyError",
-  });
-  await keys.remove(store, id);
-  await expect(keys.create(store, next)).rejects.toMatchObject({ name: "UnknownKeyError" });
-  expect(await keys.list(store)).toHaveLength(1);
-});
-
 it("has a limit for the keys of a store, also when they arrive together", async () => {
   const store = await newStore();
   const results = await Promise.allSettled(

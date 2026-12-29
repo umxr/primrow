@@ -180,8 +180,8 @@ export interface Message {
 /** True for a key that the person made, and for a key or a person that comes from their invitations. */
 const comesFrom = (
   id: string,
-  { personId, invitedBy }: { personId?: string; invitedBy?: string[] },
-) => personId === id || invitedBy?.includes(id) === true;
+  { madeBy, invitedBy }: { madeBy?: ApiKey["madeBy"]; invitedBy?: string[] },
+) => madeBy?.id === id || invitedBy?.includes(id) === true;
 
 /** For example: “Shop” (public), “Server” (secret) */
 const listOf = (all: [name: string, detail: string][]) =>

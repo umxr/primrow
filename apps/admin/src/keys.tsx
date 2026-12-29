@@ -1,5 +1,5 @@
 import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from "react";
-import { type Author, makerOf } from "./authors.ts";
+import { type Author, nameOfAuthor } from "./authors.ts";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { Person } from "./people.tsx";
@@ -13,8 +13,6 @@ export interface ApiKey {
   key?: string;
   /** Absent when the server does not know it. */
   madeBy?: Author;
-  /** The person at the start of the keys that made this key. Absent when the server does not know it. */
-  personId?: string;
   /** The people who led to the invitation of this person. */
   invitedBy?: string[];
 }
@@ -81,7 +79,7 @@ export function ApiKeys(props: ApiKeysProps) {
       changeKeys((keys) => keys.filter((key) => key.id !== id));
       // The button with the focus goes away.
       heading.current?.focus();
-      // A person who had the key can have made more keys, and the merchant must see them.
+      // A different owner can have made keys, and the merchant must see them.
       await readKeys().catch(() => {
         throw new Error(
           `The key “${name}” is deleted. But the list below can be old, so load this page again.`,
@@ -100,7 +98,9 @@ export function ApiKeys(props: ApiKeysProps) {
         {keys.map((key) => (
           <li key={key.id}>
             {key.name} ({key.type}) {key.key && <code>{key.key}</code>}{" "}
-            {key.madeBy && <span className="detail">made by {makerOf(key, people, keys)}</span>}{" "}
+            {key.madeBy && (
+              <span className="detail">made by {nameOfAuthor(key.madeBy, people, keys)}</span>
+            )}{" "}
             {isOwner && (
               <button
                 type="button"
@@ -126,7 +126,7 @@ export function ApiKeys(props: ApiKeysProps) {
         <>
           <p role="alert">
             Save this secret key now, because Primrow cannot show it again. Keep it on your server.
-            A person who has it can change the keys of your store.
+            A person who has it can change the search of your store.
           </p>
           <label>
             Secret key “{newSecret.name}”{" "}
