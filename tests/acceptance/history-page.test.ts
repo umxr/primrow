@@ -83,6 +83,10 @@ async function newShop(collections = [{ id: 1, title: "Summer", productIds: [1, 
     collections,
   });
   await vi.waitFor(async () => expect((await shop.get("search")).total).toBe(3), IN_TIME);
+  // The import saves them after the products.
+  const known = async () =>
+    ((await (await shop.send("GET", "collections")).json()) as { total: number }).total;
+  await vi.waitFor(async () => expect(await known()).toBe(collections.length), IN_TIME);
   const draft = async () =>
     (await (await shop.send("GET", "rules/draft")).json()) as {
       version: number;

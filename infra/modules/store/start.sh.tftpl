@@ -2,6 +2,10 @@
 echo '0 3 * * * root /opt/primrow/scripts/server.sh copy >>/var/log/primrow.log 2>&1' >/etc/cron.d/primrow
 echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' >>/etc/cron.d/primrow
 
+# Most images of Ubuntu have this program, but not all.
+retry add_packages unattended-upgrades logrotate
+./infra/store/protect.sh
+
 # The log of the installation shows each command, and it must not have the key.
 set +x
 export PRIMROW_DOMAIN=${domain}
