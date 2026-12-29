@@ -98,7 +98,8 @@ add_merchants() {
       ('leaver.myshopify.com', 'app', null, null, '{}', now(), now() - interval '10 days', null, now() - interval '7 days 1 hour'),
       ('user.myshopify.com', 'app', '\\x00', now(), '{}', now(), now() - interval '4 days', now() - interval '4 days', null);
     insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
-    values ('leaver.myshopify.com', 'app', gen_random_uuid(), now(), 0, '{\"step\": \"done\"}')"
+    select domain, 'app', gen_random_uuid(), now(), 0, '{\"step\": \"done\"}'
+    from shopify_shop where domain in ('leaver.myshopify.com', 'user.myshopify.com')"
 }
 webhook() { # shop, topic, age
   local at sign
