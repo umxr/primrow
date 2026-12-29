@@ -1,4 +1,4 @@
-// The events of all stores together cannot fill the disk of the server, and the reports lose nothing.
+// All stores together have a maximum number of events on the disk, and the reports lose nothing.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { avoidMidnight } from "./midnight.ts";
