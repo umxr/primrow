@@ -131,6 +131,12 @@ The search has no results until the server has made the indexes again. On a new 
 docker compose logs --since 1h server | grep "no access to Shopify"
 ```
 
+This command shows the shop of each ID:
+
+```sh
+docker compose exec postgres psql -U primrow -c 'select store_id, domain from shopify_shop'
+```
+
 Ask each of these merchants. A merchant who still uses Primrow opens the app again.
 
 ### Delete the store of a merchant who left

@@ -79,7 +79,7 @@ The merchant first gives the old order back to each collection that Primrow sort
 
 The server deletes the data of the store itself, 7 days after Shopify told it about the uninstall. Shopify can ask for this earlier, after 48 hours. Its documentation tells this only for public apps, and we did not test it with such an app.
 
-- A merchant who opens the app again before the deletion keeps all data.
+- A merchant who opens the app again before the deletion keeps all data. When the merchant opens a different app of yours, Shopify must also accept it. If Shopify refuses it, the 7 days only start again.
 - A store with two of your apps keeps its data until 7 days after the last uninstall.
 - A store that only lost its access to Shopify also keeps its data. [The log names it](self-hosting.md#watch-it).
 
