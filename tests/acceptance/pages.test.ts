@@ -1383,8 +1383,12 @@ describe("the people", () => {
     await button("Keep it").click();
     await holdEnter(/^Delete/);
     expect(await count()).toBe(1);
+    // The page read its list before a different owner made this key.
+    expect((await ask("POST", "/v1/keys", { type: "secret", name: "New" })).status).toBe(201);
     await button(/^Confirm: delete/).click();
-    await vi.waitUntil(async () => (await count()) === 0, WAIT);
+    await gone(keyRow("Theme"));
+    await keyRow("New").waitFor();
+    expect(await count()).toBe(1);
   });
 
   it("see a new API key also when the list does not come after it", async () => {
@@ -1484,8 +1488,8 @@ describe("the people", () => {
 
     await page.route("**/v1/keys", (route) => route.abort());
     await deleteKey("First");
-    await gone(keyRow("First"));
-    expect(await page.getByRole("alert").count()).toBe(0);
+    await told("alert", "The key “First” is deleted");
+    expect(await keyRow("First").count()).toBe(0);
     expect(await message()).toContain(`${guest} has no access now.`);
     expect(await message()).not.toContain("First");
     expect(await message()).toContain("“Third” (secret)");
