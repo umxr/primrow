@@ -1041,6 +1041,38 @@ describe("the people", () => {
     await keyRow("Server").getByText("made by Eda Example").waitFor();
   });
 
+  it("tell all their API keys also when the first list of the page comes last", async () => {
+    const { domain, change, ask } = await newShop();
+    await change("Eda", { role: "owner", signIn: true });
+    const isRead = Promise.withResolvers<void>();
+    const isTold = Promise.withResolvers<void>();
+    await page.route(
+      "**/v1/keys",
+      async (route) => {
+        const response = await route.fetch();
+        isRead.resolve();
+        await isTold.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const first = page.waitForRequest("**/v1/keys");
+    await openInShopify(domain, OLIVE);
+    await isRead.promise;
+    const key = { type: "secret", name: "Server" };
+    expect((await ask("POST", "/v1/keys", key, EDA)).status).toBe(201);
+    await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
+    await button("Save Eda Example").click();
+    await told("status", "“Server” (secret)");
+
+    isTold.resolve();
+    await (await (await first).response())?.finished();
+    // The page gets some time to use the list.
+    await page.waitForTimeout(300);
+    expect(await message()).toContain("“Server” (secret)");
+    expect(await keyRow("Server").count()).toBe(1);
+  });
+
   it("lose their access also when the page cannot read the API keys", async () => {
     const { domain, address, invite, find } = await newShop();
     await invite(address("guest"), "owner");

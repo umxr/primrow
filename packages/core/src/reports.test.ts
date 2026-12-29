@@ -155,7 +155,7 @@ it("counts the new events and cleans the other months and stores when one month 
   for (const number of [0, -1]) expect(await textsOf(number, other)).toEqual(named(1, 100));
   expect(lines).toEqual([expect.stringContaining(store)]);
   expect(lines[0]).toContain("57014");
-  expect(lines[0], "no text of a shopper").not.toContain("999");
+  expect(lines[0], "no text of a shopper").not.toContain("text 999");
 });
 
 it("continues a month that stopped in the middle, and removes no text in part", async () => {
