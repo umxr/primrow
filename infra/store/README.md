@@ -220,7 +220,7 @@ The number is for each store, so [calculate the space again](../../docs/self-hos
 
 S3 has the copy of each day for 30 days. The newest copies are also on the server in `/root/primrow-copies`. The server deletes a copy that S3 has when 3 newer copies exist.
 
-A copy that is only on the server stays longer, until 14 newer copies exist. This is a copy that S3 refused, or one that `update` or `restore` made. While S3 refuses the copies, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
+A copy that is only on the server stays longer, until 14 newer copies exist. This is a copy that S3 refused, or one that `update` or `restore` made. While AWS refuses the copies or the signal after them, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
 
 ```sh
 sudo ls /root/primrow-copies
@@ -253,7 +253,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
    aws s3 presign s3://the-bucket/2027-01-31-030000.dump --region eu-west-2 --expires-in 600
    ```
 
-3. Do step 6 below.
+3. Do step 6 below. This server still has its settings, so you do not need step 4.
 
 **When the server is lost,** make a new one and use the copies in S3. We did not try this with a real account yet.
 

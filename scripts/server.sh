@@ -144,9 +144,11 @@ aws() {
   for _ in 1 2 3; do
     status="$(printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
       curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' --connect-timeout 20 \
-        --max-time 3600 --config - --aws-sigv4 aws:amz "$@")" &&
+        --max-time 3600 --config - --aws-sigv4 aws:amz "$@")" && {
+      if [ "$status" = 200 ]; then return; fi
       # For curl, an answer that only gives a different address is a success.
-      [ "$status" = 200 ] && return
+      echo "AWS answered with the status $status" >&2
+    }
     sleep 5
   done
   return 1
@@ -168,6 +170,11 @@ send() {
   if [ -n "$bucket" ]; then
     # S3 refuses a file that changed on its way.
     checksum="$(openssl dgst -sha256 -r "$copy" | cut -d' ' -f1)"
+    # With a wrong clock, S3 can have an older copy with this name. It must not count as the new one.
+    if [ -e "$sent" ]; then
+      { grep -vxF "$bucket$(basename "$copy")" "$sent" || true; } >"$sent.part"
+      mv "$sent.part" "$sent"
+    fi
     aws --header "x-amz-content-sha256: $checksum" --upload-file "$copy" "$bucket$(basename "$copy")" ||
       stop "The copy is not in $bucket"
     { tail -n "$((KEPT - 1))" "$sent" 2>/dev/null || true; echo "$bucket$(basename "$copy")"; } >"$sent.part"

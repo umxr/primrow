@@ -215,7 +215,10 @@ expect "14 copies later, the oldest ones are not on the server" \
 expect "no copy stays without an end" 4 "$(kept)"
 
 touch "$place/received/moved"
-expect "only the status 200 tells that S3 has the copy" no "$(yes_if copy_at 2098-01-25-030000)"
+echo "2098-01-25-030000" >"$place/now"
+answer="$(copy 2>&1 || true)"
+expect "only the status 200 tells that S3 has the copy, and the log has the other one" yes "$(yes_if grep -q "AWS answered with the status 307" <<<"$answer")"
+expect "that copy is not in the list of the copies in S3" no "$(yes_if grep -q 2098-01-25 "$PRIMROW_COPIES/.sent")"
 rm "$place/received/moved"
 copy_at "2020-01-01-030000"
 expect "the last copy stays also when the clock is wrong" yes "$(yes_if [ -e "$PRIMROW_COPIES/2020-01-01-030000.dump" ])"
@@ -224,10 +227,16 @@ touch "$place/received/broken"
 for hour in $(seq 10 27); do copy_at "2020-01-02-${hour}0000" || true; done
 rm "$place/received/broken"
 expect "the refused copies then stay too" 18 "$(find "$PRIMROW_COPIES" -name '2020-01-02-*.dump' | wc -l | tr -d ' ')"
+# The clock goes back to a time that already has a copy. S3 has this name, but not this content.
+touch "$place/received/broken"
+copy_at "2098-01-24-030000" || true
+rm "$place/received/broken"
+for day in 26 27 28; do copy_at "2098-01-$day-030000"; done
+expect "a refused copy stays also when S3 has an older one with its name" yes "$(yes_if [ -e "$PRIMROW_COPIES/2098-01-24-030000.dump" ])"
 # A person deletes the old bucket and uses a new one, which has none of the copies.
 before="$(find "$PRIMROW_COPIES" -name '2098-*.dump' | wc -l | tr -d ' ')"
 sed "s|^COPIES_URL=.*|COPIES_URL=$aws/new/|" .env >"$place/env" && cat "$place/env" >.env
-for day in 26 27; do copy_at "2098-01-$day-030000"; done
+for day in 29 30; do copy_at "2098-01-$day-030000"; done
 expect "a copy that is not in the present bucket stays" "$((before + 2))" "$(find "$PRIMROW_COPIES" -name '2098-*.dump' | wc -l | tr -d ' ')"
 rm "$place/disk/date"
 
