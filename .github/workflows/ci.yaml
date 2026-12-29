@@ -37,7 +37,7 @@ jobs:
       - run: ./scripts/check.sh
 
   # Each browser on an iPhone has the engine of Safari, and many shoppers use one. The other jobs use
-  # only Chrome.
+  # only Chrome. Most admin pages are not in this job, because some of their tests need Chrome.
   safari:
     runs-on: ubuntu-latest
     timeout-minutes: 15

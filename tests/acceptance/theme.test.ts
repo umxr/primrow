@@ -1467,24 +1467,23 @@ it("keeps a click while a new list arrives", async () => {
   await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
 });
 
-it("shows the new list after a press that is not a click", async () => {
-  await context.close();
-  await open({ hasTouch: true });
-  withSearch();
-  const start = async () => {
-    await go("/collections/socks");
-    await field().fill("linen");
-    await waitForOptions([...LINEN, SHOW_ALL]);
-    await delay(/autocomplete/, 300);
-    const place = await options().nth(1).boundingBox();
-    if (!place) throw new Error("The suggestion must have a place");
-    return { x: place.x + 60, y: place.y + place.height / 2 };
-  };
-  const hasSocks = () =>
-    vi.waitFor(async () => expect(await options().count()).toBe(7), { timeout: 2000 });
+/** Shows a list of suggestions, and makes the next one slow. Gives the place of the second suggestion. */
+async function openSlowList() {
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  await delay(/autocomplete/, 300);
+  const place = await options().nth(1).boundingBox();
+  if (!place) throw new Error("The suggestion must have a place");
+  return { x: place.x + 60, y: place.y + place.height / 2 };
+}
+const hasSocks = () =>
+  vi.waitFor(async () => expect(await options().count()).toBe(7), { timeout: 2000 });
 
+it("shows the new list after a press that is not a click", async () => {
+  withSearch();
   // The menu of the browser can hide the end of the press from the page.
-  let place = await start();
+  let place = await openSlowList();
   await field().fill("sock");
   await page.mouse.move(place.x, place.y);
   await page.mouse.down({ button: "right" });
@@ -1492,7 +1491,7 @@ it("shows the new list after a press that is not a click", async () => {
   await page.mouse.up({ button: "right" });
 
   // A new text is newer than each press.
-  place = await start();
+  place = await openSlowList();
   await page.mouse.move(place.x, place.y);
   await page.mouse.down();
   await field().fill("sock");
@@ -1500,7 +1499,7 @@ it("shows the new list after a press that is not a click", async () => {
   await page.mouse.up();
 
   // The shopper closes the list during the press.
-  place = await start();
+  place = await openSlowList();
   await field().fill("sock");
   await page.mouse.move(place.x, place.y);
   await page.mouse.down();
@@ -1510,16 +1509,30 @@ it("shows the new list after a press that is not a click", async () => {
   await page.mouse.up();
   await pause(600);
   expect(await options().count()).toBe(0);
+});
 
-  // A finger moves the list or the page. Only Chrome lets a test hold a finger on the page.
-  if (isSafari) return;
+it("opens the product that the shopper taps while a new list comes", async () => {
+  await context.close();
+  await open({ hasTouch: true });
+  withSearch();
+  const { x, y } = await openSlowList();
+  await field().fill("sock");
+  await page.touchscreen.tap(x, y);
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
+});
+
+// Only Chrome lets a test hold a finger on the page.
+it.skipIf(isSafari)("shows the new list after a finger moves it", async () => {
+  await context.close();
+  await open({ hasTouch: true });
+  withSearch();
   const touch = await context.newCDPSession(page);
   const send = (type: "touchStart" | "touchMove" | "touchEnd", y = 0) =>
     touch.send("Input.dispatchTouchEvent", {
       type,
       touchPoints: type === "touchEnd" ? [] : [{ x: place.x, y }],
     });
-  place = await start();
+  let place = await openSlowList();
   await field().fill("sock");
   await send("touchStart", place.y);
   for (let i = 1; i <= 6; i++) await send("touchMove", place.y - 10 * i);
@@ -1527,7 +1540,7 @@ it("shows the new list after a press that is not a click", async () => {
   await send("touchEnd");
 
   // A tap opens the product that the shopper saw.
-  place = await start();
+  place = await openSlowList();
   await field().fill("sock");
   await send("touchStart", place.y);
   await pause(600);
