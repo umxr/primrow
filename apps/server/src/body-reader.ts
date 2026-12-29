@@ -21,9 +21,10 @@ interface Body {
  * body still permits a full memory, because a client can open many requests.
  *
  * Only bytes that arrived use the limits, because a client can promise a length and send nothing.
- * When there is no space, the body that started first must go, but only one of an owner that uses the
- * average or more. Thus owners that hold their bodies cannot stop the others. To refuse the owner with
- * the most memory would be wrong: when many owners hold small bodies, it is the one that works.
+ * When there is no space, the body that started first must go, but only one of the owners with the most
+ * memory that together use half of the space. An owner that uses less is thus safe from a few others.
+ * Many owners together can still use all the space. To refuse only the owner with the most memory would
+ * be wrong: when many owners hold small bodies, it is the one that works.
  */
 export function createBodyReader(limits: { total: number; perOwner: number }) {
   const owners = new Map<string, number>();
@@ -56,8 +57,11 @@ export function createBodyReader(limits: { total: number; perOwner: number }) {
   }
   const usedBy = (owner: string) => owners.get(owner) ?? 0;
   function makeSpace() {
-    const least = used / owners.size / 2;
-    // An owner that uses more can have only complete bodies.
+    const most = Float64Array.from(owners.values()).sort();
+    let first = most.length - 1;
+    for (let sum = most[first] ?? 0; sum < used / 2; sum += most[first] ?? 0) first--;
+    const least = most[first] ?? 0;
+    // These owners can have only complete bodies.
     return (
       refuseFirst("total", ({ owner }) => usedBy(owner) >= least) ||
       refuseFirst("total", () => true)
@@ -72,10 +76,10 @@ export function createBodyReader(limits: { total: number; perOwner: number }) {
     if (grown.byteLength <= MAX_SMALL_BODY_BYTES) return;
     arriving.add(body);
     count(body, grown.byteLength);
-    // This body is one of those that can go, so each loop has an end.
+    // This body is one of those that can go, so there is always one.
     const isOwn = ({ owner }: Body) => owner === body.owner;
     while (usedBy(body.owner) > limits.perOwner) refuseFirst("perOwner", isOwn);
-    while (used > limits.total) makeSpace();
+    while (used > limits.total && makeSpace());
   }
 
   return {
