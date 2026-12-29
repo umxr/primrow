@@ -278,3 +278,12 @@ it("is silent when the server deletes the store in time, and tells a late deleti
     "45: Store a is deleted.",
   ]);
 });
+
+it("forgets the earlier problems of a store that lost its app", () => {
+  const before = [...every5(3, [store("a", [NO_ACCESS])]), ...every5(3, [removed("a")], 20)];
+  const start = run(before, running).memory;
+  expect(run(every5(5, [], 35), start).news, "its deletion in time is no news").toEqual([]);
+  expect(run(every5(5, [store("a", [NO_ACCESS])], 35), start).news).toEqual([
+    "40: Store a has a problem. no_access.",
+  ]);
+});
