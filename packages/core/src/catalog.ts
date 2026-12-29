@@ -137,8 +137,6 @@ export interface StoreCatalog {
     page: number;
     limit: number;
   }): Promise<{ collections: CollectionSummary[]; total: number }>;
-  /** For a connector. Gives the IDs of the collections of each product that is in one. */
-  readCollectionsOf(productIds: readonly string[]): Promise<Map<string, Set<string>>>;
   /**
    * For the merchant: includes drafts. Gives the products in the order of the IDs, without the IDs
    * that do not exist.
@@ -757,15 +755,6 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
         [storeId, text, limit, (page - 1) * limit, ids],
       );
       return rows[0] ?? { collections: [], total: 0 };
-    },
-
-    async readCollectionsOf(productIds) {
-      const { rows } = await database.query<{ id: string; collections: string[] }>(
-        `select product_id as id, array_agg(collection_id) as collections from collection_product
-         where store_id = $1 and product_id = any($2) group by product_id`,
-        [storeId, productIds],
-      );
-      return new Map(rows.map(({ id, collections }) => [id, new Set(collections)]));
     },
 
     async nameProducts(ids) {

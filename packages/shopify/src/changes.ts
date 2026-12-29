@@ -10,7 +10,7 @@ import {
 } from "./collection-order.ts";
 import { describeError, isAboutData } from "./errors.ts";
 import { type Item, isProductId, toCollection, toItemId, toProduct } from "./items.ts";
-import { findMovedCollections, MAX_PRODUCTS_OF_LOOK } from "./memberships.ts";
+import { findMovedCollections, type Place } from "./moved-collections.ts";
 import type { Plan } from "./plan.ts";
 import { PAUSE_WHEN_THROTTLED_MS, readItem } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
@@ -21,16 +21,22 @@ import type { Webhook } from "./signature.ts";
 const MAX_READS = 20;
 /** Shopify limits the queries of each shop, and other shops must not wait for a busy one. */
 const MAX_READS_OF_SHOP = 5;
+/** A large collection needs a place for a long time, and the changes of products must not wait for it. */
+const MAX_COLLECTIONS_OF_SHOP = 3;
 /** After a crash, a different server can read the item after this time. */
 const CLAIM = "interval '5 seconds'";
 const RENEW_CLAIMS_MS = 1500;
 /** With the longer wait after each failure, this is about 25 minutes. */
 const MAX_ATTEMPTS = 12;
+
 /**
- * Shopify can calculate the products of an automated collection after it tells the change of the
- * product. A change must be in the index after 10 seconds, so the look cannot be much later.
+ * Shopify sends no webhook when a changed product goes into or out of an automated collection, so the
+ * server asks for the changed collections after each change of a product. On a real store, the move
+ * came 32 to 46 seconds after the change, and one time after 6. Shopify gives no promise, so the server
+ * asks longer. A later move waits for the next comparison. The cost of one question is 24 points at
+ * most, thus 5 % of the smallest plan of Shopify, and does not depend on the number of the products.
  */
-const LOOK_AFTER_MS = 3000;
+const LOOK_TIMES = { everyMs: 5000, forMs: 120_000 };
 
 /**
  * A page of 250 products of a collection costs 14 points, and the smallest plan of Shopify gives 100
@@ -82,18 +88,26 @@ const MARK_FOUND = mark(`
   where due_at is null
   order by id`);
 
+/** The collections of a move that the server reads immediately can have this many pages together. */
+const FREE_PAGES = 25;
 /**
- * Marks collections with different products on Shopify. Many products can go into them one after the
- * other. So the time from the last read of a collection becomes longer with its pages, and with those
- * of the smaller collections that changed with it.
+ * Marks the collections with a move, if they do not wait already. Many products can move one after the
+ * other, and a product can move in many collections. So a collection waits for the pages of the smaller
+ * ones, and all of them together use 10 % of the queries of the shop when the moves continue.
  */
 const MARK_MOVED = mark(`
-  select $1, id, greatest(clock_timestamp(), read_at + seconds * interval '1 second')
+  select $1, id, greatest(
+    clock_timestamp() + greatest(0, before - ${FREE_PAGES}) * ${SECONDS_FOR_PAGE} * interval '1 second',
+    read_at + total * ${SECONDS_FOR_PAGE} * interval '1 second'
+  )
   from (
-    select id, sum(pages) over (order by pages, id) * ${SECONDS_FOR_PAGE} as seconds
-    from unnest($2::text[], $3::integer[]) as found (id, pages)
-  ) moved
-  left join shopify_change on shop = $1 and item_id = id
+    select id, due_at, read_at, sum(pages) over () as total,
+      sum(pages) over (order by pages, id) - pages as before
+    from unnest($2::text[], $3::timestamptz[], $4::integer[]) as found (id, changed_at, pages)
+    left join shopify_change on shop = $1 and item_id = id
+    where updated_at is distinct from changed_at
+  ) queue
+  where due_at is null
   order by id`);
 
 const TOPIC = /^(products|collections)\/(create|update|delete)$/;
@@ -127,13 +141,16 @@ export interface FoundItem {
   pages: number;
 }
 
+const toColumns = (shop: string, items: FoundItem[]) => [
+  shop,
+  items.map(({ id }) => id),
+  items.map(({ updatedAt }) => updatedAt),
+  items.map(({ pages }) => pages),
+];
 export const markFound = (client: PoolClient, shop: string, items: FoundItem[]) =>
-  client.query(MARK_FOUND, [
-    shop,
-    items.map(({ id }) => id),
-    items.map(({ updatedAt }) => updatedAt),
-    items.map(({ pages }) => pages),
-  ]);
+  client.query(MARK_FOUND, toColumns(shop, items));
+export const markMoved = (database: Pool | PoolClient, shop: string, items: FoundItem[]) =>
+  database.query(MARK_MOVED, toColumns(shop, items));
 
 /** An item that this server reads now. */
 interface Claim {
@@ -147,26 +164,37 @@ interface Claim {
   plan: Plan;
 }
 
+const nextOf = (type: string, places: string) => `select * from (
+  select shop, item_id, marked_at from shopify_change
+  where shop = import.shop and item_id ${type} and due_at <= now()
+    and (claimed_until is null or claimed_until <= now())
+  order by marked_at desc
+  limit greatest(0, ${places})
+  for update skip locked
+) next_of_type`;
+const FREE = `${MAX_READS_OF_SHOP} - coalesce(reads, 0)`;
+const IS_COLLECTION = "like '%/Collection/%'";
 /**
- * Takes the next items and shares the places between the shops. $1 and $2 are the shops with active
- * reads and their numbers, and $3 is the number of free places. In a shop, the newest change is
- * first, because an import does the oldest ones when there are too many.
+ * Takes the next items and shares the places between the shops. $1 are the shops with active reads, $2
+ * the numbers of these reads, and $4 how many of them are for collections. $3 is the number of free
+ * places. In a shop, the newest change is first, because an import does the oldest ones when there are
+ * too many.
  */
 const CLAIM_NEXT = `
   with next as (
     select change.shop, change.item_id, installation.client_id
     from shopify_import import ${WITH_ACCESS}
-    left join unnest($1::text[], $2::integer[]) as active (shop, reads) on active.shop = import.shop
+    left join unnest($1::text[], $2::integer[], $4::integer[]) as active (shop, reads, collections)
+      on active.shop = import.shop
     cross join lateral (
       select *, row_number() over (order by marked_at desc) + coalesce(reads, 0) as place
       from (
-        select shop, item_id, marked_at from shopify_change
-        where shop = import.shop and due_at <= now()
-          and (claimed_until is null or claimed_until <= now())
-        order by marked_at desc
-        limit ${MAX_READS_OF_SHOP} - coalesce(reads, 0)
-        for update skip locked
+        ${nextOf(`not ${IS_COLLECTION}`, FREE)}
+        union all
+        ${nextOf(IS_COLLECTION, `least(${FREE}, ${MAX_COLLECTIONS_OF_SHOP} - coalesce(collections, 0))`)}
       ) due
+      order by marked_at desc
+      limit ${FREE}
     ) change
     where import.plan is not null
     order by place, marked_at
@@ -240,11 +268,14 @@ function toOperation(
     collection ? store.saveCollections([collection]) : store.removeCollections([id]);
 }
 
-/** The changed products of a shop whose collections this server must compare, and the time for it. */
-interface Look {
+/** A shop with changed products, whose collections the server watches for some time. */
+interface Watch {
   /** The last read of a product. */
   claim: Claim;
-  dueAt: Map<string, number>;
+  endsAt: number;
+  nextAt: number;
+  /** Absent when the next question starts with the first page. */
+  place: Place | undefined;
   isActive: boolean;
 }
 
@@ -254,11 +285,13 @@ export async function runChanges(
   pool: Pool,
   catalog: Catalog,
   connectApi: ConnectApi,
+  /** Shorter only in a test. */
+  { everyMs, forMs } = LOOK_TIMES,
 ): Promise<void> {
   const active = new Set<Claim>();
   const pausedUntil = new Map<string, number>();
-  /** Only in memory: the next comparison finds the changes when the server stops before a look. */
-  const looks = new Map<string, Look>();
+  /** Only in memory: the next comparison finds the moves when the server stops. */
+  const watches = new Map<string, Watch>();
   let renewAt = 0;
 
   /**
@@ -311,7 +344,7 @@ export async function runChanges(
         if (saved && order) await updateMerchantOrder(client, shop, itemId, saved, order);
         else if (saved) await forgetMerchantOrder(client, shop, itemId);
       });
-      if (item && isProductId(itemId)) lookLater(claim);
+      if (isProductId(itemId)) watchCollections(claim);
     } catch (error) {
       if (!isAboutData(error)) throw error;
       log(`Store ${storeId} cannot have ${itemId}: ${describeError(error)}`);
@@ -333,55 +366,47 @@ export async function runChanges(
     }
   }
 
-  function lookLater(claim: Claim) {
-    const look = looks.get(claim.shop) ?? { claim, dueAt: new Map(), isActive: false };
-    look.claim = claim;
-    look.dueAt.set(claim.itemId, Date.now() + LOOK_AFTER_MS);
-    looks.set(claim.shop, look);
+  function watchCollections(claim: Claim) {
+    const now = Date.now();
+    const watch = watches.get(claim.shop);
+    watches.set(
+      claim.shop,
+      Object.assign(watch ?? { nextAt: now + everyMs, place: undefined, isActive: false }, {
+        claim,
+        endsAt: now + forMs,
+      }),
+    );
   }
 
-  /** Marks the collections that these products went into or out of. */
-  async function lookAtCollections({ shop, clientId, storeId }: Claim, productIds: string[]) {
+  /** Asks Shopify for one page of the changed collections, and marks those with a move. */
+  async function lookForMoves(watch: Watch) {
+    const { shop, clientId, storeId } = watch.claim;
     const graphql = connectApi({ clientId, shop }, signal);
-    const moved = await findMovedCollections(graphql, catalog.forStore(storeId), productIds);
-    if (moved.length === 0) return;
-    await pool.query(MARK_MOVED, [
-      shop,
-      moved.map(({ id }) => id),
-      moved.map(({ products }) => Math.max(1, Math.ceil(products / 250))),
-    ]);
+    const place = watch.place ?? { since: new Date(Date.now() - forMs), after: null };
+    const { moved, next } = await findMovedCollections(graphql, catalog.forStore(storeId), place);
+    if (moved.length > 0) await markMoved(pool, shop, moved);
+    watch.place = next;
   }
 
-  /** Starts one look for each shop that has products to compare. */
+  /** Asks one question at a time for each shop. */
   function startLooks(track: (work: Promise<void>) => void) {
     const now = Date.now();
-    for (const [shop, look] of looks) {
-      if (look.isActive || (pausedUntil.get(shop) ?? 0) > now) continue;
-      const productIds = [...look.dueAt]
-        .filter(([, dueAt]) => dueAt <= now)
-        .slice(0, MAX_PRODUCTS_OF_LOOK)
-        .map(([id]) => id);
-      if (productIds.length === 0) continue;
-      for (const id of productIds) look.dueAt.delete(id);
-      look.isActive = true;
+    for (const [shop, watch] of watches) {
+      if (watch.isActive || watch.nextAt > now || (pausedUntil.get(shop) ?? 0) > now) continue;
+      watch.isActive = true;
+      watch.nextAt = now + everyMs;
       track(
-        lookAtCollections(look.claim, productIds)
+        lookForMoves(watch)
           .catch((error) => {
-            if (signal.aborted) return;
-            if (error instanceof ShopifyError && error.isThrottled) {
-              pausedUntil.set(shop, Date.now() + PAUSE_WHEN_THROTTLED_MS);
-              for (const id of productIds) if (!look.dueAt.has(id)) look.dueAt.set(id, 0);
-              return;
-            }
-            const { storeId } = look.claim;
-            const count = productIds.length;
-            log(
-              `Store ${storeId} cannot compare the collections of ${count} products: ${describeError(error)}`,
-            );
+            watch.place = undefined;
+            // The next question finds the same moves. A refused one does not pause the changes.
+            if (signal.aborted || watch.nextAt <= watch.endsAt) return;
+            const { storeId } = watch.claim;
+            log(`Store ${storeId} waits for its moved collections: ${describeError(error)}`);
           })
           .finally(() => {
-            look.isActive = false;
-            if (look.dueAt.size === 0) looks.delete(shop);
+            watch.isActive = false;
+            if (watch.nextAt > watch.endsAt) watches.delete(shop);
           }),
       );
     }
@@ -398,6 +423,9 @@ export async function runChanges(
     return reads;
   }
 
+  const countCollections = (shop: string) =>
+    [...active].filter((claim) => claim.shop === shop && !isProductId(claim.itemId)).length;
+
   await repeat({ signal, log }, "changes", async (track) => {
     if (active.size > 0 && Date.now() >= renewAt) {
       const claims = [...active];
@@ -411,6 +439,7 @@ export async function runChanges(
       [...reads.keys()],
       [...reads.values()],
       MAX_READS - active.size,
+      [...reads.keys()].map(countCollections),
     ]);
     for (const claim of rows) {
       active.add(claim);

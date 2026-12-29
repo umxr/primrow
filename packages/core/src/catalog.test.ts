@@ -142,19 +142,6 @@ it("names the products and the collections in the language that each of them has
   });
 });
 
-it("gives the collections of each product, and only those of the store", async () => {
-  const [store, other] = [await newStore(), await newStore()];
-  const collection = (id: string, productIds: string[]) => ({ id, title: { en: id }, productIds });
-  await store.saveCollections([collection("a", ["1", "2"]), collection("b", ["1"])]);
-  await other.saveCollections([collection("c", ["1"])]);
-  expect(await store.readCollectionsOf(["1", "2", "3"])).toEqual(
-    new Map([
-      ["1", new Set(["a", "b"])],
-      ["2", new Set(["a"])],
-    ]),
-  );
-});
-
 it("gives the default locale for a missing translation, and never a third locale", async () => {
   const store = await newStore();
   await store.saveProducts([jacket]);
