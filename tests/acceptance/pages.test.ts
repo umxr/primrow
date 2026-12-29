@@ -840,7 +840,7 @@ describe("the people", () => {
   });
 
   it("forgets the first click on Remove when the person goes away from it, also in Safari", async () => {
-    const { domain, address } = await newShop();
+    const { domain, address, find } = await newShop();
     await clickAsSafari(page);
     await openInShopify(domain, OLIVE);
     const email = section("People").getByLabel("Email");
@@ -853,7 +853,11 @@ describe("the people", () => {
       async () => expect(await button(`Confirm: remove ${address("guest")}`).count()).toBe(0),
       WAIT,
     );
-    await button(`Remove ${address("guest")}`).waitFor();
+
+    await button(`Remove ${address("guest")}`).click();
+    await button(`Confirm: remove ${address("guest")}`).click();
+    await vi.waitUntil(async () => (await row(address("guest")).count()) === 0, WAIT);
+    expect(await find("guest")).toBeUndefined();
   });
 
   it("come by an invitation also while the page reads the list after the one before", async () => {
