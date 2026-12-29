@@ -14,7 +14,9 @@ import {
 } from "@primrow/core";
 import { type SearchEngine, SearchEngineError, SearchRefusedError } from "@primrow/search";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_LARGE_BYTES } from "./api.ts";
 import { createApp } from "./app.ts";
+import { MAX_WEBHOOKS_BYTES } from "./shopify.ts";
 import { createTurns, limitsFor } from "./turns.ts";
 
 afterEach(() => void vi.useRealTimers());
@@ -537,6 +539,13 @@ it("refuses a new key that is not valid, and does not repeat the request", async
     expect(JSON.stringify(answer)).not.toContain("private");
   }
   expect((await post(`{"type":"secret","name":"Server"}`)).status).toBe(201);
+});
+
+it("keeps all large bodies together below 200 MB", () => {
+  // The merchants and the shoppers have this memory one time each. A small server has 4 GB, and the search engine needs most of it.
+  const { total, perOwner } = MAX_LARGE_BYTES;
+  expect(2 * total + MAX_WEBHOOKS_BYTES).toBeLessThan(200_000_000);
+  expect(total / perOwner, "stores that can save at the same time").toBeGreaterThanOrEqual(6);
 });
 
 it("refuses a deleted secret key for the keys immediately, although it can search for some seconds", async () => {
