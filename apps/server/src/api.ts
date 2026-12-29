@@ -1884,7 +1884,8 @@ export function addApi(
       if (!orderTracking) return c.json({ error: NO_TRACKING }, 501);
       const state = await orderTracking.start(c.var.caller.storeId);
       if (state !== "off") return c.json({ state }, 200);
-      const error = "The app has no permission to read the cart and the orders. Give it in the app";
+      const error =
+        "The app has no permission to read the cart and the orders. Give it in the app. If the store has two Primrow apps, use the one that you installed last.";
       return c.json({ error }, 409);
     },
   );

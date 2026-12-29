@@ -108,15 +108,16 @@ A store can change from one of your apps to a different one on the same server, 
 
 **Do not uninstall the old app first.** Its blocks leave the theme together with it, and shoppers can then see pages without products.
 
-1. Add the new app to `SHOPIFY_APPS`, and keep the old one there. Start the server again.
-2. Install the new app on the store and open it. It imports the catalog again.
-3. Wait approximately 5 minutes after the end of the import. The server then gives the address and the key to the blocks of the new app.
-4. In the Shopify admin, open **Online Store** > **Themes**, and click **Edit theme**. On the search page, add the block **Products and filters** of the new app, and remove the block of the old app. Look at the page. You must see one list of products. Click **Save**.
+1. Prepare the new app, as in steps 1 to 5 of [Use your own app](#use-your-own-app). It needs its theme blocks, its pixel and **Bulk queries**. Keep the old app in `SHOPIFY_APPS`.
+2. Install the new app on the store and open it. It imports the catalog again. From now on, use only the new app, and do not open the old one. If the import fails, correct the cause and open the new app again. When a person opens the old app after a failed import, the old app does the work again.
+3. Wait approximately 5 minutes after the end of the import. The server then gives the address and the key to the blocks of the new app. Open **Primrow in your Shopify theme** in the new app, and continue only when it shows **connected**.
+4. In the Shopify admin, open **Online Store** > **Themes**, and click **Edit theme**. On the search page, add the block **Products and filters** of the new app. It has the usual settings, so set the same number of products and the same options as in the old block. Then remove the old block. Look at the page. You must see one list of products. Click **Save**.
 5. Do step 4 for each template for collections that has Primrow.
-6. Open **App embeds**. Turn on the search suggestions of the new app, turn off those of the old app, and click **Save**.
+6. Open **App embeds**. Turn on the search suggestions of the new app and set their options again. Turn off those of the old app, and click **Save**.
 7. **Does Primrow count your orders?** In the new app, open **Reports** and click **Count the cart and the orders**. Shopify asks for the permission again, because it belongs to one app. The server then ends the count in the old app, so that no order counts two times. If you do not do this step, the count stops when you uninstall the old app.
 8. **Does Primrow write the order of a collection to your theme?** In the new app, select one of these collections, open **Order in your Shopify theme**, and click **Give the permission**. This is sufficient for all collections. Until then, the last order stays in Shopify, but it does not follow your changes. You do not have to give the old order back.
 9. Open the search page and a collection page of your shop, and search for a product. Then uninstall the old app.
+10. In the theme editor, look at each template that had Primrow again. The uninstall removes the blocks of the old app. So a template that you forgot in step 5 has no products now: add the new block there.
 
 Keep the old app in `SHOPIFY_APPS` for some days after that, so that the server accepts the messages of Shopify about the uninstall. They do not delete the store, because it has the new app.
 

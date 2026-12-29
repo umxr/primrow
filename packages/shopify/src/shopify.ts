@@ -9,6 +9,7 @@ import {
   type StoreId,
 } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
+import { WORKING_APP_FIRST } from "./access.ts";
 import {
   exchangeIdToken,
   type Grant,
@@ -580,13 +581,15 @@ export function createShopify({
     return requestGraphql<T>(shop, next.accessToken, query, variables, signal);
   }
 
-  /** The app that a merchant opened last is first. */
+  /** The app that does the work is first. */
   async function findInstallations(storeId: StoreId) {
     const { rows } = await pool.query<Installation>(
-      `select shop, client_id as "clientId" from shopify_installation
-       join shopify_shop on domain = shop
+      `select shopify_installation.shop, shopify_installation.client_id as "clientId"
+       from shopify_installation
+       join shopify_shop on domain = shopify_installation.shop
+       left join shopify_import import on import.shop = domain
        where store_id = $1 and tokens is not null
-       order by confirmed_at desc`,
+       order by ${WORKING_APP_FIRST}`,
       [storeId],
     );
     return rows;
