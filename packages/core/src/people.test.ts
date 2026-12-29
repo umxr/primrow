@@ -94,7 +94,7 @@ it("makes a request that an owner held do nothing after the owner lost the role"
   const store = await newStore();
   const [first, second] = [await add(store, "First"), await add(store, "Second", true)];
   const third = await add(store, "Third");
-  const key = { type: "secret", name: "Server", madeBy: { person: inApp(first) } } as const;
+  const key = { type: "secret", name: "Server", madeBy: inApp(first) } as const;
   await keys.create(store, key);
   await people.change(store, first, { role: "editor" }, inApp(second));
   await expect(keys.create(store, key)).rejects.toThrow(NotOwnerError);
@@ -110,29 +110,20 @@ it("makes a request that an owner held do nothing after the owner lost the role"
   }
 });
 
-it("keeps the person of a chain of keys after the keys before it and the person are gone", async () => {
+it("keeps the maker of a key and the inviters after the maker is gone, and has none for a key of Primrow", async () => {
   const store = await newStore();
   const owner = inApp(await add(store, "First"));
   const guest = await people.invite(store, { email: "guest@example.com", role: "owner" }, owner);
-  const create = (name: string, madeBy: { key: string } | { person: Login }) =>
-    keys.create(store, { type: "secret", name, madeBy });
-  const first = await create("First", { person: { id: guest.id, isOutsidePlatform: true } });
-  const second = await create("Second", { key: first.id });
-  await keys.remove(store, first.id);
-  const third = await create("Third", { key: second.id });
-  await keys.remove(store, second.id);
+  const madeBy = { id: guest.id, isOutsidePlatform: true };
+  await keys.create(store, { type: "public", name: "Theme" });
+  await keys.create(store, { type: "secret", name: "Server", madeBy });
   expect(await people.remove(store, guest.id, owner)).toBe(true);
-  const fourth = await create("Fourth", { key: third.id });
-  expect(await keys.list(store)).toMatchObject([
-    { id: third.id, madeBy: { type: "key", id: second.id }, personId: guest.id },
-    { id: fourth.id, madeBy: { type: "key", id: third.id }, personId: guest.id },
-  ]);
-  const [ownerId] = guest.invitedBy ?? [];
-  expect((await keys.list(store)).map(({ invitedBy }) => invitedBy)).toEqual([
-    [ownerId],
-    [ownerId],
-  ]);
-  expect(ownerId).toBe(owner.id);
+  const [theme, server] = await keys.list(store);
+  expect(theme).not.toHaveProperty("madeBy");
+  expect(server).toMatchObject({
+    madeBy: { type: "person", id: guest.id },
+    invitedBy: [owner.id],
+  });
 });
 
 it("keeps all who led to an invitation, also when the invited person comes from the platform", async () => {

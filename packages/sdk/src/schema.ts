@@ -1075,208 +1075,8 @@ export interface paths {
             };
         };
         put?: never;
-        /**
-         * Make a new API key
-         * @description The server cannot show a secret key again, so save it immediately.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["NewApiKey"];
-                };
-            };
-            responses: {
-                /** @description The new key */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** Format: date-time */
-                            createdAt: string;
-                            id: string;
-                            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
-                            invitedBy?: string[];
-                            /** @description Only the answer to a new key contains a secret key */
-                            key: string;
-                            madeBy?: components["schemas"]["RuleAuthor"] & unknown;
-                            name: string;
-                            /** @description The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person */
-                            personId?: string;
-                            /**
-                             * @description A public key can only search. A secret key can also change the keys
-                             * @enum {string}
-                             */
-                            type: "public" | "secret";
-                        };
-                    };
-                };
-                /** @description The request is not valid */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The key is not valid, or a secret key is in the address */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The store has too many keys. Delete one first */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The request is too large */
-                413: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The content type is not application/json */
-                415: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
-                429: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The service is not available now. Wait for the seconds in Retry-After */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/keys/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
         post?: never;
-        /**
-         * Delete an API key
-         * @description The servers refuse the key after some seconds.
-         */
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description The key is deleted */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description The key is not valid, or a secret key is in the address */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The store has no key with this ID */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
-                429: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-                /** @description The service is not available now. Wait for the seconds in Retry-After */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Failure"];
-                    };
-                };
-            };
-        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3290,10 +3090,8 @@ export interface components {
             key?: string;
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             name: string;
-            /** @description The ID of the person at the start: this person made the key, or made the key that made it, and so on. It stays after the deletion of these keys and of the person. Absent when the server does not know the person */
-            personId?: string;
             /**
-             * @description A public key can only search. A secret key can also change the keys
+             * @description A public key can only search and send events. A secret key can also change the rules
              * @enum {string}
              */
             type: "public" | "secret";
@@ -3426,18 +3224,6 @@ export interface components {
         };
         NamedProducts: {
             products: components["schemas"]["NamedProduct"][];
-        };
-        NewApiKey: {
-            /**
-             * @description Only for you
-             * @example Storefront
-             */
-            name: string;
-            /**
-             * @description A public key can only search. A secret key can also change the keys
-             * @enum {string}
-             */
-            type: "public" | "secret";
         };
         NewEntries: {
             redirects?: components["schemas"]["Redirect"][];
