@@ -44,6 +44,10 @@ beforeEach(async () => {
   // The days of the report are in UTC, and the merchant is not.
   const timezoneId = "America/Los_Angeles";
   context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId });
+  // This server has no search engine, and the page tells it on each view.
+  await context.route("**/readyz", (route) =>
+    route.fulfill({ json: { ready: true, dependencies: { database: "up", search: "up" } } }),
+  );
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];

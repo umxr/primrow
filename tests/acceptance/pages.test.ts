@@ -68,6 +68,10 @@ beforeEach(async () => {
   await context.addInitScript(() => {
     if (location.protocol === "http:") localStorage.setItem("primrow-view", "people");
   });
+  // This server has no search engine, and the page tells it on each view.
+  await context.route("**/readyz", (route) =>
+    route.fulfill({ json: { ready: true, dependencies: { database: "up", search: "up" } } }),
+  );
   page = await context.newPage();
   page.setDefaultTimeout(WAIT.timeout);
   errors = [];
@@ -188,6 +192,7 @@ it("tells only a problem of the system, and what it means for the shop", async (
     );
   const noResults = /^The search engine .* Shoppers get no results from Primrow now\./;
   // This server has a database, but no search engine.
+  await context.unroute("**/readyz");
   await page.goto(server.url);
   await waitForProblems(noResults);
 
