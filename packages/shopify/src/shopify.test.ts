@@ -1553,32 +1553,51 @@ it("keeps the best result of two openings of a new app at the same time", {
   expect(await storesOfShop(), "a refusal and a confirmation").toEqual([storeId]);
 });
 
-it("keeps the store after an opening without an answer when Shopify refuses a different one first", async () => {
-  await server.openApp(idToken(publicApp));
-  const [storeId] = await storesOfShop();
-  await sendWebhook(publicApp, "app/uninstalled");
-  shopify.tokenFailures = [...NO_ANSWER];
-  const [blocker, refusing] = await Promise.all([pool.connect(), pool.connect()]);
+/** Opens a new app. A different opening changes its row after it is saved, and before it asks Shopify. */
+async function openAndChange(change: string) {
+  const [blocker, other] = await Promise.all([pool.connect(), pool.connect()]);
   const lock = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
   await blocker.query("begin");
   await blocker.query(lock, [shop]);
   const opening = server.openApp(idToken(customApp)).catch((error) => error);
   await waitForLock();
-  // PostgreSQL gives the lock in the sequence of the requests: after the opening is saved, and before
-  // it asks Shopify.
-  await refusing.query("begin");
-  const isNext = refusing.query(lock, [shop]);
+  // PostgreSQL gives the lock in the sequence of the requests.
+  await other.query("begin");
+  const isNext = other.query(lock, [shop]);
   await waitForLock(2);
   await blocker.query("rollback");
   await isNext;
-  // The refusal of the other opening does this.
-  await refusing.query("delete from shopify_installation where client_id = $1", [
-    customApp.clientId,
-  ]);
-  await refusing.query("commit");
+  expect((await other.query(change, [customApp.clientId])).rowCount).toBe(1);
+  await other.query("commit");
   blocker.release();
-  refusing.release();
+  other.release();
   expect(await opening).toBeInstanceOf(ShopifyError);
+}
+
+it("keeps the store after an opening without an answer when Shopify refuses a different one first", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  shopify.tokenFailures = [...NO_ANSWER];
+  // The refusal does this.
+  await openAndChange("delete from shopify_installation where client_id = $1");
+  await openRefused(customApp, 403);
+
+  await deleteAfter(13.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await deleteAfter(0.2);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("keeps the store when Shopify refuses an opening, and the server stops during a later one", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  shopify.tokenFailures = [403];
+  // The later opening is saved, and its server then stops.
+  await openAndChange(
+    "update shopify_installation set opened_at = clock_timestamp() where client_id = $1",
+  );
 
   await deleteAfter(13.9);
   expect(await storesOfShop()).toEqual([storeId]);
