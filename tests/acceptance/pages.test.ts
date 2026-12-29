@@ -1083,9 +1083,11 @@ describe("the people", () => {
   });
 
   it("leave the owner a list to examine, also when no key and no invited person is left", async () => {
-    const { domain, address, invite } = await newShop();
+    const { domain, address, invite, ask, change } = await newShop();
     const guest = address("guest");
     await invite(guest, "owner");
+    await change("Eda", { role: "owner", signIn: true });
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Shop" }, EDA)).status).toBe(201);
     await openInShopify(domain, OLIVE);
     await button(`Remove ${guest}`).click();
     await button(`Confirm: remove ${guest}`).click();
@@ -1096,6 +1098,21 @@ describe("the people", () => {
     await button("Save Eda Example").click();
     await told("status", "Saved: Eda Example.");
     expect(await message(), "only a lower role").toBe("Saved: Eda Example.");
+    await gone(button("Save Eda Example"));
+
+    // An older message with nothing left does not add the sentence to a newer one.
+    await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
+    await button("Save Eda Example").click();
+    await told("status", "“Shop” (public)");
+    await gone(button("Save Eda Example"));
+    await page.getByLabel("Role of Vic Example").selectOption("editor");
+    await button("Save Vic Example").click();
+    await told("status", "Saved: Vic Example.");
+    await gone(button("Save Vic Example"));
+    expect(await message()).toContain("“Shop” (public)");
+    await deleteKey("Shop");
+    await gone(keyRow("Shop"));
+    expect(await message()).toBe("Saved: Vic Example.");
   });
 
   it.each([
