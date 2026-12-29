@@ -64,8 +64,11 @@ function Step({ state, isHidden = false, children }: StepProps) {
 interface FirstStepsProps {
   callServer: CallServer;
   shop: string;
-  /** The person closed the list in an earlier visit. */
-  wasClosed: boolean;
+  /**
+   * The server tells it before the page shows something, because a list that appears later moves the
+   * page below the person. The list then stays until the next visit, also when all steps are complete.
+   */
+  needsSteps: boolean;
   /** Absent until the server tells it. */
   role: Role | undefined;
   /** Opens a view of the store. */
@@ -79,9 +82,8 @@ interface FirstStepsProps {
  * theme stay, because no view has them.
  */
 export function FirstSteps(props: FirstStepsProps) {
-  const { callServer, shop, wasClosed, role, open, changes } = props;
-  const [isClosed, setIsClosed] = useState(wasClosed);
-  const [isShown, setIsShown] = useState(false);
+  const { callServer, shop, needsSteps, role, open, changes } = props;
+  const [isShown, setIsShown] = useState(needsSteps);
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const place = useRef<HTMLDivElement>(null);
@@ -90,13 +92,13 @@ export function FirstSteps(props: FirstStepsProps) {
   const theme = useTheme(callServer);
   const versions = useFact<{ versions: object[] }>(
     callServer,
-    isClosed ? undefined : "/v1/rules/versions",
+    isShown ? "/v1/rules/versions" : undefined,
     changes["/v1/rules/publish"],
   );
   // The server asks Shopify for this one, so only the list reads it.
   const tracking = useFact<{ state: "on" | "waiting" | "off" }>(
     callServer,
-    isShown && !isClosed ? "/v1/order-tracking" : undefined,
+    isShown ? "/v1/order-tracking" : undefined,
     changes["/v1/order-tracking"],
   );
 
@@ -114,9 +116,6 @@ export function FirstSteps(props: FirstStepsProps) {
   const orders = stateOf(tracking, ({ state }) => state !== "off");
   const cannotCount = tracking.error instanceof ServerError && tracking.error.status === 501;
 
-  // The import of each day and a problem of the server do not bring the list back. The list then stays
-  // until the next visit, because the page must not move while the merchant works below it.
-  if (!isShown && [connection, live, rules].includes("open")) setIsShown(true);
   const isComplete = [catalog, connection, live, rules].every((state) => state === "complete");
   const canEdit = role === "owner" || role === "editor";
 
@@ -126,7 +125,7 @@ export function FirstSteps(props: FirstStepsProps) {
     setError(undefined);
     try {
       await callServer("DELETE", "/shopify/first-steps");
-      setIsClosed(true);
+      setIsShown(false);
       // The button with the focus goes away.
       place.current?.focus();
     } catch (error) {
@@ -139,7 +138,7 @@ export function FirstSteps(props: FirstStepsProps) {
   const themePart = <ThemeSetup theme={theme} shop={shop} />;
   return (
     <div ref={place} tabIndex={-1}>
-      {isClosed || !isShown ? (
+      {!isShown ? (
         <>
           {catalogPart}
           {themePart}

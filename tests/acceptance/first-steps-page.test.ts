@@ -428,3 +428,24 @@ it.each([
   else await vi.waitFor(async () => expect(await step(ORDERS).count()).toBe(0), WAIT);
   expect(await heightOfList()).toBe(before);
 });
+
+it("shows the list from the start, also before an answer tells which step is open", async () => {
+  const shop = await newShop();
+  await publish(shop);
+  const { promise: isReleased, resolve: release } = Promise.withResolvers<void>();
+  for (const path of ["/shopify/theme", "/v1/rules/versions", "/v1/order-tracking"]) {
+    await page.route(`**${path}`, async (route) => {
+      await isReleased;
+      await route.continue();
+    });
+  }
+  await openInShopify(page, server, shop.domain);
+  await step(RULE).getByRole("button").waitFor();
+  await waitForStep(CATALOG, "Complete");
+  const place = async () => (await button("Merchandising").boundingBox())?.y;
+  const before = await place();
+  release();
+  await waitForStep(LIVE, "Not complete");
+  await waitForStep(RULE, "Complete");
+  expect(await place(), "the page moved below the merchant").toBe(before);
+});

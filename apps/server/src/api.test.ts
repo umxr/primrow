@@ -62,6 +62,7 @@ function start({
     create: async (_, key) => ({ ...key, id: "3", key: "sk_new", createdAt: new Date(0) }),
     remove: async () => true,
     markLive: async () => {},
+    hasLive: async () => false,
     ...changes,
   };
   const engine = { search, complete, listCollection, markRules, listFilters };

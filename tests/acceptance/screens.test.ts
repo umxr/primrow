@@ -345,6 +345,26 @@ describe("a collection", () => {
     ]);
   });
 
+  it("removes one rule for many products with a double click", async () => {
+    const shop = await newShop();
+    const boost = ["one", "two", "three"].map((value) => ({ filter: "tag", values: [value] }));
+    await shop.save([{ collections: [SUMMER], boost }]);
+    await openSummer(shop);
+    const rules = page.getByRole("list", { name: "Rules for many products" });
+    // The mouse does not scroll.
+    await page.setViewportSize({ width: 1280, height: 2000 });
+    const box = await rules.getByRole("button").first().boundingBox();
+    if (!box) throw new Error("The button is not on the page");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    // The next rule takes the place below the mouse between the two clicks.
+    await vi.waitFor(async () => expect(await rules.getByRole("listitem").count()).toBe(2), WAIT);
+    // "click" would send the first click of the pair again.
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await setTimeout(500);
+    expect((await shop.draft()).rules).toEqual([{ collections: [SUMMER], boost: boost.slice(1) }]);
+  });
+
   it("keeps a new rule when the next change comes before the page shows it", async () => {
     const shop = await newShop();
     await shop.save([{ collections: [SUMMER], boost: [{ filter: "vendor", values: ["Bolt"] }] }]);
