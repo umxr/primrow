@@ -111,7 +111,9 @@ it("deletes the data 7 days after the uninstall, and not before", async () => {
   expect(await waiting.isStored(), "one minute too early").toBe(true);
   expect(await installed.isStored(), "the app is installed").toBe(true);
   expect(log).not.toContain("myshopify.com");
-  expect(log).not.toContain(waiting.storeId);
+  const [line, ...others] = linesAbout(waiting.storeId, log);
+  expect(line, "the operator sees each store that waits").toMatch(TIME);
+  expect(others).toEqual([]);
   // The process that deletes the index can be a different one.
   await vi.waitUntil(async () => !(await gone.hasIndex()), { timeout: 10_000, interval: 100 });
   expect(await waiting.hasIndex()).toBe(true);
@@ -152,13 +154,29 @@ it("deletes the data one time when two servers start together", async () => {
   await pass(7 * DAY);
   const log = await startUntilDeleted(storeId, [await newServer(), await newServer()]);
   expect(await isStored()).toBe(false);
-  const lines = linesAbout(storeId, log);
-  expect(lines.filter((line) => line === deletionOf(storeId))).toHaveLength(1);
-  // The indexer of one of the servers can also delete the index. Each other line is an error.
-  const others = lines.filter((line) => line !== deletionOf(storeId));
-  expect(
-    others.filter((line) => line !== `Store ${storeId} is deleted, and its index too`),
-  ).toEqual([]);
+  // The indexer also writes lines about this store. A failed deletion has this end too.
+  const lines = linesAbout(storeId, log).filter((line) => line.includes("after the uninstall"));
+  expect(lines).toEqual([deletionOf(storeId)]);
+});
+
+it("deletes the data without a new start of the server", async () => {
+  const { domain, storeId, pass, isStored } = await installShop();
+  expect((await server.uninstall(domain)).status).toBe(200);
+  // The server gets no setting for this. In its process, each time of 10 minutes or more is short.
+  const script = `const wait = globalThis.setTimeout;
+    globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 600_000 ? 200 : ms, ...rest);`;
+  const module = `data:text/javascript,${encodeURIComponent(script)}`;
+  const quick = await newServer({ NODE_OPTIONS: `--import=${module}` });
+  await quick.start();
+  try {
+    await vi.waitUntil(() => linesAbout(storeId, quick.log).length > 0, { timeout: 10_000 });
+    expect(await isStored()).toBe(true);
+    await pass(7 * DAY);
+    await vi.waitUntil(() => quick.log.includes(deletionOf(storeId)), { timeout: 10_000 });
+    expect(await isStored()).toBe(false);
+  } finally {
+    await quick.crash();
+  }
 });
 
 it("does not delete the data at shop/redact, and does not start the 7 days again", async () => {
