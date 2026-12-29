@@ -159,6 +159,11 @@ const server = serve({ fetch: app.fetch, port: config.PORT }, ({ port }) =>
 );
 
 const stopping = new AbortController();
+// The answer to a request from before the stop does not tell the client to close its connection. A call of
+// `closeIdleConnections` also cuts an answer that a slow client still reads.
+(server as Server).on("request", ({ socket }, response) => {
+  response.once("finish", () => stopping.signal.aborted && socket.destroySoon());
+});
 const shopifyJobs = shopify?.runJobs({ signal: stopping.signal, log });
 const indexer = runIndexer({
   pool: indexerDatabase,
@@ -224,8 +229,6 @@ async function stop() {
   server.prependListener("request", (_: unknown, response: ServerResponse) => {
     response.setHeader("connection", "close");
   });
-  // A request from before the stop has no such header, so its client keeps the connection for a next one.
-  setInterval(() => (server as Server).closeIdleConnections(), 100).unref();
   // An import can wait for a long statement, and the indexer for the search engine. The next server
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
