@@ -1,4 +1,5 @@
 // UMA-384: Primrow counts the searches and the products of each store, for the plans.
+import { connect } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { avoidMidnight } from "./midnight.ts";
@@ -135,7 +136,64 @@ it("keeps the count when the server stops", { timeout: 2 * TEST_MS }, async () =
   expect((await readUsage(shop)).months[0]?.searches, "the sum of both runs").toBe(9);
 });
 
-it("gives the products also when it cannot save the count", { timeout: 2 * TEST_MS }, async () => {
+it("counts each page that a shopper got while the server stopped", {
+  timeout: 2 * TEST_MS,
+}, async () => {
+  await avoidMidnight(TEST_MS);
+  const shop = await newShop();
+  let pages = 0;
+  const shopper = async () => {
+    // The loop ends when the server takes no more connections.
+    while ((await shop.search("search", { q: "snow" }).catch(() => undefined))?.ok) pages++;
+  };
+  const shoppers = Array.from({ length: 16 }, shopper);
+  await sleep(500);
+  const start = performance.now();
+  await server.stop();
+  expect(performance.now() - start, "it does not wait for the time limit").toBeLessThan(4000);
+  await Promise.all(shoppers);
+  expect(pages).toBeGreaterThan(16);
+  await server.start();
+  expect((await readUsage(shop)).months[0]?.searches).toBe(pages);
+});
+
+it("keeps the count also when a client holds its connection during the stop", {
+  timeout: 2 * TEST_MS,
+}, async () => {
+  await avoidMidnight(TEST_MS);
+  const shop = await newShop();
+  // The server gives a client that does not complete its request some seconds, and then ends.
+  const { hostname, port } = new URL(server.url);
+  const client = connect(Number(port), hostname);
+  client.on("error", () => {});
+  await new Promise<void>((resolve) => client.write("GET /healthz HTTP/1.1\r\n", () => resolve()));
+  await ask(shop, 7, "search", { q: "snow" });
+  await server.stop();
+  client.destroy();
+  await server.start();
+  expect((await readUsage(shop)).months[0]?.searches).toBe(7);
+});
+
+it("counts no page that the shopper did not wait for", { timeout: 2 * TEST_MS }, async () => {
+  const shop = await newShop();
+  await ask(shop, 3, "autocomplete", { q: "sno" });
+  const place = new URLSearchParams({ q: "snow", market: gid("Market", 1), locale: "en" });
+  const head = await fetch(`${server.url}/v1/search?${place}`, {
+    method: "HEAD",
+    headers: { authorization: `Bearer ${shop.publicKey}` },
+  });
+  expect(head.status).toBe(200);
+  await vi.waitFor(
+    async () =>
+      expect((await readUsage(shop)).months).toMatchObject([{ searches: 0, suggestions: 3 }]),
+    SAVED,
+  );
+});
+
+it("gives the products also when it cannot save the count, and saves it later", {
+  timeout: 2 * TEST_MS,
+}, async () => {
+  await avoidMidnight(TEST_MS);
   const shop = await newShop();
   await database.run("alter table store_usage rename to store_usage_away");
   try {
@@ -148,6 +206,7 @@ it("gives the products also when it cannot save the count", { timeout: 2 * TEST_
   } finally {
     await database.run("alter table store_usage_away rename to store_usage");
   }
+  await vi.waitFor(async () => expect((await readUsage(shop)).months[0]?.searches).toBe(10), SAVED);
 });
 
 it("tells the use only to the people of the store", { timeout: 2 * TEST_MS }, async () => {

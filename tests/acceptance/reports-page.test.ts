@@ -381,6 +381,10 @@ it("shows the searches of each month and the products, of all shoppers", async (
        (${store}, '2026-11-01', 1204, 310, 56),
        (${store}, '2026-12-01', 98, 1, 0)`,
   );
+  await vi.waitFor(async () => {
+    const products = await database.run(`select count(*) from product where store_id = ${store}`);
+    expect(products.trim()).toBe("1");
+  }, WAIT);
   await open(shop);
   await page.getByRole("heading", { name: "Use of your store" }).waitFor();
   await vi.waitFor(
@@ -392,6 +396,18 @@ it("shows the searches of each month and the products, of all shoppers", async (
     WAIT,
   );
   await page.getByText("Your store has 1 product in Primrow.").waitFor();
+});
+
+it("tells when no search was counted, and when it cannot read the count", async () => {
+  await open(await newShop(TOTALS));
+  await page.getByText("Primrow has not counted a search yet.").waitFor();
+  await page.route("**/v1/usage", (route) =>
+    route.fulfill({ status: 500, json: { error: "The server has a fault." } }),
+  );
+  await page.reload();
+  await page.getByRole("alert").filter({ hasText: "The server has a fault" }).waitFor();
+  await waitForFacts({ Searches: "1,260" });
+  expect(await page.getByText("Primrow has not counted a search yet.").count()).toBe(0);
 });
 
 it("is usable on a phone, and shows a long text", async () => {
