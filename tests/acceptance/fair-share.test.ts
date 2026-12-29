@@ -1,3 +1,4 @@
+// UMA-343: one client cannot use so much of the search engine that the others wait for it.
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startOpenSearch, type TestEngine } from "./opensearch.ts";
