@@ -112,6 +112,76 @@ it("keeps the events that no report has, and tells the operator", async () => {
   expect(lines).toEqual([expect.stringMatching(/keeps 8 events.*MAX_KEPT_EVENTS is 0/)]);
 });
 
+it("ends a day at midnight in UTC, also with a database in a different time zone", async () => {
+  const west = new Pool({ connectionString: database.url, options: "-c timezone=Etc/GMT+8" });
+  const east = new Pool({ connectionString: database.url, options: "-c timezone=Etc/GMT-8" });
+  const edges = `(now() at time zone 'UTC')::date - 3 + interval '1 day' * day`;
+  for (const other of [west, east]) {
+    const store = await newStore();
+    // One second before and after the start of each of the last three days.
+    await pool.query(
+      `insert into event (store_id, id, line, at, session, market_id, type, text, locale, total)
+       select $1, gen_random_uuid(), 0, (${edges} + side * interval '1 second') at time zone 'UTC',
+              gen_random_uuid(), 'uk', 'search', 'lamp', 'en', 1
+       from generate_series(1, 3) as day, unnest(array[-1, 1]) as side`,
+      [store],
+    );
+    await pool.query(
+      `insert into event_day (store_id, day, saved, is_full, counted_at)
+       select $1, (now() at time zone 'UTC')::date - day, 2, false, now() - day * interval '1 day'
+       from generate_series(0, 3) as day`,
+      [store],
+    );
+    await createReports(pool, { log: () => {} }).refresh();
+    await limitKeptEvents(other, 0, () => {});
+    const { rows } = await pool.query(
+      `select to_char(at at time zone 'UTC', 'HH24:MI:SS') as time from event
+       where store_id = $1 order by at`,
+      [store],
+    );
+    // The last second of the day before yesterday is away, and all of yesterday and today stays.
+    expect(rows.map(({ time }) => time)).toEqual(["00:00:01", "23:59:59", "00:00:01"]);
+    await pool.query("delete from store");
+  }
+  await Promise.all([west.end(), east.end()]);
+});
+
+it("does not wait for an event that a different transaction locked", async () => {
+  const store = await newStore();
+  const events = createEvents(pool, 1000);
+  for (let day = 0; day < 4; day++) {
+    if (day > 0) await nextDay();
+    for (let count = 0; count < 2; count++) {
+      await events.save(store, { session: randomUUID(), market: "uk" }, [search()]);
+    }
+  }
+  await createReports(pool, { log: () => {} }).refresh();
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("select from event where store_id = $1 order by at limit 1 for update", [
+      store,
+    ]);
+    await limitKeptEvents(pool, 0, () => {});
+    expect(await keptDays(store)).toEqual([3, 1, 0]);
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
+  await limitKeptEvents(pool, 0, () => {});
+  expect(await keptDays(store), "the next run gets it").toEqual([1, 0]);
+}, 20_000);
+
+it("writes no line at exactly the maximum", async () => {
+  const store = await newStore();
+  await createEvents(pool, 1000).save(store, { session: randomUUID(), market: "uk" }, [search()]);
+  const lines: string[] = [];
+  await limitKeptEvents(pool, 1, (line) => lines.push(line));
+  expect(lines).toEqual([]);
+  await limitKeptEvents(pool, 0, (line) => lines.push(line));
+  expect(lines).toHaveLength(1);
+});
+
 it("deletes more than one group of events, also with two servers", async () => {
   const store = await newStore();
   const report = createReports(pool, { log: () => {} });

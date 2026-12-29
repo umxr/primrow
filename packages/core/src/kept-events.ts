@@ -43,9 +43,10 @@ export function selectDays(days: KeptDay[], maxEvents: number) {
   }
   const lastDays = new Map<StoreId, string>();
   while (total > maxEvents) {
-    const [largest] = [...stores.values()]
-      .filter(({ done }) => done.length > 0)
-      .sort((one, other) => other.events - one.events);
+    let largest: { events: number; done: KeptDay[] } | undefined;
+    for (const store of stores.values()) {
+      if (store.done.length > 0 && store.events > (largest?.events ?? -1)) largest = store;
+    }
     const oldest = largest?.done.shift();
     if (!largest || !oldest) break;
     largest.events -= oldest.events;

@@ -212,14 +212,16 @@ An update stops the server while it copies and changes the database. In our test
 
 The disk has only 80 GB, so this server has two smaller limits than the usual ones:
 
-- **5 million events for all stores together.** Above this number, the server deletes the oldest events of the store with the most events first. The reports lose nothing. The events need approximately 2 GB for usual texts, together with the 3 copies on the server. False events with the longest possible text need up to 30 GB. When S3 refuses the copies, each night adds up to 0.3 GB for usual texts and 5 GB for the longest ones. You get the email `has-no-new-copy` after 26 hours, so correct the cause in the same week.
+- **5 million events for all stores together.** Above this number, the server deletes the oldest events of the store with the most events first. The reports lose nothing. The events need approximately 2 GB for usual texts, together with the 3 copies on the server. False events with the longest possible text need up to 21 GB. When S3 refuses the copies, each night adds up to 0.3 GB for usual texts and 5 GB for the longest ones. You get the email `has-no-new-copy` after 26 hours, so correct the cause in the same week.
 - **20,000 events for each store and day.** This is sufficient for a store with approximately 20,000 visits each day. Above it, the reports of this store miss the other events of the day, and you get an email.
 
 One address can send only 5% of the number for a day at once, thus 1,000 events, and the same part again during the next 24 hours. When many shoppers of one store share an address, for example in an office, the reports miss the events above it. No alert tells this.
 
 For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and start Primrow again as in the release step 6. The new number is for all stores of the server.
 
-**How many stores can this server have?** By calculation, the disk is sufficient for 20 stores that reach the maximum on each day. The numbers of the reports then need up to 0.7 GB for each store in 25 months, and the copies approximately the same again. This is without the products and the search index, and we did not measure the memory and the speed of the search with so many stores. So add the stores one at a time, and look at `df -h /` and `free -m` after each one. The alert `has-no-new-copy` also comes when less than 20% of the disk is free.
+The numbers of the reports need more space, and the two limits above do not include it. Each different text of a day and a market makes one line, and most searches repeat a text. A store that reaches its maximum on each day, always with a different text, needs up to 0.9 GB in 25 months for usual texts, and 11 GB for the longest possible ones. The copies need approximately the same again.
+
+**How many stores can this server have?** By calculation, the disk is sufficient for 20 stores that reach the maximum on each day. This is for usual texts, without the products and the search index, and we did not measure the memory and the speed of the search with so many stores. So add the stores one at a time, and look at `df -h /` and `free -m` after each one. The alert `has-no-new-copy` also comes when less than 20% of the disk is free.
 
 ## Go back to a copy
 

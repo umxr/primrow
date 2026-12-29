@@ -283,13 +283,17 @@ All people can see the public key of a storefront, so they can also send false e
 
 The server keeps an event for 90 days, and 20 million events at most for all stores together. Above this number, it deletes the oldest days of the store with the most events first. So the false events of one store do not remove the events of the others. The reports lose nothing, because they have their own numbers, and the server deletes no event that a report still needs. It does this at its start and then each hour.
 
-In our measurement, a usual event needs approximately 300 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. The maximum of 20 million events thus needs approximately 6 GB of the disk for usual events, and 56 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 15 GB more for usual events, and 280 GB more for the longest ones when all are different. For a smaller disk, write a smaller number into `.env`, and start Primrow again as in step 3:
+In our measurement, a usual event needs approximately 300 bytes with its indexes, and one with the longest possible text 1.1 KB. The maximum of 20 million events thus needs approximately 6 GB of the disk for usual events, and 22 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 15 GB more for usual events, and 280 GB more for the longest ones when all are different.
+
+The numbers of the reports need more space, and this maximum does not limit them. Each different text of a day and a market makes one line: approximately 200 bytes for a usual text, and 2.6 KB for the longest one. Most searches repeat a text and make no new line. The server [keeps fewer lines](reports.md#see-what-the-shoppers-search) of a month 90 days after its end.
+
+For a smaller disk, write a smaller number into `.env`, and start Primrow again as in step 3:
 
 ```
 MAX_KEPT_EVENTS=5000000
 ```
 
-10000 is the smallest possible number. The reports always need the events of the last 2 to 3 days. When these are more than the maximum, the server keeps them, and tells it in its log.
+10000 is the smallest possible number. A smaller number does not make the files of the database smaller, but new events use the free space in them. So select it before the disk is full. The reports always need the events of the last 2 to 3 days. When these are more than the maximum, the server keeps them, and tells it in its log.
 
 When a store has more real events on one day, increase the number for each store and day:
 
