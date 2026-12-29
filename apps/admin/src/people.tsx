@@ -20,6 +20,8 @@ export interface Person {
   isYou: boolean;
   /** The last one invited this person, the one before invited that one, and so on. */
   invitedBy?: string[];
+  /** The people who led to a higher role or to the sign-in of this person. */
+  raisedBy?: string[];
 }
 
 const roleOptions = ROLES.map((role) => (
@@ -64,7 +66,16 @@ function PersonRow(props: RowProps) {
   const { name, email, role, signIn } = { ...person, ...(isOwner && changes) };
   const change = (next: Changes) => setChanges(onlyNew(person, { ...changes, ...next }));
   const isChanged = Object.keys(changes).length > 0;
-  const inviter = person.invitedBy?.at(-1);
+  /** The person who sent the invitation, and the one who gave a higher role or the sign-in last. */
+  const givers = [
+    ["invited by", person.invitedBy?.at(-1)],
+    ["access from", person.raisedBy?.at(-1)],
+  ] as const;
+  const isGone = (id?: string) => id !== undefined && !people.some((each) => each.id === id);
+  /** Two people can give access to each other, and hide the one before them. */
+  const hasHiddenGiver =
+    [...(person.invitedBy ?? []), ...(person.raisedBy ?? [])].some(isGone) &&
+    !givers.some(([, id]) => isGone(id));
 
   return (
     <tr>
@@ -72,11 +83,15 @@ function PersonRow(props: RowProps) {
         {name} {person.isYou && <span className="tag">You</span>}
         {person.isInvited && <span className="tag">Invited</span>}
         {email !== name && <div className="detail">{email ?? "No verified email address"}</div>}
-        {inviter && (
-          <div className="detail">
-            invited by {nameOfAuthor({ type: "person", id: inviter }, people, undefined)}
-          </div>
+        {givers.map(
+          ([what, id]) =>
+            id && (
+              <div className="detail" key={what}>
+                {what} {nameOfAuthor({ type: "person", id }, people, undefined)}
+              </div>
+            ),
         )}
+        {hasHiddenGiver && <div className="detail">also from a person without access now</div>}
       </th>
       <td>
         {isOwner ? (
@@ -179,11 +194,11 @@ export interface Message {
   limited?: LimitedPerson;
 }
 
-/** True for a key that the person made, and for a key or a person that comes from their invitations. */
+/** True for a key that the person made, and for a key or a person whose access comes from the person. */
 const comesFrom = (
   id: string,
-  { madeBy, invitedBy }: { madeBy?: ApiKey["madeBy"]; invitedBy?: string[] },
-) => madeBy?.id === id || invitedBy?.includes(id) === true;
+  one: Pick<ApiKey, "madeBy" | "invitedBy"> & Pick<Person, "raisedBy">,
+) => one.madeBy?.id === id || [...(one.invitedBy ?? []), ...(one.raisedBy ?? [])].includes(id);
 
 /** For example: “Shop” (public), “Server” (secret) */
 const listOf = (all: [name: string, detail: string][]) =>
@@ -198,7 +213,7 @@ function textOfKeys({ personId, role, hasUnknownKeys }: LimitedPerson, keys: Api
   const left = keys.filter((key) => comesFrom(personId, key) && (!role || key.type === "secret"));
   if (left.length === 0) return "";
   const names = listOf(left.map(({ name, type }) => [name, type]));
-  const made = "that come from this person, or from the people whom this person invited,";
+  const made = "that come from this person, or from people who got access from this person,";
   const operate = "still operate until an owner deletes them below";
   return `${
     role
@@ -207,14 +222,14 @@ function textOfKeys({ personId, role, hasUnknownKeys }: LimitedPerson, keys: Api
   }: ${names}. Before you delete a key, make sure that no website or program uses it.`;
 }
 
-/** The people whom a person invited stay, because they can work for the merchant. */
-function textOfInvited({ personId }: LimitedPerson, people: Person[]) {
+/** The people who got access from a person keep it, because they can work for the merchant. */
+function textOfOthers({ personId }: LimitedPerson, people: Person[]) {
   const left = people.filter(
     (person) => comesFrom(personId, person) && (person.signIn || !person.isInvited),
   );
   if (left.length === 0) return "";
   const names = listOf(left.map(({ name, role }) => [name, role]));
-  return ` The people whom this person invited, directly or through a different person, still have access: ${names}. Examine if each of them still needs it.`;
+  return ` These people have an invitation, a higher role or the sign-in from this person, directly or through a different person, and still have access: ${names}. Examine if each of them still needs it.`;
 }
 
 /** The webhooks of a person also continue. */
@@ -230,7 +245,7 @@ function textOfWebhooks(
   const left = webhooks.filter(({ ledBy }) => ledBy?.includes(personId));
   if (left.length === 0) return "";
   const names = left.map((webhook) => `“${addressOf(webhook)}”`).join(", ");
-  return ` The webhooks that come from this person, or from the people whom this person invited, continue to send messages until an owner deletes them below: ${names}. Before you delete a webhook, make sure that no program of yours needs its messages.`;
+  return ` The webhooks that come from this person, or from people who got access from this person, continue to send messages until an owner deletes them below: ${names}. Before you delete a webhook, make sure that no program of yours needs its messages.`;
 }
 
 interface Lists {
@@ -243,7 +258,7 @@ interface Lists {
 function textsOfLeft({ limited }: Message, lists: Lists) {
   if (!limited) return [];
   return [
-    textOfInvited(limited, lists.people),
+    textOfOthers(limited, lists.people),
     textOfKeys(limited, lists.keys),
     textOfWebhooks(limited, lists),
   ].filter(Boolean);

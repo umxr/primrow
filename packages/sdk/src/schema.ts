@@ -3159,7 +3159,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             id: string;
-            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
+            /** @description The IDs of the people who led to the access of this person, as `invitedBy` and `raisedBy` in the list of the people */
             invitedBy?: string[];
             /** @description Only the answer to a new key contains a secret key */
             key?: string;
@@ -3841,7 +3841,7 @@ export interface components {
                 /** @description The status of the answer */
                 status?: number;
             };
-            /** @description The IDs of the people who led to this webhook. The last one made it, or made its key. The one before invited this person, and so on. Absent when the server does not know them */
+            /** @description The IDs of the people who led to this webhook. The last one made it, or made its key. The others led to the access of this person. Absent when the server does not know them */
             ledBy?: string[];
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
             url: string;

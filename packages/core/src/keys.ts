@@ -18,7 +18,7 @@ export interface ApiKey {
   createdAt: Date;
   /** Absent when the server does not know the person, who can be gone now. */
   madeBy?: Author;
-  /** The people who led to the invitation of this person, as for the person. */
+  /** The people who led to the access of this person, as `invitedBy` and `raisedBy` of the person. */
   invitedBy?: string[];
 }
 
@@ -97,7 +97,7 @@ export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): K
           storeId,
         ]);
         if (store.rowCount === 0) throw new UnknownStoreError(`Store ${storeId} does not exist`);
-        const person = madeBy && (await requireOwner(client, storeId, madeBy));
+        const leaders = madeBy ? await requireOwner(client, storeId, madeBy) : [];
         const key = PREFIXES[type] + randomBytes(24).toString("base64url");
         const { rows } = await client.query<KeyRow>(
           `insert into api_key
@@ -107,7 +107,7 @@ export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): K
            returning ${COLUMNS}`,
           [
             ...[randomUUID(), storeId, type, name, hashOf(key), type === "public" ? key : null],
-            ...[madeBy?.id ?? null, person?.invitedBy ?? null],
+            ...[madeBy?.id ?? null, leaders.length > 0 ? leaders : null],
           ],
         );
         if (!rows[0]) throw new KeyLimitError(`A store can have ${MAX_KEYS} keys at most`);
