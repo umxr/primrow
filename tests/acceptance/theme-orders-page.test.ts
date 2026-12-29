@@ -164,6 +164,28 @@ it("tells when Shopify refuses, and lets the person try again", async () => {
   await isState("on");
 }, 60_000);
 
+it("keeps the reason of a refusal when the server also cannot read the state", async () => {
+  const shop = await newShop();
+  let isRefused = false;
+  await page.route("**/v1/order-tracking", (route) => {
+    if (route.request().method() === "DELETE") {
+      isRefused = true;
+      return route.fulfill({ status: 409, json: { error: "Open the app that you use" } });
+    }
+    if (isRefused) return route.fulfill({ status: 500, json: { error: "Internal error" } });
+    return route.fulfill({ json: { state: "on" } });
+  });
+  await open(shop);
+  await isState("on");
+  const isRead = page.waitForResponse((answer) => answer.status() === 500);
+  await button(STOP).click();
+  await isRead;
+  await vi.waitFor(async () => expect(await button(STOP).isEnabled()).toBe(true), WAIT);
+  expect(await part().getByRole("alert").allTextContents()).toEqual([
+    expect.stringContaining("Open the app that you use"),
+  ]);
+}, 60_000);
+
 it("shows a viewer the state, but no button", async () => {
   const shop = await newShop();
   expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);

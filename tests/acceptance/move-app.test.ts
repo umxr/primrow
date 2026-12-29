@@ -317,6 +317,13 @@ it("tells about an app that the operator removed from the settings too early", {
     // Shopify did not delete the pixel of the old app.
     const pixel = { id: gid("WebPixel", 9), settings: next.pixel?.settings ?? "" };
     Object.assign(moved.source, { canReadEvents: true, pixel });
+    // A shop with an import that waits gets no comparison.
+    await vi.waitFor(async () => {
+      const { rows } = await pool.query(
+        "select state ->> 'step' as step, next_attempt_at as next from shopify_import",
+      );
+      expect(rows).toEqual([moved, forgotten].map(() => ({ step: "done", next: null })));
+    }, WAIT);
     await before.crash();
     // A token of Shopify is good for one hour, also without the settings of its app.
     await pool.query("update shopify_installation set access_expires_at = now()");
@@ -331,10 +338,10 @@ it("tells about an app that the operator removed from the settings too early", {
     expect(await (await count(after, "GET")).json()).toEqual({ state: "off" });
 
     // The operator searches the ID of a store with a problem in the log.
-    const lines = () => after.log.split("\n").filter((line) => line.includes(id));
+    const reason = `The settings have no app registration ${OLD.id}`;
     await compareUntil(
       forgotten,
-      () => expect(lines().join()).toContain(`no app registration ${OLD.id}`),
+      () => expect(after.log).toContain(`The comparison of store ${id} stopped: ${reason}`),
       url,
     );
     expect(after.log).not.toContain(forgotten.domain);
