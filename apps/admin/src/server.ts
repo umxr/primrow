@@ -18,12 +18,33 @@ export class ServerError extends Error {
   }
 }
 
+/** The page itself did not start the work, so nothing changed. */
+export class PageRefusal extends Error {}
+
 /** A different person saved a newer version. */
 export const isStale = (error: unknown) => error instanceof ServerError && error.status === 409;
 
 /** The server also names the place in the request, such as "redirects.1.url: ". */
 export const withoutPlace = (text: string) =>
   text.replace(/^(rules|synonyms|redirects|filters)[^\s:]*: /, "");
+
+/**
+ * After a save that failed, the page shows the draft of the server again, without the last changes. The
+ * server tells only the reason when it refuses the content. A save without an answer can also be done.
+ */
+export function textOfFailedSave(error: unknown): string {
+  const text = withoutPlace((error as Error).message);
+  // An answer that the page cannot read has the status of a success.
+  const isServerRefusal =
+    error instanceof ServerError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 429;
+  const isRefusal = isServerRefusal || error instanceof PageRefusal;
+  return isRefusal
+    ? text
+    : `${text.replace(/\.$/, "")}. Your last changes can be lost. Look at the page, and make them again if they are not there.`;
+}
 
 /** The browser gives only a technical text when there is no connection. */
 const ask = (path: string, init?: RequestInit) =>
