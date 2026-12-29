@@ -56,9 +56,13 @@ const schema = z
     ENCRYPTION_KEY: optional(encryptionKey),
     /** The number of proxies in front of the server. Absent when the owner did not tell it. */
     TRUSTED_PROXIES: optional(z.coerce.number().int().min(0).max(10)),
-    /** For one store and one day in UTC. They stay for 90 days, and thus limit the use of the disk. */
+    /** For one store and one day in UTC. */
     MAX_EVENTS_PER_DAY: optional(z.coerce.number().int().min(1000).max(100_000_000)).transform(
       (value) => value ?? 200_000,
+    ),
+    /** For all stores together. This limits the use of the disk, and the reports lose nothing. */
+    MAX_KEPT_EVENTS: optional(z.coerce.number().int().min(10_000).max(100_000_000_000)).transform(
+      (value) => value ?? 20_000_000,
     ),
     /** For a server whose merchants are all known, because a webhook can then reach its network. */
     WEBHOOKS_TO_PRIVATE_ADDRESSES: optional(z.enum(["true", "false"])),

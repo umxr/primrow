@@ -687,7 +687,7 @@ export interface paths {
         put?: never;
         /**
          * Tell what a shopper did, with the consent of the shopper
-         * @description The server keeps the events for 90 days. It accepts each content type, because a browser asks for permission before it sends `application/json` to a different site.
+         * @description The server keeps the events for 90 days at most. It accepts each content type, because a browser asks for permission before it sends `application/json` to a different site.
          */
         post: {
             parameters: {

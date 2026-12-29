@@ -14,6 +14,7 @@ import {
   createUsage,
   createVault,
   createWebhooks,
+  limitKeptEvents,
   migrate,
 } from "@primrow/core";
 import { createOpenSearchEngine, runIndexer } from "@primrow/search";
@@ -200,7 +201,10 @@ function repeat(minutes: number, task: string, run: () => Promise<unknown>) {
   void attempt();
 }
 repeat(60, "delete the old sessions", signIn.forgetExpired);
-repeat(60, "delete the old events", events.forgetOld);
+repeat(60, "delete the old events", async () => {
+  await events.forgetOld();
+  await limitKeptEvents(eventDatabase, config.MAX_KEPT_EVENTS, log);
+});
 // Also without `shopify`, because the operator can remove the last app before its store is deleted.
 repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),

@@ -14,6 +14,7 @@ export {
   type ShopperEvent,
   type Visit,
 } from "./events.ts";
+export { limitKeptEvents } from "./kept-events.ts";
 export {
   type ApiKey,
   createKeys,

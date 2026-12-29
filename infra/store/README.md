@@ -210,11 +210,18 @@ An update stops the server while it copies and changes the database. In our test
 
 ## Space for the events
 
-This server keeps 20,000 events at most for each store and day, and not the usual 200,000, because its disk has only 80 GB. This is sufficient for a store with approximately 20,000 visits each day. A store that reaches the maximum on each day needs approximately 1 GB of the disk for usual events, together with the 3 copies on the server. False events with the longest possible text need up to 11 GB, and up to 20 GB after two years, because the server keeps the texts of the searches longer. When S3 refuses the copies for two weeks, the server has 17 copies. It then needs up to 2 GB for usual events, and up to 60 GB for the longest ones.
+The disk has only 80 GB, so this server has two smaller limits than the usual ones:
 
-One address can send only 5% of the number at once, thus 1,000 events, and the same part again during the next 24 hours. When many shoppers of one store share an address, for example in an office, the reports miss the events above it. No alert tells this.
+- **5 million events for all stores together.** Above this number, the server deletes the oldest events of the store with the most events first. The reports lose nothing. The events need approximately 2 GB for usual texts, together with the 3 copies on the server. False events with the longest possible text need up to 21 GB. When S3 refuses the copies, each night adds up to 0.3 GB for usual texts and 5 GB for the longest ones. You get the email `has-no-new-copy` after 26 hours, so correct the cause in the same week.
+- **20,000 events for each store and day.** This is sufficient for a store with approximately 20,000 visits each day. Above it, the reports of this store miss the other events of the day, and you get an email.
 
-The number is for each store, so [calculate the space again](../../docs/self-hosting.md#limit-the-events-of-a-store) before you add a store. For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and start Primrow again as in the release step 6. The new number is for all stores of the server.
+One address can send only 5% of the number for a day at once, thus 1,000 events, and the same part again during the next 24 hours. When many shoppers of one store share an address, for example in an office, the reports miss the events above it. No alert tells this.
+
+For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and start Primrow again as in the release step 6. The new number is for all stores of the server.
+
+The numbers of the reports need more space, and the two limits above do not include it. Each different text of a day and a market makes one line, and most searches repeat a text. A store that reaches its maximum on each day, always with a different text, needs up to 0.9 GB in 25 months for usual texts, and 11 GB for the longest possible ones. The copies need approximately the same again.
+
+**How many stores can this server have?** By calculation, the disk is sufficient for 20 stores that reach the maximum on each day. This is for usual texts, without the products and the search index, and we did not measure the memory and the speed of the search with so many stores. So add the stores one at a time, and look at `df -h /` and `free -m` after each one. The alert `has-no-new-copy` also comes when less than 20% of the disk is free.
 
 ## Go back to a copy
 
@@ -267,7 +274,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
 
 3. Give all settings of step 2 of the release again, and run `terragrunt apply`. Wait until the log of the new server has the word `Sent`.
 
-4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server, and also `MAX_EVENTS_PER_DAY` if you changed it. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
+4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server, and also `MAX_EVENTS_PER_DAY` and `MAX_KEPT_EVENTS` if you changed them. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
 
 5. On your computer, look at the copies. **The newest one is from the new server and is empty.** Select the newest one from before the loss, and use its name in the second command. It makes a link that operates for 10 minutes:
 
