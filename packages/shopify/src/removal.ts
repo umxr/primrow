@@ -77,14 +77,17 @@ interface ShopWithoutAccess {
   days: number;
 }
 
-/** Gives all shops without tokens, or only this one. The oldest removal is first. */
+/**
+ * Gives all shops without tokens, or only this one. The oldest removal is first. A shop without an app
+ * row has no time for a deletion, so the log names it.
+ */
 export async function findShopsWithoutAccess(database: Pool | PoolClient, shop?: string) {
   const { rows } = await database.query<ShopWithoutAccess>(
     `select *, "deletionAt" <= now() and not "isUndecided" as "isDue"
      from (
        select domain as shop, store_id as "storeId", ${DELETION_AT} as "deletionAt",
          ${DAYS} as days, bool_or(${IS_UNDECIDED}) as "isUndecided"
-       from shopify_shop join shopify_installation on shop = domain
+       from shopify_shop left join shopify_installation on shop = domain
        where $1::text is null or domain = $1
        group by domain
        having bool_and(tokens is null)
