@@ -61,6 +61,13 @@ const button = (name: string) => part().getByRole("button", { name });
 /** The state is always visible. The text and the buttons are visible after a click on it. */
 const show = (state: string) =>
   part().getByText(`Order in your Shopify theme: ${state}`).click(IN_TIME);
+/** The text of the page after "Publish". */
+const published = (time: string) =>
+  page.getByText(`Published. Shoppers see a change ${time}`, { exact: true }).waitFor();
+/** When shoppers get a change of the rules. */
+const IN_THE_LIST = "after 10 seconds at most.";
+const IN_THE_THEME = `${IN_THE_LIST} A collection with its order in your theme usually needs less than a minute.`;
+const NOT_IN_THE_THEME = `${IN_THE_LIST} Primrow cannot write the order of a collection to your theme now, so this collection does not change there until the problem is gone.`;
 const told = (role: "alert" | "status", text: string) =>
   part().getByRole(role).filter({ hasText: text }).waitFor({ timeout: IN_TIME.timeout });
 
@@ -119,30 +126,164 @@ it("asks for the permission, and gives the theme the order until the person turn
   await part().locator("summary").focus();
   await page.keyboard.press("Enter");
   await part().getByText("hidden products").waitFor();
+  await part().getByText("only when your collection pages use the usual product list").waitFor();
+  // After the click, it is too late for a merchant who does not read the text again.
+  await part().getByText("changes your shop immediately, without “Publish”").waitFor();
+  await part().getByText("Before you uninstall the app, give the old order back").waitFor();
+  await published(IN_THE_LIST);
   await button(TURN_ON).focus();
   await page.keyboard.press("Enter");
   await told("status", "Your theme shows the order of the published rules");
   expect(shop.shown()).toEqual(products(3, 1, 2));
   expect(asked).toEqual([["write_products"]]);
   await part().getByText("before you uninstall").waitFor();
+  // The server compares the order in Shopify again only after 15 seconds or more.
+  await published(IN_THE_THEME);
 
   // Each collection has its own state, and a search has none.
   await page.getByRole("button", { name: /^Winter/ }).click();
   await show("off");
   await button(TURN_ON).waitFor();
+  // "Publish" sends the changes of all lists, also from here.
+  await published(IN_THE_THEME);
   await page.getByLabel("Search text").fill("lamp");
   await page.getByRole("button", { name: "Show", exact: true }).click();
   await page.getByRole("heading", { name: /lamp/ }).waitFor();
   expect(await part().count()).toBe(0);
   await page.getByRole("button", { name: /^Summer/ }).click();
   await show("on");
+  await published(IN_THE_THEME);
   await button(TURN_OFF).focus();
   await page.keyboard.press("Enter");
   await button(TURN_ON).waitFor({ timeout: IN_TIME.timeout });
+  await published(IN_THE_LIST);
   expect(shop.shown()).toEqual(products(1, 2, 3));
   // The button that had the focus is gone, and the next Tab key must not start at the top.
   expect(await part().evaluate((node) => node.contains(document.activeElement))).toBe(true);
 }, 120_000);
+
+it("tells the same time before an old version comes back", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  const rules = [{ collections: [SUMMER], pin: products(2) }];
+  const saved = await shop.send("PUT", "rules/draft", { rules });
+  const { version } = (await saved.json()) as { version: number };
+  expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
+  await page.clock.install();
+  await openInShopify(page, server, shop.domain);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const history = page.getByRole("region", { name: "History" });
+  /** The page reads the state at the first click, because another person can change it. */
+  async function waitForTime(time: string) {
+    await history.getByRole("button", { name: "Bring version 1 back" }).click();
+    await history.getByText(`Shoppers then get version 1 ${time}`, { exact: true }).waitFor();
+    await history.getByRole("button", { name: "Keep the rules" }).click();
+  }
+  await waitForTime(IN_THE_LIST);
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await waitForTime(IN_THE_THEME);
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await waitForTime(IN_THE_LIST);
+
+  // Without an answer, the page must not promise the shorter time.
+  await page.route("**/v1/collection-orders", (route) => route.abort());
+  await waitForTime(IN_THE_THEME);
+  await page.unroute("**/v1/collection-orders");
+  const isAsked = page.waitForRequest("**/v1/collection-orders");
+  await page.route("**/v1/collection-orders", () => {});
+  await history.getByRole("button", { name: "Bring version 1 back" }).click();
+  await isAsked;
+  await page.clock.fastForward(15_000);
+  await history.getByText(`Shoppers then get version 1 ${IN_THE_THEME}`, { exact: true }).waitFor();
+  await history.getByRole("button", { name: "Keep the rules" }).click();
+  await page.unroute("**/v1/collection-orders");
+  const failed = { id: SUMMER, state: "failed", failure: "not_permitted" };
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ json: { permitted: false, collections: [failed] } }),
+  );
+  await waitForTime(NOT_IN_THE_THEME);
+  await page.unroute("**/v1/collection-orders");
+  // A server without a connection to Shopify has no order in a theme.
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ status: 501, json: { error: "No connection" } }),
+  );
+  await waitForTime(IN_THE_LIST);
+}, 60_000);
+
+it("tells the time of the theme after a publication from a different view", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await shop.open();
+  await show("on");
+  let answer = () => {};
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/v1/collection-orders", async (route) => {
+    await isAnswered;
+    await route.continue();
+  });
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("combobox", { name: "Rule for Lamp 2" }).selectOption("Pin");
+  await page.getByText("Your store has changes that shoppers do not see").waitFor();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  // The message does not wait for the state of the theme.
+  await published(IN_THE_LIST);
+  answer();
+  await published(IN_THE_THEME);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(IN_THE_THEME);
+}, 60_000);
+
+it("promises no time for the theme after the permission is gone, also before the server fails", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const saved = await shop.send("PUT", "rules/draft", {
+    rules: [{ collections: [SUMMER], pin: products(2) }],
+  });
+  const { version } = (await saved.json()) as { version: number };
+  expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(2, 1, 3)), IN_TIME);
+  const state = async () => (await shop.send("GET", "collection-orders")).json();
+  await vi.waitFor(async () => {
+    expect(await state()).toMatchObject({ collections: [{ state: "written" }] });
+  }, IN_TIME);
+  await shop.permit(false);
+
+  await shop.open();
+  await published(NOT_IN_THE_THEME);
+  await show("on");
+  expect(await part().getByText("less than a minute").count()).toBe(0);
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await page.getByRole("heading", { name: /^Winter/ }).waitFor();
+  await published(NOT_IN_THE_THEME);
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
+  await published(NOT_IN_THE_THEME);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(NOT_IN_THE_THEME);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Bring version 1 back" }).click();
+  const inHistory = `Shoppers then get version 1 ${NOT_IN_THE_THEME}`;
+  await page.getByText(inHistory, { exact: true }).waitFor();
+  // The server did not try to write, so it knows no failure.
+  expect(await state()).toEqual({
+    permitted: false,
+    collections: [{ id: SUMMER, state: "written" }],
+  });
+
+  // The theme also keeps the last order when Primrow cannot give the old one back.
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(NOT_IN_THE_THEME);
+}, 60_000);
 
 it("changes nothing when the merchant refuses the permission", async () => {
   const shop = await newShop();
@@ -179,8 +320,11 @@ it("tells when the permission is gone, and takes it again", async () => {
   });
   // A problem is visible without a click.
   await told("alert", "Primrow has no permission");
+  await published(NOT_IN_THE_THEME);
+  expect(await part().getByText("less than a minute").count()).toBe(0);
   await button("Give the permission").click();
   await told("status", "Your theme shows the order of the published rules");
+  await published(IN_THE_THEME);
   expect(shop.shown()).toEqual(products(2, 1, 3));
 
   // The end also needs the permission. After it, the order must not start again.
@@ -403,6 +547,11 @@ it("shows a viewer the state, but no button", async () => {
   await show("off");
   await part().getByText("the order that you selected in Shopify").waitFor();
   expect(await part().getByRole("button").count()).toBe(0);
+  expect(
+    await part()
+      .getByText(/Show this order in your theme|uninstall/)
+      .count(),
+  ).toBe(0);
 }, 60_000);
 
 it("tells a person outside of the Shopify admin where to give the permission", async () => {

@@ -211,7 +211,7 @@ export function Reports(props: OrderTrackingProps) {
   const problem = (isReading ? undefined : error) ?? storeError;
   return (
     <section aria-labelledby="reports">
-      <h2 id="reports">Searches</h2>
+      <h2 id="reports">Reports</h2>
       <div className="bar">
         <label>
           Time{" "}

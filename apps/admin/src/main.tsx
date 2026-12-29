@@ -20,8 +20,8 @@ createRoot(root).render(
   <StrictMode>
     <main>
       <h1>{window.shopify ? "Primrow" : <img src={logo} alt="Primrow" />}</h1>
-      {window.shopify ? <InShopify shopify={window.shopify} /> : <OutsideShopify />}
       <SystemStatus />
+      {window.shopify ? <InShopify shopify={window.shopify} /> : <OutsideShopify />}
     </main>
   </StrictMode>,
 );
