@@ -761,6 +761,27 @@ describe("the draft", () => {
     expect(await page.getByRole("alert").count()).toBe(0);
   });
 
+  it.each([
+    ["market", () => page.getByLabel("Market").selectOption({ index: 1 })],
+    ["collection", () => button(/^Winter/).click()],
+  ])(
+    "does not keep the old list after the selection of a different %s when the save and the read fail",
+    async (_, select) => {
+      await openSummer(await newShop());
+      await waitForOrder(...USUAL);
+      const release = await hold("**/v1/preview/**");
+      await select();
+      // The old list stays until the new one comes, so the person can still change it.
+      await ruleOf(HAT).selectOption("Pin");
+      for (const address of ["**/v1/preview/**", "**/v1/rules/draft"]) {
+        await page.route(address, (route) => route.abort());
+      }
+      release();
+      await told("alert", "Your last changes can be lost");
+      expect(await cards().count()).toBe(0);
+    },
+  );
+
   it("keeps an action that the person does while the list comes again", async () => {
     const shop = await newShop();
     await openSummer(shop);
