@@ -165,7 +165,8 @@ it("tells once in the log that the setting for the proxy is absent", {
   await withoutSetting.crash();
   await withoutSetting.start();
   await request();
-  await expect.poll(count, "each start tells it").toBe(2);
+  // Each start tells it.
+  await expect.poll(count).toBe(2);
   expect(server.log).not.toContain("TRUSTED_PROXIES");
 });
 
