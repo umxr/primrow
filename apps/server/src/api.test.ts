@@ -198,6 +198,29 @@ it("examines new entries one time after the other, because each check needs the 
   expect(most).toBe(1);
 });
 
+it("activates only some unsaved rules at the same time, also for small requests", async () => {
+  let running = 0;
+  let most = 0;
+  const { app } = start({
+    search: async () => {
+      most = Math.max(most, ++running);
+      await setTimeout(1);
+      running--;
+      return { products: [], total: 0 };
+    },
+  });
+  const preview = () =>
+    app.request("/v1/preview/search?market=uk&locale=en", {
+      method: "POST",
+      headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ rules: [] }),
+    });
+  const answers = await Promise.all(Array.from({ length: 40 }, preview));
+  expect(answers.map(({ status }) => status)).toEqual(Array(40).fill(200));
+  expect(most).toBeGreaterThan(1);
+  expect(most).toBeLessThanOrEqual(4);
+});
+
 it("gives the list of the possible filters its turns, and refuses too many of them", async () => {
   let running = 0;
   let most = 0;
