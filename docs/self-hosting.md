@@ -283,9 +283,9 @@ All people can see the public key of a storefront, so they can also send false e
 
 The server keeps an event for 90 days, and 20 million events at most for all stores together. Above this number, it deletes the oldest days of the store with the most events first. So the false events of one store do not remove the events of the others. The reports lose nothing, because they have their own numbers, and the server deletes no event that a report still needs. It does this at its start and then each hour.
 
-In our measurement, a usual event needs approximately 300 bytes with its indexes, and one with the longest possible text 1.1 KB. The maximum of 20 million events thus needs approximately 6 GB of the disk for usual events, and 22 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 15 GB more for usual events, and 280 GB more for the longest ones when all are different.
+In our measurement, a usual event needs approximately 300 bytes with its indexes, and one with the longest possible text 1.1 KB. The maximum of 20 million events thus needs approximately 6 GB of the disk for usual events, and 22 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 15 GB more for usual events, and 165 GB more for the longest ones when all are different.
 
-The numbers of the reports need more space, and this maximum does not limit them. Each different text of a day and a market makes one line: approximately 200 bytes for a usual text, and 2.6 KB for the longest one. Most searches repeat a text and make no new line. The server [keeps fewer lines](reports.md#see-what-the-shoppers-search) of a month 90 days after its end.
+The numbers of the reports need more space, and this maximum does not limit them. Each different text of a day and a market makes one line: approximately 200 bytes for a usual text, and 2.6 KB for the longest one. Most searches repeat a text and make no new line. The server keeps [a maximum of lines for each store](reports.md#see-what-the-shoppers-search). A store that reaches its maximum number of events on each day, always with a different text, thus needs up to 0.9 GB in 25 months for usual texts, and 12 GB for the longest ones.
 
 For a smaller disk, write a smaller number into `.env`, and start Primrow again as in step 3:
 
@@ -301,7 +301,7 @@ When a store has more real events on one day, increase the number for each store
 MAX_EVENTS_PER_DAY=500000
 ```
 
-1000 is the smallest possible number.
+1000 is the smallest possible number. With a larger number, the reports also keep [more lines](reports.md#see-what-the-shoppers-search), and need more space. With a smaller number, they keep fewer lines: at the next start, the server removes the least used texts of a store above the new maximum, and they do not come back. The totals stay.
 
 One address can use only a part of the number. For this, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). With a number that is too low, many shoppers share one part, and the reports miss the events above it without a sign. Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
 
