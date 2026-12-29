@@ -77,7 +77,7 @@ We did not test the installation from such a link with a real store yet.
 
 The merchant first gives the old order back to each collection that Primrow sorts, removes the blocks from the theme, and then uninstalls the app. The search of the theme then shows the products of Shopify.
 
-The server deletes the data of the store itself, 7 days after Shopify told it about the uninstall. Shopify tells it at the uninstall, and 48 hours later again with the webhook `shop/redact`. The second message does not start the 7 days again. The [documentation of Shopify](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance) gives 30 days for this work.
+The server deletes the data of the store itself, 7 days after Shopify told it about the uninstall. Shopify can tell it again 48 hours after the uninstall, with the webhook `shop/redact`. This does not start the 7 days again. The [documentation of Shopify](https://shopify.dev/docs/apps/build/compliance/privacy-law-compliance) tells about this webhook only for apps from the App Store, and gives 30 days for the deletion. We did not test it with such an app.
 
 - When the 7 days start, the log has the ID of the store and the time of the deletion. You can [stop a wrong deletion](self-hosting.md#delete-the-store-of-a-merchant-who-left).
 - A merchant who opens the app, or a different app of yours, before the deletion keeps all data. This is also true when Shopify refuses the connection at that time.
