@@ -10,7 +10,7 @@ output "copies" {
 
 output "mail_records" {
   description = "The DNS records of the emails. Terraform makes them when dns_zone has a value."
-  value       = { for record in local.mail_records : "${record.name} ${record.type}" => record.value }
+  value       = { for record in concat(local.mail_records, var.mail_domain == "" ? [] : [local.dmarc]) : "${record.name} ${record.type}" => record.value }
 }
 
 output "smtp_url" {

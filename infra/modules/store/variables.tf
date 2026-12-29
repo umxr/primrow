@@ -60,7 +60,7 @@ variable "alert_dollars" {
 }
 
 variable "mail_domain" {
-  description = "Amazon SES sends the emails with the link to sign in from this domain, such as example.com. Empty: Primrow sends no emails."
+  description = "Amazon SES sends the emails with the link to sign in from this domain, such as mail.example.com. Empty: Primrow sends no emails."
   type        = string
   default     = ""
   validation {

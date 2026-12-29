@@ -8,7 +8,7 @@ mock_provider "aws" {
   }
   mock_resource "aws_sesv2_email_identity" {
     defaults = {
-      arn                     = "arn:aws:ses:eu-west-2:123456789012:identity/example.com"
+      arn                     = "arn:aws:ses:eu-west-2:123456789012:identity/mail.example.com"
       region                  = "eu-west-2"
       dkim_signing_attributes = { tokens = ["one", "two", "three"] }
     }
@@ -32,7 +32,7 @@ variables {
 run "without_a_mail_domain" {
   assert {
     condition = (
-      length(aws_sesv2_email_identity.mail) + length(aws_iam_user.mail) + length(aws_route53_record.mail) == 0 &&
+      length(aws_sesv2_email_identity.mail) + length(aws_iam_user.mail) + length(aws_route53_record.mail) + length(aws_route53_record.dmarc) == 0 &&
       output.mail_records == {} && output.smtp_url == ""
     )
     error_message = "A server without emails must not get a mail service, a key or DNS records."
@@ -41,39 +41,39 @@ run "without_a_mail_domain" {
 
 run "with_a_mail_domain" {
   variables {
-    mail_domain = "example.com"
+    mail_domain = "mail.example.com"
   }
 
   assert {
     condition = output.mail_records == {
-      "one._domainkey.example.com CNAME"   = "one.dkim.amazonses.com"
-      "two._domainkey.example.com CNAME"   = "two.dkim.amazonses.com"
-      "three._domainkey.example.com CNAME" = "three.dkim.amazonses.com"
-      "bounces.example.com MX"             = "10 feedback-smtp.eu-west-2.amazonses.com"
-      "bounces.example.com TXT"            = "v=spf1 include:amazonses.com ~all"
-      "_dmarc.example.com TXT"             = "v=DMARC1; p=quarantine;"
+      "one._domainkey.mail.example.com CNAME"   = "one.dkim.amazonses.com"
+      "two._domainkey.mail.example.com CNAME"   = "two.dkim.amazonses.com"
+      "three._domainkey.mail.example.com CNAME" = "three.dkim.amazonses.com"
+      "bounces.mail.example.com MX"             = "10 feedback-smtp.eu-west-2.amazonses.com"
+      "bounces.mail.example.com TXT"            = "v=spf1 include:amazonses.com ~all"
+      "_dmarc.mail.example.com TXT"             = "v=DMARC1; p=quarantine;"
     }
     error_message = "Without these records, the emails go to the spam folder, and a different person can use the name of the domain."
   }
 
   assert {
     condition = {
-      for record in aws_route53_record.mail : "${record.name} ${record.type}" => one(record.records) if record.zone_id == "Z1"
+      for record in concat(aws_route53_record.mail, aws_route53_record.dmarc) : "${record.name} ${record.type}" => one(record.records) if record.zone_id == "Z1"
     } == output.mail_records
     error_message = "Terraform must write the same records that the owner sees."
   }
 
   assert {
     condition = (
-      aws_sesv2_email_identity_mail_from_attributes.mail[0].mail_from_domain == "bounces.example.com" &&
-      aws_sesv2_email_identity_mail_from_attributes.mail[0].email_identity == "example.com"
+      aws_sesv2_email_identity_mail_from_attributes.mail[0].mail_from_domain == "bounces.mail.example.com" &&
+      aws_sesv2_email_identity_mail_from_attributes.mail[0].email_identity == "mail.example.com"
     )
     error_message = "The record for SPF must be of the name that sends the emails."
   }
 
   assert {
     condition = jsondecode(aws_iam_user_policy.mail[0].policy).Statement == [
-      { Effect = "Allow", Action = "ses:SendRawEmail", Resource = "arn:aws:ses:eu-west-2:123456789012:identity/example.com" },
+      { Effect = "Allow", Action = "ses:SendRawEmail", Resource = "arn:aws:ses:eu-west-2:123456789012:identity/mail.example.com" },
     ]
     error_message = "A person who takes the server can send emails from this domain, and nothing else."
   }
@@ -97,7 +97,7 @@ run "with_a_domain_at_a_different_company" {
   }
 
   assert {
-    condition     = length(aws_route53_record.mail) == 0 && length(output.mail_records) == 6
+    condition     = length(aws_route53_record.mail) + length(aws_route53_record.dmarc) == 0 && length(output.mail_records) == 6
     error_message = "The owner makes the records by hand from the output."
   }
 }

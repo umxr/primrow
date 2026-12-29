@@ -17,10 +17,10 @@ locals {
     [
       { name = local.bounces, type = "MX", value = "10 feedback-smtp.${aws_sesv2_email_identity.mail[0].region}.amazonses.com" },
       { name = local.bounces, type = "TXT", value = "v=spf1 include:amazonses.com ~all" },
-      # An email with a link to sign in is a good target for a false sender, so it goes to the spam folder.
-      { name = "_dmarc.${var.mail_domain}", type = "TXT", value = "v=DMARC1; p=quarantine;" },
     ],
   )
+  # An email with a link to sign in is a good target for a false sender, so it goes to the spam folder.
+  dmarc = { name = "_dmarc.${var.mail_domain}", type = "TXT", value = "v=DMARC1; p=quarantine;" }
 }
 
 resource "aws_sesv2_email_identity" "mail" {
@@ -44,6 +44,19 @@ resource "aws_route53_record" "mail" {
   type    = local.mail_records[count.index].type
   ttl     = 300
   records = [local.mail_records[count.index].value]
+}
+
+resource "aws_route53_record" "dmarc" {
+  count   = var.dns_zone == "" ? 0 : local.mail_count
+  zone_id = data.aws_route53_zone.server[0].zone_id
+  name    = local.dmarc.name
+  type    = local.dmarc.type
+  ttl     = 300
+  records = [local.dmarc.value]
+  lifecycle {
+    # The owner can write a stronger rule, or an address for reports.
+    ignore_changes = [records, ttl]
+  }
 }
 
 # Not the user of the copies, so that the owner can change one key without the other.
