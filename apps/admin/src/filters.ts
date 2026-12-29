@@ -188,7 +188,7 @@ export function useFilters(callServer: CallServer) {
         isStale(error)
           ? "The filters changed after you opened them, for example by a different person. Your changes are still on the page “Filters”, but they are not saved. “Discard” shows the newest filters."
           : isTooLarge(error)
-            ? "The filters are not saved, because they are too large. Remove some values from the groups."
+            ? "The filters are not saved, because they are too large. Remove some values, groups or names in other languages."
             : withoutPlace((error as Error).message),
       );
     } finally {

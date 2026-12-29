@@ -5,7 +5,9 @@ import { type FileFormat, type FileRow, readRows, writeRows } from "./words-file
 
 /** The server accepts a request of this size. */
 const MAX_BYTES = 1_000_000;
-const TOO_LARGE = "The file is too large. It can have 1 MB and 1,000 entries.";
+/** Also correct for a smaller file, because its request can be larger than the file. */
+const TOO_LARGE =
+  "The file is too large. Divide it into smaller files, with 1,000 entries at most in each one.";
 
 /** The site around a frame can block a download, and the page cannot find out. */
 const IS_ALONE = window.top === window;
