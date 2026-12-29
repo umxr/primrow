@@ -138,10 +138,10 @@ export class PrimrowSuggestions extends HTMLElement {
         parameters,
         request.signal,
       );
-      await this.#pressed;
+      await this.#waitForClick();
       if (!request.signal.aborted) this.#show(field, text, results);
     } catch (error) {
-      await this.#pressed;
+      await this.#waitForClick();
       if (request.signal.aborted) return;
       // The search field operates without suggestions.
       console.error(error);
@@ -229,6 +229,15 @@ export class PrimrowSuggestions extends HTMLElement {
   #leave = ({ target }) => {
     if (target === this.#field) this.close();
   };
+
+  /** A second press can come during the wait for the first one, and must also keep its product. */
+  async #waitForClick() {
+    let press;
+    while (press !== this.#pressed) {
+      press = this.#pressed;
+      await press;
+    }
+  }
 
   #hold = () => {
     this.#pressed = new Promise((resolve) => {
