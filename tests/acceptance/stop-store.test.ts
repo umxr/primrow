@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { connectDatabase } from "../../apps/server/src/database.ts";
 import { driver as shopifyDriver } from "../../packages/shopify/src/acceptance-driver.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -95,6 +96,7 @@ it("stops one store and starts it again, and all others continue", {
   expect(await statuses(good)).toEqual(all(200));
   const answer = await bad.search("search", { q: "shirt" });
   expect(await answer.json()).toEqual({ error: expect.stringContaining("stopped") });
+  expect(Number(answer.headers.get("retry-after"))).toBeGreaterThan(0);
 
   // An order after an earlier click is correct, so its event counts.
   const event = { id: randomUUID(), type: "cart", product: gid("Product", 1), quantity: 1 };
@@ -141,6 +143,25 @@ it("stops one store and starts it again, and all others continue", {
   expect((await bad.send("DELETE", ORDER)).status).toBe(204);
   await vi.waitFor(() => expect(firstInTheme(bad)).toBe(1), WAIT);
 });
+
+it("does not stop a store later when the command told of a failure", async () => {
+  const shop = await newShop("locked");
+  const pool = connectDatabase(database.url);
+  const other = await pool.connect();
+  try {
+    await other.query("begin");
+    await other.query("select from store where id = $1 for update", [shop.id]);
+    const { code, errors } = await server.switchStore("stop", shop.id);
+    expect([code, errors]).toEqual([2, expect.stringContaining("database")]);
+    await other.query("commit");
+    await sleep(500);
+    const { rows } = await pool.query("select stopped_at from store where id = $1", [shop.id]);
+    expect(rows).toEqual([{ stopped_at: null }]);
+  } finally {
+    other.release();
+    await pool.end();
+  }
+}, 60_000);
 
 it("tells the operator about a wrong ID or a wrong command, and changes nothing", async () => {
   const shop = await newShop("same");
