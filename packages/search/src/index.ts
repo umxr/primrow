@@ -22,6 +22,7 @@ export {
   type SearchResult,
   SORT_ORDERS,
 } from "./engine.ts";
+export { type IndexState, readIndexStates } from "./index-states.ts";
 export { type IndexerOptions, runIndexer } from "./indexer.ts";
 export { languageOf } from "./languages.ts";
 export { createOpenSearchEngine, type OpenSearchOptions } from "./opensearch.ts";

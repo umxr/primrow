@@ -7,6 +7,8 @@ export interface TestStore {
   markets: TestMarket[];
   /** The country whose market is for all countries without one. */
   backupRegion?: string;
+  /** False when the merchant removed the sales channel. */
+  hasOnlineStore?: boolean;
   definitions: { key: string; type: string; isPublic: boolean }[];
   products: TestProduct[];
   collections: TestCollection[];
@@ -478,7 +480,9 @@ export function toRoot(
     },
     publications: () =>
       new Connection(
-        CHANNELS.map((handle) => ({
+        CHANNELS.filter(
+          (handle) => handle !== "online_store" || store.hasOnlineStore !== false,
+        ).map((handle) => ({
           __typename: "Publication",
           id: publicationId(handle),
           name: handle,

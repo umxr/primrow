@@ -137,6 +137,8 @@ expect "the store has products" yes "$(yes_if [ -n "$products_before" ])"
 data_before="$(data)"
 
 if [ "$part" = data ]; then
+  expect "the operator sees that the store is good" "good" "$(scripts/server.sh stores | sed -n 2p | cut -d' ' -f1)"
+  expect "a check needs no AWS, and is silent without a problem" "" "$(scripts/server.sh watch 2>&1)"
   add_merchants
   data_before="$(data)"
   scripts/server.sh copy

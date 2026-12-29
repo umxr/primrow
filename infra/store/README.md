@@ -20,6 +20,8 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | Copies in S3                                                    | Less than 1                   |
 | [Emails to sign in](https://aws.amazon.com/ses/pricing/)        | 0.10 to 0.16 for 1,000 emails |
 
+The alerts cost nothing. [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) gives 10 metrics, 10 alarms and 1,000,000 requests each month without a cost, and [SNS](https://aws.amazon.com/sns/faqs/) gives 1,000 emails. This server uses 2 metrics, 3 alarms and approximately 9,000 requests, with 1 store and with 50 stores.
+
 You get an email when the full AWS account costs more than 50 dollars in a month. The alert of the demo counts all Lightsail servers, so set `alert_dollars = 45` in `demo/terragrunt.hcl` too.
 
 ## Release it
@@ -85,6 +87,18 @@ sudo /opt/primrow/scripts/server.sh update
 
 [The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
 
+**Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
+
+1. Update the server as above, and use `terragrunt apply`. It shows the `alerts_topic`. The alert `does-not-check-stores` comes until you complete step 2.
+2. On the server, write the settings and the regular check:
+
+   ```sh
+   printf 'ALERTS_URL=%s\nALERTS_TOPIC=%s\n' https://sns.us-east-1.amazonaws.com/ YOUR-ALERTS-TOPIC | sudo tee -a /opt/primrow/.env
+   echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' | sudo tee -a /etc/cron.d/primrow
+   ```
+
+   Without news, no email shows that the topic is correct. With a wrong topic, the alert `does-not-check-stores` comes after the first news, and the news stays on the server until you correct the topic.
+
 ## Send the emails to sign in
 
 People who work outside of the Shopify admin [sign in with a link in an email](../../docs/people.md#sign-in-without-shopify). Amazon SES sends these emails. Leave this part out if all people use the Shopify admin.
@@ -123,13 +137,21 @@ We did not try this with a real account yet.
 
 ## When you get an alert
 
-| Alert             | Cause                                                      | First step                                                                                                         |
-| ----------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `does-not-answer` | Primrow did not answer for 5 minutes                       | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
-| `has-no-new-copy` | No copy for 26 hours, or less than 20% of the disk is free | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
-| The cost          | The account costs too much in this month                   | The page **Billing and Cost Management** in the AWS console                                                        |
+| Alert                    | Cause                                                                            | First step                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `news about your stores` | A store has a problem, or is good again                                          | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
+| `does-not-check-stores`  | In 15 minutes, 2 of 3 checks of the stores failed, or their email did not go out | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                       |
+| `does-not-answer`        | Primrow did not answer for 5 minutes                                             | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
+| `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free                       | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
+| The cost                 | The account costs too much in this month                                         | The page **Billing and Cost Management** in the AWS console                                                        |
 
-Primrow sends an email again when the first two are correct.
+You get an email again when a problem ends. Only the cost has none.
+
+The server examines the stores every 5 minutes. It sends the email about a store at the second check with the same problem, so you get it 5 to 10 minutes after the problem starts. [The guide](../../docs/self-hosting.md#see-which-store-has-a-problem) tells what a problem is. One email can have many stores, and the same problem gives no second email. The email has the ID of the store and not its name, because it goes through AWS.
+
+When AWS refuses an email, the server keeps the news and sends it again with each check. Until then, it sends no signal, so you get `does-not-check-stores`. An email can then come two times, but no news gets lost.
+
+An update stops the server while it copies and changes the database. In our test with little data, this needs 2 seconds. One check that fails gives no alert. When the stop is longer than 5 minutes, because the database is large, `does-not-answer` and `does-not-check-stores` can come. Both end after the update.
 
 ## Go back to a copy
 
@@ -180,6 +202,6 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 - Nobody gets the messages about emails that did not arrive, because `mail.example.com` has no mailbox. The SES console shows their number.
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
-- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies and send one number.
+- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
 - One server is one point of failure. Themes show the products of Shopify when it stops.

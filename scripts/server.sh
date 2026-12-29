@@ -3,6 +3,8 @@
 #   scripts/server.sh copy               Save the database in ~/primrow-copies
 #   scripts/server.sh restore <file>     Replace the database with a copy
 #   scripts/server.sh update [version]   Save the database, and start the newest version of Primrow
+#   scripts/server.sh stores             Show the state of each store, with the problems first
+#   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
 #   scripts/server.sh keep               Keep the present version and the present data
@@ -94,23 +96,32 @@ remove_old_copies() {
     while read -r old; do [ "$old" = "$copy" ] || rm -f "$old" || true; done
 }
 
-# Sends the copy to S3, and tells CloudWatch how much of the disk is free. Without this signal, the owner
-# of the server gets an alert. See infra/store/README.md.
+setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
+# Each user of a computer can read the words of a command, so the key does not go there. Not `--retry`,
+# because curl 8.14.1 then reports a failure as a success.
+aws() {
+  for _ in 1 2 3; do
+    printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
+      curl --fail --silent --show-error --output /dev/null --connect-timeout 20 --max-time 3600 \
+        --config - --aws-sigv4 aws:amz "$@" && return
+    sleep 5
+  done
+  return 1
+}
+# Sends the number $3 with the name $1 and the unit $2 to CloudWatch. Without this signal, the owner of the
+# server gets an alert. See infra/store/README.md.
+signal() {
+  local metrics
+  metrics="$(setting METRICS_URL)"
+  if [ -z "$metrics" ]; then return; fi
+  aws --max-time 60 --data "Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData.member.1.MetricName=$1&MetricData.member.1.Dimensions.member.1.Name=Server&MetricData.member.1.Dimensions.member.1.Value=$(setting PRIMROW_DOMAIN)&MetricData.member.1.Unit=$2&MetricData.member.1.Value=$3" "$metrics" ||
+    stop "The signal for the alert is not sent"
+}
+
+# Sends the copy to S3, and tells how much of the disk is free.
 send() {
-  local bucket metrics checksum free
-  setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
-  # Each user of a computer can read the words of a command, so the key does not go there. Not `--retry`,
-  # because curl 8.14.1 then reports a failure as a success.
-  aws() {
-    for _ in 1 2 3; do
-      printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
-        curl --fail --silent --show-error --output /dev/null --connect-timeout 20 --max-time 3600 \
-          --config - --aws-sigv4 aws:amz "$@" && return
-      sleep 5
-    done
-    return 1
-  }
-  bucket="$(setting COPIES_URL)" metrics="$(setting METRICS_URL)"
+  local bucket checksum
+  bucket="$(setting COPIES_URL)"
   if [ -n "$bucket" ]; then
     # S3 refuses a file that changed on its way.
     checksum="$(openssl dgst -sha256 -r "$copy" | cut -d' ' -f1)"
@@ -118,11 +129,57 @@ send() {
       stop "The copy is not in $bucket"
     echo "Sent it to $bucket"
   fi
-  if [ -n "$metrics" ]; then
-    free="$(df -P "$copies" | awk 'NR == 2 { print 100 - $5 }')"
-    aws --data "Action=PutMetricData&Version=2010-08-01&Namespace=Primrow&MetricData.member.1.MetricName=DiskFree&MetricData.member.1.Dimensions.member.1.Name=Server&MetricData.member.1.Dimensions.member.1.Value=$(setting PRIMROW_DOMAIN)&MetricData.member.1.Unit=Percent&MetricData.member.1.Value=$free" "$metrics" ||
-      stop "The signal for the alert is not sent"
+  signal DiskFree Percent "$(df -P "$copies" | awk 'NR == 2 { print 100 - $5 }')"
+}
+
+# Sends all news in the file $1 to SNS, which makes emails from it. SNS accepts 256 KB in one message, and
+# most news is one short email. A part goes away only after SNS accepted it. The file with the other parts
+# is there before that, because a full disk would else send the same part again and again.
+send_news() {
+  local lines
+  while [ -s "$1" ]; do
+    { lines="$(LC_ALL=C awk '{ size += length($0) + 1 } NR > 1 && size > 100000 { exit } { count = NR } END { print count }' "$1")" &&
+      head -n "$lines" "$1" >"$1.part" &&
+      printf '\nTo see all stores, use this command on the server: sudo /opt/primrow/scripts/server.sh stores\n' >>"$1.part" &&
+      tail -n "+$((lines + 1))" "$1" >"$1.rest"; } || stop "The disk cannot keep the news about the stores"
+    # curl reads the message from the file, because Linux refuses an argument with more than 128 KB.
+    aws --max-time 60 --data "Action=Publish&Version=2010-03-31" --data-urlencode "TopicArn=$(setting ALERTS_TOPIC)" \
+      --data-urlencode "Subject=Primrow: news about your stores" --data-urlencode "Message@$1.part" "$(setting ALERTS_URL)" ||
+      stop "The alert is not sent. The next check sends it again."
+    mv "$1.rest" "$1"
+  done
+}
+
+# The file $memory has what the checks found, so that the same problem gives one message. It goes forward
+# also when SNS refuses the message. If not, the next check takes the time without a new memory for a stop
+# of the server. The news waits in $memory.outbox until SNS accepts it, and there is no signal before that.
+# The news is there before the new memory, so a stop between the two sends it two times, but never loses it.
+# Cron sends or logs the text that this prints. All files have only the IDs of the stores.
+watch() {
+  local memory report next news
+  memory="$(git rev-parse --git-path primrow-stores)"
+  # macOS has no flock. A check stops itself after one minute.
+  if command -v flock >/dev/null; then
+    exec 8>"$memory.lock"
+    flock --nonblock 8 || stop "The last check of the stores did not end"
   fi
+  touch "$memory" "$memory.outbox"
+  # Not directly into a file, because a full disk would then cut the news.
+  report="$(docker compose exec -T server node apps/server/src/stores.ts --alert <"$memory")" ||
+    stop "The state of the stores is not known. The cause is above."
+  next="${report%%$'\n'*}"
+  news="${report#"$next"}" news="${news#$'\n'}"
+  printf '%s\n' "$next" >"$memory.new" || stop "The disk cannot keep the state of the stores"
+  if [ -n "$news" ]; then
+    echo "$news"
+    if [ -n "$(setting ALERTS_TOPIC)" ]; then
+      { cat "$memory.outbox" && printf '%s\n' "$news"; } >"$memory.outbox.new" || stop "The disk cannot keep the news about the stores"
+      mv "$memory.outbox.new" "$memory.outbox"
+    fi
+  fi
+  mv "$memory.new" "$memory"
+  if [ -n "$(setting ALERTS_TOPIC)" ]; then send_news "$memory.outbox"; fi
+  signal StoresChecked Count 1
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table
@@ -331,14 +388,30 @@ one_at_a_time() {
 # Bash reads this block before it starts, because an update replaces this file.
 main() {
   case "${1:-} $#" in
-    "copy 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "copy 1" | "stores 1" | "watch 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,8p' "$0"; exit 2 ;;
+    *) sed -n '3,10p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
+  # These two change nothing, so they do not wait for a copy or an update.
+  case "$1" in
+    stores)
+      # Docker also gives 1 when the server does not run, and 1 means that a store has a problem.
+      if ! docker compose exec -T server test -e apps/server/src/stores.ts; then
+        echo "The server does not run, so nobody can know the state of the stores" >&2
+        exit 2
+      fi
+      docker compose exec -T server node apps/server/src/stores.ts
+      exit
+      ;;
+    watch)
+      watch
+      exit
+      ;;
+  esac
   one_at_a_time
   copy=""
   state="$(git rev-parse --git-path primrow-update)"

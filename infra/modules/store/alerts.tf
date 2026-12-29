@@ -70,6 +70,39 @@ resource "aws_cloudwatch_metric_alarm" "copy" {
   }
 }
 
+# scripts/server.sh sends this number after each check of the stores, every 5 minutes. The server itself
+# sends the emails about a store, so a check that stopped must have its own alert. One check can be absent, for example during an update.
+resource "aws_cloudwatch_metric_alarm" "stores" {
+  region              = local.alerts_region
+  alarm_name          = "${var.name}-does-not-check-stores"
+  alarm_description   = "In the last 15 minutes, 2 of 3 checks of the stores did not operate or could not send their email, so a problem of a store can be unknown. Read infra/store/README.md."
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+
+  metric_query {
+    id = "sent"
+    metric {
+      namespace   = "Primrow"
+      metric_name = "StoresChecked"
+      dimensions  = { Server = var.domain }
+      period      = 300
+      stat        = "Maximum"
+    }
+  }
+  # As for the copies, AWS otherwise looks for an older number.
+  metric_query {
+    id          = "checks"
+    expression  = "FILL(sent, 0)"
+    label       = "Checks of the stores"
+    return_data = true
+  }
+}
+
 resource "aws_budgets_budget" "account" {
   name         = "${var.name}-account"
   budget_type  = "COST"

@@ -8,6 +8,11 @@ output "copies" {
   value       = aws_s3_bucket.copies.bucket
 }
 
+output "alerts_topic" {
+  description = "The place that the server sends its news about the stores to."
+  value       = aws_sns_topic.alerts.arn
+}
+
 output "mail_records" {
   description = "The DNS records of the emails. Terraform makes them when dns_zone has a value."
   value       = { for record in concat(local.mail_records, var.mail_domain == "" ? [] : [local.dmarc]) : "${record.name} ${record.type}" => record.value }

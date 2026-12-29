@@ -100,8 +100,13 @@ it("gives Shopify a pixel only with the permission, and takes both away again", 
   expect(await track(one, "DELETE")).toEqual([204, ""]);
   expect(one.source.canReadEvents).toBe(false);
 
+  // The last comparison that this test asked for can still run, and it also turns the pixel on. So
+  // Shopify refuses the pixel until the test saw the state before it.
+  one.source.refusesPixel = true;
   one.source.canReadEvents = true;
   expect(await track(one, "GET")).toEqual([200, "waiting"]);
+  one.source.refusesPixel = false;
+  const { pixelWrites } = one.source;
   // Two persons can click at the same time.
   const both = await Promise.all([track(one, "PUT"), track(one, "PUT")]);
   expect(both).toEqual([
@@ -112,7 +117,7 @@ it("gives Shopify a pixel only with the permission, and takes both away again", 
   // The pixel gets nothing that the theme does not show to each shopper.
   expect(settings(one)).toEqual(JSON.parse(connection(one) ?? ""));
   expect(await track(one, "PUT")).toEqual([200, "on"]);
-  expect(one.source.pixelWrites).toBe(1);
+  expect(one.source.pixelWrites - pixelWrites).toBe(1);
 
   expect(await track(one, "DELETE")).toEqual([204, ""]);
   expect([one.source.pixel, one.source.canReadEvents]).toEqual([undefined, false]);
@@ -123,7 +128,7 @@ it("gives Shopify a pixel only with the permission, and takes both away again", 
   await compareUntil(one, () =>
     expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads + 1),
   );
-  expect([one.source.pixelWrites, one.source.canWrite]).toEqual([1, true]);
+  expect([one.source.pixelWrites, one.source.canWrite]).toEqual([pixelWrites + 1, true]);
   expect(shopify.mistakes).toEqual([]);
 }, 60_000);
 

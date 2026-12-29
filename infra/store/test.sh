@@ -33,7 +33,7 @@ git init --quiet
 # its signed checksum, as S3 does.
 cat >"$place/receiver.mjs" <<'JS'
 import { createHash } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 const folder = process.argv[2];
 const server = createServer(async (request, response) => {
@@ -41,9 +41,17 @@ const server = createServer(async (request, response) => {
   const checksum = createHash("sha256").update(body).digest("hex");
   const { authorization = "", "x-amz-content-sha256": signed } = request.headers;
   const isCopy = request.method === "PUT";
-  const bad = existsSync(`${folder}/broken`) || (isCopy && signed !== checksum);
-  writeFileSync(`${folder}/${isCopy ? "copy" : "signal"}.body`, body);
-  writeFileSync(`${folder}/${isCopy ? "copy" : "signal"}.head`, `${request.url}\n${authorization}\n`);
+  const name = isCopy ? "copy" : body.includes("Action=Publish") ? "alert" : "signal";
+  // SNS accepts 256 KB.
+  const message = name === "alert" ? (new URLSearchParams(body.toString()).get("Message") ?? "") : "";
+  const bad =
+    existsSync(`${folder}/broken`) ||
+    existsSync(`${folder}/broken-${name}`) ||
+    (isCopy && signed !== checksum) ||
+    Buffer.byteLength(message) > 256 * 1024;
+  if (message && !bad) appendFileSync(`${folder}/emails`, `${JSON.stringify(message)}\n`);
+  writeFileSync(`${folder}/${name}.body`, body);
+  writeFileSync(`${folder}/${name}.head`, `${request.url}\n${authorization}\n`);
   response.writeHead(bad ? 403 : 200).end("answer of AWS");
 });
 server.listen(0, "127.0.0.1", () => writeFileSync(`${folder}/port`, String(server.address().port)));
@@ -69,10 +77,11 @@ expect "the mail domain has no default" 1 "$(grep -c 'get_env("PRIMROW_MAIL_DOMA
 expect "a start without a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$(yes_if [ -e .env ])"
 
-export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/"
+export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/" \
+  ALERTS_URL="$aws/" ALERTS_TOPIC=arn:aws:sns:us-east-1:123456789012:primrow-store
 infra/store/start.sh
 # The next commands of a person know only the file.
-unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL
+unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL ALERTS_URL ALERTS_TOPIC
 status() {
   port="$(docker compose port caddy 443)" port="${port##*:}"
   curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w '%{http_code}' "https://search.primrow.internal:$port$1"
@@ -135,6 +144,108 @@ expect "a copy that AWS refuses is an error" no "$(yes_if scripts/server.sh copy
 expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
 expect "the copy stays on the server" 2 "$(find "$PRIMROW_COPIES" -name '*.dump' | wc -l | tr -d ' ')"
 rm "$place/received/broken"
+
+# One store with a failed import. The server has no app, so nothing changes this state.
+sql() { docker compose exec -T postgres psql -U primrow -qAt -v ON_ERROR_STOP=1 -c "$1"; }
+store=11111111-2222-4333-8444-555555555555
+sql "insert into store values ('$store', 'en');
+  insert into shopify_shop values ('private-name.myshopify.com', '$store');
+  insert into shopify_installation values ('private-name.myshopify.com', 'app', '', now(), '{}', now(), now(), now());
+  insert into shopify_import (shop, client_id, run_id, started_at, attempts, state, next_import_at)
+    values ('private-name.myshopify.com', 'app', gen_random_uuid(), now(), 0,
+      '{\"step\": \"failed\", \"reason\": \"bulk_access_denied\"}', now() + interval '1 day')"
+for _ in $(seq 30); do shown="$(scripts/server.sh stores || true)"; grep -q 'ready$' <<<"$shown" && break; sleep 1; done
+expect "the operator sees the store and its shop" yes \
+  "$(yes_if grep -E "^problem +$store +private-name.myshopify.com +failed \(bulk_access_denied\)" <<<"$shown")"
+expect "the command shows its result to a monitor" no "$(yes_if scripts/server.sh stores)"
+
+received() { [ -e "$place/received/$1.body" ] && node -e '
+  console.log(new URLSearchParams(require("node:fs").readFileSync(process.argv[1], "utf8")).get(process.argv[2]))' \
+  "$place/received/$1.body" "$2"; }
+# Each number with 13 digits in the memory of the check is a time in milliseconds.
+pass_time() {
+  node -e 'const fs = require("node:fs"); const [file, minutes] = process.argv.slice(1);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\b\d{13}\b/g, (time) => time - minutes * 60000));' \
+    .git/primrow-stores "$1"
+}
+check() { rm -f "$place/received/alert.body" "$place/received/signal.body"; scripts/server.sh watch 2>&1; }
+expect "a new problem gives no message for some minutes" "" "$(check)"
+expect "AWS learns that the server examined the stores" "StoresChecked 1 search.primrow.internal" \
+  "$(received signal MetricData.member.1.MetricName) $(received signal MetricData.member.1.Value) $(received signal MetricData.member.1.Dimensions.member.1.Value)"
+expect "it sends no email" no "$(yes_if [ -e "$place/received/alert.body" ])"
+
+pass_time 5
+touch "$place/received/broken"
+expect "an email that AWS refuses is an error" no "$(yes_if check)"
+expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
+rm "$place/received/broken"
+shown="$(check)"
+expect "the next check sends the email again" "arn:aws:sns:us-east-1:123456789012:primrow-store" "$(received alert TopicArn)"
+expect "the email tells which store has which problem" yes \
+  "$(yes_if grep -E "^Store $store has a problem. The import failed \(bulk_access_denied\)" <<<"$(received alert Message)")"
+expect "the request has a signature" yes "$(yes_if grep -q '^AWS4-HMAC-SHA256 Credential=AKIATEST/' "$place/received/alert.head")"
+expect "no name of a shop goes to AWS or into the log" no \
+  "$(yes_if grep -i private-name "$place/received/alert.body" "$place/received/signal.body" .git/primrow-stores - <<<"$shown")"
+pass_time 5
+expect "the same problem gives no second message" "" "$(check)"
+expect "and no second email" no "$(yes_if [ -e "$place/received/alert.body" ])"
+
+sql "update shopify_import set state = '{\"step\": \"done\"}', compared_at = now()"
+expect "the end of a problem gives no message for some minutes" "" "$(check)"
+pass_time 10
+check >/dev/null
+expect "then the owner knows that the store is good again" "Store $store is good again." "$(received alert Message | head -n 1)"
+expect "the command then has no problem" yes "$(yes_if scripts/server.sh stores)"
+
+# SNS refuses each email for 30 minutes, for example because the topic is wrong, but CloudWatch operates.
+# Meanwhile the first store has late work and the second one a failed import, and then the first one is
+# good again.
+late=11111111-2222-4333-8444-666666666666
+sql "insert into store values ('$late', 'en');
+  insert into shopify_shop values ('private-late.myshopify.com', '$late');
+  insert into shopify_installation values ('private-late.myshopify.com', 'app', '', now(), '{}', now(), now(), now());
+  insert into shopify_import (shop, client_id, run_id, started_at, attempts, state, next_import_at, compared_at)
+    values ('private-late.myshopify.com', 'app', gen_random_uuid(), now(), 0, '{\"step\": \"done\"}', now() + interval '1 day',
+      now() - interval '1 hour')"
+for _ in $(seq 30); do grep -q "$late.* ready$" <<<"$(scripts/server.sh stores)" && break; sleep 1; done
+mail() { [ ! -e "$place/received/emails" ] || node -e '
+  const emails = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
+  console.log(emails.join("\n"));' "$place/received/emails"; }
+rm -f "$place/received/emails"
+touch "$place/received/broken-alert"
+results="" signals=0
+for minute in 0 5 10 15 20 25 30; do
+  if [ "$minute" = 10 ]; then sql "update shopify_import set state = '{\"step\": \"failed\", \"reason\": \"unusable_file\"}' where shop like 'private-name%'"; fi
+  if [ "$minute" = 15 ]; then sql "update shopify_import set compared_at = now() where shop like 'private-late%'"; fi
+  check >/dev/null && results="$results 0" || results="$results 1"
+  if [ -e "$place/received/signal.body" ]; then signals=$((signals + 1)); fi
+  pass_time 5
+done
+expect "each check fails from the first email that AWS refuses" " 0 1 1 1 1 1 1" "$results"
+expect "it sends no signal in this time, so the owner gets an alert" 1 "$signals"
+expect "no email arrived" "" "$(mail)"
+rm "$place/received/broken-alert"
+expect "the first check after that is good" yes "$(yes_if check)"
+expect "it sends the signal again" 1 "$(received signal MetricData.member.1.Value)"
+expect "all news of this time arrives one time, in its order" \
+  "Store $late has a problem|Store $store has a problem|Store $late is good again|" \
+  "$(mail | grep -oE "^Store [^ ]+ (has a problem|is good again)" | tr '\n' '|')"
+rm "$place/received/emails"
+check >/dev/null
+expect "it does not arrive a second time" "" "$(mail)"
+
+# The news of a very long time. One email is too small for it.
+seq 4000 | sed "s/.*/Line & $(printf 'x%.0s' {1..100})/" >"$place/news"
+cp "$place/news" .git/primrow-stores.outbox
+expect "a check can send very much news" yes "$(yes_if check)"
+expect "each line arrives" yes "$(yes_if cmp "$place/news" - <<<"$(mail | grep '^Line ')")"
+
+docker compose stop --timeout 5 server 2>/dev/null
+scripts/server.sh stores >/dev/null 2>&1 && code=0 || code=$?
+expect "the command tells a monitor that nobody knows the state" 2 "$code"
+expect "a check without the server is an error" no "$(yes_if check)"
+expect "it sends no signal, so the owner gets an alert" no "$(yes_if [ -e "$place/received/signal.body" ])"
+docker compose up --detach --wait 2>/dev/null
 
 # An update writes a new Caddyfile.
 sed 's/^\treverse_proxy/\theader X-Version second\n&/' infra/store/Caddyfile >"$place/Caddyfile" && mv "$place/Caddyfile" infra/store/Caddyfile

@@ -257,6 +257,8 @@ export interface SearchEngine {
   // Only the indexer uses the operations below. It must have the lock of the store.
   /** Without a store, gives the indexes of all stores in one request. */
   readIndexes(storeId?: StoreId): Promise<Map<StoreId, StoreIndexes>>;
+  /** For the operator. Gives the names of the indexes that lost data, so that they cannot answer. */
+  listDamagedIndexes(): Promise<string[]>;
   /**
    * Gives the name of an empty index that no search uses. Rejects when it cannot accept writes. The
    * default locale of the store tells which rules the words of its products have.
