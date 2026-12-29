@@ -259,6 +259,10 @@ describe("a link by email", () => {
     await askForLink(last);
     await readToken(last);
     expect(received()).toBe(20);
+    // After the last one, the person gets no email for one hour. So its link operates until then.
+    const texts = mail.mails.filter(({ to }) => to.includes(stranger)).map(({ text }) => text);
+    expect(texts.at(18)).toContain("for 15 minutes");
+    expect(texts.at(19)).toContain("for 60 minutes");
   });
 
   it("refuses a client that asks for very many links", async () => {
