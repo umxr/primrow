@@ -17,18 +17,64 @@ afterAll(async () => {
   await database?.stop();
 });
 
-it("compares the texts of each index byte by byte", async () => {
-  // An index compares its texts at each write, and the order of a language can be very slow.
+/** Only the server writes these values, or they permit only letters of ASCII. */
+const SHORT_VALUES = [
+  "api_key.public_key",
+  "api_key.type",
+  "collection.default_locale",
+  "event.locale",
+  "event.type",
+  "market.countries",
+  "market.currency",
+  "migration.name",
+  "person.role",
+  "product.default_locale",
+  "store.default_locale",
+  "store.fallback_country",
+  "variant_price.currency",
+];
+
+// PostgreSQL compares the texts of an index at each write, and the texts of each other column when it
+// counts their values for its plans. The order of a language can be very slow for both.
+it("compares no text of a merchant or a shopper with the rules of a language", async () => {
   const { rows } = await pool.query<{ column: string }>(
-    `select distinct format('%s.%s', indrelid::regclass, attname) as column
-     from pg_index
-     join pg_attribute on attrelid = indrelid and attnum = any(indkey)
-     join pg_class on pg_class.oid = indrelid and relnamespace = 'public'::regnamespace
-     where attcollation <> 0 and attcollation <> '"C"'::regcollation and indrelid <> 'migration'::regclass
+    `select format('%s.%s', attrelid::regclass, attname) as column
+     from pg_attribute
+     join pg_class on pg_class.oid = attrelid and relnamespace = 'public'::regnamespace
+     where attnum > 0 and not attisdropped and (
+       relkind = 'r' and attstattarget is distinct from 0 and atttypid = 'jsonb'::regtype
+       or relkind = 'r' and attcollation not in (0, '"C"'::regcollation)
+       or relkind = 'i' and atttypid = 'jsonb'::regtype
+       or relkind = 'i' and attcollation not in (0, '"C"'::regcollation)
+     )
      order by 1`,
   );
-  expect(rows).toEqual([]);
+  const columns = rows.map(({ column }) => column);
+  expect(columns.filter((column) => !SHORT_VALUES.includes(column))).toEqual([
+    "migration_pkey.name",
+  ]);
 });
+
+it("counts the values of a catalog in all scripts in a short time", async () => {
+  const store = createCatalog(pool).forStore(
+    await createCatalog(pool).createStore({ defaultLocale: "en" }),
+  );
+  await store.saveProducts(
+    Array.from({ length: 300 }, (_, at) => ({
+      id: `${at}`,
+      title: { en: writeText(at) },
+      description: { en: "" },
+      vendor: writeText(at),
+      tags: [writeText(at)],
+      images: [],
+      publishedIn: [],
+      variants: [{ id: `${at}`, sku: writeText(at), available: true, options: [], prices: {} }],
+      metafields: {},
+    })),
+  );
+  // As the automatic maintenance does. While it runs, no other table gets it.
+  await pool.query("analyze product, variant");
+}, 20_000);
 
 it("finds collections with titles in all scripts fast, and in the order of a dictionary", async () => {
   const store = createCatalog(pool).forStore(
