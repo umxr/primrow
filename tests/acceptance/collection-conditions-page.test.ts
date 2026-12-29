@@ -190,6 +190,23 @@ it("tells when a collection of a rule is not in the store, and what to do", asyn
   await vi.waitFor(async () => expect(await conditions().count()).toBe(0), WAIT);
 });
 
+it("tells about a collection that a person deletes after the selection, without a reload", async () => {
+  const shop = await newShop();
+  await open(shop);
+  await select("boost");
+  await found().getByRole("button", { name: "New season" }).click();
+  await waitForOrder(BELT, LINEN, HAT);
+  await shop.removeCollection(2);
+  await select("bury");
+  await found().getByRole("button", { name: "Hats" }).click();
+  await waitForOrder(LINEN, BELT, HAT);
+  await conditions().getByText("This collection is not in your store").waitFor();
+  expect(await texts()).toEqual([
+    "Boost products with Collection: a deleted collection",
+    "Bury products with Collection: Hats",
+  ]);
+});
+
 it("tells how many collections of one part are missing, also for a viewer", async () => {
   const shop = await newShop();
   const others = Array.from({ length: 6 }, (_, id) => gid("Collection", 100 + id));
