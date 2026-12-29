@@ -152,7 +152,10 @@ export function ThemeOrder(props: ThemeOrderProps) {
   const tellLost = useLost(onLost);
 
   if (orders === "none") return null;
-  const { state, failure } = order ?? {};
+  const state = order?.state;
+  // The server knows the lost permission before it tries to write, as in `timeOfChange`.
+  const isBlocked = state === "written" && !orders?.permitted;
+  const failure = order?.failure ?? (isBlocked ? "not_permitted" : undefined);
   const isInTheme = order !== undefined && isOn(order);
   const isPermitted = orders?.permitted && failure !== "not_permitted";
 
@@ -232,7 +235,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
       {problem && <p role="alert">{problem}</p>}
       <p role="status">
         {state === "waiting" && "Primrow writes the order to Shopify…"}
-        {state === "written" && "Your theme shows the order of the published rules."}
+        {state === "written" && !failure && "Your theme shows the order of the published rules."}
         {state === "ending" && !failure && "Primrow gives the old order back to Shopify…"}
       </p>
       {isInTheme ? (
