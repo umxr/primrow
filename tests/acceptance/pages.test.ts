@@ -885,6 +885,28 @@ describe("the people", () => {
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
   });
 
+  it("come by an invitation also while the page reads the list after the one before", async () => {
+    const { domain, address, find } = await newShop();
+    await openInShopify(domain, OLIVE);
+    let release = () => {};
+    const isReleased = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/v1/people", async (route) => {
+      if (route.request().method() === "GET") await isReleased;
+      await route.continue();
+    });
+    const email = section("People").getByLabel("Email");
+    await email.fill(address("first"));
+    await button("Invite").click();
+    await told("status", `${address("first")} can now sign in`);
+    await email.fill(address("second"));
+    release();
+    await button("Invite").click();
+    await told("status", `${address("second")} can now sign in`);
+    expect(await find("second")).toBeDefined();
+  });
+
   it("leave their API keys behind, and the page tells the owner which ones", async () => {
     const { domain, address, invite, ask, find } = await newShop();
     const guest = address("guest");
