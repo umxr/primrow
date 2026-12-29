@@ -40,7 +40,16 @@ start() {
     ! sed -n 's/^False //p' <<<"$services" | grep -vE '^[^ ]+ running (healthy)?$' >&2
 }
 
-# The database $1 gets the name primrow. The present one goes away if $copy has its data. If not, it
+# Old data does not tell if a merchant removed the app and came back since then, and Shopify can still send
+# the messages about this uninstall. With the present as the time of each opening, they are too old for the
+# server, and it deletes no store of this data. A later uninstall is newer, and operates as always.
+keep_stores() {
+  database psql -U primrow -d "$1" -qv ON_ERROR_STOP=1 -c "do \$\$ begin
+    update shopify_installation set opened_at = now();
+  exception when undefined_table then null; end \$\$"
+}
+
+# The database $1 has older data, and gets the name primrow. The present one goes away if $copy has its data. If not, it
 # stays with the name primrow_replaced. The indexes can have newer products than the database, so the
 # server must make them again.
 replace_database() {
@@ -48,7 +57,7 @@ replace_database() {
   if [ -z "$copy" ]; then aside=primrow_replaced; fi
   docker compose stop server opensearch &&
     docker compose run --rm --no-deps -T --entrypoint sh opensearch -c 'rm -rf /usr/share/opensearch/data/*' </dev/null &&
-    remove primrow_discard && disconnect &&
+    keep_stores "$1" && remove primrow_discard && disconnect &&
     # Both names change, or none of them.
     sql "alter database primrow rename to $aside; alter database $1 rename to primrow" || return 1
   if [ "$aside" = primrow_replaced ]; then

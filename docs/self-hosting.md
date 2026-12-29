@@ -125,7 +125,40 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
-Try this one time before you need it.
+**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it does not count an uninstall that is in the copy, and each store stays. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. When the server finds that such a store has no access, this command shows it as a problem with `no access`, with its ID and its shop:
+
+```sh
+scripts/server.sh stores
+```
+
+Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store. Shopify gives 30 days from the uninstall, so do not wait too long.
+
+**In the first days after that, ask the merchant of each store that gets `app removed`** if they still use Primrow. The server then plans to delete the store after 7 days, and it can be wrong in two cases:
+
+- **The copy does not know an app.** The merchant changed to a second app of yours after the copy, and then removed the first one. The server knows only the first app, so it thinks that the merchant left. This can also occur later, until the merchant opens the second app one time.
+- **A message comes late.** The merchant removed the app and came back before you went back to the copy. Shopify then sends `shop/redact` more than 6 hours late. This message does not tell the time of the uninstall, so the server can take it for a new one.
+
+A merchant who still uses Primrow opens the app, and this stops the deletion. You can also [stop it yourself](#delete-the-store-of-a-merchant-who-left). [A message](#see-which-store-has-a-problem) tells you about each such store.
+
+**Is the store already deleted?** Its data is only in a copy from before the deletion. `scripts/server.sh restore` brings back this copy, but for all stores: each other store also loses its rules, people and reports since then. If the merchant accepts a new start, they open the app, and the server imports the catalog again.
+
+### Delete the store of a merchant who left
+
+Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
+
+```sh
+docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
+```
+
+The answer `UPDATE 0` means that nothing changed. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+
+**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above.
+
+```sh
+docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = 'ID-OF-THE-STORE'"
+```
+
+Try the way back one time before you need it.
 
 ## Update
 
@@ -145,7 +178,10 @@ The disk needs space for the database three more times: one for the copy, one fo
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:
   - `scripts/server.sh back` brings back the old version and its data from before the update. It saves the present data first.
   - `scripts/server.sh keep` keeps the present version and the present data.
-- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then go back to the copy that the update made. The changes since the update get lost. `git reflog` shows the IDs, and the name of a copy has its time.
+- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then immediately [go back to the copy](#6-save-your-data) that the bad update made. Look at a shop only after that, because the old version first uses the present data. The changes since the bad update get lost.
+  - `git reflog --date=iso` shows the ID and the time of each update, the newest first. The line below the bad update has the ID of the old version.
+  - The correct copy is the first one after the time of the bad update, because the script builds the new version before it saves the data. The newest copy is not correct, because each `update` makes one.
+  - The server keeps only 14 copies, so do not wait for weeks.
 - **Is the disk almost full?** `docker image prune` removes the images of old versions.
 
 ## Watch it
@@ -178,9 +214,17 @@ A store has a problem in these cases:
 - Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
 - Shopify did not answer a full comparison for 30 minutes.
 - The store reached [its maximum number of events](#limit-the-events-of-a-store) today or yesterday, so its reports are not complete. The search operates.
+- The server did not delete a store with `app removed` one day after its time. Search the ID of the store in the log, which has the reason each hour. Shopify gives 30 days after the uninstall.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
-These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store whose merchant removed the app. The merchant sees the missing channel in the app.
+After a long stop of Shopify, a large collection can have late changes for some hours, although nothing is wrong.
+
+These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store that waits for its deletion after its merchant removed the app. The merchant sees the missing channel in the app.
+
+**When a store lost its app,** use this command together with the log:
+
+- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
+- `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
 
@@ -188,7 +232,7 @@ These stores are good: a new store whose first import runs, a store without the 
 */5 * * * * ~/primrow/scripts/server.sh watch
 ```
 
-It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
+It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. It also writes one text when a store gets `app removed`, with the time of the deletion. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
 
 **Is an index damaged?** Start the search engine again with `docker compose restart opensearch`. If the index stays damaged, delete it with the ID of the store. The server then makes a new one from the database:
 
@@ -221,6 +265,53 @@ MAX_EVENTS_PER_DAY=500000
 1000 is the smallest possible number. The number is for each store, so calculate the space for all your stores together.
 
 One address can use only a part of the number. For this, the server must know the addresses, so [tell it about your proxy](#tell-the-server-about-your-proxy). Without `TRUSTED_PROXIES`, one person can use the full number of a store. The searches of the store continue, but its reports miss the other events of that day.
+
+## When a shop has a fault
+
+First make the shop good again, then look for the cause. Wrong prices are wrong products too.
+
+| What shoppers see                                   | What to do                                                                                            | Who          |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------ |
+| Wrong products after a change of the rules          | [Bring the last good version back](app.md#history)                                                    | The merchant |
+| Wrong products in only one shop                     | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
+| Wrong products, or a very slow search, in all shops | [Stop the server](#stop-primrow-for-all-shops)                                                        | You          |
+| The products of Shopify                             | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
+
+You cannot change the theme of a merchant, so agree with each merchant before the start who does it, and how you reach this person.
+
+**Tell the merchant** four things: what shoppers saw and from when to when, what they see now, what the merchant must do, and when you write again. Write again at that time, also when you have no news. Do not send the log or the table of `stores`, because they can contain other shops.
+
+**After the correction of one shop,** let the merchant turn Primrow on again, and look at the search page and at one collection page together.
+
+### Stop Primrow for all shops
+
+**Does a shop use its own storefront, without the blocks of a theme?** It gets no products from Primrow after the stop. Tell its developer first.
+
+```sh
+docker compose stop server
+```
+
+- Each theme with the blocks then shows the products of Shopify, without the filters and the search suggestions of Primrow. The merchants change nothing.
+- The app does not open. An order that Primrow wrote to a theme stays, and nobody can change it in the app.
+- The server stays stopped, also after a restart of the computer. The commands `update` and `restore` of `scripts/server.sh` start it again.
+
+Correct the fault, then start the server. The command depends on the correction:
+
+| What you changed or want                                | How to start                                                                                                                                                                                                                     |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing                                                 | `docker compose start server`. It uses the old settings and the old version, also when you changed `.env`                                                                                                                        |
+| The settings in `.env`                                  | `docker compose up --detach --wait`                                                                                                                                                                                              |
+| You want a newer version, which has the correction      | `scripts/server.sh update`                                                                                                                                                                                                       |
+| You want the version before the last update             | `scripts/server.sh update <ID>`, and then immediately `scripts/server.sh restore <file>` with the copy that the bad update made. The changes since that update get lost. [Update](#update) tells how to find the ID and the copy |
+| You want [an older copy](#6-save-your-data) of the data | `scripts/server.sh restore <file>`                                                                                                                                                                                               |
+
+`update` and `restore` start the server themselves. When there is no newer version, `update` without an ID builds the bad version again.
+
+**All shops show Primrow again as soon as the server answers.** Look at one shop immediately. If the products are still wrong, stop the server again.
+
+The server then compares the catalog with Shopify, and gets the changes from the time of the stop. A large catalog needs more time. After a stop of some hours, a product that a merchant deleted can stay in the search until the import of the next day.
+
+Then [tell each merchant](#when-a-shop-has-a-fault) what occurred.
 
 ## What this guide does not give you
 
