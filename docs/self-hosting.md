@@ -256,7 +256,7 @@ A number that is too low makes all shoppers one client with a small limit. The s
 
 All people can see the public key of a storefront, so they can also send false events. The server thus keeps 200,000 events at most for each store and day in UTC. A shop with 50,000 visits each day needs approximately 50,000 events.
 
-The server keeps an event for 90 days. In our measurement, a usual event needs approximately 280 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. A store that reaches the maximum on each day thus needs approximately 5 GB of the disk for usual events, and 50 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 13 GB more for usual events, and 150 GB more for the longest ones.
+The server keeps an event for 90 days. In our measurement, a usual event needs approximately 280 bytes with its indexes, and one with the longest possible text 2.8 KB with its line in the reports. A store that reaches the maximum on each day thus needs approximately 5 GB of the disk for usual events, and 50 GB for the longest ones. [The 14 copies](#6-save-your-data) on the same disk need approximately 13 GB more for usual events, and 250 GB more for the longest ones when all are different.
 
 When a store has more real events, write a higher number into `.env`, and start Primrow again as in step 3:
 
