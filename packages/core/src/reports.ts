@@ -299,15 +299,19 @@ function createCleaning(pool: Pool, maxLines: number, log: (message: string) => 
     for (let next = work[0]; next; next = work[0]) {
       const { storeId, month } = next;
       let found: OldTexts[] = [];
+      let isGood = false;
       try {
         if (!(await move(next, until))) return;
         if (!month) found = await findFullMonths(storeId);
+        isGood = true;
       } catch (error) {
         const { code, name } = error as Error & { code?: string };
         const place = month ? `the month ${month.slice(0, 7)} of store` : "store";
         log(`The server did not remove the old texts of ${place} ${storeId}: ${code ?? name}`);
       }
       work.splice(0, 1, ...found);
+      // This also fails when the database does not answer. The next run then continues with the others.
+      if (!isGood) await pool.query("select 1");
       if (performance.now() > until) return;
     }
   };
