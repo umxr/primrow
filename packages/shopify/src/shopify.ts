@@ -460,6 +460,15 @@ export function createShopify({
              where shop = $1 and client_id = $2 and ${IS_UNCONFIRMED}`,
             [shop, installation.clientId],
           );
+          // A refusal of a different opening possibly removed the row while this one waited.
+          await client.query(
+            `insert into shopify_installation
+               (shop, client_id, scopes, scopes_at, confirmed_at, opened_at)
+             select domain, $2, '{}', '-infinity', '-infinity', $3
+             from shopify_shop where domain = $1
+             on conflict do nothing`,
+            [shop, installation.clientId, openedAt],
+          );
         }
         // An error from here would take these changes back.
         return { error };
