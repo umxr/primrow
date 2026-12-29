@@ -77,7 +77,8 @@ function start({ analytics, browser, settings }) {
     const visit = await readVisit();
     if (!visit) return;
     const { currencyCode, subtotalPrice, lineItems } = data.checkout;
-    const currency = currencyCode ?? subtotalPrice?.currencyCode;
+    // The code for no currency. The server refuses an order without a code.
+    const currency = currencyCode ?? subtotalPrice?.currencyCode ?? "XXX";
     const lines = lineItems.map(({ variant, quantity, finalLinePrice }) => ({
       ...{ product: productOf(variant), quantity },
       // An old checkout has no price for the line.

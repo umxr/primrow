@@ -2,6 +2,7 @@
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
+import { avoidMidnight } from "./midnight.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
 import { createPrimrowServer, type PrimrowServer } from "./primrow-server.ts";
 import { installShop, type Shop } from "./shop.ts";
@@ -256,6 +257,45 @@ it("does not call it empty when the shoppers only opened suggestions", async () 
   await open(await newShop([{ daysAgo: 1, text: "lin", numbers: [0, 0, 0, 7, 0, 0, 0] }]));
   await waitForFacts({ Searches: "0", "Click rate": "–" });
   expect(await page.getByText("There are no searches").count()).toBe(0);
+});
+
+it("tells which days are not complete", { timeout: 120_000 }, async () => {
+  await avoidMidnight(60_000);
+  const shop = await newShop([
+    ...TOTALS,
+    { daysAgo: 0, text: "hat", numbers: [1, 0, 0, 0, 0, 0, 0] },
+  ]);
+  await open(shop);
+  await waitForFacts({ Searches: "1,261" });
+  const note = page.getByText("did not count all");
+  expect(await note.count()).toBe(0);
+
+  const refuse = (daysAgo: number, isFull = true) =>
+    database.run(
+      `insert into event_day select store_id, (now() at time zone 'UTC')::date - ${daysAgo}, 9, ${isFull}
+       from shopify_shop where domain = '${shop.domain}'`,
+    );
+  await refuse(1);
+  await refuse(2, false);
+  await refuse(40);
+  await page.getByLabel("Time").selectOption({ label: "Last 7 days" });
+  await note.waitFor();
+  expect(await note.innerText()).toContain(utcDay(1));
+  expect(await note.innerText()).not.toContain(utcDay(2));
+  await page.getByText("Each day as a table").click();
+  const days = await rows("Searches of each day");
+  expect(days.slice(0, 3).map(([day]) => day)).toEqual([
+    utcDay(0),
+    `${utcDay(1)} (not complete)`,
+    utcDay(2),
+  ]);
+  await page.locator("[data-day]").nth(5).hover();
+  await page.getByText(/1,200 searches, 0 without results, not complete$/).waitFor();
+
+  for (const daysAgo of [0, 3, 4]) await refuse(daysAgo);
+  await page.getByLabel("Time").selectOption({ label: "Last 90 days" });
+  await vi.waitFor(async () => expect(await note.innerText()).toContain("5 days"), WAIT);
+  expect(await note.innerText()).toContain(utcDay(0));
 });
 
 it("tells the reason when there are no numbers, and shows an error", async () => {

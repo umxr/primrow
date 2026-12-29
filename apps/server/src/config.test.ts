@@ -36,6 +36,15 @@ describe("loadConfig", () => {
     expect(() => read("yes")).toThrow("TRUSTED_PROXIES");
   });
 
+  it("limits the events of a day also without a setting, and never below a few requests", () => {
+    const read = (MAX_EVENTS_PER_DAY?: string) =>
+      loadConfig({ ...valid, MAX_EVENTS_PER_DAY }).MAX_EVENTS_PER_DAY;
+    expect([read(), read(""), read("5000")]).toEqual([200_000, 200_000, 5000]);
+    for (const wrong of ["0", "999", "many", "1.5"]) {
+      expect(() => read(wrong)).toThrow("MAX_EVENTS_PER_DAY");
+    }
+  });
+
   describe("the sign-in without a platform", () => {
     const settings = {
       PUBLIC_URL: "https://search.example.com/",

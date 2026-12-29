@@ -35,6 +35,7 @@ export interface AppDependencies {
     | "webhooks"
     | "webhooksToPrivate"
     | "trustedProxies"
+    | "maxEventsPerDay"
   >;
   /** For people who come without a platform. */
   signIn?: Pick<SignInDependencies, "signIn" | "sendEmail" | "google" | "publicUrl"> | undefined;

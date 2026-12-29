@@ -2033,7 +2033,7 @@ export interface paths {
         };
         /**
          * Read what the shoppers search, and what each search brings
-         * @description The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for 25 months. An order goes to the last click on the same product in the same visit, and to the day of its search. `texts` does not have the texts that can contain personal data, but `total` and `days` count them.
+         * @description The numbers have only the shoppers who permit the analytics. The server counts new events every 10 minutes and keeps the totals for 25 months. An order goes to the last click on the same product in the same visit, and to the day of its search. `texts` does not have the texts that can contain personal data, but `total` and `days` count them. For days that are more than 90 days old, the numbers of a text can be too small, because the server then removes texts with few uses, and a text with very many lines.
          */
         get: {
             parameters: {
@@ -3488,7 +3488,10 @@ export interface components {
                 /** @enum {string} */
                 type: "cart";
             } | {
-                /** @example GBP */
+                /**
+                 * @description The code of ISO 4217. Primrow keeps an order in a currency that it does not know as "XXX"
+                 * @example GBP
+                 */
                 currency: string;
                 /**
                  * Format: uuid
@@ -3785,6 +3788,8 @@ export interface components {
                  * @example 2027-01-31
                  */
                 day: string;
+                /** @description The store had its maximum number of events on this day, so the numbers are too small */
+                incomplete: boolean;
                 /** @description The searches whose product the shopper ordered */
                 ordered: number;
                 /** @description The searches whose products have only some of the words */
