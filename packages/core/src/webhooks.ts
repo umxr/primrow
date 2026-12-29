@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { type StoreId, UnknownStoreError } from "./model.ts";
+import { NOBODY_LEFT, type StoreId, UnknownStoreError } from "./model.ts";
 import { inTransaction } from "./transaction.ts";
 import type { Vault } from "./vault.ts";
 
@@ -79,7 +79,8 @@ export const queueMessages = (
     [storeId, JSON.stringify(event)],
   );
 
-export function createWebhooks(pool: Pool, vault: Vault): Webhooks {
+/** With `hasLeft`, the messages of a store wait while it is true. */
+export function createWebhooks(pool: Pool, vault: Vault, hasLeft = NOBODY_LEFT): Webhooks {
   return {
     create: (storeId, url) =>
       inTransaction(pool, async (client) => {
@@ -139,6 +140,7 @@ export function createWebhooks(pool: Pool, vault: Vault): Webhooks {
            select id from webhook
            where next_attempt_at <= clock_timestamp()
              and exists (select from webhook_message where webhook_id = webhook.id)
+             and not ${hasLeft("webhook.store_id")}
            order by next_attempt_at limit $1
            for update skip locked
          ), taken as (

@@ -25,12 +25,16 @@ export const lockShop = (client: PoolClient, shop: string) =>
 export const IS_UNCONFIRMED = "(tokens is null and confirmed_at = '-infinity')";
 
 /**
- * SQL: this app does not keep the store. It has a saved uninstall and no opening after it, or Shopify
- * never confirmed it. Tokens can be newer than `removed_at` when an old version of the server, which
- * does not know it, used the database. It is never null.
+ * SQL: this app has a saved uninstall, and Shopify gave no tokens after it. Tokens can be newer than
+ * `removed_at` when an old version of the server, which does not know it, used the database.
  */
-export const IS_REMOVED = `(${IS_UNCONFIRMED} or tokens is null and opened_at is null
-  and coalesce(removed_at >= confirmed_at, false))`;
+const IS_UNINSTALLED = "(tokens is null and coalesce(removed_at >= confirmed_at, false))";
+
+/**
+ * SQL: this app does not keep the store. After an uninstall, an opening without an answer of Shopify
+ * keeps it, because the merchant possibly came back. It is never null.
+ */
+export const IS_REMOVED = `(${IS_UNCONFIRMED} or ${IS_UNINSTALLED} and opened_at is null)`;
 
 /** SQL for all apps of a shop: the days from the last uninstall to the deletion. */
 const DAYS = `case when bool_or(${IS_UNCONFIRMED})
@@ -41,11 +45,12 @@ export const DELETION_AT = `case when bool_and(${IS_REMOVED})
   then max(removed_at) filter (where not ${IS_UNCONFIRMED}) + ${DAYS} * interval '1 day' end`;
 
 /**
- * SQL that is true from the last uninstall to the deletion of the store. The access of the people and of
- * the secret keys ends for this time. False for a store that is not from Shopify.
+ * SQL that is true from the last uninstall until Shopify gives new tokens to an app. The access of the
+ * people and of the secret keys ends for this time. An opening alone does not end it, and neither does
+ * `opened_at` after a restore. False for a store that is not from Shopify.
  */
 export const hasLeft: StoreCondition = (storeId) => `coalesce((
-  select bool_and(${IS_REMOVED})
+  select bool_and(${IS_UNCONFIRMED} or ${IS_UNINSTALLED})
   from shopify_shop join shopify_installation on shop = domain
   where shopify_shop.store_id = ${storeId}
 ), false)`;
