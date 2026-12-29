@@ -205,6 +205,37 @@ All shoppers of a storefront use the same public key. Only their addresses tell 
 
 A number that is too low makes all shoppers one client with a small limit. The server keeps an address only in memory, while it counts the searches of the last 2 seconds and the [events](reports.md#tell-primrow-what-the-shoppers-do) of the last minute. The next request of the same type removes the older addresses. The server does not write them to its log.
 
+## When a shop has a fault
+
+First make the shop good again, then look for the cause. Select the first case that is true:
+
+| What shoppers see                                | What to do                                                                                            | Who          |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ------------ |
+| Wrong products after a change of the rules       | [Bring the last good version back](app.md#history)                                                    | The merchant |
+| Wrong products in one shop                       | [Turn Primrow off in the theme](app.md#turn-primrow-off-in-your-theme)                                | The merchant |
+| Wrong products in all shops, or a very slow shop | Stop the server                                                                                       | You          |
+| The products of Shopify                          | The shop can sell. Look at `scripts/server.sh stores`, and at `docker compose logs --since 1h server` | You          |
+
+You cannot change the theme of a merchant, so agree with each merchant before the start who does it, and how you reach this person.
+
+**To stop Primrow for all shops:**
+
+```sh
+docker compose stop server
+```
+
+Each theme with the blocks then shows the products of Shopify. The merchants change nothing. Your own storefront needs its own plan. The app does not open, and an order that Primrow wrote to Shopify stays. Correct the fault, or [go back to the version before the last update](#update). Then start the server:
+
+```sh
+docker compose start server
+```
+
+The server then compares the catalog with Shopify, and gets the changes that it did not receive.
+
+**Tell the merchant** four things: what shoppers saw and from when to when, what they see now, what the merchant must do, and when you write again. Write again at that time, also when you have no news. Do not send the log or the table of `stores`, because they can contain other shops.
+
+**After the correction,** look at the search page and at one collection page of the shop. Then let the merchant turn Primrow on again.
+
 ## What this guide does not give you
 
 One server is one point of failure. When it stops, a theme shows the products of Shopify, and your own storefront needs its own plan. We did not test Primrow with more than one search engine or with Kubernetes.

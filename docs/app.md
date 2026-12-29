@@ -184,6 +184,7 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 
 ## If something is wrong
 
+- **Shoppers see wrong products.** Is a rule the cause? [Bring the last good version back](#history). If not, [turn Primrow off in your theme](#turn-primrow-off-in-your-theme), and tell the person who operates the server.
 - **Shoppers do not see your change.** Click **Publish**. If only a collection page is wrong, read [The usual collection pages of your theme](#the-usual-collection-pages-of-your-theme).
 - **A product is not in the list.** Look at **Hidden products** and **Pinned, but not in this list**, below the products. In Shopify, the product must be active, in the Online Store, and in the market.
 - **"A different person changed the rules at the same time."** Your last change is not saved. Look at the new list, then make the change again.
@@ -192,3 +193,20 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 - **"The database of Primrow does not operate."** You cannot save your work. Shoppers can search for one hour at most, so tell the person who operates the server immediately.
 - **"The server does not answer."** Your theme then shows the products of Shopify. Load the page again after some minutes. If the message stays, tell the person who operates the server.
 - **"Your last changes can be lost."** The app does not know if it saved them. Look for your last changes on the page, and make them again if they are not there.
+
+## Turn Primrow off in your theme
+
+Do this when shoppers see wrong products, and before you uninstall the app. It takes some minutes. Your rules stay in Primrow.
+
+1. In the Shopify admin, open **Online Store** > **Themes**, and click **Edit theme**.
+2. Select the search page in the list at the top. In the theme Dawn, its name is **Search**.
+3. Show the product list of the theme again: point to it on the left side, and click the eye. In Dawn, its name is **Search results**.
+4. Hide Primrow: point to **Apps**, and click its eye. If a different app is also in **Apps**, open the section and hide only **Products and filters**.
+5. Look at the page. You must see one list of products. Click **Save**.
+6. Do steps 2 to 5 for the collection pages. In Dawn, the name of the product list is **Product grid**. If your theme has more than one template for collections, do it for each one that has Primrow.
+7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If your theme has its own suggestions, turn them on. Click **Save**.
+8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. Click **Give the old order back** for each of these collections.
+
+**Do not only uninstall the app.** You hid the product list of the theme when you added Primrow. Without step 3, shoppers then see a page without products.
+
+To turn Primrow on again, show **Apps** and the suggestions, hide the product list of the theme, and save.
