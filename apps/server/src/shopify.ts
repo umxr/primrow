@@ -11,10 +11,13 @@ import {
 } from "@primrow/shopify";
 import type { Context } from "hono";
 import type { PersonLogin } from "./api.ts";
-import { limitBody } from "./body-limit.ts";
+import { holdBody, limitBody } from "./body-limit.ts";
+import { createBodyMemory } from "./body-memory.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
+/** All webhooks together. The signature is of the full body, so the server must read it first. */
+const MAX_WEBHOOKS_BYTES = 40 * MAX_WEBHOOK_BYTES;
 
 const Session = z
   .object({
@@ -167,8 +170,13 @@ export function addShopifyRoutes(
     }
   });
 
+  const webhooks = createBodyMemory({ total: MAX_WEBHOOKS_BYTES, perOwner: MAX_WEBHOOKS_BYTES });
+  // Shopify sends a refused webhook again.
+  app.use("/shopify/webhooks", limitBody(MAX_WEBHOOK_BYTES), (c, next) =>
+    holdBody(c, webhooks, Number(c.req.header("content-length") ?? 0), next),
+  );
   // Not in the API description, because only Shopify can sign a request to this route.
-  app.post("/shopify/webhooks", limitBody(MAX_WEBHOOK_BYTES), async (c) => {
+  app.post("/shopify/webhooks", async (c) => {
     try {
       const body = new Uint8Array(await c.req.arrayBuffer());
       const { topic, shopId } = await shopify.receiveWebhook(c.req.raw.headers, body);

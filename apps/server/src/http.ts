@@ -9,9 +9,12 @@ export const failure = (description: string) => ({ description, content: content
 export const bearerTokenOf = (c: Context) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 
+/** A small body can have thousands of faults, and the answer is then much larger than the body. */
+const MAX_FAULTS = 100;
 /** The messages of zod name the field and the rule, and do not repeat the input. */
 export const problemsOf = ({ issues }: Pick<z.ZodError, "issues">) =>
   issues
+    .slice(0, MAX_FAULTS)
     .map(({ path, message }) =>
       // A rule about the full body has no field.
       path.length ? `${path.join(".")}: ${message}` : message,

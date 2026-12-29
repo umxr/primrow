@@ -49,6 +49,7 @@ import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { limitBody } from "./body-limit.ts";
+import { createBodyMemory } from "./body-memory.ts";
 import { CheckError, createCheckedCache, keep } from "./checked-cache.ts";
 import { clientOf } from "./client-address.ts";
 import { countLines, EVENTS_DESCRIPTION, NewEvents } from "./events.ts";
@@ -102,11 +103,15 @@ const RETRY_AFTER_S = 5;
 const RETRY_TURN_AFTER_S = 1;
 const LOG_AGAIN_MS = 10_000;
 const MAX_SMALL_REQUEST_BYTES = 10_000;
+const isLarge = (bytes: number) => bytes > MAX_SMALL_REQUEST_BYTES;
+const LARGE_REQUESTS = "large requests";
 const MAX_EVENTS_REQUEST_BYTES = 50_000;
 const MAX_FILTERS_REQUEST_BYTES = 200_000;
 const MAX_RULES_REQUEST_BYTES = 1_000_000;
 /** The check of so many rules can need half a second, so a store has one such request at a time. */
 const MAX_LARGE_WAIT_MS = 5000;
+/** The large bodies in memory. One store can have only a part, so the others can always save. */
+const MAX_LARGE_BYTES = { total: 60_000_000, perOwner: 20_000_000 };
 /** Enough for all rules of one list. The server activates them again for each request. */
 const MAX_PREVIEW_REQUEST_BYTES = 200_000;
 /** Only some merchants examine their draft at the same time. */
@@ -752,6 +757,8 @@ export function addApi(
   const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   /** A small request does not wait for the large ones. */
   const smallTurns = createTurns({ total: 8, perStore: 4, perClient: 4 }, MAX_LARGE_WAIT_MS);
+  const merchantBodies = createBodyMemory(MAX_LARGE_BYTES);
+  const shopperBodies = createBodyMemory(MAX_LARGE_BYTES);
   const limitRequests = createRateLimiter(RATE);
   /** The events must not use the requests that the searches need. */
   const limitEventRequests = createRateLimiter(RATE);
@@ -831,27 +838,38 @@ export function addApi(
         return c.json({ error: `A ${caller.type} key cannot use this endpoint` }, 403);
       }
       if (caller.role && !hasRole(caller.role, least)) return refuseRole(c, least);
-      // A client can hold the body until an owner deletes the key or changes the role, or until the
-      // person signs out. Thus the last check comes after the full body.
-      const hasBody = ["POST", "PUT"].includes(c.req.method);
-      // The handler tells the client about a broken body.
-      if (hasBody) await c.req.arrayBuffer().catch(() => {});
-      // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
-      const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
-      try {
-        if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
-          return c.json({ error: "The key is not valid" }, 401);
-        }
-        if (caller.role && hasBody) {
-          const now = await findCaller(c, token, types);
-          if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
-          if (!hasRole(now.role, least)) return refuseRole(c, least);
-        }
-      } catch (error) {
-        return databaseFailed(c, error);
+      // Shoppers have their own memory, so they cannot stop the work of a merchant.
+      const bodies = caller.type === "public" ? shopperBodies : merchantBodies;
+      const bytes = Number(c.req.header("content-length") ?? 0);
+      const end = isLarge(bytes) ? bodies.hold(caller.storeId, bytes) : undefined;
+      if (typeof end === "string") {
+        return refuseTurn(c, new NoTurnError(end === "perOwner"), LARGE_REQUESTS);
       }
-      c.set("caller", { ...caller, shopper });
-      return next();
+      try {
+        // A client can hold the body until an owner deletes the key or changes the role, or until the
+        // person signs out. Thus the last check comes after the full body.
+        const hasBody = ["POST", "PUT"].includes(c.req.method);
+        // The handler tells the client about a broken body.
+        if (hasBody) await c.req.arrayBuffer().catch(() => {});
+        // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
+        const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
+        try {
+          if (caller.type === "secret" && isPrivate && !(await keys.findOwner(token))) {
+            return c.json({ error: "The key is not valid" }, 401);
+          }
+          if (caller.role && hasBody) {
+            const now = await findCaller(c, token, types);
+            if (!now?.role) return c.json({ error: "The key is not valid" }, 401);
+            if (!hasRole(now.role, least)) return refuseRole(c, least);
+          }
+        } catch (error) {
+          return databaseFailed(c, error);
+        }
+        c.set("caller", { ...caller, shopper });
+        return await next();
+      } finally {
+        end?.();
+      }
     });
 
   app.openAPIRegistry.registerComponent("securitySchemes", "publicKey", {
@@ -1108,11 +1126,10 @@ export function addApi(
         return await line.take({ storeId, client }, next);
       } catch (error) {
         if (error instanceof NoTurnError)
-          return refuseTurn(c, error, line === largeTurns ? "large requests" : "requests");
+          return refuseTurn(c, error, line === largeTurns ? LARGE_REQUESTS : "requests");
         throw error;
       }
     });
-  const isLarge = (bytes: number) => bytes > MAX_SMALL_REQUEST_BYTES;
   /** The full content is in memory until the end, so many small requests also need a line. */
   const takeTurnBySize = takeTurn((bytes) => (isLarge(bytes) ? largeTurns : smallTurns));
 
