@@ -168,10 +168,13 @@ type Tokens = Pick<Grant, "accessToken" | "refreshToken">;
 const NO_ANSWER_ABOUT_ACCESS = [402, 403, 404, 423];
 
 /**
- * Shopify sends shop/redact 48 hours after the uninstall. One more hour keeps the store of a
- * merchant who came back immediately, also when Shopify is late.
+ * The message shop/redact does not tell the time of the uninstall. Shopify sends it 48 hours after
+ * that, and tries again for 4 hours. We do not know if a later try has a new time, so 2 more hours are
+ * the margin. With a smaller number, a late message deletes the store of a merchant who came back
+ * immediately. With a larger one, more stores wait for the operator: when app/uninstalled gets lost,
+ * the server does not see that a merchant left in the first 6 hours after an opening.
  */
-const UNINSTALL_BEFORE_REDACT_MS = 49 * 3_600_000;
+const UNINSTALL_BEFORE_REDACT_MS = 54 * 3_600_000;
 
 /** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
 const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];

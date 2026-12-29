@@ -2,7 +2,7 @@ import type { StoreId, StoreProblem } from "@primrow/core";
 import type { Pool } from "pg";
 import { MAX_ATTEMPTS_AFTER_UNKNOWN_ERROR } from "./import.ts";
 import type { ImportFailure } from "./plan.ts";
-import { IS_REMOVED } from "./removal.ts";
+import { DELETION_AT, IS_REMOVED } from "./removal.ts";
 
 /** What the operator of the server must know about one shop. */
 export interface ShopState {
@@ -15,6 +15,8 @@ export interface ShopState {
   oldestChange: number | null;
   /** The seconds since Shopify answered a comparison. Null before the end of the first import. */
   lastComparison: number | null;
+  /** When the server deletes the store, if no merchant opens an app before that. */
+  deletionAt?: Date;
   /** Only the first cause, because it also causes the others. */
   problem?: StoreProblem;
 }
@@ -35,6 +37,8 @@ const COMPARISON_LIMIT = 30 * MINUTE;
  * a third one waits while they save their files. An active import changes its time with each batch.
  */
 const IMPORT_LIMIT = HOUR;
+/** The server tries it each hour. Shopify gives 30 days, so the operator then has 3 weeks. */
+const DELETION_LIMIT = 24 * HOUR;
 
 const LOOK_AT_LOG = "Search the ID of the store in the log of the server.";
 const ASK_MERCHANT = "Ask the merchant to open the app in the Shopify admin.";
@@ -66,6 +70,8 @@ interface Row {
   domain: string;
   hasAccess: boolean;
   isRemoved: boolean;
+  deletionAt: Date | null;
+  deletionDelay: number | null;
   step: string;
   reason: ImportFailure | null;
   attempts: number;
@@ -84,15 +90,17 @@ interface Row {
  * that the server stopped to try counts until the next import.
  */
 const READ_STATES = `
-  select store_id as "storeId", domain, "hasAccess", "isRemoved", state->>'step' as step,
+  select store_id as "storeId", domain, "hasAccess", "isRemoved", "deletionAt", state->>'step' as step,
     state->>'reason' as reason, attempts, "oldestProduct", "oldestCollection",
     extract(epoch from now() - least(next_attempt_at, next_import_at))::float as "importDelay",
+    extract(epoch from now() - "deletionAt")::float as "deletionDelay",
     extract(epoch from now() - compared_at)::float as "lastComparison"
   from shopify_shop
   join shopify_import import on import.shop = domain
   cross join lateral (
     select coalesce(bool_or(tokens is not null), false) as "hasAccess",
-      coalesce(bool_and(${IS_REMOVED}), true) as "isRemoved"
+      coalesce(bool_and(${IS_REMOVED}), true) as "isRemoved",
+      ${DELETION_AT} as "deletionAt"
     from shopify_installation where shop = domain
   ) installation
   cross join lateral (
@@ -111,7 +119,16 @@ const minutes = (seconds: number) => `${Math.floor(seconds / MINUTE)} minutes`;
 
 function findProblem(row: Row): StoreProblem | undefined {
   const { step, reason, attempts, importDelay, lastComparison, oldestProduct } = row;
-  if (row.isRemoved) return undefined;
+  if (row.isRemoved) {
+    const delay = row.deletionDelay ?? 0;
+    if (delay <= DELETION_LIMIT) return undefined;
+    return {
+      code: "deletion_late",
+      text: `The data of the store is not deleted. The deletion is ${Math.floor(delay / HOUR)} hours late, and Shopify gives 30 days after the uninstall.`,
+      firstStep: LOOK_AT_LOG,
+      isDelay: true,
+    };
+  }
   if (!row.hasAccess) {
     const [text, firstStep] = FAILURES.no_access;
     return { code: "no_access", text, firstStep };
@@ -179,6 +196,7 @@ export async function readShopStates(pool: Pool): Promise<Map<StoreId, ShopState
         ...(row.reason && { reason: row.reason }),
         oldestChange: ages.length > 0 ? Math.max(...ages) : null,
         lastComparison: row.lastComparison,
+        ...(row.deletionAt && { deletionAt: row.deletionAt }),
         ...(problem && { problem }),
       };
       return [row.storeId, state];

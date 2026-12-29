@@ -107,14 +107,12 @@ export async function readStoreStates(
     const delay = delays.get(id) ?? null;
     const isImporting = shop?.import === "running";
     const isBuilding = indexes?.isBuilding ?? false;
-    // The server deletes the data 7 days after the uninstall. Until then, nobody uses it.
-    const isRemoved = shop?.import === "app removed";
-    const problems = isRemoved
-      ? []
-      : [
-          shop?.problem,
-          findIndexProblem(index, { delay: delay ?? 0, isBuilding, isImporting }),
-        ].filter((problem) => problem !== undefined);
+    // Nobody searches in a store that waits for its deletion.
+    const indexProblem =
+      shop?.import === "app removed"
+        ? undefined
+        : findIndexProblem(index, { delay: delay ?? 0, isBuilding, isImporting });
+    const problems = [shop?.problem, indexProblem].filter((problem) => problem !== undefined);
     const ages = [delay, shop?.oldestChange ?? null].filter((age) => age !== null);
     return {
       id,

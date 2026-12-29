@@ -125,13 +125,22 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
-**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it deletes no store because of an uninstall from before you went back, also when the message of Shopify comes later. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. When the server finds that such a store has no access, this command shows it as a problem with `no access`, with its ID and its shop:
+**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it does not count an uninstall that is in the copy, and each store stays. `scripts/server.sh back` has the same effect. The server also does not delete the store of a merchant who left before it had this function. When the server finds that such a store has no access, this command shows it as a problem with `no access`, with its ID and its shop:
 
 ```sh
 scripts/server.sh stores
 ```
 
 Ask each of these merchants. A merchant who still uses Primrow opens the app again. The data of a merchant who left stays until you delete the store. Shopify gives 30 days from the uninstall, so do not wait too long.
+
+**In the first days after that, ask the merchant of each store that gets `app removed`** if they still use Primrow. The server then plans to delete the store after 7 days, and it can be wrong in two cases:
+
+- **The copy does not know an app.** The merchant changed to a second app of yours after the copy, and then removed the first one. The server knows only the first app, so it thinks that the merchant left. This can also occur later, until the merchant opens the second app one time.
+- **A message comes late.** The merchant removed the app and came back before you went back to the copy. Shopify then sends `shop/redact` more than 6 hours late. This message does not tell the time of the uninstall, so the server can take it for a new one.
+
+A merchant who still uses Primrow opens the app, and this stops the deletion. You can also [stop it yourself](#delete-the-store-of-a-merchant-who-left). [A message](#see-which-store-has-a-problem) tells you about each such store.
+
+**Is the store already deleted?** Its data is only in a copy from before the deletion. `scripts/server.sh restore` brings back this copy, but for all stores: each other store also loses its rules, people and reports since then. If the merchant accepts a new start, they open the app, and the server imports the catalog again.
 
 ### Delete the store of a merchant who left
 
@@ -201,15 +210,16 @@ A store has a problem in these cases:
 - Shopify does not accept the access of the app now, but sent no message about an uninstall.
 - Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
 - Shopify did not answer a full comparison for 30 minutes.
+- The server did not delete a store with `app removed` one day after its time. Search the ID of the store in the log, which has the reason each hour. Shopify gives 30 days after the uninstall.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 
 After a long stop of Shopify, a large collection can have late changes for some hours, although nothing is wrong.
 
-These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store whose merchant removed the app. The merchant sees the missing channel in the app.
+These stores are good: a new store whose first import runs, a store without the Online Store channel, and a store that waits for its deletion after its merchant removed the app. The merchant sees the missing channel in the app.
 
 **When a store lost its app,** use this command together with the log:
 
-- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). You need to do nothing. This command does not show the time of the deletion, but the log has it at once and then each hour, with the ID of the store. The log also tells when the store is deleted.
+- `app removed`: the server deletes the store [7 days after the uninstall](shopify.md#when-a-store-leaves). In the first days after you [went back to older data](#6-save-your-data), ask the merchant if they still use Primrow, because the server can be wrong. At all other times, you need to do nothing. This command does not show the time of the deletion, but the message below and the log have it, with the ID of the store. The log also tells when the store is deleted.
 - `no access`: the server does not delete this store by itself, because it does not know if the merchant left. This is also the state of a merchant who left before you [went back to older data](#6-save-your-data). The log names the store each hour. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left). Its state is then `app removed`.
 
 **To get a message about each new problem,** open the list of cron with `crontab -e`, and add this line with the folder of your clone:
@@ -218,7 +228,7 @@ These stores are good: a new store whose first import runs, a store without the 
 */5 * * * * ~/primrow/scripts/server.sh watch
 ```
 
-It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
+It writes a text only when a store has the same problem for 5 minutes or different ones for 15 minutes, when a store is good again for 10 minutes, or when the check itself fails. It also writes one text when a store gets `app removed`, with the time of the deletion. While an import runs, nobody can see if a failed import, late changes or a late comparison is corrected, so such a problem before the import and after it counts as one. After a stop of the server, late work gets 15 minutes more. Cron sends the text to you by email, if your server can send email. The text has the IDs of the stores, but no names. The table of `stores` has the domains of the shops, so do not send it to other people.
 
 **Is an index damaged?** Start the search engine again with `docker compose restart opensearch`. If the index stays damaged, delete it with the ID of the store. The server then makes a new one from the database:
 

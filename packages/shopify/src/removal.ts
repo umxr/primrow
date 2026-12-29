@@ -22,10 +22,14 @@ export const lockShop = (client: PoolClient, shop: string) =>
 export const IS_REMOVED = `(tokens is null and opened_at is null
   and coalesce(removed_at >= confirmed_at, false))`;
 
+/** SQL for all apps of a shop. Null when an app is not removed, or when nobody knows it. */
+export const DELETION_AT = `case when bool_and(${IS_REMOVED})
+  then max(removed_at) + interval '${DAYS_AFTER_UNINSTALL} days' end`;
+
 interface ShopWithoutAccess {
   shop: string;
   storeId: StoreId;
-  /** Null when an app of the shop is not removed, or when nobody knows it. */
+  /** Null when the server does not delete the store by itself. */
   deletionAt: Date | null;
   isDue: boolean | null;
 }
@@ -35,17 +39,14 @@ export async function findShopsWithoutAccess(database: Pool | PoolClient, shop?:
   const { rows } = await database.query<ShopWithoutAccess>(
     `select *, "deletionAt" <= now() as "isDue"
      from (
-       select domain as shop, store_id as "storeId",
-         case when bool_and(${IS_REMOVED})
-           then max(removed_at) + $2 * interval '1 day'
-         end as "deletionAt"
+       select domain as shop, store_id as "storeId", ${DELETION_AT} as "deletionAt"
        from shopify_shop join shopify_installation on shop = domain
        where $1::text is null or domain = $1
        group by domain
        having bool_and(tokens is null)
      ) shops
      order by "deletionAt"`,
-    [shop, DAYS_AFTER_UNINSTALL],
+    [shop],
   );
   return rows;
 }

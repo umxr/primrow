@@ -139,7 +139,7 @@ We did not try this with a real account yet.
 
 | Alert                    | Cause                                                                            | First step                                                                                                         |
 | ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `news about your stores` | A store has a problem, or is good again                                          | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
+| `news about your stores` | A store has a problem, lost its app, or is good again                            | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
 | `does-not-check-stores`  | In 15 minutes, 2 of 3 checks of the stores failed, or their email did not go out | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                       |
 | `does-not-answer`        | Primrow did not answer for 5 minutes                                             | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
 | `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free                       | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
@@ -147,7 +147,7 @@ We did not try this with a real account yet.
 
 You get an email again when a problem ends. Only the cost has none.
 
-The server examines the stores every 5 minutes. It sends the email about a store at the second check with the same problem, so you get it 5 to 10 minutes after the problem starts. [The guide](../../docs/self-hosting.md#see-which-store-has-a-problem) tells what a problem is. One email can have many stores, and the same problem gives no second email. The email has the ID of the store and not its name, because it goes through AWS.
+The server examines the stores every 5 minutes. It sends the email about a store at the second check with the same problem, so you get it 5 to 10 minutes after the problem starts. The email about a store that lost its app comes at the first check. [The guide](../../docs/self-hosting.md#see-which-store-has-a-problem) tells what a problem is. One email can have many stores, and the same problem gives no second email. The email has the ID of the store and not its name, because it goes through AWS.
 
 When AWS refuses an email, the server keeps the news and sends it again with each check. Until then, it sends no signal, so you get `does-not-check-stores`. An email can then come two times, but no news gets lost.
 

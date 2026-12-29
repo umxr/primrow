@@ -241,6 +241,8 @@ if [ "$part" = data ]; then
   remove_store
   sql "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = '$leaver'"
   expect "a merchant removes the app after the restore" 200 "$(webhook user app/uninstalled '0 hours')"
+  expect "the regular check tells it at once" "Store $user has no app now (app removed)." \
+    "$(scripts/server.sh watch 2>&1 | grep -oE "^Store $user [^.]+\.")"
   expect "the server deletes this store, and the operator can stop a deletion" leaver "$(after_a_week $leaver $user)"
   remove_store
   expect "the operator can delete the store of a merchant who really left" "" "$(after_a_week $leaver)"
