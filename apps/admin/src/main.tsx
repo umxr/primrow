@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import logo from "../../../assets/logo.svg";
+import { focusClickedButtons } from "./focus.ts";
 import { InShopify } from "./in-shopify.tsx";
 import { OutsideShopify } from "./outside.tsx";
 import type { AppBridge } from "./server.ts";
@@ -16,6 +17,7 @@ declare global {
 const root = document.getElementById("root");
 if (!root) throw new Error("The page has no #root element");
 
+focusClickedButtons();
 createRoot(root).render(
   <StrictMode>
     <main>

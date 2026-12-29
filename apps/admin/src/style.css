@@ -61,6 +61,10 @@ select {
   border-radius: 0.5rem;
   font: inherit;
 }
+select {
+  /* Safari ignores the padding and "min-height", and a finger needs 24 pixels. */
+  height: 2.3rem;
+}
 button,
 .button {
   font-weight: 550;
