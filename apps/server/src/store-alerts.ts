@@ -89,8 +89,8 @@ export function findNews(
     const state = byId.get(id);
     let known: KnownStore = last?.stores[id] ?? { since: {}, told: [] };
     const deletionAt = state?.shop?.deletionAt?.toISOString();
-    // The merchant can come back and leave again between two checks. The time is then a later one.
-    if (deletionAt && deletionAt > (known.deletionAt ?? "")) {
+    // The merchant can come back and leave again between two checks. The time is then a different one.
+    if (deletionAt && deletionAt !== known.deletionAt) {
       // The earlier problems have no meaning now, but their end is not good news. After a restore, the
       // server can be wrong about this store, and only the operator can find that.
       known = { since: {}, told: [APP_REMOVED], deletionAt };

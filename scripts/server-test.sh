@@ -236,7 +236,7 @@ if [ "$part" = data ]; then
 
   # docs/self-hosting.md has these two commands: one for a merchant who really left, and one to stop it.
   remove_store() {
-    command="$(grep -oE 'psql -U primrow -c "update [^"]* removed_at = now[^"]*' docs/self-hosting.md | cut -d'"' -f2)"
+    command="$(grep -oE 'psql -U primrow -c "update [^"]* removed_at = now[^"]*' docs/self-hosting.md | head -n 1 | cut -d'"' -f2)"
     sql "${command/ID-OF-THE-STORE/$leaver}"
   }
   remove_store

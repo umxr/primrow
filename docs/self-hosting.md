@@ -146,26 +146,31 @@ A merchant who still uses Primrow opens the app, and this stops the deletion. Yo
 
 ### Delete the store of a merchant who left
 
-Ask the merchant first, and let the server run for one hour. Then find the store in the table of `scripts/server.sh stores`, and compare its ID and its domain with the shop of this merchant. Use this command with the ID. The server deletes the store 7 days later, if the merchant does not open the app before that.
+Ask the merchant first, and let the server run for one hour. Then find the store in the table of `scripts/server.sh stores`, and compare its ID and its domain with the shop of this merchant. Use this command with the ID. The server deletes the store 7 days later, if the merchant does not open the app before that. It is 14 days if the merchant also opened [a different app of yours](shopify.md#when-a-store-leaves) and Shopify gave no answer. The log has the correct time.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and not exists (select from shopify_installation where shop = domain and access_expires_at > now() - interval '2 days')) and (access_expires_at is null or access_expires_at <= now() - interval '2 days')"
 ```
 
-The answer `UPDATE 0` means that nothing changed. The command does nothing when an app of the store had access to Shopify in the last 2 days, because a store in use gets new access each hour. It cannot protect a store that had no access in these 2 days, so a wrong ID can still delete such a store. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+The answer `UPDATE 0` means that nothing changed. The command does nothing when an app of the store had access to Shopify in the last 2 days, because a store in use gets new access each hour. It cannot protect a store that had no access in these 2 days, so a wrong ID can still delete such a store.
+
+**The command also ends the access at once.** The sessions of the people outside of Shopify and all secret keys get status 403, so a storefront that uses a secret key stops. With a wrong ID, this occurs to a different merchant. Only an opening of the app that Shopify confirms gives the access back.
+
+Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
 
 **Did Shopify close or freeze the shop?** Shopify can then refuse each question, also the one about the access. The store does not get `no access`, but has the problem that Primrow cannot compare it with Shopify. If the merchant left, use the same command 2 days after the last comparison. Do other stores have the same problem? Then the cause is probably your server and not the shop, so do not use the command.
 
-**Does the command always answer `UPDATE 0` for a closed shop?** Shopify can continue to give access to a closed shop that still has the app. The command then does nothing. There is a way only if no other store uses this app:
+**Does the command answer `UPDATE 0` for a closed shop?** Shopify can continue to give access to a closed shop that still has the app. Then use this second command, with the ID and the domain of the shop from the table of `scripts/server.sh stores`.
 
-1. Remove the app from `SHOPIFY_APPS` in `.env`. Is it the only app? Then save the line with `ENCRYPTION_KEY` in a different place, and remove the two lines. The server does not start with only one of them.
-2. Start the server again with `docker compose up --detach --wait`. It now gets no new access to the shop.
-3. Wait 3 days, and use the command.
-4. Write the same lines into `.env` again, and start the server again. A merchant who opens the app can then stop the deletion.
+**The second command does not protect a store in use.** Use it only after the merchant confirmed in writing that this shop is closed, and only after the first command answered `UPDATE 0`:
 
-If a different store uses the app, there is no way yet. Do not remove the app then, because this store gets no changes from Shopify without it.
+```sh
+docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and domain = 'DOMAIN-OF-THE-SHOP')"
+```
 
-**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above. If you used the command above, the merchant must also open the app, because the command deleted the access to Shopify. This is also necessary when a closed shop opens again.
+If the ID and the domain are not from the same store, the answer is `UPDATE 0`, and nothing changes. After that, look at the table again. The store must have `app removed`. If it does not, the server got new access at the same moment, so use the command again.
+
+**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use a command above. If you used one of the two commands above, the merchant must also open the app, because these commands deleted the access to Shopify. This is also necessary when a closed shop opens again.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = 'ID-OF-THE-STORE'"

@@ -85,7 +85,7 @@ The server deletes the data of the store itself, 7 days after Shopify told it ab
 - A store with two of your apps keeps its data until 7 days after the last uninstall.
 - A store that only lost its access to Shopify also keeps its data. [The log names it](self-hosting.md#watch-it).
 
-Keep the app in `SHOPIFY_APPS` until the data is gone, with [one exception for a closed shop](self-hosting.md#delete-the-store-of-a-merchant-who-left). Without it, the server accepts no message about the uninstall, and does not see a merchant who comes back. This command shows the stores that still have data:
+Keep the app in `SHOPIFY_APPS` until the data is gone. Without it, the server accepts no message about the uninstall, and does not see a merchant who comes back. This command shows the stores that still have data:
 
 ```sh
 docker compose exec postgres psql -U primrow -c 'select domain from shopify_shop'
