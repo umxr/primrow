@@ -588,6 +588,17 @@ it("keeps a currency of a text that has a line, also when others have more order
   expect(await revenueOf()).toEqual({ "0 uk world": once(EARLY), "0 uk": ["SEK 2", "USD 2"] });
 });
 
+it("keeps a currency that has a line also on the first day that the count reads", async () => {
+  await buy("world", EARLY, { daysBack: 1 });
+  await buy("globe", ["GBP"]);
+  await createReports(pool).refresh();
+  for (let visit = 0; visit < 2; visit++) await buy("world", LATE, { daysBack: 1 });
+  await createReports(pool).refresh();
+  expect(await revenueOf()).toEqual({
+    ...{ "0 uk globe": ["GBP 1"], "1 uk world": once(EARLY), "1 uk": ["SEK 2", "USD 2"] },
+  });
+});
+
 it("keeps all currencies that an older version of the server wrote", async () => {
   await buy("world", [...EARLY, ...LATE]);
   await add("(now() at time zone 'UTC')::date", ["world"]);
