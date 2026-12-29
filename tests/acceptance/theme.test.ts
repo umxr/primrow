@@ -629,6 +629,33 @@ it("shows the full focus frame of each value while the list scrolls", async () =
   expect(await tags.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
 });
 
+it("keeps the space between a picture and its title in a theme that removes it", async () => {
+  // The theme Horizon has this rule, and a picture is an empty element.
+  const rule = "<style>:first-child:empty + :where(p, h2, h3) { margin-block-start: 0; }</style>";
+  theme.layout = usual.layout.replace("</head>", `${rule}</head>`);
+  await go("/search?q=linen");
+  await waitForTitles(["Linen shirt", "Linen shirt blue"]);
+  const product = page.getByRole("listitem").first();
+  const [picture, title] = await Promise.all(
+    [product.locator("img"), product.getByRole("heading")].map((one) => one.boundingBox()),
+  );
+  if (!picture || !title) throw new Error("A part of the product is missing");
+  expect(title.y - picture.y - picture.height).toBeCloseTo(8, 0);
+});
+
+it("shows a full border around each field in a theme that changes only its color", async () => {
+  // The default border of a browser has two dark and two light sides. Horizon makes the light ones white.
+  const rule = "<style>input { border-color: rgb(200, 200, 200); }</style>";
+  theme.layout = usual.layout.replace("</head>", `${rule}</head>`);
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  const fields = [page.getByLabel("Minimum"), page.getByLabel("Maximum"), page.getByLabel("Trier")];
+  for (const field of fields) {
+    const style = await field.evaluate((one) => getComputedStyle(one).borderStyle);
+    expect(style, String(field)).toBe("solid");
+  }
+});
+
 it("uses the full width in a theme that makes each block as small as its content", async () => {
   // The section of the theme Horizon, with the element that Shopify puts around the block of an app.
   const section = (style: string) =>
@@ -646,7 +673,7 @@ it("uses the full width in a theme that makes each block as small as its content
     for (const connection of [usual.connection, undefined]) {
       theme.connection = connection;
       await go("/collections/summer");
-      await waitForTitles(connection ? [ATTACK, "Linen shirt", "Linen shirt blue"] : FROM_SHOPIFY);
+      await waitForTitles(connection ? [ATTACK, "Linen shirt", "Linen shirt blue"] : shopify(1));
       expect(await widthOf("primrow-results"), style).toBe(await widthOf("#section"));
     }
   }

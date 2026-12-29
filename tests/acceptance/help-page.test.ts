@@ -17,6 +17,7 @@ const HELP = {
   "People and keys": "app/#people-and-keys",
 };
 const NOT_CONNECTED = "shopify/#use-your-own-app";
+const OLD_THEME = "app/#your-theme-is-too-old";
 
 let database: TestDatabase;
 let shopify: FalseShopify;
@@ -86,8 +87,17 @@ it("links to the documentation when the store is not connected", async () => {
   );
 });
 
+it("tells why the theme editor opens without the block, because Shopify does not", async () => {
+  await openInShopify(page, server, shop.domain);
+  await page.getByText(/^Primrow in your Shopify theme/).click();
+  await page.getByText("If the editor does not show “Products and filters”").waitFor();
+  expect(await addressOf("Help: Your theme is too old")).toBe(
+    `https://primrow.com/docs/${OLD_THEME}`,
+  );
+});
+
 it("links only to parts that the documentation has", async () => {
-  for (const target of [...Object.values(HELP), NOT_CONNECTED]) {
+  for (const target of [...Object.values(HELP), NOT_CONNECTED, OLD_THEME]) {
     const [name, part] = target.split("/");
     const guide = await readFile(new URL(`../../docs/${name}.md`, import.meta.url), "utf8");
     const parts = [...guide.matchAll(/^##+ (.+)$/gm)].map(([, title = ""]) =>
