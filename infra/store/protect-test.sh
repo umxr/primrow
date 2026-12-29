@@ -28,6 +28,9 @@ read_internet() { docker run --rm --entrypoint wget caddy:2 -qO- -T 20 https://e
 expect "the server can read its start script" yes "$(yes_if read_start)"
 expect "a container can read it without the rule" yes "$(yes_if read_in_container)"
 
+# As the start script of the server. The computer of CI does not have it.
+sudo apt-get update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades logrotate >/dev/null
 sudo ./protect.sh
 expect "a container cannot read it" no "$(yes_if read_in_container)"
 expect "the server still can" yes "$(yes_if read_start)"
@@ -44,7 +47,7 @@ expect "Ubuntu installs its updates" "1 1" \
   "$(setting APT::Periodic::Update-Package-Lists) $(setting APT::Periodic::Unattended-Upgrade)"
 expect "Ubuntu restarts for them after the copy of the night" "true 04:00" \
   "$(setting Unattended-Upgrade::Automatic-Reboot) $(setting Unattended-Upgrade::Automatic-Reboot-Time)"
-expect "the program for the updates exists" yes "$(yes_if command -v unattended-upgrade)"
+expect "the program for the updates accepts the settings" yes "$(yes_if sudo unattended-upgrade --dry-run)"
 
 echo old | sudo tee /var/log/primrow.log >/dev/null
 sudo logrotate --force /etc/logrotate.conf
