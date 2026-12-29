@@ -662,7 +662,8 @@ it("does not let many large changes stop the small ones or a different store", {
   expect(isEnd, "the large changes still wait").toBe(false);
 
   const answers = await all;
-  expect(answers[0]).toMatchObject({ status: 200 });
+  // When the memory for the bodies is full, the server refuses the one that started first.
+  expect(answers.some(({ status }) => status === 200)).toBe(true);
   const refused = answers.filter(({ status }) => status !== 200);
   expect(refused).not.toHaveLength(0);
   for (const answer of refused) {

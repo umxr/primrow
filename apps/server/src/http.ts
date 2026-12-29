@@ -9,9 +9,21 @@ export const failure = (description: string) => ({ description, content: content
 export const bearerTokenOf = (c: Context) =>
   /^Bearer (\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
 
+const RETRY_TURN_AFTER_S = 1;
+/** For a task that gets no turn or no memory. The other clients can be the reason. */
+export function refuseTurn(c: Context, isOwnFault: boolean, tasks: string) {
+  c.header("Retry-After", String(RETRY_TURN_AFTER_S));
+  return isOwnFault
+    ? c.json({ error: `Too many ${tasks} at the same time` }, 429)
+    : c.json({ error: "The service is busy. Try again later." }, 503);
+}
+
+/** A small body can have thousands of faults, and the answer is then much larger than the body. */
+const MAX_FAULTS = 100;
 /** The messages of zod name the field and the rule, and do not repeat the input. */
 export const problemsOf = ({ issues }: Pick<z.ZodError, "issues">) =>
   issues
+    .slice(0, MAX_FAULTS)
     .map(({ path, message }) =>
       // A rule about the full body has no field.
       path.length ? `${path.join(".")}: ${message}` : message,
