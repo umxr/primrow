@@ -596,6 +596,10 @@ const PersonAnswer = z
       description:
         "The IDs of the people who led to the invitation. The last one invited this person, the one before invited that one, and so on. The IDs stay after the removal of these people. Absent when nobody invited the person, and for an invitation from before the server recorded this",
     }),
+    raisedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to a higher role or to the sign-in of this person. The last one gave it, and the others led to the access of these people. The IDs stay after the removal of these people. Absent when nobody did this, after the person is a viewer without a sign-in again, and for a change from before the server recorded this",
+    }),
   })
   .openapi("Person");
 /** The largest number that the database accepts. */
@@ -684,7 +688,7 @@ const Key = z
     }),
     invitedBy: z.array(z.string()).optional().openapi({
       description:
-        "The IDs of the people who led to the invitation of this person, as in the list of the people",
+        "The IDs of the people who led to the access of this person, as `invitedBy` and `raisedBy` in the list of the people",
     }),
   })
   .openapi("ApiKey");
@@ -707,7 +711,7 @@ const WebhookAnswer = z
     }),
     ledBy: z.array(z.string()).optional().openapi({
       description:
-        "The IDs of the people who led to this webhook. The last one made it, or made its key. The one before invited this person, and so on. Absent when the server does not know them",
+        "The IDs of the people who led to this webhook. The last one made it, or made its key. The others led to the access of this person. Absent when the server does not know them",
     }),
     lastAttempt: z
       .object({
