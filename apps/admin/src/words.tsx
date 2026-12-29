@@ -4,7 +4,7 @@ import { useDraft } from "./draft.ts";
 import { DraftBar } from "./draft-bar.tsx";
 import { FileImport } from "./file-import.tsx";
 import { type Draft, describeRedirect, describeSynonym, toTexts } from "./rules.ts";
-import type { CallServer } from "./server.ts";
+import { type CallServer, PageRefusal } from "./server.ts";
 import { REDIRECTS, SYNONYMS } from "./words-file.ts";
 
 /** The limits of the server for one entry. */
@@ -141,7 +141,7 @@ export function Words({ callServer, canEdit, onLost }: WordsProps) {
     (entries: NonNullable<Draft[K]>, version: number) =>
       change((draft) => {
         if (draft.version !== version) {
-          throw new Error(
+          throw new PageRefusal(
             "The draft changed after the page examined your file, so nothing is added. Look at the new numbers, then add the rows again.",
           );
         }

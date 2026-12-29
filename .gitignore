@@ -9,3 +9,5 @@ dist
 .claude/worktrees/
 .terraform/
 .terragrunt-cache/
+# The configuration of the app of a merchant has the name of the merchant.
+shopify.app.*.toml
