@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { type CallServer, isStale, withoutPlace } from "./server.ts";
+import { type CallServer, isStale, isTooLarge, withoutPlace } from "./server.ts";
 import { askBeforeClose } from "./unsaved.ts";
 
 /** Values that a shopper sees as one value. */
@@ -187,7 +187,9 @@ export function useFilters(callServer: CallServer) {
       setSaveError(
         isStale(error)
           ? "The filters changed after you opened them, for example by a different person. Your changes are still on the page “Filters”, but they are not saved. “Discard” shows the newest filters."
-          : withoutPlace((error as Error).message),
+          : isTooLarge(error)
+            ? "The filters are not saved, because they are too large. Remove some values, groups or names in other languages."
+            : withoutPlace((error as Error).message),
       );
     } finally {
       setIsSaving(false);

@@ -554,6 +554,21 @@ it("does not tell that it is saved when the answer of a save is lost", async () 
   await told("status", /^Saved/);
 });
 
+it("tells what to do when the filters are too large for the server", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "vendor" }, { name: "price" });
+  await open(shop);
+  await button("Move Vendor later").click();
+  await page.route("**/v1/filters", (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({ status: 413, json: { error: "The request is too large" } })
+      : route.continue(),
+  );
+  await button("Save").click();
+  await told("alert", /too large.*Remove some values, groups or names in other languages/);
+  await told("status", "not saved");
+});
+
 it("does not trust an answer from before the failure of a save", async () => {
   const shop = await newShop();
   await shop.save({ name: "vendor" }, { name: "price" });

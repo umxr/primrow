@@ -114,7 +114,7 @@ const MAX_BODY_BYTES = new Map([
 /** The check of so many rules can need half a second, so a store has one such request at a time. */
 const MAX_LARGE_WAIT_MS = 5000;
 /** The large bodies in memory. One store can have only a part, so the others can always save. */
-const MAX_LARGE_BYTES = { total: 60_000_000, perOwner: 10_000_000 };
+export const MAX_LARGE_BYTES = { total: 60_000_000, perOwner: 10_000_000 };
 /** Only some merchants examine their draft at the same time. */
 const MAX_DRAFTS = 100;
 const MAX_STORE_FILTERS = 25;

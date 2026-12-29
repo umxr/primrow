@@ -16,7 +16,7 @@ import { bearerTokenOf, content, Failure } from "./http.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 /** All webhooks together. The signature is of the full body, so the server must read it first. */
-const MAX_WEBHOOKS_BYTES = 40 * MAX_WEBHOOK_BYTES;
+export const MAX_WEBHOOKS_BYTES = 40 * MAX_WEBHOOK_BYTES;
 
 const Session = z
   .object({

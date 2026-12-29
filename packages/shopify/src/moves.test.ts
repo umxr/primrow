@@ -44,9 +44,11 @@ it("puts the items that the new order does not have at the end, and ignores unkn
   expect(toMoves([], wanted)).toEqual([]);
 });
 
-it("is fast for the largest collection", () => {
+it("is fast for the largest collection", { timeout: 30_000 }, () => {
   const present = Array.from({ length: 250_000 }, (_, index) => `gid://shopify/Product/${index}`);
   const start = performance.now();
   expect(toMoves(present, present.toReversed())).toHaveLength(249_999);
-  expect(performance.now() - start).toBeLessThan(2000);
+  // This needs 0.1 seconds, and 2.2 on a busy computer of CI. One search in the list for each item
+  // needs more than one minute.
+  expect(performance.now() - start).toBeLessThan(10_000);
 });
