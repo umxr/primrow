@@ -505,6 +505,37 @@ it("does not read the earlier days again for a store without new searches", asyn
   expect([report.total.searches, report.texts.map(({ text }) => text)]).toEqual([1, ["hat"]]);
 });
 
+it("counts a new store with many events before PostgreSQL knows about them", async () => {
+  await save(await newStore(), named(1, 100));
+  await pool.query("analyze event");
+  // Visits with two searches, a click, a cart and an order. A comparison of each search with each
+  // order would need a much longer time than the limit.
+  await pool.query(
+    `insert into event (store_id, id, line, session, market_id, type, text, total, search_id,
+                        position, product_id, quantity, amount, currency, at)
+     select $1, md5(visit || '/' || step)::uuid, 0, md5(visit::text)::uuid, 'uk',
+            (array['search', 'search', 'click', 'cart', 'order'])[step],
+            case when step <= 2 then 'text ' || visit % 50 || '/' || step end,
+            case when step <= 2 then 1 end,
+            case when step = 3 then md5(visit || '/1')::uuid end, case when step = 3 then 1 end,
+            case when step > 2 then '1' end, case when step > 3 then 1 end,
+            case when step = 5 then 2 end, case when step = 5 then 'GBP' end,
+            now() + step * interval '1 millisecond'
+     from generate_series(1, 12000) as visit cross join generate_series(1, 5) as step`,
+    [store],
+  );
+  const lines: string[] = [];
+  await createReports(pool, { log: (line) => lines.push(line), maxCountMs: 10_000 }).refresh();
+  expect(lines).toEqual([]);
+  const { rows } = await pool.query(
+    `select sum(searches)::int as searches, sum(ordered)::int as ordered,
+            (select sum(amount)::int from search_revenue where store_id = $1) as amount
+     from search_total where store_id = $1`,
+    [store],
+  );
+  expect(rows).toEqual([{ searches: 24_000, ordered: 12_000, amount: 24_000 }]);
+});
+
 it("deletes the totals that are too old, also when each count fails", async () => {
   await save(store, ["bad"]);
   await add("(now() at time zone 'UTC')::date - interval '26 months'", ["ancient"]);
