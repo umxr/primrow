@@ -133,7 +133,9 @@ beforeAll(async () => {
     PUBLIC_STORE_DOMAIN: DOMAIN,
     FAKE_SHOPIFY_URL: storefrontApi.url,
   };
-  await promisify(execFile)("pnpm", ["exec", "react-router", "build"], { cwd: folder, env });
+  // Not with pnpm, because it first tries to install the packages of the copy.
+  const program = join(folder, "node_modules/.bin/react-router");
+  await promisify(execFile)(program, ["build"], { cwd: folder, env });
   const fake = fileURLToPath(new URL("./shopify-fake.ts", import.meta.url));
   const main = join(folder, "node_modules/@react-router/serve/bin.cjs");
   example = spawn(process.execPath, ["--import", fake, main, "build/server/index.js"], {
