@@ -39,6 +39,7 @@ import {
 import type { RunOptions } from "./repeat.ts";
 import {
   type AppRegistration,
+  CLOCK_DIFFERENCE_S,
   claimedShopOf,
   InvalidIdTokenError,
   type ShopDomain,
@@ -194,6 +195,19 @@ const NO_ANSWER_ABOUT_ACCESS = [402, 403, 404, 423];
  * the server does not see that a merchant left in the first 6 hours after an opening.
  */
 const UNINSTALL_BEFORE_REDACT_MS = 54 * 3_600_000;
+
+/**
+ * Shopify makes each ID token for 60 seconds. When our clock is more than that ahead, all of them look
+ * too old, and nobody can open the app. So the time of our tokens is never this much too new.
+ */
+const MAX_MINUTES_AHEAD = 2;
+
+/**
+ * Shopify does not sign the time of a message. An uninstall in the future would refuse each later opening
+ * until then. Use this before the question to Shopify, because the merchant can come back after it.
+ */
+const notInFuture = (time: Date) =>
+  new Date(Math.min(time.getTime(), Date.now() + CLOCK_DIFFERENCE_S * 1000));
 
 /** The documentation of Shopify says "invalid_request", but Shopify answers "invalid_grant". */
 const DEAD_REFRESH_TOKEN = ["invalid_grant", "invalid_request"];
@@ -660,11 +674,54 @@ export function createShopify({
     };
   }
 
+  /**
+   * Throws when Shopify gives no answer about it. Usually, a closed shop and tokens that we cannot read
+   * count as "not installed". With `onlyWithoutTokens`, only the end of the tokens does.
+   */
+  async function isInstalled(installation: Installation, { onlyWithoutTokens = false } = {}) {
+    try {
+      await graphql(installation, "{ shop { id } }");
+      return true;
+    } catch (error) {
+      if (error instanceof NoAccessError) return false;
+      const isClosed =
+        error instanceof UnreadableTokensError ||
+        (error instanceof ShopifyError && NO_ANSWER_ABOUT_ACCESS.includes(error.status ?? 0));
+      if (onlyWithoutTokens || !isClosed) throw error;
+      return false;
+    }
+  }
+
+  /** The message can be an old one with a new time, so only Shopify knows if the app is installed. */
+  async function processUninstall(webhook: Webhook) {
+    const { shop, clientId, triggeredAt } = webhook;
+    const toldAt = notInFuture(triggeredAt);
+    const { rows } = await pool.query<{ uninstalledAt: Date; isAfterTokens: boolean }>(
+      `select greatest(confirmed_at, $3) as "uninstalledAt", confirmed_at < $3 as "isAfterTokens"
+       from shopify_installation
+       where shop = $1 and client_id = $2
+         and confirmed_at <= $3::timestamptz + interval '${MAX_MINUTES_AHEAD} minutes'`,
+      [shop, clientId, toldAt],
+    );
+    // Without a row, the merchant came back after this uninstall, or the store is gone.
+    if (!rows[0]) return;
+    const { uninstalledAt, isAfterTokens } = rows[0];
+    // Tokens that are newer than the message are of a merchant who came back, or our clock was ahead. Only
+    // the end of these tokens tells the difference, because a merchant who came back can close the shop.
+    if (!(await isInstalled(webhook, { onlyWithoutTokens: !isAfterTokens }))) {
+      return markRemoved(webhook, uninstalledAt);
+    }
+    // The tokens possibly end some seconds after the message. Shopify sends it again after an error.
+    if (isAfterTokens) {
+      throw new ShopifyError("Shopify accepts the tokens of an app that a webhook calls removed");
+    }
+  }
+
   async function processWebhook(webhook: Webhook) {
     const { topic, shop, triggeredAt, payload } = webhook;
     switch (topic) {
       case "app/uninstalled":
-        return markRemoved(webhook, triggeredAt);
+        return processUninstall(webhook);
 
       case "app/scopes_update":
         return withShopLock(shop, async (client) => {
@@ -679,20 +736,14 @@ export function createShopify({
         });
 
       case "shop/redact": {
+        // Only the opening of a merchant who came back is newer than this time.
+        const uninstalledAt = notInFuture(
+          new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS),
+        );
         // The merchant can come back in the 48 hours before this webhook, and the webhook of the
         // uninstall can get lost. Thus only Shopify knows if the app is installed.
-        try {
-          await graphql(webhook, "{ shop { id } }");
-          return;
-        } catch (error) {
-          const hasNoAccess =
-            error instanceof NoAccessError ||
-            error instanceof UnreadableTokensError ||
-            (error instanceof ShopifyError && NO_ANSWER_ABOUT_ACCESS.includes(error.status ?? 0));
-          if (!hasNoAccess) throw error;
-        }
-        // Only the opening of a merchant who came back is newer than this time.
-        return markRemoved(webhook, new Date(triggeredAt.getTime() - UNINSTALL_BEFORE_REDACT_MS));
+        if (await isInstalled(webhook)) return;
+        return markRemoved(webhook, uninstalledAt);
       }
 
       // customers/data_request and customers/redact need no work: we store no data of customers.
