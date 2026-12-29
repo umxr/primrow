@@ -3,7 +3,7 @@ import { isImporting, isPresent, type StoreState } from "./store-states.ts";
 
 /**
  * What the regular check knows from the last time. All its numbers are times in milliseconds, but not
- * the ones in the codes.
+ * the ones in the codes and in the ISO times.
  */
 export interface Memory {
   /** The first check after the server did not answer for some time. */
@@ -23,11 +23,12 @@ interface KnownStore {
   gone?: Record<string, number>;
   /** The first check without a problem, after the operator got one. */
   goodSince?: number;
-  /** The last check found no app, and the operator knows when the server deletes the store. */
-  isRemoved?: true;
+  /** The last check found no app, and the operator got this time of the deletion. It is an ISO time. */
+  deletionAt?: string;
 }
 
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 /** The regular check runs every 5 minutes. A check can be some seconds early. */
 const SOME_SECONDS = 30_000;
 /** So the second check with the same problem tells it. A fault that ends itself gives no alert. */
@@ -56,6 +57,10 @@ export function parseMemory(text: string): Memory | undefined {
     return undefined;
   }
 }
+
+/** An earlier time is only important when the operator has at least one day less. */
+const isNews = (deletionAt: string, told?: string) =>
+  !told || deletionAt > told || Date.parse(told) - Date.parse(deletionAt) >= DAY;
 
 /**
  * Compares the stores with the last check. Gives the next memory, and one line for each problem that is
@@ -88,16 +93,18 @@ export function findNews(
     // The merchant can remove the app and the store, and then the problem is gone too.
     const state = byId.get(id);
     let known: KnownStore = last?.stores[id] ?? { since: {}, told: [] };
-    const deletionAt = state?.shop?.deletionAt;
-    if (deletionAt && !known.isRemoved) {
+    const deletionAt = state?.shop?.deletionAt?.toISOString();
+    // The merchant can come back and leave again between two checks. The time is then a different one.
+    if (deletionAt && isNews(deletionAt, known.deletionAt)) {
       // The earlier problems have no meaning now, but their end is not good news. After a restore, the
       // server can be wrong about this store, and only the operator can find that.
-      known = { since: {}, told: [APP_REMOVED], isRemoved: true };
+      known = { since: {}, told: [APP_REMOVED], deletionAt };
       removedLines.push(
-        `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${deletionAt.toISOString()}. After a restore, ask the merchant first, as docs/self-hosting.md tells.`,
+        `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${deletionAt}. After a restore, ask the merchant first, as docs/self-hosting.md tells.`,
       );
     }
-    if (!state && known.isRemoved) {
+    // Not `deletionAt`, because the memory of an older version does not have it.
+    if (!state && known.told.includes(APP_REMOVED)) {
       // The first line already gave the time, so only the end of a late deletion is news.
       if (known.told.some((code) => code !== APP_REMOVED))
         goodLines.push(`Store ${id} is deleted.`);
@@ -136,7 +143,8 @@ export function findNews(
         memory.stores[id] = {
           ...{ since, told, gone },
           ...(badSince !== undefined && { badSince }),
-          ...(deletionAt && { isRemoved: true }),
+          // The time that the operator knows, so that small steps to an earlier time also count together.
+          ...(deletionAt && known.deletionAt && { deletionAt: known.deletionAt }),
         };
       }
       continue;

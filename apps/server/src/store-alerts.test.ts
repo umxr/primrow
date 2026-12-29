@@ -19,15 +19,15 @@ const store = (id: string, problems: StoreProblem[] = [], step?: "running"): Sto
 
 const DELETION = new Date("2027-01-31T03:00:00Z");
 /** The merchant removed the last app. */
-const removed = (id: string, problems: StoreProblem[] = []): StoreState => ({
+const removed = (id: string, problems: StoreProblem[] = [], deletionAt = DELETION): StoreState => ({
   ...store(id, problems),
   shop: {
     ...{ domain: "private", import: "app removed", oldestChange: null, lastComparison: null },
-    deletionAt: DELETION,
+    deletionAt,
   },
 });
-const removedLine = (id: string) =>
-  `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after 2027-01-31T03:00:00.000Z.`;
+const removedLine = (id: string, time = "2027-01-31T03:00:00.000Z") =>
+  `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${time}.`;
 const NO_ACCESS = problem("no_access");
 const NOT_DELETED = problem("deletion_late", { isDelay: true });
 
@@ -313,11 +313,48 @@ it("is silent when the server deletes the store in time, and tells a late deleti
   ]);
 });
 
+it("does not take a deleted store for a good one with the memory of an older version", () => {
+  const known = { since: {}, told: ["app_removed"], isRemoved: true };
+  const older = { ...running, stores: { a: known } };
+  expect(run(every5(5, []), older).news).toEqual([]);
+  const late = { ...running, stores: { a: { ...known, told: [...known.told, "deletion_late"] } } };
+  expect(run(every5(5, []), late).news).toEqual(["5: Store a is deleted."]);
+});
+
 it("forgets the earlier problems of a store that lost its app", () => {
   const before = [...every5(3, [store("a", [NO_ACCESS])]), ...every5(3, [removed("a")], 20)];
   const start = run(before, running).memory;
   expect(run(every5(5, [], 35), start).news, "its deletion in time is no news").toEqual([]);
   expect(run(every5(5, [store("a", [NO_ACCESS])], 35), start).news).toEqual([
     "40: Store a has a problem. no_access.",
+  ]);
+});
+
+it.each(["2027-01-31T03:04:00.000Z", "2027-01-29T03:00:00.000Z"])(
+  "tells the new time %s when the merchant came back and left again between two checks",
+  (time) => {
+    const again = removed("a", [], new Date(time));
+    const checks = [...every5(3, [removed("a")]), ...every5(20, [again], 20)];
+    expect(run(checks, running).news).toEqual([
+      `5: ${removedLine("a")}`,
+      `20: ${removedLine("a", time)}`,
+    ]);
+  },
+);
+
+it("tells an earlier time only when it is one day or more before the time that it told", () => {
+  const at = (time: string) => [removed("a", [], new Date(time))];
+  const checks: [number, StoreState[]][] = [
+    ...every5(3, at("2027-01-31T03:00:00Z")),
+    ...every5(3, at("2027-01-30T04:00:00Z"), 20),
+    ...every5(3, at("2027-01-30T03:00:00Z"), 35),
+    // Two steps of 15 hours.
+    ...every5(3, at("2027-01-29T12:00:00Z"), 50),
+    ...every5(3, at("2027-01-28T21:00:00Z"), 65),
+  ];
+  expect(run(checks, running).news).toEqual([
+    `5: ${removedLine("a")}`,
+    `35: ${removedLine("a", "2027-01-30T03:00:00.000Z")}`,
+    `65: ${removedLine("a", "2027-01-28T21:00:00.000Z")}`,
   ]);
 });

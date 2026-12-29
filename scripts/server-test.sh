@@ -236,8 +236,8 @@ if [ "$part" = data ]; then
 
   # docs/self-hosting.md has these two commands: one for a merchant who really left, and one to stop it.
   remove_store() {
-    sql "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop
-      where shop = domain and tokens is null and store_id = '$leaver'"
+    command="$(grep -oE 'psql -U primrow -c "update [^"]* removed_at = now[^"]*' docs/self-hosting.md | head -n 1 | cut -d'"' -f2)"
+    sql "${command/ID-OF-THE-STORE/$leaver}"
   }
   remove_store
   sql "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = '$leaver'"

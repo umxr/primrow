@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   createCatalog,
@@ -925,6 +926,119 @@ it.each([
   expect(await storesOfShop()).toEqual([]);
 });
 
+/** Runs a command that the guide gives to the operator, and gives the number of the changed rows. */
+async function runFromGuide(name: RegExp, values: Record<string, string>) {
+  const guide = readFileSync(new URL("../../../docs/self-hosting.md", import.meta.url), "utf8");
+  const commands = [...guide.matchAll(/psql -U primrow -c "(update [^"]*)"/g)].map(
+    ([, command = ""]) => command,
+  );
+  const [command = "", ...others] = commands.filter((each) => name.test(each));
+  expect([command === "", others.length], "the guide has it one time").toEqual([false, 0]);
+  const sql = Object.entries(values).reduce((text, [key, value]) => {
+    expect(text).toContain(key);
+    return text.replaceAll(key, value);
+  }, command);
+  return (await pool.query(sql)).rowCount;
+}
+const deleteAsInGuide = (storeId = "") =>
+  runFromGuide(/removed_at = now\(\)(?!.*DOMAIN)/, { "ID-OF-THE-STORE": storeId });
+const deleteClosedShop = (storeId = "", domain = shop) =>
+  runFromGuide(/removed_at = now\(\).*DOMAIN/, {
+    "ID-OF-THE-STORE": storeId,
+    "DOMAIN-OF-THE-SHOP": domain,
+  });
+const setTokenEnd = (app: App, days: number) =>
+  pool.query(
+    `update shopify_installation set access_expires_at = now() - $3 * interval '1 day'
+     where shop = $1 and client_id = $2`,
+    [shop, app.clientId, days],
+  );
+
+it.each([402, 403, 404, 423])(
+  "lets the operator delete a closed store that keeps its tokens because Shopify answers %i",
+  async (status) => {
+    await server.openApp(idToken(publicApp));
+    const [storeId] = await storesOfShop();
+    // The merchant left 3 hours after the opening, so the server does not know that they left.
+    shopify.graphqlFailures = [status];
+    await sendWebhook(publicApp, "shop/redact", inHours(51));
+    expect(await deleteAsInGuide(storeId), "its token was good some time ago").toBe(0);
+    await setTokenEnd(publicApp, 1.9);
+    expect(await deleteAsInGuide(storeId)).toBe(0);
+    await setTokenEnd(publicApp, 2.1);
+    expect(await deleteAsInGuide(storeId)).toBe(1);
+    await deleteAfter(6.9);
+    expect(await storesOfShop()).toEqual([storeId]);
+    await deleteAfter(0.1);
+    expect(await storesOfShop()).toEqual([]);
+  },
+);
+
+it("lets the operator delete a closed shop that still gets access, only with its ID and its domain", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  expect(await deleteAsInGuide(storeId)).toBe(0);
+
+  expect(await deleteClosedShop(storeId, "other.myshopify.com"), "a wrong domain").toBe(0);
+  expect(await deleteClosedShop(randomUUID()), "a wrong ID").toBe(0);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+  expect(await server.accessToken(installation)).toBeTruthy();
+
+  expect(await deleteClosedShop(storeId)).toBe(1);
+  await expect(server.accessToken(installation)).rejects.toThrow(NoAccessError);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+  await deleteAfter(0.1);
+  expect(await storesOfShop()).toEqual([]);
+});
+
+it("does not let the operator delete a store when one of its two apps has access", async () => {
+  await server.openApp(idToken(publicApp));
+  await server.openApp(idToken(customApp));
+  const [storeId] = await storesOfShop();
+  await setTokenEnd(publicApp, 30);
+  expect(await deleteAsInGuide(storeId)).toBe(0);
+  await setTokenEnd(customApp, 1.9);
+  expect(await deleteAsInGuide(storeId), "the second app had access 1.9 days ago").toBe(0);
+  await sendWebhook(publicApp, "app/uninstalled");
+  expect(await deleteAsInGuide(storeId)).toBe(0);
+  await setTokenEnd(customApp, 30);
+  expect(await deleteAsInGuide(storeId)).toBe(2);
+  // The operator was wrong: the merchant opens the app.
+  await expect(server.openApp(idToken(customApp))).resolves.toBeTruthy();
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+});
+
+it("does not let the operator delete a store that gets new access at the same time", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await setTokenEnd(publicApp, 30);
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      "update shopify_installation set access_expires_at = now() + interval '1 hour' where shop = $1",
+      [shop],
+    );
+    const changed = deleteAsInGuide(storeId);
+    await vi.waitFor(async () => {
+      const { rowCount } = await pool.query(
+        `select from pg_stat_activity
+         where datname = current_database() and wait_event_type = 'Lock' and query like '%removed_at = now%'`,
+      );
+      expect(rowCount).toBeGreaterThan(0);
+    });
+    await client.query("commit");
+    expect(await changed).toBe(0);
+  } finally {
+    client.release(true);
+  }
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
+});
+
 it("does not use the time of a removal from before the last tokens", async () => {
   await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
@@ -1203,6 +1317,27 @@ it("waits with the deletion for a newer token, but gives the access back only wi
   expect(await isClosed()).toBe(true);
   await deleteAfter(7);
   expect(await storesOfShop()).toEqual([]);
+});
+
+it("ends the access of a merchant who came back when shop/redact is late, until they open the app", async () => {
+  await server.openApp(idToken(publicApp));
+  const [storeId] = await storesOfShop();
+  await sendWebhook(publicApp, "app/uninstalled");
+  await nextSecond();
+  await server.openApp(idToken(publicApp));
+  await passDays(2.5);
+  expect(await isClosed()).toBe(false);
+
+  shopify.graphqlFailures = [403];
+  await sendWebhook(publicApp, "shop/redact");
+  expect(await isClosed()).toBe(true);
+  await deleteAfter(6.9);
+  expect(await storesOfShop()).toEqual([storeId]);
+
+  await server.openApp(idToken(publicApp));
+  expect(await isClosed()).toBe(false);
+  await deleteAfter(30);
+  expect(await storesOfShop()).toEqual([storeId]);
 });
 
 it("ends the access also when the message comes after an opening without an answer", {
