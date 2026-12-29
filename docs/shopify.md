@@ -23,17 +23,55 @@ After the import, the catalog follows each change on Shopify:
 
 ## Use your own app
 
-Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli).
+Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli). In these steps, `my-shop` is a name that only you see, and `https://search.example.com` is the address of your server.
 
-1. Run `shopify app config link` in the root folder of your clone of Primrow, and make a new app. This writes a file with the name `shopify.app.<name>.toml`.
-2. In that file, set `application_url` to the address of your server, and set `embedded = true`.
-3. Copy the sections `[access_scopes]` and `[webhooks]` from `shopify.app.toml` to that file. Without the webhooks, the server does not know when a merchant removes the app or deletes a product, and it finds other changes only after some minutes.
-4. Run `shopify app deploy --config <name>`.
-5. In the [Dev Dashboard](https://dev.shopify.com/dashboard), go to **Apps**, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Without it, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
-6. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again. If the store is not in your Shopify organization, also add the public IP address of your server to the IP allowlist of the app.
-7. Install the app on your store from the Dev Dashboard, then open it. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list does not come back after the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
+1. In the [Dev Dashboard](https://dev.shopify.com/dashboard), go to **Apps** and click **Create app**. Select **Start from Dev Dashboard**, give it a name, and click **Create**.
+2. Open **Settings** of the app. Copy the **Client ID** from the card **Credentials**, and use it in the root folder of your clone of Primrow:
 
-Did you make your app with an older version of Primrow? Do step 3 again, because the import needs the scope `read_publications`, the order of the collections needs the optional scope `write_products`, the count of the orders needs the optional scopes `write_pixels` and `read_customer_events`, and the catalog needs the webhooks for products and collections. Then do steps 4 and 5, and open the app on each store.
+   ```sh
+   node scripts/shopify-app.ts my-shop CLIENT-ID https://search.example.com
+   ```
+
+   This writes `shopify.app.my-shop.toml` with the permissions and the webhooks that Primrow needs. The merchant sees the `name` in this file, and you can change it. Git ignores the file, so keep a copy, or write it again with the same command.
+3. Send the configuration, the theme blocks and the pixel to Shopify:
+
+   ```sh
+   shopify app deploy --config my-shop
+   ```
+
+4. In the Dev Dashboard, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Without it, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
+5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again.
+6. Is the store not in your Shopify organization? Then do the steps in [Give the app to a store of a different company](#give-the-app-to-a-store-of-a-different-company) now. If it is in your organization, open the app in the Dev Dashboard and click **Install app**.
+7. Open the app in the Shopify admin. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list does not come back after the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
+
+**After an update of Primrow,** an app can need new permissions, webhooks or theme blocks. This command keeps the client ID, the name and the address, and brings the new permissions and webhooks. If you have no file, use the command of step 2.
+
+```sh
+node scripts/shopify-app.ts my-shop
+```
+
+Then do steps 3 and 4 again, and open the app on each store.
+
+## Give the app to a store of a different company
+
+You can operate Primrow for other companies without the App Store. Shopify calls this **custom distribution**. Each company needs its own app, because such an app operates in one store, or in the stores of one Plus organization. One server can have the apps of many companies.
+
+Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then continue here:
+
+1. **Find the address that Shopify sees.** Use this command on the server. Use it two times, and also after a restart of the server. The address must stay the same.
+
+   ```sh
+   docker compose exec server node -e 'fetch("https://checkip.amazonaws.com").then((answer) => answer.text()).then(console.log)'
+   ```
+
+2. **Permit only this address.** Since November 2026, Shopify does not install a new custom app in the store of a different company without [an IP allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist). In the Dev Dashboard, open the app, go to **Settings**, and find the card **IP allowlist**. Create a policy, select **Allow some external requests**, add a rule with the address, and add the app under **Assigned apps**. Set **Enforcement** to **Enforced**, and save. Shopify needs up to 30 minutes for the change. You can use one policy for all your apps on this server.
+3. **Select the distribution.** On the **Home** page of the app, find the card **Distribution**, and click **Select distribution method**. Select custom distribution. You cannot change this later for this app.
+4. **Make the link.** Click **Manage custom install link**, and write the `myshopify.com` domain of the store. Click **Generate link**, and send the link to the owner of the store.
+5. The owner opens the link and installs the app. Then the app shows the import and the list **First steps**.
+
+**When a store leaves:** the merchant first gives the old order back to each collection that Primrow sorts, removes the blocks from the theme, and then uninstalls the app. The search of the theme then shows the products of Shopify. Shopify tells the server 48 hours later to delete the data of the store. Keep the app in `SHOPIFY_APPS` until then, because the server accepts this message only from an app that it knows. After that, remove the app from `SHOPIFY_APPS`, and start the server again.
+
+We did not test the installation from such a link with a real store yet.
 
 ## Test on a development store
 
