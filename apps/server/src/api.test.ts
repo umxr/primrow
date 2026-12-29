@@ -97,8 +97,10 @@ function start({
   };
   const events = { save: saveEvents, forgetOld: async () => {} };
   const reports = { read: vi.fn() };
+  const usage = { count: vi.fn(), read: vi.fn() };
   const api = {
-    ...{ keys, people, storeFilters, markets, catalog, ruleSets, events, reports, engine, turns },
+    ...{ keys, people, storeFilters, markets, catalog, ruleSets, events, reports, usage },
+    ...{ engine, turns },
     maxEventsPerDay: 200_000,
   };
   const app = createApp({ checks: {}, api, signIn, log, onError });

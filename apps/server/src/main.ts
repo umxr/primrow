@@ -10,6 +10,7 @@ import {
   createRuleSets,
   createSignIn,
   createStoreFilters,
+  createUsage,
   createVault,
   createWebhooks,
   migrate,
@@ -92,6 +93,7 @@ const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = conf
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database, hasLeft);
 const events = createEvents(eventDatabase, config.MAX_EVENTS_PER_DAY);
+const usage = createUsage(eventDatabase);
 
 const app = createApp({
   checks: {
@@ -125,6 +127,7 @@ const app = createApp({
     },
     events,
     reports: createReports(database),
+    usage: { count: usage.count, read: createUsage(database).read },
     turns,
     webhooks,
     collectionOrders: shopify?.collectionOrders,
@@ -202,6 +205,8 @@ repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),
 );
 repeat(10, "count the searches", createReports(eventDatabase, { log }).refresh);
+/** A server that stops without a warning loses the searches of 10 seconds from the count. */
+repeat(1 / 6, "save the number of searches", usage.save);
 
 /** Docker kills a container after 10 seconds. */
 const MAX_STOP_MS = 5000;
@@ -213,7 +218,10 @@ async function stop() {
   // continues their work, as after a crash.
   setTimeout(() => process.exit(), MAX_STOP_MS).unref();
   await Promise.all([
-    new Promise((resolve) => server.close(resolve)),
+    new Promise((resolve) => server.close(resolve)).then(() =>
+      // The other parts must stop also when this fails.
+      usage.save().catch(() => log("The server lost the number of the last searches")),
+    ),
     shopifyJobs,
     indexer,
     webhookJobs,

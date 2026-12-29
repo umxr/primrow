@@ -45,3 +45,17 @@ curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&on
 - **Old texts in a report:** a text can stay in one month and go in the next one. A report of both months then shows a number for this text that is too small. To compare the texts of old months, read each month alone. The reports in the app are not longer than 90 days, so they do not have this problem.
 - **Days that are not complete:** `incomplete` is `true` for a day on which the store reached its maximum number of events. The true numbers of this day are higher.
 - **Missing shoppers:** the numbers have only the shoppers who permit the analytics. Compare the days with each other, and not with the orders of Shopify.
+
+## See how much your store uses Primrow
+
+**Use of your store** at the end of **Reports** shows, for each of the last 12 months, how many pages Primrow gave to your shoppers. It also shows the number of your products. A program can read the same numbers with a secret key:
+
+```sh
+curl "http://localhost:3000/v1/usage" -H "Authorization: Bearer sk_..."
+```
+
+- **What counts:** each correct answer of `/v1/search` is in `searches`, of `/v1/collections/{id}/products` in `collections`, and of `/v1/autocomplete` in `suggestions`. The next page of a list, a page with a filter and a page without products count too.
+- **What does not count:** a preview, the draft of the rules, and a request that the server refuses.
+- **All shoppers** are in these numbers, also the ones who do not permit the analytics. So the numbers are higher than the searches of the report. Primrow keeps only the numbers, and nothing about a shopper.
+- **Time:** a month is a month in UTC. The server saves the numbers every 10 seconds. When it stops without a warning, the searches of these seconds are missing. It never counts a search two times.
+- **No limit:** these numbers stop nothing. Primrow has no maximum number of searches or products.
