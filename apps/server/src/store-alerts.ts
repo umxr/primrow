@@ -17,8 +17,10 @@ interface KnownStore {
   badSince?: number;
   /** When a check found each problem that the store has now. */
   since: Record<string, number>;
-  /** The codes that the operator got. They stay until all problems of the store end. */
+  /** The codes that the operator got. They stay until all problems of the store end, or for `gone`. */
   told: string[];
+  /** Since when no check found one of these codes. Absent in the memory of an older version. */
+  gone?: Record<string, number>;
   /** The first check without a problem, after the operator got one. */
   goodSince?: number;
   /** The last check found no app, and the operator knows when the server deletes the store. */
@@ -34,6 +36,8 @@ const PATIENCE = 5 * MINUTE - SOME_SECONDS;
 const PATIENCE_FOR_ANY = 15 * MINUTE - SOME_SECONDS;
 /** Longer than the patience, so that a problem that comes and goes does not give an alert each time. */
 const PATIENCE_FOR_END = 10 * MINUTE - SOME_SECONDS;
+/** For a problem that ends while a different one stays, because that one can stay for months. */
+const PATIENCE_FOR_RETURN = 60 * MINUTE - SOME_SECONDS;
 /** After more than one missing check, the server was stopped, and all its work is late. */
 const GAP = 12 * MINUTE;
 const PATIENCE_AFTER_START = 15 * MINUTE - SOME_SECONDS;
@@ -107,7 +111,7 @@ export function findNews(
       ? Object.entries(known.since).filter(([code]) => HIDDEN_BY_IMPORT.has(code))
       : [];
     const since: KnownStore["since"] = Object.fromEntries(hidden);
-    const told = [...known.told];
+    let told = [...known.told];
     const isBad = problems.some(isPresent) || hidden.length > 0;
     const badSince = isBad ? orNow(known.badSince) : undefined;
     for (const problem of problems) {
@@ -120,10 +124,17 @@ export function findNews(
       problemLines.push(`Store ${id} has a problem. ${text} First step: ${firstStep}`);
     }
 
+    const gone: KnownStore["gone"] = {};
+    for (const code of told) {
+      const isKnown = known.gone?.[code] !== undefined || known.since[code] !== undefined;
+      if (since[code] === undefined && isKnown) gone[code] = orNow(known.gone?.[code]);
+    }
+    told = told.filter((code) => now - (gone[code] ?? now) < PATIENCE_FOR_RETURN);
+
     if (problems.length > 0 || isOpen || deletionAt) {
       if (Object.keys(since).length > 0 || told.length > 0) {
         memory.stores[id] = {
-          ...{ since, told },
+          ...{ since, told, gone },
           ...(badSince !== undefined && { badSince }),
           ...(deletionAt && { isRemoved: true }),
         };
@@ -132,7 +143,7 @@ export function findNews(
     }
     if (told.length === 0) continue;
     const goodSince = orNow(known.goodSince);
-    if (now - goodSince < PATIENCE_FOR_END) memory.stores[id] = { since, told, goodSince };
+    if (now - goodSince < PATIENCE_FOR_END) memory.stores[id] = { since, told, gone, goodSince };
     else goodLines.push(`Store ${id} is good again.`);
   }
   return { memory, lines: [...problemLines, ...removedLines, ...goodLines] };

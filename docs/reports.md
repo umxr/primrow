@@ -24,6 +24,7 @@ curl "http://localhost:3000/v1/events?key=pk_..." -d '{
 - **Personal data:** Primrow does not keep the address, the browser or the number of the order. It does not keep a search text with "@". It also does not keep a text that finds nothing and has 7 digits or more with only spaces and signs between them. Such texts can be an address or a telephone number. Primrow counts the search without its text, also when the number is a barcode. With letters between the digits, such as `205/55 r16 91v`, the text stays.
 - **Deletion:** the server deletes each event after 90 days, and all events together with the store.
 - **Limits:** a request has 20 events at most, and an order 100 products. Each product of an order counts as one event. One shopper can send 5 events each second, and 300 at once. Requests with events have a separate limit of the same size as the one of the searches, 100 each second and 200 at once. This needs [the setting for your proxy](self-hosting.md#tell-the-server-about-your-proxy). Without it, and with a secret key, all shoppers of the key together can send 100 events each second, and 2000 at once. After status 429, a page can ignore the events.
+- **Limit for one day:** the server keeps 200,000 events for each store and day in UTC, so that false events cannot fill its disk. It then refuses all others with status 429 until the next day. One address gets 5% of this number at once, and the same part again during the next 24 hours. The operator of the server [can change the number](self-hosting.md#limit-the-events-of-a-store).
 
 ## See what the shoppers search
 
@@ -40,4 +41,5 @@ curl "http://localhost:3000/v1/reports/searches?from=2027-01-01&to=2027-01-31&on
 - **Parameters:** `from` and `to` are days in UTC, 800 at most. Without them, the report has the last 30 days. `market` is the ID of a market, and `limit` the number of texts, 1000 at most.
 - **Time:** the server counts the new events each 10 minutes. It keeps the totals for 25 months, without the visits.
 - **Rare texts:** a text with fewer than 5 uses can tell about one person, such as a name. After 90 days, the server removes such a text from the totals and adds its numbers to the searches without a text. A use is a search or an opened suggestion, in all markets and on all days that the totals have.
+- **Days that are not complete:** `incomplete` is `true` for a day on which the store reached its maximum number of events. The true numbers of this day are higher.
 - **Missing shoppers:** the numbers have only the shoppers who permit the analytics. Compare the days with each other, and not with the orders of Shopify.

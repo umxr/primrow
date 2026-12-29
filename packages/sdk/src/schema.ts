@@ -3785,6 +3785,8 @@ export interface components {
                  * @example 2027-01-31
                  */
                 day: string;
+                /** @description The store had its maximum number of events on this day, so the numbers are too small */
+                incomplete: boolean;
                 /** @description The searches whose product the shopper ordered */
                 ordered: number;
                 /** @description The searches whose products have only some of the words */

@@ -90,7 +90,7 @@ const webhooks = encryptionKey && createWebhooks(database, createVault(encryptio
 const { PUBLIC_URL: publicUrl, SMTP_URL: smtpUrl, EMAIL_FROM: emailFrom } = config;
 const { GOOGLE_CLIENT_ID: googleId, GOOGLE_CLIENT_SECRET: googleSecret } = config;
 const signIn = createSignIn(database);
-const events = createEvents(eventDatabase);
+const events = createEvents(eventDatabase, config.MAX_EVENTS_PER_DAY);
 
 const app = createApp({
   checks: {
@@ -130,6 +130,7 @@ const app = createApp({
     orderTracking: shopify?.orderTracking,
     webhooksToPrivate: config.WEBHOOKS_TO_PRIVATE_ADDRESSES === "true",
     trustedProxies: config.TRUSTED_PROXIES,
+    maxEventsPerDay: config.MAX_EVENTS_PER_DAY,
   },
   signIn:
     publicUrl && smtpUrl && emailFrom

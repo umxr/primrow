@@ -112,6 +112,40 @@ it("tells a second problem of the same store, but not each change between the tw
   ]);
 });
 
+it("tells a problem that comes back while a different one stays", () => {
+  const FULL = problem("events_full");
+  const INDEX = problem("index_absent");
+  const always = (from: number, count: number, ...others: StoreProblem[]) =>
+    every5(count, [store("a", [FULL, ...others])], from);
+  const hour = 12;
+  const checks = [
+    ...always(5, 3, INDEX),
+    ...always(20, 100 * hour),
+    ...always(20 + 6000, 3, INDEX),
+    ...always(35 + 6000, 2),
+    // A problem that comes and goes gives no alert each time.
+    ...always(45 + 6000, 3, INDEX),
+  ];
+  expect(run(checks, running).news).toEqual([
+    "10: Store a has a problem. events_full.",
+    "10: Store a has a problem. index_absent.",
+    "6025: Store a has a problem. index_absent.",
+  ]);
+
+  // The full store has a short good time between the two problems.
+  const between = [
+    ...every5(3, [store("a", [INDEX])]),
+    ...every5(1, [store("a")], 20),
+    ...always(25, 2 * hour),
+    ...always(145, 3, INDEX),
+  ];
+  expect(run(between, running).news).toEqual([
+    "10: Store a has a problem. index_absent.",
+    "30: Store a has a problem. events_full.",
+    "150: Store a has a problem. index_absent.",
+  ]);
+});
+
 it("gives late work 15 minutes after a stop of the server, but not a failed import", () => {
   const stores = [store("a", [FAILED]), store("b", [LATE])];
   const news = ["65: Store a has a problem. import_failed."];

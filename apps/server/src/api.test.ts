@@ -43,7 +43,7 @@ function start({
   listMarkets = async () => [],
   markRules = async () => new Map(),
   listFilters = async () => ({ filters: [] }),
-  saveEvents = async () => {},
+  saveEvents = async () => 0,
   store = {},
   ...changes
 }: Partial<Keys> &
@@ -83,6 +83,7 @@ function start({
   const reports = { read: vi.fn() };
   const api = {
     ...{ keys, people, storeFilters, markets, catalog, ruleSets, events, reports, engine, turns },
+    maxEventsPerDay: 200_000,
   };
   const app = createApp({ checks: {}, api, log, onError });
   const read = (parameters: Record<string, string> = {}, path = "/v1/search") =>
@@ -842,7 +843,7 @@ describe("the events of a shopper", () => {
   });
 
   it("tells what is wrong, and does not repeat a value", async () => {
-    const save = vi.fn(async () => {});
+    const save = vi.fn(async () => 0);
     const server = start({ readMarkets, saveEvents: save });
     const refused = { ...sent, consent: false, session: "secret" };
     for (const [body, reason] of [
