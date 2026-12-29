@@ -1,4 +1,5 @@
 import { type FormEvent, useId, useState } from "react";
+import { isDecision } from "./decision.ts";
 import {
   ACTION_NAMES,
   AVAILABILITY,
@@ -60,7 +61,7 @@ export function Conditions({ rule, canEdit, values, onAdd, onRemove }: Condition
                   <button
                     type="button"
                     aria-label={`Remove: ${text}`}
-                    onClick={() => onRemove(action, condition)}
+                    onClick={(event) => isDecision(event) && onRemove(action, condition)}
                   >
                     Remove
                   </button>

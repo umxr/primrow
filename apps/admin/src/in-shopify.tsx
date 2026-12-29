@@ -6,7 +6,7 @@ import { Store } from "./store.tsx";
 
 interface Connected {
   shop: string;
-  hasClosedSteps: boolean;
+  needsSteps: boolean;
 }
 
 /** The page in a frame of the Shopify admin. */
@@ -49,14 +49,14 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
         </p>
       </>
     );
-  const { shop, hasClosedSteps } = result;
+  const { shop, needsSteps } = result;
   return (
     <>
       <p>Connected store: {shop}</p>
       <Store
         {...{ callServer, hasSignIn, askPermission }}
         top={({ role, open }) => (
-          <FirstSteps {...{ callServer, shop, role, open, changes }} wasClosed={hasClosedSteps} />
+          <FirstSteps {...{ callServer, shop, role, open, changes, needsSteps }} />
         )}
       />
     </>
