@@ -123,35 +123,53 @@ send() {
   signal DiskFree Percent "$(df -P "$copies" | awk 'NR == 2 { print 100 - $5 }')"
 }
 
-# The file $memory has what the last check told, so that the same problem gives one message. Cron sends or
-# logs the text that this prints, and SNS makes an email from it. It has only the IDs of the stores.
+# Sends all news in the file $1 to SNS, which makes emails from it. SNS accepts 256 KB in one message, and
+# most news is one short email. A part goes away only after SNS accepted it. The file with the other parts
+# is there before that, because a full disk would else send the same part again and again.
+send_news() {
+  local lines
+  while [ -s "$1" ]; do
+    { lines="$(LC_ALL=C awk '{ size += length($0) + 1 } NR > 1 && size > 100000 { exit } { count = NR } END { print count }' "$1")" &&
+      head -n "$lines" "$1" >"$1.part" &&
+      printf '\nTo see all stores, use this command on the server: sudo /opt/primrow/scripts/server.sh stores\n' >>"$1.part" &&
+      tail -n "+$((lines + 1))" "$1" >"$1.rest"; } || stop "The disk cannot keep the news about the stores"
+    # curl reads the message from the file, because Linux refuses an argument with more than 128 KB.
+    aws --max-time 60 --data "Action=Publish&Version=2010-03-31" --data-urlencode "TopicArn=$(setting ALERTS_TOPIC)" \
+      --data-urlencode "Subject=Primrow: news about your stores" --data-urlencode "Message@$1.part" "$(setting ALERTS_URL)" ||
+      stop "The alert is not sent. The next check sends it again."
+    mv "$1.rest" "$1"
+  done
+}
+
+# The file $memory has what the checks found, so that the same problem gives one message. It goes forward
+# also when SNS refuses the message. If not, the next check takes the time without a new memory for a stop
+# of the server. The news waits in $memory.outbox until SNS accepts it, and there is no signal before that.
+# The news is there before the new memory, so a stop between the two sends it two times, but never loses it.
+# Cron sends or logs the text that this prints. All files have only the IDs of the stores.
 watch() {
-  local memory news topic
+  local memory report next news
   memory="$(git rev-parse --git-path primrow-stores)"
   # macOS has no flock. A check stops itself after one minute.
   if command -v flock >/dev/null; then
     exec 8>"$memory.lock"
     flock --nonblock 8 || stop "The last check of the stores did not end"
   fi
-  touch "$memory"
-  # The new memory is on the disk before the message goes away. A full disk would else send it again and
-  # again.
-  docker compose exec -T server node apps/server/src/stores.ts --alert <"$memory" >"$memory.new" ||
+  touch "$memory" "$memory.outbox"
+  # Not directly into a file, because a full disk would then cut the news.
+  report="$(docker compose exec -T server node apps/server/src/stores.ts --alert <"$memory")" ||
     stop "The state of the stores is not known. The cause is above."
-  news="$(tail -n +2 "$memory.new")"
+  next="${report%%$'\n'*}"
+  news="${report#"$next"}" news="${news#$'\n'}"
+  printf '%s\n' "$next" >"$memory.new" || stop "The disk cannot keep the state of the stores"
   if [ -n "$news" ]; then
     echo "$news"
-    topic="$(setting ALERTS_TOPIC)"
-    if [ -n "$topic" ]; then
-      aws --max-time 60 --data "Action=Publish&Version=2010-03-31" --data-urlencode "TopicArn=$topic" \
-        --data-urlencode "Subject=Primrow: news about your stores" \
-        --data-urlencode "Message=$news
-
-To see all stores, use this command on the server: sudo /opt/primrow/scripts/server.sh stores" \
-        "$(setting ALERTS_URL)" || stop "The alert is not sent"
+    if [ -n "$(setting ALERTS_TOPIC)" ]; then
+      { cat "$memory.outbox" && printf '%s\n' "$news"; } >"$memory.outbox.new" || stop "The disk cannot keep the news about the stores"
+      mv "$memory.outbox.new" "$memory.outbox"
     fi
   fi
   mv "$memory.new" "$memory"
+  if [ -n "$(setting ALERTS_TOPIC)" ]; then send_news "$memory.outbox"; fi
   signal StoresChecked Count 1
 }
 
@@ -372,6 +390,11 @@ main() {
   # These two change nothing, so they do not wait for a copy or an update.
   case "$1" in
     stores)
+      # Docker also gives 1 when the server does not run, and 1 means that a store has a problem.
+      if ! docker compose exec -T server test -e apps/server/src/stores.ts; then
+        echo "The server does not run, so nobody can know the state of the stores" >&2
+        exit 2
+      fi
       docker compose exec -T server node apps/server/src/stores.ts
       exit
       ;;
