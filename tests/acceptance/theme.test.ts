@@ -1284,6 +1284,49 @@ it("takes the place of the suggestions of Dawn and Horizon only while it has som
   }
 });
 
+it("never hides the search field, also when a theme gives it the name of its list", async () => {
+  // The theme Kalles has the attribute of Dawn around its form. A different theme can also have its class.
+  for (const at of [/<div style[^>]*>/, /<form /]) {
+    withSearch();
+    theme.layout = theme.layout.replace(at, (tag) =>
+      tag.replace(/^<\w+/, '$& class="predictive-search" data-predictive-search'),
+    );
+    await go("/collections/socks");
+    await field().pressSequentially("linen", { delay: 150 });
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    expect(await field().inputValue(), String(at)).toBe("linen");
+  }
+});
+
+it("starts a search with each Enter that is not a part of a word", async () => {
+  withSearch();
+  await go("/collections/socks");
+  await field().fill("linen");
+  await waitForOptions([...LINEN, SHOW_ALL]);
+  // Safari ends a Japanese word before it sends this key, and only the old code 229 tells it.
+  await field().evaluate((one) => {
+    const init = { key: "Enter", keyCode: 229, bubbles: true, cancelable: true };
+    one.dispatchEvent(new KeyboardEvent("keydown", init));
+  });
+  await pause(500);
+  expect(new URL(page.url()).pathname).toBe("/collections/socks");
+  expect(await options().count()).toBe(3);
+
+  for (const key of ["Enter", "Control+Enter", "Meta+Enter", "Shift+Enter"]) {
+    await go("/collections/socks");
+    await page.evaluate(() => {
+      // Horizon opens the only product of its list, which the shopper does not see.
+      addEventListener("keydown", ({ key }) => {
+        if (key === "Enter") location.assign("/products/hidden");
+      });
+    });
+    await field().fill("linen");
+    await waitForOptions([...LINEN, SHOW_ALL]);
+    await field().press(key);
+    await page.waitForURL(`${shop.url}/search?q=linen&type=product`);
+  }
+});
+
 it("uses a key one time, and a text that is already there", async () => {
   withSearch();
   theme.layout = theme.layout.replace(`name="q"`, `name="q" value="linen"`);
