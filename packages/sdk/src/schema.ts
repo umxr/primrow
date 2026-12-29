@@ -1102,6 +1102,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             id: string;
+                            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
+                            invitedBy?: string[];
                             /** @description Only the answer to a new key contains a secret key */
                             key: string;
                             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
@@ -3282,6 +3284,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             id: string;
+            /** @description The IDs of the people who led to the invitation of this person, as in the list of the people */
+            invitedBy?: string[];
             /** @description Only the answer to a new key contains a secret key */
             key?: string;
             madeBy?: components["schemas"]["RuleAuthor"] & unknown;
