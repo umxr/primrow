@@ -83,7 +83,7 @@ Do this on the server, and not with Terraform:
 sudo /opt/primrow/scripts/server.sh update
 ```
 
-[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records.
+[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
 
 ## Send the emails to sign in
 
@@ -91,7 +91,7 @@ People who work outside of the Shopify admin [sign in with a link in an email](.
 
 1. Select a name that only Primrow uses, such as `mail.example.com`. Your other emails then do not change, because the rule against false senders (`_dmarc`) is only for this name.
 
-2. Do the release steps 1 and 2 again, with `export PRIMROW_MAIL_DOMAIN=mail.example.com`. Then run `terragrunt plan` and `terragrunt apply`. This makes the keys, the DNS records, and a user that can only send emails from this name. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself.
+2. Do the release steps 1 and 2 again, with `export PRIMROW_MAIL_DOMAIN=mail.example.com`. Then run `terragrunt plan` and `terragrunt apply`. This makes the keys, the DNS records, and a user that can only send emails from this name. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself. If the zone already has a `_dmarc` record for this name, `terragrunt apply` stops. Delete that record first, or select a different name.
 
 3. Wait some minutes, and look if AWS found the records:
 
@@ -178,6 +178,7 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 ## Limits
 
+- Nobody gets the messages about emails that did not arrive, because `mail.example.com` has no mailbox. The SES console shows their number.
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
 - The key of the server is in the state of Terraform and in the start script of the server. It can only add copies and send one number.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
