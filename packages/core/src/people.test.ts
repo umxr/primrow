@@ -219,6 +219,20 @@ it("keeps the last giver of a higher role at the end, and never the person", asy
   expect(await raise(second, second, { signIn: true })).toEqual([first]);
 });
 
+it("keeps the giver of the role and the giver of the sign-in", async () => {
+  const store = await newStore();
+  const [first, second] = [await add(store, "First"), await add(store, "Second")];
+  const third = await add(store, "Third");
+  await pool.query("update person set role = 'owner' where id = $1", [second]);
+  await pool.query("update person set email = 'third@example.com' where id = $1", [third]);
+  const change = async (changes: Parameters<People["change"]>[2], by: string) =>
+    (await people.change(store, third, changes, inApp(by)))?.raisedBy;
+  await change({ role: "viewer" }, first);
+  expect(await change({ role: "editor" }, first)).toEqual([first]);
+  expect(await change({ signIn: true }, second)).toEqual([first, second]);
+  expect(await change({ signIn: false }, first), "less access").toEqual([first, second]);
+});
+
 it("refuses a higher role when more than 100 people would lead to it", async () => {
   const store = await newStore();
   const [first, second] = [await add(store, "First"), await add(store, "Second")];
