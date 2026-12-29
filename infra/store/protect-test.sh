@@ -19,8 +19,12 @@ sudo ip -n cloud address add 169.254.169.254/32 dev cloud-peer
 sudo ip -n cloud link set cloud-peer up
 sudo ip -n cloud route add default via 192.0.2.1
 sudo ip route replace 169.254.169.254/32 via 192.0.2.2
-sudo ip netns exec cloud python3 -m http.server 80 --bind 169.254.169.254 --directory "$PWD" >/dev/null 2>&1 &
-for _ in $(seq 50); do curl -sf --max-time 1 http://169.254.169.254/start.sh -o /dev/null && break; sleep 0.2; done
+# `python3 -m http.server` first searches a name for its address. No DNS answers here, so it needs 10 seconds.
+sudo ip netns exec cloud python3 -c '
+from http.server import SimpleHTTPRequestHandler
+from socketserver import ThreadingTCPServer
+ThreadingTCPServer(("169.254.169.254", 80), SimpleHTTPRequestHandler).serve_forever()' >/dev/null 2>&1 &
+for _ in $(seq 150); do curl -sf --max-time 1 http://169.254.169.254/start.sh -o /dev/null && break; sleep 0.2; done
 
 address=http://169.254.169.254/start.sh
 read_start() { curl -sf --max-time 5 "$address"; }
