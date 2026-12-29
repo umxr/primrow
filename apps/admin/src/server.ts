@@ -35,6 +35,10 @@ export const withoutPlace = (text: string) =>
  * server tells only the reason when it refuses the content. A save without an answer can also be done.
  */
 export function textOfFailedSave(error: unknown): string {
+  // The server refuses a large request before it reads it, so it cannot tell the cause.
+  if (error instanceof ServerError && error.status === 413) {
+    return "Your change is not saved, because the draft is then too large. All rules, synonyms and redirects together can have 1 MB.";
+  }
   const text = withoutPlace((error as Error).message);
   // An answer that the page cannot read has the status of a success.
   const isServerRefusal =
