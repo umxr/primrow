@@ -29,7 +29,7 @@ export async function deleteStore(
 interface ShopWithoutAccess {
   shop: string;
   storeId: StoreId;
-  /** Shopify told us about the uninstall of each app that the shop had. */
+  /** Each app of the shop has a saved uninstall, and no opening after it. */
   isRemoved: boolean;
   isDue: boolean;
 }
@@ -37,7 +37,7 @@ interface ShopWithoutAccess {
 /** All shops, or only $1. `bool_and` ignores null, so no condition here can be null. */
 const SHOPS_WITHOUT_ACCESS = `
   select domain as shop, store_id as "storeId",
-    bool_and(removed_at is not null) as "isRemoved",
+    bool_and(opened_at is null and removed_at is not null) as "isRemoved",
     bool_and(
       opened_at is null
       and coalesce(removed_at, 'infinity') <= now() - ${DAYS_AFTER_UNINSTALL} * interval '1 day'
@@ -51,6 +51,7 @@ const SHOPS_WITHOUT_ACCESS = `
  * Deletes the data of each store whose merchant removed the app, when no shop/redact came. It cannot
  * ask Shopify first, because each request needs a token and the uninstall ended them all. The saved
  * facts are sufficient: a merchant who comes back must open the app, and that removes `removed_at`.
+ * An old copy of the database does not have this opening, so scripts/server.sh sets `opened_at`.
  * Needs no app registration, because an operator can remove it before this.
  */
 export async function deleteRemovedStores(pool: Pool, { signal, log }: RunOptions): Promise<void> {
@@ -59,7 +60,7 @@ export async function deleteRemovedStores(pool: Pool, { signal, log }: RunOption
   for (const { shop, storeId, isRemoved, isDue } of rows) {
     if (signal.aborted) return;
     if (!isRemoved) {
-      log(`Store ${storeId} has no access to Shopify, but no message about an uninstall came`);
+      log(`Store ${storeId} has no access to Shopify, and the server does not delete it by itself`);
     }
     if (!isDue) continue;
     try {

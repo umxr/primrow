@@ -373,6 +373,13 @@ export function createShopify({
            where shop = $1 and client_id = $2`,
           [shop, installation.clientId, issuedAt],
         );
+        // The merchant can change from one of our apps to a different one, which has no row yet. The
+        // others stay removed, but their time starts again.
+        await client.query(
+          `update shopify_installation set removed_at = now()
+           where shop = $1 and client_id <> $2 and removed_at is not null`,
+          [shop, installation.clientId],
+        );
         // The merchant can continue to work while Shopify has a problem. An error that we throw
         // here removes the proof from the database.
         return error.isTransient && isUsable(installation, stored) ? undefined : error;
