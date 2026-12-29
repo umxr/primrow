@@ -98,6 +98,26 @@ it("keeps the largest owner when many others hold small bodies for a longer time
   expect(await held[0]?.close()).toBe("total");
 });
 
+it("keeps the older body of a usual owner when many others use less", async () => {
+  const bodies = createBodyReader({ total: 500 * KB, perOwner: 500 * KB });
+  for (let id = 0; id < 10; id++) await arrive(bodies, `small ${id}`, { size: 11 * KB });
+  const usual = await arrive(bodies, "usual", { size: 40 * KB });
+  const large = [];
+  for (let count = 0; count < 12; count++) {
+    large.push(await arrive(bodies, "large", { size: 50 * KB }));
+  }
+  await complete(usual);
+  expect(await large[0]?.close()).toBe("total");
+});
+
+it("stays below the limit when the owner with the most memory has only complete bodies", async () => {
+  const bodies = createBodyReader({ total: 50 * KB, perOwner: 50 * KB });
+  const large = await complete(await arrive(bodies, "a", { size: 40 * KB }));
+  expect(await (await arrive(bodies, "b", { size: 20 * KB })).close()).toBe("total");
+  large.end();
+  await complete(await arrive(bodies, "b", { size: 20 * KB }));
+});
+
 it("keeps complete bodies until their end, and refuses the new one", async () => {
   const bodies = createBodyReader({ total: 50 * KB, perOwner: 50 * KB });
   const reads = [];
