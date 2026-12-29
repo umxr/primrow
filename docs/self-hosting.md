@@ -125,7 +125,7 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
-**An older copy also brings back old access:** the people that somebody removed after it, their sessions, and the deleted keys. Remove them again immediately.
+**An older copy also brings back what somebody deleted after it:** people and their sessions, roles, keys, webhooks, and the data of stores that left. The server keeps no list of these changes. So tell the owner of each store the time of the copy, and ask them to look at [the people](people.md) and the keys immediately.
 
 Try this one time before you need it.
 

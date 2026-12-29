@@ -88,14 +88,20 @@ sudo /opt/primrow/scripts/server.sh update
 
 [The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
 
-**Keep the server up to date.** Ubuntu installs its security updates each day. It restarts the server at 04:00 when an update needs it, and shoppers then get the products of Shopify for some minutes. Two things need you, so do them each month:
+**Keep the server up to date.** Ubuntu installs its security updates each day. It restarts the server at 04:00 (UTC) when an update needs it, and shoppers then get the products of Shopify for some minutes. The other parts need you, so do this each month, but not near 04:00:
 
 ```sh
-sudo /opt/primrow/scripts/server.sh update
+cd /opt/primrow
+sudo scripts/server.sh update
+sudo docker compose pull postgres
+sudo docker compose up --detach --wait
 sudo apt-get update && sudo apt-get upgrade
 ```
 
-The first command also gets the newest images of Node and Caddy. The second one also updates Docker, which stops Primrow for a moment. The images of PostgreSQL and OpenSearch change only with a new version of Primrow.
+- `update` saves the data, and also gets the newest images of Node and Caddy.
+- `pull` gets the corrections of PostgreSQL 18. The database stops for some seconds.
+- `upgrade` also updates Docker, which stops Primrow for a moment.
+- OpenSearch changes only with a new version of Primrow.
 
 **Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
 
@@ -171,6 +177,8 @@ The newest 14 copies are on the server in `/root/primrow-copies`:
 sudo ls /root/primrow-copies
 sudo /opt/primrow/scripts/server.sh restore /root/primrow-copies/2027-01-31-030000.dump
 ```
+
+An older copy also [brings back old access](../../docs/self-hosting.md#6-save-your-data).
 
 **When the server is lost,** make a new one and use the copies in S3. We did not try this with a real account yet.
 

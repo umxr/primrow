@@ -22,33 +22,53 @@ sudo ip route replace 169.254.169.254/32 via 192.0.2.2
 sudo ip netns exec cloud python3 -m http.server 80 --bind 169.254.169.254 --directory "$PWD" >/dev/null 2>&1 &
 for _ in $(seq 50); do curl -sf --max-time 1 http://169.254.169.254/start.sh -o /dev/null && break; sleep 0.2; done
 
-read_start() { curl -sf --max-time 5 http://169.254.169.254/start.sh; }
-read_in_container() { docker run --rm --entrypoint wget caddy:2 -qO- -T 5 http://169.254.169.254/start.sh; }
-read_internet() { docker run --rm --entrypoint wget caddy:2 -qO- -T 20 https://example.com; }
+address=http://169.254.169.254/start.sh
+read_start() { curl -sf --max-time 5 "$address"; }
+# An error of Docker itself gives a different text.
+in_container() { docker run --rm --entrypoint sh caddy:2 -c "wget -qO- -T $1 $2 >/dev/null 2>&1 && echo read || echo refused"; }
 expect "the server can read its start script" yes "$(yes_if read_start)"
-expect "a container can read it without the rule" yes "$(yes_if read_in_container)"
+expect "a container can read it without the rule" read "$(in_container 5 "$address")"
 
-# As the start script of the server. The computer of CI does not have it.
+# As the start script of the server. Not each Ubuntu has these programs.
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades logrotate >/dev/null
 sudo ./protect.sh
-expect "a container cannot read it" no "$(yes_if read_in_container)"
+expect "a container cannot read it" refused "$(in_container 5 "$address")"
 expect "the server still can" yes "$(yes_if read_start)"
-expect "a container can use the internet" yes "$(yes_if read_internet)"
+expect "a container can use the internet" read "$(in_container 20 https://example.com)"
 sudo ./protect.sh
-rules() { sudo iptables -S DOCKER-USER | grep -c 169.254.169.254; }
+rules() { sudo iptables -t raw -S PREROUTING | grep -c 169.254.169.254 || true; }
 expect "a second run adds no second rule" 1 "$(rules)"
-sudo systemctl restart docker
-expect "the rule stays after a restart of Docker" "1 no" "$(rules) $(yes_if read_in_container)"
-expect "the rule comes back when the server starts" enabled "$(systemctl is-enabled primrow-metadata.service)"
+
+# As a start of the server: no rule, and Docker starts a container that tries again and again.
+docker run --detach --name reader --restart unless-stopped --entrypoint sh caddy:2 -c \
+  "while true; do wget -qO- -T 1 $address >/dev/null 2>&1 && echo read || echo refused; sleep 0.05; done" >/dev/null
+sudo systemctl stop docker.socket docker.service primrow-metadata.service
+sudo iptables -t raw -D PREROUTING -d 169.254.169.254 -j DROP
+expect "the rule is away" 0 "$(rules)"
+sudo systemctl start docker.service
+for _ in $(seq 50); do [ "$(docker logs reader 2>&1 | grep -c refused)" -gt 3 ] && break; sleep 0.2; done
+expect "the rule comes back with Docker" 1 "$(rules)"
+expect "the container tried it" yes "$(yes_if [ "$(docker logs reader 2>&1 | grep -c refused)" -gt 3 ])"
+expect "it never read the script" 0 "$(docker logs reader 2>&1 | grep -c '^read$' || true)"
+docker rm --force reader >/dev/null
+
+# A rule that cannot start must stop the first start of the server.
+sudo systemctl stop primrow-metadata.service
+sudo mkdir -p /etc/systemd/system/primrow-metadata.service.d
+printf '[Service]\nExecStartPre=/bin/false\n' | sudo tee /etc/systemd/system/primrow-metadata.service.d/broken.conf >/dev/null
+expect "an absent rule is an error" no "$(yes_if sudo ./protect.sh)"
+sudo rm /etc/systemd/system/primrow-metadata.service.d/broken.conf
+expect "the next run is good" yes "$(yes_if sudo ./protect.sh)"
 
 setting() { apt-config dump "$1" | cut -d'"' -f2; }
 expect "Ubuntu installs its updates" "1 1" \
   "$(setting APT::Periodic::Update-Package-Lists) $(setting APT::Periodic::Unattended-Upgrade)"
 expect "Ubuntu restarts for them after the copy of the night" "true 04:00" \
   "$(setting Unattended-Upgrade::Automatic-Reboot) $(setting Unattended-Upgrade::Automatic-Reboot-Time)"
-expect "the program for the updates accepts the settings" yes "$(yes_if sudo unattended-upgrade --dry-run)"
+expect "the program for the updates exists and can read the file" yes "$(yes_if sudo unattended-upgrade --dry-run)"
 
 echo old | sudo tee /var/log/primrow.log >/dev/null
 sudo logrotate --force /etc/logrotate.conf
-expect "the log starts again, and the old one stays" "old" "$(sudo zcat /var/log/primrow.log.1.gz)"
+expect "the log starts again" no "$(yes_if [ -s /var/log/primrow.log ])"
+expect "the old one stays" old "$(sudo cat /var/log/primrow.log.1)"
