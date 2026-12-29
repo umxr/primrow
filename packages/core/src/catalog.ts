@@ -86,6 +86,8 @@ export interface ProductSummary {
 export interface StoreCatalog {
   /** Gives undefined when the store does not exist. */
   readDefaultLocale(): Promise<Locale | undefined>;
+  /** Tells if the operator of the server stopped Primrow for this store. */
+  isStopped(): Promise<boolean>;
   /**
    * Changes only the items of the next saves. The others keep the previous default locale, because
    * their texts possibly do not have the new one.
@@ -603,6 +605,14 @@ function storeCatalog(pool: Pool, storeId: StoreId, ownClient?: PoolClient): Sto
         [storeId],
       );
       return rows[0]?.locale;
+    },
+
+    async isStopped() {
+      const { rowCount } = await database.query(
+        "select from store where id = $1 and stopped_at is not null",
+        [storeId],
+      );
+      return rowCount === 1;
     },
 
     async changeDefaultLocale(locale) {

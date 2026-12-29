@@ -33,6 +33,7 @@ export function labelOf({ currency, countries }: Market) {
 
 export interface StoreFacts {
   locale: string;
+  isStopped: boolean;
   markets: Market[];
 }
 

@@ -433,6 +433,10 @@ const Preview = SearchResults.extend({
 const StoreAnswer = z
   .object({
     locale: z.string().openapi({ description: "The default language", example: "en" }),
+    isStopped: z.boolean().openapi({
+      description:
+        "The operator of the server stopped Primrow for this store, so shoppers get no products from it",
+    }),
     markets: z
       .array(
         z.object({
@@ -1323,7 +1327,7 @@ export function addApi(
     createRoute({
       method: "get",
       path: "/v1/store",
-      summary: "Read the language and the markets of the store",
+      summary: "Read the language, the markets and the stop of the store",
       ...forMerchants("viewer"),
       responses: {
         200: { description: "The store", content: content(StoreAnswer) },
@@ -1333,13 +1337,15 @@ export function addApi(
     async (c) => {
       const { storeId } = c.var.caller;
       try {
-        const [locale, list] = await Promise.all([
-          catalog.forStore(storeId).readDefaultLocale(),
+        const store = catalog.forStore(storeId);
+        const [locale, isStopped, list] = await Promise.all([
+          store.readDefaultLocale(),
+          store.isStopped(),
           markets.list(storeId),
         ]);
         // The store went away after the check of the key.
         if (locale === undefined) return c.json({ error: "The key is not valid" }, 401);
-        return c.json({ locale, markets: list }, 200);
+        return c.json({ locale, isStopped, markets: list }, 200);
       } catch (error) {
         return databaseFailed(c, error);
       }
