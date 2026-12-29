@@ -245,6 +245,7 @@ The list shows who made each key. It shows nothing for a key that Primrow made i
 - **The report is empty.** Complete the [first steps](#first-steps). Without the consent in your cookie banner, Primrow does not count a shopper.
 - **"The search engine of Primrow does not operate."** Your theme shows the products of Shopify in that time. Tell the person who operates the server.
 - **"The database of Primrow does not operate."** You cannot save your work. Shoppers can search for one hour at most, so tell the person who operates the server immediately.
+- **"Primrow is stopped for your store."** The person who operates the server stopped Primrow for your store only. Your theme shows the products of Shopify in that time. Ask this person for the reason. After the start, load the page again.
 - **"The server does not answer."** Your theme then shows the products of Shopify. Load the page again after some minutes. If the message stays, tell the person who operates the server.
 - **"Your last changes can be lost."** The app does not know if it saved them. Look for your last changes on the page, and make them again if they are not there.
 

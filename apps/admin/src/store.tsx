@@ -104,9 +104,10 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
     <>
       {store?.isStopped && (
         <p role="alert">
-          Primrow is stopped for your store. A Shopify theme shows the products of Shopify until
-          Primrow starts again. You can change the rules in this time. The person who operates this
-          Primrow server can tell you the reason and start it again.
+          Primrow is stopped for your store, so shoppers get no products from Primrow now. A Shopify
+          theme shows the products of Shopify in that time. An owner or an editor can still change
+          the rules. The person who operates this Primrow server can tell you the reason and start
+          Primrow again.
         </p>
       )}
       {top?.({ role, open })}
