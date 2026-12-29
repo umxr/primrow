@@ -210,7 +210,7 @@ An update stops the server while it copies and changes the database. In our test
 
 ## Go back to a copy
 
-The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28, but only 14 when less than 20% of the disk is free.
+The newest 14 copies are on the server in `/root/primrow-copies`. While S3 refuses the copies, the server keeps up to 28. When less than 20% of the disk is free, it deletes the oldest ones, but never the newest 14.
 
 ```sh
 sudo ls /root/primrow-copies

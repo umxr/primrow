@@ -11,7 +11,7 @@
 set -euo pipefail
 
 copies="${PRIMROW_COPIES:-$HOME/primrow-copies}"
-# This file is there while the last copy is not in S3.
+# This file is there from a new copy until S3 and CloudWatch accepted all of it.
 unsent="$copies/.unsent"
 KEPT=14
 # The migration of a large database needs some minutes.
@@ -432,8 +432,8 @@ main() {
   old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
     copy)
-      # First, because the disk must have a place for the new copy.
-      remove_old_copies
+      # The disk must have a place for the new copy. But without this file, each old one can be necessary.
+      if [ -e "$unsent" ]; then remove_old_copies; fi
       save
       touch "$unsent"
       remove_old_copies

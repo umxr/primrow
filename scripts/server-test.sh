@@ -258,6 +258,9 @@ if [ "$part" = data ]; then
   for day in $(seq 10 29); do touch "$PRIMROW_COPIES/2099-01-$day-030000.dump"; done
   made="$(scripts/server.sh copy | sed -n 's/^Saved //p')"
   expect "a new copy stays when the clock was wrong" yes "$(yes_if [ -s "$made" ])"
+  docker compose stop --timeout 5 postgres 2>/dev/null
+  expect "the next copy fails without PostgreSQL" no "$(yes_if scripts/server.sh copy)"
+  expect "the last correct copy stays" yes "$(yes_if [ -s "$made" ])"
   exit
 fi
 
