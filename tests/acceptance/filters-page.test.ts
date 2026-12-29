@@ -583,6 +583,15 @@ it("puts the focus near an entry that goes away, and a held key removes only one
   await holdEnter();
   await waitForNames("Color", "Price");
   await waitForFocus("Filters");
+  // The person leaves the button during the save. Nothing takes the focus while the form is there.
+  const release = await hold("PUT");
+  await button("Add the filter").click();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  release();
+  await vi.waitFor(async () => expect(await names()).toHaveLength(3), WAIT);
+  await told("status", "changes that shoppers do not see");
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   // The form goes away with the last filter that a person can add.
   await button("Add the filter").focus();
   while (await another().isVisible()) {

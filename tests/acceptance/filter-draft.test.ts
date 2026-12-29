@@ -206,20 +206,27 @@ it("accepts the largest rules and the largest filters together", async () => {
     const { error } = (await response.json()) as { error?: string };
     return [response.status, error];
   };
-  const values = Array.from({ length: 500 }, (_, index) => String(index).padStart(390, "x"));
+  const values = Array.from({ length: 500 }, (_, index) => String(index).padStart(396, "x"));
   const filters = [{ name: COLOR, groups: [{ value: "Blue", values }] }];
   const rules = Array.from({ length: 1000 }, (_, index) => ({
-    name: "n".repeat(170),
-    queries: [`text ${index}`],
+    name: "n".repeat(200),
+    queries: [`text ${index} longer`],
     pin: Array.from({ length: 25 }, (_, id) => gid("Product", 10_000 + id)),
   }));
+  // Both parts have exactly their limits.
+  const missing = (limit: number, part: object) => limit - JSON.stringify(part).length;
+  values[0] += "x".repeat(missing(200_000, filters));
+  for (const rule of rules.slice(0, 1)) {
+    rule.queries = [`text 0 longer${"x".repeat(missing(1_000_000, { rules }))}`];
+  }
   const sizes = [filters, { rules }].map((part) => JSON.stringify(part).length);
-  expect(sizes).toEqual([expect.closeTo(200_000, -4), expect.closeTo(1_000_000, -5)]);
-  expect(Math.max(...sizes)).toBeLessThan(1_000_000);
+  expect(sizes).toEqual([200_000, 1_000_000]);
 
-  expect(await statusOf(JSON.stringify({ rules, filters }))).toEqual([200, undefined]);
+  expect(await statusOf(JSON.stringify({ rules: [], filters }))).toEqual([200, undefined]);
+  expect(await statusOf(JSON.stringify({ rules }))).toEqual([200, undefined]);
   // The page sends back all that it reads, so each draft must fit.
   const { version, published: _, ...read } = await draft();
+  expect(read).toEqual({ rules, filters });
   expect(await statusOf(JSON.stringify({ ...read, basedOn: version }))).toEqual([200, undefined]);
 
   // A program can write spaces into the filters. The rules do not become larger with them.
