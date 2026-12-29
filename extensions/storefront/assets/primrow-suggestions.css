@@ -16,6 +16,12 @@
   color: var(--primrow-color);
   list-style: none;
 }
+/* The suggestions of Horizon and of Dawn. They help only while Primrow has none, and Horizon has no
+   setting that turns them off. */
+body:has(.primrow-suggestions [role="listbox"]:popover-open)
+  :is(.predictive-search-form__content-wrapper, [data-predictive-search]) {
+  display: none;
+}
 .primrow-suggestions [role="option"] {
   position: relative;
   display: flex;

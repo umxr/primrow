@@ -24,7 +24,7 @@ Open **Primrow in your Shopify theme**. Each link opens the theme editor for the
 2. Hide the product list of the theme on this page: point to it on the left side, and click the eye. In the themes Dawn and Horizon, its name is **Search results**. If you do not hide it, shoppers see two lists.
 3. Click **Save** in the editor.
 4. Do the same with **Add the products to the collection pages**. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon.
-5. Click **Turn on the search suggestions**, and save. If the theme has its own suggestions, turn them off.
+5. Click **Turn on the search suggestions**, and save. In the themes Dawn and Horizon, they take the place of the suggestions of the theme. Do you see two lists below the search field in a different theme? Then turn off the suggestions of the theme.
 
 Click each link for the products only one time, because each click adds one more block.
 
@@ -37,7 +37,7 @@ Does the editor open without the block **Products and filters**? Then your theme
 - **Operates:** the search suggestions, and [the order of your rules on the usual collection pages](#the-usual-collection-pages-of-your-theme).
 - **Does not operate:** the products and the filters of Primrow on the search page and on the collection pages.
 
-To use all of Primrow, change to a newer theme. Shopify calls such a theme "Online Store 2.0". You can try it first: add the theme in **Online Store** > **Themes**, and open its editor without **Publish**.
+To use all of Primrow, change to a newer theme. Shopify calls such a theme "Online Store 2.0". You can try it first: add the theme in **Online Store** > **Themes**, and open its editor without **Publish**. The links in Primrow open your old theme, so add the block yourself: on the search page and on a collection page, click **Add section** > **Apps** > **Products and filters**.
 
 ## Merchandising
 
@@ -258,7 +258,7 @@ Do this when shoppers see wrong products, and before you uninstall the app. It t
 4. Hide Primrow: find the section that contains **Products and filters**, point to it, and click its eye. Its name is **Apps** in Dawn, and **Section** in Horizon. If it also contains a different app, open the section and hide only **Products and filters**.
 5. Look at the page. You must see one list of products. Click **Save**.
 6. Do steps 2 to 5 for the collection pages. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon. If your theme has more than one template for collections, do it for each one that has Primrow.
-7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If your theme has its own suggestions, turn them on. In Dawn, they are in **Theme settings** > **Search behavior**. Click **Save**.
+7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If you turned off the suggestions of your theme, turn them on again. In Dawn, they are in **Theme settings** > **Search behavior**. Click **Save**.
 8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. Click **Give the old order back** for each of these collections. If the app does not open, do this when the server operates again, and before you uninstall the app.
 
 **Do not only uninstall the app.** You hid the product list of the theme when you added Primrow. Without step 3, shoppers then see a page without products.
