@@ -1,8 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useAnswer } from "./answer.ts";
 import { Filters } from "./filters-page.tsx";
 import { HelpLink } from "./help.tsx";
 import { History } from "./history.tsx";
 import { type ApiKey, ApiKeys } from "./keys.tsx";
+import type { StoreFacts } from "./list.ts";
 import { Merchandising } from "./merchandising.tsx";
 import { type Message, People, type Person, type Role } from "./people.tsx";
 import { Reports } from "./reports.tsx";
@@ -65,6 +67,7 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   const [people, setPeople] = useState<Person[]>();
   const [keys, readKeys, changeKeys] = useList<ApiKey>(callServer, "keys");
   const [webhooks, readWebhooks, changeWebhooks] = useList<Webhook>(callServer, "webhooks");
+  const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store");
   const [error, setError] = useState<string>();
   /** Not in the view, because the owner can open a different view before all is done. */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -99,6 +102,14 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
     setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
   return (
     <>
+      {store?.isStopped && (
+        <p role="alert">
+          Primrow is stopped for your store, so shoppers get no products from Primrow now. A Shopify
+          theme shows the products of Shopify in that time. An owner or an editor can still change
+          the rules. The person who operates this Primrow server can tell you the reason and start
+          Primrow again.
+        </p>
+      )}
       {top?.({ role, open })}
       <nav aria-label="Primrow" ref={nav}>
         {(Object.keys(VIEWS) as ViewName[]).map((name) => (

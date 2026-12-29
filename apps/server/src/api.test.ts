@@ -771,6 +771,7 @@ it("refuses a wrong question about the collections and the products", async () =
     nameProducts: fail,
     findCollections: fail,
     readDefaultLocale: async () => undefined,
+    isStopped: async () => false,
   };
   const down = start({ store, listMarkets: fail });
   for (const path of ["products?id=a", "collections", "store"]) {

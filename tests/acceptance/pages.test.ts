@@ -1,6 +1,7 @@
 // UMA-307: the pages for the sign-in and for the people, in a real browser.
 import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { driver as shopifyDriver } from "../../packages/shopify/src/acceptance-driver.ts";
 import { buildPages, clickAsSafari, startBrowser } from "./browser.ts";
 import { type FalseGoogle, startFalseGoogle } from "./google-server.ts";
 import { type MailServer, startMailServer } from "./mail-server.ts";
@@ -185,10 +186,12 @@ async function signIn(email: string) {
 }
 
 /**
- * The page of an owner reads the webhooks last, after it shows the people. When the person loses the
- * access before that, this read gets a refusal, and the page changes without an action of the test.
+ * The page of an owner reads the webhooks and the state of the store last, after it shows the people.
+ * When the person loses the access before that, such a read gets a refusal, and the page changes
+ * without an action of the test.
  */
-const lastRead = () => page.waitForResponse("**/v1/webhooks");
+const lastRead = () =>
+  Promise.all(["webhooks", "store"].map((path) => page.waitForResponse(`**/v1/${path}`)));
 
 /** The logo in the title of the page. */
 const logo = () => page.getByRole("heading", { level: 1, name: "Primrow" }).locator("img");
@@ -245,6 +248,24 @@ it("tells only a problem of the system, and what it means for the shop", async (
   await page.route("**/readyz", (route) => route.abort());
   await page.reload();
   await waitForProblems(/^The server does not answer\. .* products of Shopify/);
+});
+
+it("tells the merchant that the operator stopped Primrow for the store", async () => {
+  const { domain } = await newShop();
+  const id = await shopifyDriver.findStoreId(database.url, domain);
+  expect((await server.switchStore("stop", id)).code).toBe(0);
+  await openInShopify(domain, VIC);
+  await told(
+    "alert",
+    /Primrow is stopped for your store.*no products from Primrow.*An owner or an editor can/,
+  );
+
+  expect((await server.switchStore("start", id)).code).toBe(0);
+  const isRead = page.waitForResponse("**/v1/store");
+  await page.reload();
+  await isRead;
+  await section("People").getByRole("table").waitFor();
+  expect(await page.getByRole("alert").count()).toBe(0);
 });
 
 it("takes the message about a problem away when the problem is gone, and then asks no more", async () => {

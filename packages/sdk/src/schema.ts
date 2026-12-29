@@ -2589,7 +2589,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the language and the markets of the store */
+        /** Read the language, the markets and the stop of the store */
         get: {
             parameters: {
                 query?: never;
@@ -3583,6 +3583,8 @@ export interface components {
             total: number;
         };
         Store: {
+            /** @description The operator of the server stopped Primrow for this store, so shoppers get no products from it */
+            isStopped: boolean;
             /**
              * @description The default language
              * @example en
