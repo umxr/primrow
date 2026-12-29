@@ -2,6 +2,7 @@ import {
   createCatalog,
   createKeys,
   createPeople,
+  createRuleSets,
   createVault,
   inTransaction,
   type Migrations,
@@ -83,8 +84,12 @@ export interface Shopify extends CollectionOrders {
    * installs the app and starts the import of the catalog.
    */
   openApp(idToken: string): Promise<Installation>;
-  /** Tells if the person closed the list of the first steps. False for an unknown person. */
-  hasClosedSteps(idToken: string): Promise<boolean>;
+  /**
+   * Tells if the person must see the list of the first steps. False when the shoppers get products
+   * from Primrow and the merchant published a rule, or when the person closed the list. Asks only the
+   * database, so the page knows it before it shows something.
+   */
+  needsSteps(idToken: string): Promise<boolean>;
   closeSteps(idToken: string): Promise<void>;
   /**
    * Does the work of a webhook. Throws an InvalidWebhookError when Shopify did not sign it. After
@@ -203,6 +208,7 @@ export function createShopify({
   const catalog = createCatalog(pool);
   const people = createPeople(pool);
   const keys = createKeys(pool);
+  const ruleSets = createRuleSets(pool);
   const vault = createVault(encryptionKey);
   const imports = createImports(pool, catalog, connectApi);
   const orders = createCollectionOrders(pool, connectApi);
@@ -613,13 +619,22 @@ export function createShopify({
       await queueImportAfterFailure(pool, installation);
       return installation;
     },
-    async hasClosedSteps(idToken) {
+    async needsSteps(idToken) {
       const { shop, userId } = verifyIdToken(idToken, apps);
-      const { rowCount } = await pool.query(
-        "select from shopify_staff where shop = $1 and user_id = $2 and has_closed_steps",
+      const { rows } = await pool.query<{ storeId: StoreId }>(
+        `select store_id as "storeId" from shopify_shop
+         where domain = $1 and not exists (
+           select from shopify_staff where shop = domain and user_id = $2 and has_closed_steps
+         )`,
         [shop, userId],
       );
-      return rowCount === 1;
+      if (!rows[0]) return false;
+      const { storeId } = rows[0];
+      const [isLive, versions] = await Promise.all([
+        keys.hasLive(storeId),
+        ruleSets.listVersions(storeId),
+      ]);
+      return !isLive || versions.length === 0;
     },
     async closeSteps(idToken) {
       const { shop, userId } = verifyIdToken(idToken, apps);

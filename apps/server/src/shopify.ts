@@ -19,8 +19,9 @@ const MAX_WEBHOOK_BYTES = 1024 * 1024;
 const Session = z
   .object({
     shop: z.string(),
-    hasClosedSteps: z.boolean().openapi({
-      description: "True when this person closed the list of the first steps",
+    needsSteps: z.boolean().openapi({
+      description:
+        "False when the necessary first steps are complete, or when this person closed the list",
     }),
   })
   .openapi("ShopifySession");
@@ -133,7 +134,7 @@ export function addShopifyRoutes(
   app.openapi(sessionRoute, async (c) => {
     try {
       const { shop } = await shopify.openApp(idTokenOf(c));
-      return c.json({ shop, hasClosedSteps: await shopify.hasClosedSteps(idTokenOf(c)) }, 200);
+      return c.json({ shop, needsSteps: await shopify.needsSteps(idTokenOf(c)) }, 200);
     } catch (error) {
       return refuseIdToken(c, error);
     }

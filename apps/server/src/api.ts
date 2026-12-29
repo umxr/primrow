@@ -1113,7 +1113,8 @@ export function addApi(
       }
     });
   const isLarge = (bytes: number) => bytes > MAX_SMALL_REQUEST_BYTES;
-  const takeTurnWhenLarge = takeTurn((bytes) => (isLarge(bytes) ? largeTurns : undefined));
+  /** The full content is in memory until the end, so many small requests also need a line. */
+  const takeTurnBySize = takeTurn((bytes) => (isLarge(bytes) ? largeTurns : smallTurns));
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
@@ -1275,11 +1276,7 @@ export function addApi(
       description: `Shows what the shoppers would get with only the rules of this request. The server does not keep them, and the draft stays. ${FILTER_RULES}`,
       security: merchantSecurity,
       // Also a small set of rules needs much memory after its activation.
-      middleware: [
-        allowMerchants,
-        takeTurn((bytes) => (isLarge(bytes) ? largeTurns : smallTurns)),
-        readFilters,
-      ] as const,
+      middleware: [allowMerchants, takeTurnBySize, readFilters] as const,
       parameters: filterParameters,
       request: {
         query: SearchPreviewParameters,
@@ -1449,7 +1446,8 @@ export function addApi(
       summary: "Replace the filters of the storefront",
       description:
         'A search with "count=store" gives these filters. The groups also operate in each other search. The change is visible after 10 seconds at most.',
-      ...forMerchants("editor"),
+      security: merchantSecurity,
+      middleware: [allow(["secret", "person"], "editor"), takeTurnBySize] as const,
       request: { body: { content: content(NewStoreFilters), required: true } },
       responses: {
         200: { description: "The new filters", content: content(SavedStoreFilters) },
@@ -1515,7 +1513,7 @@ export function addApi(
       summary: "Replace the draft of the rules",
       description: `The shoppers do not see a draft. Use "rules=draft" and a secret key to search with it. ${RULES_DESCRIPTION}`,
       security: merchantSecurity,
-      middleware: [allow(["secret", "person"], "editor"), takeTurnWhenLarge] as const,
+      middleware: [allow(["secret", "person"], "editor"), takeTurnBySize] as const,
       request: { body: { content: content(NewDraft), required: true } },
       responses: {
         200: { description: "The new draft", content: content(Draft) },
