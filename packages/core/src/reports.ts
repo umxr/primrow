@@ -169,7 +169,7 @@ export const createReports = (pool: Pool): Reports => ({
       pool.query<Row<"text">>(
         `select text, ${NUMBERS} from search_total where ${SELECTED} and text <> ''
          group by text ${only ? "having sum(without_results) > 0" : ""}
-         order by ${order} desc, sum(suggestions) desc, text limit $5`,
+         order by ${order} desc, sum(suggestions) desc, text collate "und-x-icu" limit $5`,
         [...place, limit],
       ),
     ]);

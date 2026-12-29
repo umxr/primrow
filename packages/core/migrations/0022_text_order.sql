@@ -1,6 +1,9 @@
 -- Compares these texts byte by byte, as 0003_id_collation.sql does for the IDs. The rules of a language
--- need up to some milliseconds for two texts of some scripts, and one count of the events compares
--- thousands of them. No person reads the order of these texts.
+-- can need some milliseconds or more for two texts, and one count of the events compares thousands of
+-- them. A list that a person reads gives its own order.
+
+-- An old server that still runs counts the events in this sequence. A different one can be a deadlock.
+lock table search_total, search_revenue, event;
 
 -- No index of this table has these columns, so its size is not important here.
 alter table event
