@@ -144,12 +144,13 @@ const webhooksOfShopify = (address: string, count?: number, to?: PrimrowServer) 
   sendWebhook(address, "app-secret", count, to);
 
 /**
- * Sends wrong webhooks together with each try, because the limit permits a new one after 100 ms. A
- * slow computer can thus accept some tries.
+ * Sends wrong webhooks immediately before each try, because the limit permits a new one after 100 ms.
+ * After the try, they would be too late on a slow computer.
  */
 async function waitForRefusal(address: string, shop: string, send: () => Promise<number>) {
   for (let tries = 0; tries < 50; tries++) {
-    const [status] = await Promise.all([send(), sendWebhook(address, "wrong", 20, server, shop)]);
+    const others = sendWebhook(address, "wrong", 20, server, shop);
+    const [status] = await Promise.all([send(), others]);
     if (status === 429) return;
     expect([200, 401]).toContain(status);
   }

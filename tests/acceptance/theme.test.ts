@@ -1172,7 +1172,7 @@ it("suggests products while the shopper writes", async () => {
   const product = page.waitForRequest(`${shop.url}/products/linen-shirt`);
   await field().press("Enter");
   await product;
-  // Not `page.title()`: while Safari waits for the new page, it gives the title "Loading …".
+  // Not `page.title()`: while the browser waits for a new page, Playwright gives the title "Loading …".
   expect(await page.evaluate(() => document.title)).toBe("Shop");
 });
 
