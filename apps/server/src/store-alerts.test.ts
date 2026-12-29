@@ -150,7 +150,7 @@ it("tells a store that always has a problem, also when each check finds a differ
 
 it("starts again when the clock goes back", () => {
   const day = 24 * 60;
-  const ahead = run(every5(3, [store("a", [LATE]), store("b", [FAILED])], day), running).memory;
+  const ahead = run(every5(5, [store("a", [LATE]), store("b", [FAILED])], day), running).memory;
   const { news, memory } = run(every5(5, [store("a", [LATE]), store("b", [FAILED])]), ahead);
   expect(news, "the operator got both one day ahead").toEqual([]);
   expect(memory?.startedAt).toBe(5 * 60_000);

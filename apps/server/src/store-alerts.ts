@@ -1,5 +1,5 @@
 import type { StoreProblem } from "@primrow/core";
-import { isImporting, type StoreState } from "./store-states.ts";
+import { isImporting, isPresent, type StoreState } from "./store-states.ts";
 
 /**
  * What the regular check knows from the last time. All its numbers are times in milliseconds, but not
@@ -13,6 +13,8 @@ export interface Memory {
 }
 
 interface KnownStore {
+  /** Since when each check found some problem that is present, also when it was not the same one. */
+  badSince?: number;
   /** When a check found each problem that the store has now. */
   since: Record<string, number>;
   /** The codes that the operator got. They stay until all problems of the store end. */
@@ -26,6 +28,8 @@ const MINUTE = 60_000;
 const SOME_SECONDS = 30_000;
 /** So the second check with the same problem tells it. A fault that ends itself gives no alert. */
 const PATIENCE = 5 * MINUTE - SOME_SECONDS;
+/** For a store whose problem is a different one at each check. */
+const PATIENCE_FOR_ANY = 15 * MINUTE - SOME_SECONDS;
 /** Longer than the patience, so that a problem that comes and goes does not give an alert each time. */
 const PATIENCE_FOR_END = 10 * MINUTE - SOME_SECONDS;
 /** After more than one missing check, the server was stopped, and all its work is late. */
@@ -51,16 +55,19 @@ export function findNews(
   last: Memory | undefined,
   now: number,
 ): { memory: Memory; lines: string[] } {
-  const hasGap = !last || now - last.checkedAt > GAP;
-  const startedAt = hasGap ? now : last.startedAt;
+  // The clock can go back. No other time in the memory is later than the one of the check.
+  const isStart = !last || now - last.checkedAt > GAP || last.checkedAt > now;
+  const startedAt = isStart ? now : last.startedAt;
+  const orNow = (time = now) => Math.min(time, now);
   const memory: Memory = { startedAt, checkedAt: now, stores: {} };
   const problemLines: string[] = [];
   const goodLines: string[] = [];
 
-  const isLongEnough = ({ isDelay, patienceMinutes }: StoreProblem, since: number) => {
-    const patience = patienceMinutes === undefined ? PATIENCE : patienceMinutes * MINUTE;
-    if (isDelay && now - startedAt < PATIENCE_AFTER_START) return false;
-    return now - since >= patience;
+  const isLongEnough = (problem: StoreProblem, since: number, badSince = now) => {
+    if (problem.isDelay && now - startedAt < PATIENCE_AFTER_START) return false;
+    const { patienceMinutes } = problem;
+    if (patienceMinutes !== undefined) return now - since >= patienceMinutes * MINUTE;
+    return now - since >= PATIENCE || now - badSince >= PATIENCE_FOR_ANY;
   };
 
   const byId = new Map<string, StoreState>(states.map((state) => [state.id, state]));
@@ -74,20 +81,26 @@ export function findNews(
 
     const since: KnownStore["since"] = isOpen ? { ...known.since } : {};
     const told = [...known.told];
+    const isBad = problems.some(isPresent) || (isOpen && known.badSince !== undefined);
+    const badSince = isBad ? orNow(known.badSince) : undefined;
     for (const problem of problems) {
       const { code, text, firstStep } = problem;
-      since[code] = known.since[code] ?? now;
-      if (told.includes(code) || !isLongEnough(problem, since[code])) continue;
+      since[code] = orNow(known.since[code]);
+      if (told.includes(code)) continue;
+      // After the first message, the operator already looks at the store.
+      if (!isLongEnough(problem, since[code], told.length > 0 ? now : badSince)) continue;
       told.push(code);
       problemLines.push(`Store ${id} has a problem. ${text} First step: ${firstStep}`);
     }
 
     if (problems.length > 0 || isOpen) {
-      if (Object.keys(since).length > 0 || told.length > 0) memory.stores[id] = { since, told };
+      if (Object.keys(since).length > 0 || told.length > 0) {
+        memory.stores[id] = { since, told, ...(badSince !== undefined && { badSince }) };
+      }
       continue;
     }
     if (told.length === 0) continue;
-    const goodSince = known.goodSince ?? now;
+    const goodSince = orNow(known.goodSince);
     if (now - goodSince < PATIENCE_FOR_END) memory.stores[id] = { since, told, goodSince };
     else goodLines.push(`Store ${id} is good again.`);
   }
