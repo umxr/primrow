@@ -103,6 +103,7 @@ it("keeps an app for tests on a computer, and other forms of TOML", async () => 
 it.each([
   ["client ID", /^client_id = .*$/m, 'client_id = "x"'],
   ["address", /^application_url = .*$/m, 'application_url = "http://search.example.org"'],
+  ["name", /^name = .*$/m, "name ="],
 ])("refuses an update of a file with a wrong %s", async (_, line, wrong) => {
   await make("shop-one", ID, "https://search.example.org");
   const before = (await read()).replace(line, wrong);
@@ -132,6 +133,9 @@ it.each([
   ["a number address", ["shop-one", ID, "https://192.0.2.1"]],
   ["a long number address", ["shop-one", ID, "https://[2001:db8::1]"]],
   ["the address of this computer", ["shop-one", ID, "https://localhost"]],
+  ["a name of this computer", ["shop-one", ID, "https://search.localhost"]],
+  ["an address for many servers", ["shop-one", ID, "https://*.example.org"]],
+  ["the address of a shop", ["shop-one", ID, "https://shop-one.myshopify.com"]],
   ["no address", ["shop-one", ID]],
   ["a name with other characters", ["My Shop", ID, "https://search.example.org"]],
   ["an ID that is too short", ["shop-one", ID.slice(1), "https://search.example.org"]],
