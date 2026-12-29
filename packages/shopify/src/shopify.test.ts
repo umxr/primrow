@@ -474,6 +474,41 @@ it("deletes the store after the last shop/redact of two apps without an uninstal
   expect(await storesOfShop()).toEqual([]);
 });
 
+it("does not let the secret of one app act on the shop of a different app", async () => {
+  const installation = await server.openApp(idToken(publicApp));
+  await pool.query(
+    `insert into shopify_collection_order (shop, collection_id, failure, attempts, due_at)
+     values ($1, '1', 'no_permission', 5, now() + interval '1 hour')`,
+    [shop],
+  );
+  const attempts = async () =>
+    (await pool.query("select attempts from shopify_collection_order where shop = $1", [shop]))
+      .rows[0].attempts;
+  const attack = async () => {
+    await sendWebhook(customApp, "app/scopes_update", new Date(), { current: [] });
+    await server.closeSteps(idToken(customApp));
+    return {
+      attempts: await attempts(),
+      needsSteps: await server.needsSteps(idToken(customApp)),
+      import: await server.readImport({ clientId: customApp.clientId, shop }),
+    };
+  };
+  const nothing = { attempts: 5, needsSteps: false, import: undefined };
+  expect(await attack(), "an app that was never on the shop").toEqual(nothing);
+
+  await server.openApp(idToken(customApp));
+  await sendWebhook(customApp, "app/uninstalled");
+  expect(await attack(), "an app that is not on the shop now").toEqual(nothing);
+
+  // The app of the shop can do all of it.
+  expect(await server.needsSteps(idToken(publicApp))).toBe(true);
+  expect(await server.readImport(installation)).toBeDefined();
+  await sendWebhook(publicApp, "app/scopes_update", new Date(), { current: [] });
+  expect(await attempts()).toBe(0);
+  await server.closeSteps(idToken(publicApp));
+  expect(await server.needsSteps(idToken(publicApp))).toBe(false);
+});
+
 it("does not take a change of the scopes as proof of new tokens", async () => {
   await server.openApp(idToken(publicApp, { nbf: Math.floor(Date.now() / 1000) - 5 }));
   shopify.uninstall();

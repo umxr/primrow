@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { hasKeyFormat, type KeyOwner, type StoreId } from "@primrow/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CheckError, createCheckedCache } from "./checked-cache.ts";
+import { CheckError, createCheckedCache, WrongKeysError } from "./checked-cache.ts";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -64,6 +64,26 @@ it("limits the queries for random keys, and a known key does not notice it", asy
   expect(errors.length).toBeGreaterThan(4500);
   expect(errors.every((error) => error instanceof CheckError)).toBe(true);
   expect(await find(key)).toBe(owner);
+});
+
+it("counts only the wrong keys of a client, and lets the other clients continue", async () => {
+  const { find, query, rows } = start();
+  const wrong = await Promise.allSettled(
+    Array.from({ length: 1000 }, () => find(newKey(), "attacker")),
+  );
+  expect(query.mock.calls.length).toBeLessThanOrEqual(110);
+  const errors = wrong.flatMap((result) => (result.status === "rejected" ? result.reason : []));
+  expect(errors.length).toBeGreaterThanOrEqual(890);
+  expect(errors.every((error) => error instanceof WrongKeysError && error.waitS > 0)).toBe(true);
+  expect(await find(key, "shopper")).toBe(owner);
+  expect(await find(key, "attacker"), "a known key").toBe(owner);
+
+  // For example the server of an agency with many stores.
+  for (let i = 0; i < 300; i++) {
+    const correct = newKey();
+    rows.set(correct, owner);
+    expect(await find(correct, "agency")).toBe(owner);
+  }
 });
 
 it("continues with a known key for one hour while the database is down", async () => {
