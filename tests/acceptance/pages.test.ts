@@ -132,6 +132,26 @@ async function openInShopify(shop: string, user: string) {
 const section = (name: string) => page.getByRole("region", { name });
 const button = (name: string | RegExp) => page.getByRole("button", { name });
 const row = (name: string) => section("People").getByRole("row").filter({ hasText: name });
+const keyRow = (name: string) =>
+  section("API keys")
+    .getByRole("listitem")
+    .filter({ hasText: new RegExp(`^${name} \\(`) });
+/** What the page told after the last change of the people. */
+const message = () => section("People").getByRole("status").textContent();
+/** Makes a key with a secret key, as a server of the merchant does. */
+async function createWith(secret: string, type: "public" | "secret", name: string) {
+  const response = await fetch(`${server.url}/v1/keys`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ type, name }),
+  });
+  expect(response.status).toBe(201);
+  return (await response.json()) as { id: string; key: string };
+}
+async function deleteKey(name: string) {
+  await button(`Delete “${name}”`).click();
+  await button(`Confirm: delete “${name}”`).click();
+}
 /** Waits for a text that a screen reader also tells. */
 const told = (role: "alert" | "status", text: string | RegExp) =>
   page.getByRole(role).filter({ hasText: text }).waitFor();
@@ -866,6 +886,186 @@ describe("the people", () => {
     expect(await button(/^Remove/).count(), "a Shopify user").toBe(0);
   });
 
+  it("leave their API keys behind, and the page tells the owner which ones", async () => {
+    const { domain, address, invite, ask, find } = await newShop();
+    const guest = address("guest");
+    await invite(guest, "owner");
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Shop" })).status).toBe(201);
+    await signIn(guest);
+    await section("API keys").getByLabel("Name").fill("Server");
+    await section("API keys").getByLabel("Type").selectOption("secret");
+    await button("Create key").click();
+    await keyRow("Server").getByText(`made by ${guest}`).waitFor();
+    const secret = await page.getByLabel("Secret key “Server”").inputValue();
+    const withSecret = (method: string, body?: object) =>
+      fetch(`${server.url}/v1/keys`, {
+        method,
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+    expect((await withSecret("POST", { type: "public", name: "Next" })).status).toBe(201);
+
+    await openInShopify(domain, OLIVE);
+    await keyRow("Shop").getByText("made by Olive Example").waitFor();
+    await keyRow("Server").getByText(`made by ${guest}`).waitFor();
+    await keyRow("Next").getByText("made by the key “Server”").waitFor();
+    await button(`Remove ${guest}`).click();
+    await button(`Confirm: remove ${guest}`).click();
+    await told("status", "still operate");
+    const text = await section("People").getByRole("status").textContent();
+    expect(text).toContain(`${guest} has no access now.`);
+    expect(text).toContain("“Server” (secret)");
+    expect(text, "a key of a different person").not.toContain("Shop");
+    await keyRow("Server").getByText("made by a person without access now").waitFor();
+    expect(await find("guest")).toBeUndefined();
+    expect((await withSecret("GET")).status, "a website can use the key").toBe(200);
+  });
+
+  /** A guest with the role owner, who made the secret key "First" on the page. */
+  async function shopWithGuest() {
+    const shop = await newShop();
+    const guest = shop.address("guest");
+    await shop.invite(guest, "owner");
+    await signIn(guest);
+    await section("API keys").getByLabel("Name").fill("First");
+    await section("API keys").getByLabel("Type").selectOption("secret");
+    await button("Create key").click();
+    const first = await page.getByLabel("Secret key “First”").inputValue();
+    const removeGuest = async () => {
+      await button(`Remove ${guest}`).click();
+      await button(`Confirm: remove ${guest}`).click();
+      await told("status", `${guest} has no access now.`);
+    };
+    return { ...shop, guest, first, removeGuest };
+  }
+
+  it("leave also the keys that their keys made, and the message follows each deletion", async () => {
+    const { domain, guest, first, removeGuest } = await shopWithGuest();
+    const second = await createWith(first, "secret", "Second");
+    await createWith(second.key, "public", "Third");
+    await openInShopify(domain, OLIVE);
+    await keyRow("First").getByText(`made by ${guest}`).waitFor();
+    await keyRow("Second").getByText(`made by the key “First” of ${guest}`).waitFor();
+    await keyRow("Third").getByText(`made by the key “Second” of ${guest}`).waitFor();
+
+    await removeGuest();
+    for (const key of ["“First” (secret)", "“Second” (secret)", "“Third” (public)"]) {
+      expect(await message()).toContain(key);
+    }
+    await deleteKey("First");
+    await gone(keyRow("First"));
+    expect(await message()).not.toContain("First");
+    expect(await message()).toContain("“Second” (secret), “Third” (public)");
+    const maker = "made by a deleted key of a person without access now";
+    await keyRow("Second").getByText(maker).waitFor();
+    await deleteKey("Second");
+    await gone(keyRow("Second"));
+    await keyRow("Third").getByText(maker).waitFor();
+    expect(await message()).not.toContain("Second");
+    expect(await message()).toContain("still operate");
+    await deleteKey("Third");
+    await gone(keyRow("Third"));
+    expect(await message()).toBe(`${guest} has no access now.`);
+  });
+
+  it("leave a key behind also when the first key is gone before the removal", async () => {
+    const { domain, ask, guest, first, removeGuest } = await shopWithGuest();
+    await createWith(first, "secret", "Second");
+    const { keys } = (await (await ask("GET", "/v1/keys")).json()) as { keys: { id: string }[] };
+    expect((await ask("DELETE", `/v1/keys/${keys[0]?.id}`)).status).toBe(204);
+    await openInShopify(domain, OLIVE);
+    await keyRow("Second").getByText(`made by a deleted key of ${guest}`).waitFor();
+    await removeGuest();
+    expect(await message()).toMatch(/still operate.*“Second” \(secret\)/);
+    await keyRow("Second").getByText("of a person without access now").waitFor();
+  });
+
+  it("leave also a key behind that they made at the moment of the removal", async () => {
+    const { domain, first, removeGuest } = await shopWithGuest();
+    await openInShopify(domain, OLIVE);
+    await page.route("**/v1/people/*", async (route) => {
+      // Time for a page that asks for the keys too early.
+      await page.waitForTimeout(300);
+      await createWith(first, "secret", "Last");
+      await route.continue();
+    });
+    await removeGuest();
+    expect(await message()).toContain("“Last” (secret)");
+  });
+
+  it("keep their secret keys after a lower role, and the page tells the owner which ones", async () => {
+    const { domain, ask, change } = await newShop();
+    await change("Eda", { role: "owner" });
+    await openInShopify(domain, OLIVE);
+    const save = async (name: string, role: string) => {
+      await page.getByLabel(`Role of ${name}`).selectOption(role);
+      await button(`Save ${name}`).click();
+      await told("status", `Saved: ${name}.`);
+      await gone(button(`Save ${name}`));
+      return message();
+    };
+    // A public key can only search, and all people can do this.
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Shop" }, EDA)).status).toBe(201);
+    expect(await save("Eda Example", "editor")).toBe("Saved: Eda Example.");
+    expect(await save("Eda Example", "owner")).toBe("Saved: Eda Example.");
+
+    const made = await ask("POST", "/v1/keys", { type: "secret", name: "Server" }, EDA);
+    await createWith(((await made.json()) as { key: string }).key, "secret", "Next");
+    for (const role of ["editor", "viewer"]) {
+      const text = await save("Eda Example", role);
+      expect(text).toMatch(/still operate.*“Server” \(secret\), “Next” \(secret\)/);
+      expect(text).toContain(`more than the role ${role}`);
+      expect(text, "a key that can only search").not.toContain("Shop");
+    }
+    expect(await save("Eda Example", "owner")).toBe("Saved: Eda Example.");
+    expect(await save("Vic Example", "editor"), "no key").toBe("Saved: Vic Example.");
+  });
+
+  it("tell their API keys also when they lose only the sign-in without Shopify", async () => {
+    const { domain, change, ask } = await newShop();
+    await change("Eda", { role: "owner", signIn: true });
+    await change("Vic", { signIn: true });
+    const key = { type: "secret", name: "Server" };
+    await openInShopify(domain, OLIVE);
+    // The page read its list before this key.
+    expect((await ask("POST", "/v1/keys", key, EDA)).status).toBe(201);
+    const status = section("People").getByRole("status");
+    for (const name of ["Vic Example", "Eda Example"]) {
+      await page.getByLabel(`${name} can sign in without Shopify`).uncheck();
+      await button(`Save ${name}`).click();
+      await told("status", `Saved: ${name}.`);
+      if (name === "Vic Example") expect(await status.textContent()).toBe(`Saved: ${name}.`);
+      await gone(button(`Save ${name}`));
+    }
+    expect(await status.textContent()).toMatch(/still operate.*“Server” \(secret\)/);
+    await keyRow("Server").getByText("made by Eda Example").waitFor();
+  });
+
+  it("lose their access also when the page cannot read the API keys", async () => {
+    const { domain, address, invite, find } = await newShop();
+    await invite(address("guest"), "owner");
+    await openInShopify(domain, OLIVE);
+    await page.route("**/v1/keys", (route) => route.abort());
+    await button(`Remove ${address("guest")}`).click();
+    await button(`Confirm: remove ${address("guest")}`).click();
+    await told("status", "has no access now. Primrow cannot tell now if this person made API keys");
+    expect(await find("guest")).toBeUndefined();
+  });
+
+  it("are not in the list of the API keys when the server does not know who made a key", async () => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await page.route("**/v1/keys", async (route) => {
+      const response = await route.fetch();
+      const { keys } = (await response.json()) as { keys: { madeBy?: object }[] };
+      expect(keys[0]?.madeBy).toBeDefined();
+      await route.fulfill({ response, json: { keys: keys.map(({ madeBy: _, ...key }) => key) } });
+    });
+    await openInShopify(domain, OLIVE);
+    await keyRow("Theme").waitFor();
+    expect(await keyRow("Theme").textContent()).not.toContain("made by");
+  });
+
   it("let a held Tab key go past the buttons", async () => {
     const { domain, address, invite, ask } = await newShop();
     await invite(address("guest"), "viewer");
@@ -926,6 +1126,106 @@ describe("the people", () => {
     expect(await count()).toBe(1);
     await button(/^Confirm: delete/).click();
     await vi.waitUntil(async () => (await count()) === 0, WAIT);
+  });
+
+  it("see a new API key also when the list does not come after it", async () => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    await keyRow("Theme").waitFor();
+    await page.route("**/v1/keys", (route) =>
+      route.request().method() === "GET" ? route.abort() : route.continue(),
+    );
+    const create = async (name: string, type: string) => {
+      await section("API keys").getByLabel("Name").fill(name);
+      await section("API keys").getByLabel("Type").selectOption(type);
+      await button("Create key").click();
+      await keyRow(name).getByText("made by Olive Example").waitFor();
+    };
+    await create("Shop", "public");
+    expect(await keyRow("Shop").getByText(/^pk_/).count()).toBe(1);
+    await create("Server", "secret");
+    const secret = await page.getByLabel("Secret key “Server”").inputValue();
+    expect(secret).toMatch(/^sk_/);
+    expect(await keyRow("Server").textContent(), "only the field shows it").not.toContain(secret);
+    expect(await section("API keys").getByText("does not answer").count()).toBe(0);
+    await keyRow("Theme").waitFor();
+  });
+
+  it("see a new API key also when an older list comes after it", async () => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    const isCreated = Promise.withResolvers<void>();
+    await page.route("**/v1/keys", async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const response = await route.fetch();
+      await isCreated.promise;
+      await route.fulfill({ response });
+    });
+    await openInShopify(domain, OLIVE);
+    await section("API keys").getByLabel("Name").fill("Shop");
+    await button("Create key").click();
+    await keyRow("Shop").waitFor();
+    isCreated.resolve();
+    await keyRow("Theme").waitFor();
+    expect(await keyRow("Shop").count()).toBe(1);
+  });
+
+  it("see a new API key one time when a list has it before the answer comes", async () => {
+    const { domain } = await newShop();
+    const [isCreated, isListed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    await page.route("**/v1/keys", async (route) => {
+      const isList = route.request().method() === "GET";
+      if (isList) await isCreated.promise;
+      const response = await route.fetch();
+      if (!isList) {
+        isCreated.resolve();
+        await isListed.promise;
+      }
+      await route.fulfill({ response });
+    });
+    await openInShopify(domain, OLIVE);
+    await section("API keys").getByLabel("Name").fill("Shop");
+    await button("Create key").click();
+    await keyRow("Shop").waitFor();
+    isListed.resolve();
+    await vi.waitUntil(
+      async () => (await section("API keys").getByLabel("Name").inputValue()) === "",
+      WAIT,
+    );
+    await page.waitForTimeout(300);
+    expect(await keyRow("Shop").count()).toBe(1);
+  });
+
+  it("see no deleted API key, also when the list does not come or the key was gone already", async () => {
+    const { domain, ask, guest, first, removeGuest } = await shopWithGuest();
+    const second = await createWith(first, "secret", "Second");
+    await createWith(first, "secret", "Third");
+    await openInShopify(domain, OLIVE);
+    await removeGuest();
+    // A different owner is faster.
+    expect((await ask("DELETE", `/v1/keys/${second.id}`)).status).toBe(204);
+    await deleteKey("Second");
+    await told("alert", "no key with this ID");
+    expect(await keyRow("Second").count()).toBe(0);
+    expect(await message()).toContain("“First” (secret), “Third” (secret)");
+
+    // A program between the page and the server does not know the keys.
+    await page.route("**/v1/keys/*", (route) => route.fulfill({ status: 404, body: "" }), {
+      times: 1,
+    });
+    await deleteKey("Third");
+    await told("alert", "The server gave no answer");
+    expect(await keyRow("Third").count(), "the key still operates").toBe(1);
+    expect(await message()).toContain("“Third” (secret)");
+
+    await page.route("**/v1/keys", (route) => route.abort());
+    await deleteKey("First");
+    await told("alert", "The key “First” is deleted");
+    expect(await keyRow("First").count()).toBe(0);
+    expect(await message()).toContain(`${guest} has no access now.`);
+    expect(await message()).not.toContain("First");
+    expect(await message()).toContain("“Third” (secret)");
   });
 
   it("do not hide the API keys when their list does not come", async () => {

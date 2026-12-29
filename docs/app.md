@@ -179,10 +179,28 @@ The first person who opens the app is an owner, and so is the owner of the Shopi
 - Remove the check mark in **Sign-in without Shopify**, and click **Save**.
 - For a person with the mark **Invited**, click **Remove**, and then **Confirm: remove**.
 
+**The API keys of this person continue to operate,** because a website can use them. The page tells which keys the person made. It also names the keys that these keys made. Primrow deletes none of them:
+
+1. Find out which website or program uses each key.
+2. If one uses it, make a new key, and put it there.
+3. Click **Delete** and **Confirm: delete** for the old key.
+
+When you delete a key, its name goes out of the message. The other keys in the message still operate.
+
+A person can also use a secret key that a different person made. If this person knew such a key, replace it too. A key that somebody made with it shows the different person.
+
+If you remove a person and they come back later, they get a new entry in the list. Their old keys then still show "a person without access now".
+
+**A lower role does not change the keys of a person.** A secret key can do more than an editor or a viewer. When you select one of these roles for a person, the page names the secret keys that come from them. If the person must not have this access, replace these keys as above. The page does not name public keys here, because they can only search and send events.
+
 **API keys** connect Primrow to a storefront or a program. For a Shopify theme, Primrow makes the key `Theme` itself. Do not delete it. When a developer asks you for a key, an owner writes a **Name**, selects the **Type**, and clicks **Create key**:
 
 - **Public:** for the pages of your own storefront. All people can read it there, and it can only search and send events.
 - **Secret:** only for the server of your developer. It can change your rules and your keys, so protect it as a password. Primrow shows it only one time. If you lose it, click **Delete** and **Confirm: delete**, and make a new one.
+
+The list shows who made each key. It shows nothing for a key that Primrow made itself, and for a key from before Primrow recorded this. The page cannot name such a key when a person leaves, so examine it yourself.
+
+A secret key can also make a key. The list then shows the key that made it and the person at the start, such as "made by the key “Server” of Olive Example". It keeps the person after you delete the first key: "made by a deleted key of Olive Example". It shows no person when Primrow does not know who made the first key.
 
 ## If something is wrong
 

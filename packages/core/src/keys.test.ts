@@ -104,6 +104,18 @@ it("removes only a key of the same store, and all keys of a deleted store", asyn
   });
 });
 
+it("keeps the maker of a key after the maker is gone, and has none for an old key", async () => {
+  const store = await newStore();
+  const old = await keys.create(store, { type: "secret", name: "Old" });
+  const next = await keys.create(store, { type: "public", name: "Next", madeBy: { key: old.id } });
+  expect(old).not.toHaveProperty("madeBy");
+  expect(next.madeBy).toEqual({ type: "key", id: old.id });
+  expect((await keys.list(store))[0]).not.toHaveProperty("madeBy");
+  await keys.remove(store, old.id);
+  expect(await keys.list(store)).toEqual([next]);
+  expect(next, "nobody knows the person of the old key").not.toHaveProperty("personId");
+});
+
 it("lets only a key that exists make a different key", async () => {
   const store = await newStore();
   const { id } = await keys.create(store, { type: "secret", name: "Server" });
