@@ -6,6 +6,10 @@ primrow-results {
   --primrow-image-ratio: 1;
   display: block;
 }
+/* Some themes, such as Horizon, make each block only as wide as its content. */
+.shopify-app-block:has(> primrow-results) {
+  width: 100%;
+}
 primrow-results [hidden],
 primrow-results[data-state="loading"] [data-part="shop"],
 primrow-results[data-state="ready"] [data-part="shop"],
@@ -85,6 +89,14 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   width: 100%;
   box-sizing: border-box;
 }
+/* Horizon changes only the color of the border of the browser, and Dawn does not give the fields its font. */
+.primrow-bar select,
+.primrow-filters input[type="number"] {
+  padding: 0.4em 0.5em;
+  font: inherit;
+  border-width: 1px;
+  border-style: solid;
+}
 .primrow-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--primrow-column), 100%), 1fr));
@@ -102,11 +114,13 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   display: block;
   width: 100%;
   height: auto;
+  /* Some themes, such as Horizon, remove the margin of a title that comes after a picture. */
+  margin: 0 0 0.5em;
   aspect-ratio: var(--primrow-image-ratio);
   object-fit: contain;
 }
 .primrow-card__title {
-  margin: 0.5em 0 0;
+  margin: 0;
   font-size: 1em;
 }
 .primrow-card__link {

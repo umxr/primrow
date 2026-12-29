@@ -21,14 +21,23 @@ A new store shows the list **First steps** above the views. A check mark shows t
 Open **Primrow in your Shopify theme**. Each link opens the theme editor for the theme that your shoppers see. Shoppers see nothing new before you save there.
 
 1. Click **Add the products to the search page**. The editor opens with the block **Products and filters**.
-2. Hide the product list of the theme on this page. If you do not, shoppers see two lists.
+2. Hide the product list of the theme on this page: point to it on the left side, and click the eye. In the themes Dawn and Horizon, its name is **Search results**. If you do not hide it, shoppers see two lists.
 3. Click **Save** in the editor.
-4. Do the same with **Add the products to the collection pages**.
+4. Do the same with **Add the products to the collection pages**. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon.
 5. Click **Turn on the search suggestions**, and save. If the theme has its own suggestions, turn them off.
 
 Click each link for the products only one time, because each click adds one more block.
 
 Does the app show **not connected yet**? This is usual after the installation. The connection comes approximately 5 minutes after the import, and the blocks show the products of Shopify until then. If a different problem occurs, the message tells what to do.
+
+### Your theme is too old
+
+Does the editor open without the block **Products and filters**? Then your theme is probably from before 2021, such as Debut. It has no **Add section** on the search page, and Shopify shows no message about this. With such a theme:
+
+- **Operates:** the search suggestions, and [the order of your rules on the usual collection pages](#the-usual-collection-pages-of-your-theme).
+- **Does not operate:** the products and the filters of Primrow on the search page and on the collection pages.
+
+To use all of Primrow, change to a newer theme. Shopify calls such a theme "Online Store 2.0". You can try it first: add the theme in **Online Store** > **Themes**, and open its editor without **Publish**.
 
 ## Merchandising
 
@@ -244,14 +253,14 @@ The list shows who made each key. It shows nothing for a key that Primrow made i
 Do this when shoppers see wrong products, and before you uninstall the app. It takes some minutes. Your rules stay in Primrow.
 
 1. In the Shopify admin, open **Online Store** > **Themes**, and click **Edit theme**.
-2. Select the search page in the list at the top. In the theme Dawn, its name is **Search**.
-3. Show the product list of the theme again: point to it on the left side, and click the eye. In Dawn, its name is **Search results**.
-4. Hide Primrow: point to **Apps**, and click its eye. If a different app is also in **Apps**, open the section and hide only **Products and filters**.
+2. Select the search page in the list at the top. In the themes Dawn and Horizon, its name is **Search**.
+3. Show the product list of the theme again: point to it on the left side, and click the eye. In Dawn and Horizon, its name is **Search results**.
+4. Hide Primrow: find the section that contains **Products and filters**, point to it, and click its eye. Its name is **Apps** in Dawn, and **Section** in Horizon. If it also contains a different app, open the section and hide only **Products and filters**.
 5. Look at the page. You must see one list of products. Click **Save**.
-6. Do steps 2 to 5 for the collection pages. In Dawn, the name of the product list is **Product grid**. If your theme has more than one template for collections, do it for each one that has Primrow.
+6. Do steps 2 to 5 for the collection pages. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon. If your theme has more than one template for collections, do it for each one that has Primrow.
 7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If your theme has its own suggestions, turn them on. In Dawn, they are in **Theme settings** > **Search behavior**. Click **Save**.
 8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. Click **Give the old order back** for each of these collections. If the app does not open, do this when the server operates again, and before you uninstall the app.
 
 **Do not only uninstall the app.** You hid the product list of the theme when you added Primrow. Without step 3, shoppers then see a page without products.
 
-To turn Primrow on again, show **Apps** and the suggestions, hide the product list of the theme, and save.
+To turn Primrow on again, show the section with **Products and filters** and the suggestions, hide the product list of the theme, and save.
