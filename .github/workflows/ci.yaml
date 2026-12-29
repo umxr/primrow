@@ -56,6 +56,8 @@ jobs:
       - run: ./infra/demo/test.sh
       # A server for real stores, with a false S3.
       - run: ./infra/store/test.sh
+      # It changes the computer of CI, so it is after the other tests with containers.
+      - run: ./infra/store/protect-test.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.14.5

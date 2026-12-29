@@ -9,6 +9,7 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | `terragrunt.hcl`   | The settings                                                                  |
 | `../modules/store` | The server, its fixed address, its firewall, the copies and the alerts        |
 | `start.sh`         | Starts Primrow, PostgreSQL, OpenSearch and Caddy on the server                |
+| `protect.sh`       | Prepares the updates of Ubuntu, the log, and a rule for the containers        |
 | `test.sh`          | Tests `start.sh` and the copies. It needs Docker and Node, but no AWS account |
 
 ## What it costs
@@ -86,6 +87,15 @@ sudo /opt/primrow/scripts/server.sh update
 ```
 
 [The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
+
+**Keep the server up to date.** Ubuntu installs its security updates each day. It restarts the server at 04:00 when an update needs it, and shoppers then get the products of Shopify for some minutes. Two things need you, so do them each month:
+
+```sh
+sudo /opt/primrow/scripts/server.sh update
+sudo apt-get update && sudo apt-get upgrade
+```
+
+The first command also gets the newest images of Node and Caddy. The second one also updates Docker, which stops Primrow for a moment. The images of PostgreSQL and OpenSearch change only with a new version of Primrow.
 
 **Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
 
@@ -202,6 +212,6 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 - Nobody gets the messages about emails that did not arrive, because `mail.example.com` has no mailbox. The SES console shows their number.
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
-- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you.
+- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you. The containers cannot read this start script.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
 - One server is one point of failure. Themes show the products of Shopify when it stops.

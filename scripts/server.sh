@@ -330,7 +330,8 @@ update() {
     reason="Docker Compose cannot read its settings."
   elif [ "$image" != "$postgres" ]; then
     reason="It has a different PostgreSQL, which cannot read the present files."
-  elif ! docker compose build; then
+  # An older image of Node or Caddy on this server can have a fault that a newer one does not have.
+  elif ! docker compose build --pull; then
     reason="Docker cannot build it."
   fi
   if [ -n "$reason" ]; then
