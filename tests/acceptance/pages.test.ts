@@ -148,6 +148,8 @@ async function createWith(secret: string, type: "public" | "secret", name: strin
   expect(response.status).toBe(201);
   return (await response.json()) as { id: string; key: string };
 }
+/** Comes after each removal and each end of a sign-in, also when no key and no person is left. */
+const EXAMINE = " Examine also the role and the sign-in of each other person in the list.";
 async function deleteKey(name: string) {
   await button(`Delete “${name}”`).click();
   await button(`Confirm: delete “${name}”`).click();
@@ -942,7 +944,7 @@ describe("the people", () => {
     expect(await message()).toContain("still operate");
     await deleteKey("Third");
     await gone(keyRow("Third"));
-    expect(await message()).toBe(`${guest} has no access now.`);
+    expect(await message()).toBe(`${guest} has no access now.${EXAMINE}`);
   });
 
   it("show who invited them, and the page names the ones who stay after a removal", async () => {
@@ -1080,6 +1082,60 @@ describe("the people", () => {
     expect(await button("Close the message").count()).toBe(0);
   });
 
+  it("leave the owner a list to examine, also when no key and no invited person is left", async () => {
+    const { domain, address, invite } = await newShop();
+    const guest = address("guest");
+    await invite(guest, "owner");
+    await openInShopify(domain, OLIVE);
+    await button(`Remove ${guest}`).click();
+    await button(`Confirm: remove ${guest}`).click();
+    await told("status", `${guest} has no access now.`);
+    expect(await message()).toBe(`${guest} has no access now.${EXAMINE}`);
+    await gone(row(guest));
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("status", "Saved: Eda Example.");
+    expect(await message(), "only a lower role").toBe("Saved: Eda Example.");
+  });
+
+  it.each([
+    ["a lower role", false],
+    ["the end of the sign-in and a lower role", true],
+  ])("keep their names in the message when the sign-in comes back after %s", async (_, hasLeft) => {
+    const { domain, address, ask, change } = await newShop();
+    await change("Eda", { role: "owner", signIn: hasLeft });
+    for (const [type, name] of [
+      ["secret", "Server"],
+      ["public", "Shop"],
+    ]) {
+      expect((await ask("POST", "/v1/keys", { type, name }, EDA)).status).toBe(201);
+    }
+    const guest = { email: address("guest"), role: "editor" };
+    expect((await ask("POST", "/v1/people", guest, EDA)).status).toBe(201);
+    await openInShopify(domain, OLIVE);
+    const signInBox = page.getByLabel("Eda Example can sign in without Shopify");
+    const save = async () => {
+      await button("Save Eda Example").click();
+      await gone(button("Save Eda Example"));
+    };
+    if (hasLeft) {
+      await signInBox.uncheck();
+      await save();
+    }
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await save();
+    await told("status", "“Server” (secret)");
+    await signInBox.check();
+    await save();
+    await told("status", `still have access: “${guest.email}” (editor).`);
+    expect(await message()).toContain("more than the role viewer permits");
+    expect(await message()).toContain("below: “Server” (secret).");
+    // The person has all rights again.
+    await page.getByLabel("Role of Eda Example").selectOption("owner");
+    await save();
+    expect(await message()).toBe("Saved: Eda Example.");
+  });
+
   it("keep the names of all keys in the message when a lower role comes after the sign-in", async () => {
     const { domain, address, ask, change } = await newShop();
     await change("Eda", { role: "owner", signIn: true });
@@ -1095,7 +1151,7 @@ describe("the people", () => {
     await told("status", "“Shop” (public)");
     await deleteKey("Shop");
     await gone(keyRow("Shop"));
-    expect(await message()).toBe("Saved: Eda Example.");
+    expect(await message()).toBe(`Saved: Eda Example.${EXAMINE}`);
     expect(await button("Close the message").count(), "nothing is left").toBe(0);
     await section("People").getByLabel("Email").fill(address("new"));
     await button("Invite").click();
@@ -1212,7 +1268,9 @@ describe("the people", () => {
       await page.getByLabel(`${name} can sign in without Shopify`).uncheck();
       await button(`Save ${name}`).click();
       await told("status", `Saved: ${name}.`);
-      if (name === "Vic Example") expect(await status.textContent()).toBe(`Saved: ${name}.`);
+      if (name === "Vic Example") {
+        expect(await status.textContent()).toBe(`Saved: ${name}.${EXAMINE}`);
+      }
       await gone(button(`Save ${name}`));
     }
     expect(await status.textContent()).toMatch(/still operate.*“Server” \(secret\)/);
