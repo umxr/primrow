@@ -141,3 +141,16 @@ it("makes a key while a long save of products is active", async () => {
     client.release();
   }
 });
+
+it("marks only the secret keys of a store whose merchant left", async () => {
+  const [left, stays] = [await newStore(), await newStore()];
+  const marked = createKeys(pool, (id) => `${id} = '${left}'`);
+  const make = (store: typeof left, type: "public" | "secret") =>
+    marked.create(store, { type, name: "Key" });
+  const secret = await make(left, "secret");
+  expect(await marked.findOwner(secret.key)).toMatchObject({ storeId: left, hasLeft: true });
+  for (const { key } of [await make(left, "public"), await make(stays, "secret")]) {
+    expect(await marked.findOwner(key)).not.toHaveProperty("hasLeft");
+  }
+  expect(await keys.findOwner(secret.key)).not.toHaveProperty("hasLeft");
+});

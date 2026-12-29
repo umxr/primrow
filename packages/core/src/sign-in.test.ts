@@ -192,3 +192,28 @@ it("limits the number of people", async () => {
   const invitation = { email: "last@example.com", role: "viewer" } as const;
   await expect(people.invite(store, invitation, inApp(owner))).rejects.toThrow(PeopleConflictError);
 });
+
+it("keeps only the other stores of a person when a merchant leaves", async () => {
+  const email = "two-merchants@example.com";
+  const [one, two] = [await storeWithGuest(email), await storeWithGuest(email)];
+  const checked = createSignIn(pool);
+  const link = async () => (await checked.createLink(email))?.token;
+  const session = (await checked.useLink((await link()) ?? "")) ?? "no session";
+  const storesOf = async () => (await checked.read(session))?.stores.map(({ id }) => id);
+  expect(await storesOf()).toHaveLength(2);
+
+  const after = createSignIn(pool, (id) => `${id} = '${one.store}'`);
+  expect((await after.read(session))?.stores.map(({ id }) => id)).toEqual([two.store]);
+  expect(await after.findPerson(session, one.store)).toMatchObject({ hasLeft: true });
+  expect(await after.findPerson(session, two.store)).not.toHaveProperty("hasLeft");
+  expect(await after.createLink(email)).toBeDefined();
+
+  const none = createSignIn(pool, () => "true");
+  expect(await none.createLink(email)).toBeUndefined();
+  expect(await none.read(session), "the session is valid, but has no store").toEqual({
+    email,
+    stores: [],
+  });
+  expect(await none.read("wrong")).toBeUndefined();
+  expect(await storesOf(), "nothing is lost").toHaveLength(2);
+});
