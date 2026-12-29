@@ -21,16 +21,6 @@ After the import, the catalog follows each change on Shopify:
 - **Fixed market prices:** Shopify also sends no webhook when a merchant changes a fixed price in a price list. Each comparison reads up to 12,500 of these prices, and the next one continues. In a store with 100,000 fixed prices, a change is thus in the catalog after about 45 minutes, and a change of more than 1,000 products after 80 minutes at most. A price that changes and goes back between two reads can stay wrong until the import of the next day.
 - **Import of each day:** a full import also finds the items that a merchant deleted while the server got no webhooks. It also removes a product or a collection that changed to data that Primrow cannot save. When this happens to more than 1 % of the products or of the collections, and to more than one, the cause is probably a fault of Primrow. The import then fails and removes nothing, and the log has the IDs of the bad items that it found before it stopped. After a failed import, the next one starts one hour later. While the cause stays, each import fails: webhooks and comparisons still update the catalog, but a deleted item whose webhook got lost stays in it. The server also starts an import when more than 1,000 changes wait, because that is faster than to read them one by one.
 
-## When a merchant removes the app
-
-Shopify tells the server about the uninstall. 48 hours later, Shopify can also tell it to delete the data. Shopify does not promise this second message for an app with custom distribution. When it does not come, the server deletes the data itself 7 days after the first message.
-
-- A merchant who opens the app again before that keeps all data.
-- A store with two of your apps keeps its data until 7 days after the last uninstall.
-- An app that only lost its access is not an uninstall. The server then keeps the data and [writes the store to the log](self-hosting.md#watch-it).
-
-Keep the app in `SHOPIFY_APPS` until the merchant removed it. Without the app in this setting, the server does not accept the message about the uninstall, and keeps the data.
-
 ## Use your own app
 
 Shopify opens the app from the internet, so your server needs an HTTPS address. You also need [Shopify CLI](https://shopify.dev/docs/api/shopify-cli). In these steps, `my-shop` is a name that only you see, and `https://search.example.com` is the address of your server. It must be the same as `PUBLIC_URL` of the server, because the theme blocks use that address. It must have a domain name, because Shopify refuses an IP address.
@@ -81,15 +71,25 @@ Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then 
 4. **Make the link.** Click **Manage custom install link**, and write the `myshopify.com` domain of the store. Click **Generate link**, and send the link to the owner of the store.
 5. The owner opens the link and installs the app. Then the app shows the import and the list **First steps**.
 
-**When a store leaves:** the merchant first gives the old order back to each collection that Primrow sorts, removes the blocks from the theme, and then uninstalls the app. The search of the theme then shows the products of Shopify. Shopify tells a server 48 hours later to delete the data of the store. Its documentation tells this only for public apps, and we did not test it with such an app. Keep the app in `SHOPIFY_APPS` until the data is gone, because the server accepts this message only from an app that it knows. This command shows the stores that still have data:
+We did not test the installation from such a link with a real store yet.
+
+### When a store leaves
+
+The merchant first gives the old order back to each collection that Primrow sorts, removes the blocks from the theme, and then uninstalls the app. The search of the theme then shows the products of Shopify.
+
+The server deletes the data of the store itself, 7 days after Shopify told it about the uninstall. Shopify can ask for this earlier, after 48 hours. Its documentation tells this only for public apps, and we did not test it with such an app.
+
+- A merchant who opens the app again before the deletion keeps all data.
+- A store with two of your apps keeps its data until 7 days after the last uninstall.
+- A store that only lost its access to Shopify also keeps its data. [The log names it](self-hosting.md#watch-it).
+
+Keep the app in `SHOPIFY_APPS` until the data is gone. Without it, the server accepts no message about the uninstall, and does not see a merchant who comes back. This command shows the stores that still have data:
 
 ```sh
 docker compose exec postgres psql -U primrow -c 'select domain from shopify_shop'
 ```
 
 Then remove the app from `SHOPIFY_APPS`, and start the server again.
-
-We did not test the installation from such a link with a real store yet.
 
 ## Test on a development store
 

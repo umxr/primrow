@@ -125,7 +125,25 @@ It refuses a copy from a newer version of Primrow, because an older version does
 
 The search has no results until the server has made the indexes again. On a new server, do the steps 2 and 3 first, and write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `.env`.
 
-Try this one time before you need it.
+**After you go back to older data,** the server does not know which merchants removed the app, or came back, since then. So it does not delete the stores that had no app in this data. `scripts/server.sh back` has the same effect. The log names these stores each hour:
+
+```sh
+docker compose logs --since 1h server | grep "no access to Shopify"
+```
+
+Ask each of these merchants. A merchant who still uses Primrow opens the app again.
+
+### Delete the store of a merchant who left
+
+Use this command with the ID of the store from the log. The server deletes the store 7 days later, if the merchant does not open the app before that. The server keeps a store that has access to Shopify, also after this command.
+
+```sh
+docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = null, removed_at = now() from shopify_shop where shop = domain and tokens is null and store_id = 'ID-OF-THE-STORE'"
+```
+
+The answer `UPDATE 0` means that nothing changed. Older copies still have the data of the store.
+
+Try the way back one time before you need it.
 
 ## Update
 
@@ -152,7 +170,7 @@ The disk needs space for the database three more times: one for the copy, one fo
 
 - `/readyz` gives the status 200 when the database and the search engine operate, and 503 when one of them does not. Let a monitor read it.
 - `docker compose logs --since 1h server` shows the log. It has only IDs, counts and error messages.
-- The log has the ID of each store that the server deletes [after an uninstall](shopify.md#when-a-merchant-removes-the-app). Each hour, it also has the ID of each store that has no access to Shopify, although no message about an uninstall came. The server does not delete such a store. Ask the merchant to open the app again.
+- The log has the ID of each store that the server deletes [after an uninstall](shopify.md#when-a-store-leaves). Each hour, it also has the ID of each store that has no access to Shopify, but that the server does not delete by itself. Ask the merchant to open the app again. If the merchant left, [delete the store](#delete-the-store-of-a-merchant-who-left).
 - `docker stats` shows the memory. When the search engine has too little, its container starts again and again, or searches fail. Give it more with `OPENSEARCH_HEAP=1g` in `.env`. The container needs approximately 2 times this value.
 - Docker writes the logs without a limit by default. Set [a maximum size](https://docs.docker.com/engine/logging/drivers/json-file/) before the first start. It applies only to new containers.
 
