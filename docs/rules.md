@@ -26,7 +26,8 @@ curl -X PUT http://localhost:3000/v1/rules/draft \
 - **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
 - **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. In English and German, the plural is the same text: "shirt" and "shirts", or "Jacke" and "Jacken". "T-shirt" is equal to "tshirt", and not to "t shirt".
 - **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
-- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. A search text or a collection can be in 5 rules at the same time.
+- **Products of a collection:** select them with the filter `collection` and the IDs of collections, such as `{ "filter": "collection", "values": ["gid://shopify/Collection/2"] }`. The rule follows the collection when its products change. Do not confuse this with `collections` of the rule, which tells where the rule operates. A collection that does not exist, or is not in the Online Store, has no products and gives no error.
+- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. In all parts together, a rule can select the products of 50 collections. A search text or a collection can be in 5 rules at the same time.
 
 ## Plan a rule for a sale
 

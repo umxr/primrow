@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createCatalog, inTransaction, migrate } from "@primrow/core";
 import { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { execute } from "../../../tests/acceptance/shopify-graphql.ts";
 import {
@@ -12,7 +12,7 @@ import {
   toRoot,
 } from "../../../tests/acceptance/shopify-store.ts";
 import { type Graphql, refusedQuery, ShopifyError } from "./api.ts";
-import { markChange, markFound, runChanges } from "./changes.ts";
+import { markChange, markFound, markMoved, runChanges } from "./changes.ts";
 import { runComparisons } from "./compare.ts";
 import { queueRegularImports } from "./import-queue.ts";
 import { type Installation, migrations, readShopStates } from "./index.ts";
@@ -437,6 +437,257 @@ it("waits when Shopify gets too many queries, and does not count this as a failu
   isBusy = false;
   await waitUntil(shop.areAllDone);
   expect(await shop.catalog.listProductIds()).toHaveLength(8);
+});
+
+describe("a product that moves into a collection without a webhook for the collection", () => {
+  const TIMES = { everyMs: 200, forMs: 4000 };
+  const startWatch = (shops: TestShop[], times = TIMES) =>
+    startServer(shops, (options, pool, connectApi) =>
+      runChanges(options, pool, createCatalog(pool), connectApi, times),
+    );
+  const productsOf = async (shop: TestShop, id: number) =>
+    (await shop.catalog.readCollectionForMerchant(gid("Collection", id)))?.productIds.length;
+  /** Shopify gives a collection a new time when its products change. */
+  const setCollection = (shop: TestShop, id: number, productIds: number[]) => {
+    const others = shop.store.collections.filter((one) => one.id !== id);
+    const collection = { id, title: `Set ${id}`, productIds, updatedAt: new Date() };
+    shop.store = { ...shop.store, collections: [...others, collection] };
+  };
+  /** The catalog is equal to Shopify, and nothing changed for a long time. */
+  async function installWith(members: Record<number, number[]>, products = 3) {
+    const shop = await new TestShop().install();
+    for (let id = 1; id <= products; id++) shop.setProduct(id, "Lamp");
+    for (const [id, productIds] of Object.entries(members)) {
+      setCollection(shop, Number(id), productIds);
+    }
+    const old = new Date(Date.now() - 3_600_000);
+    shop.store.collections = shop.store.collections.map((one) => ({ ...one, updatedAt: old }));
+    await shop.catalog.saveCollections(
+      Object.entries(members).map(([id, productIds]) => ({
+        id: gid("Collection", Number(id)),
+        title: { en: "Set" },
+        productIds: productIds.map((product) => gid("Product", product)),
+      })),
+    );
+    return shop;
+  }
+  /** Keeps the times of the questions about the changed collections. */
+  function spyOnQuestions(
+    shop: TestShop,
+    refuse: () => ShopifyError | undefined = () => undefined,
+  ) {
+    const times: number[] = [];
+    const { graphql } = shop;
+    shop.graphql = (query, variables) => {
+      if (!query.includes("page: collections(")) return graphql(query, variables);
+      times.push(Date.now());
+      const error = refuse();
+      return error ? Promise.reject(error) : graphql(query, variables);
+    };
+    return times;
+  }
+  const readsOf = (shop: TestShop, type: string) =>
+    shop.reads.filter((id) => id.includes(`/${type}/`));
+  const numbers = (length: number, first = 1) =>
+    Array.from({ length }, (_, index) => first + index);
+
+  it("finds a late move in and out, also when Shopify refuses questions", async () => {
+    const shop = await installWith({ 1: [1], 2: [1, 2] });
+    let refusals = 3;
+    const questions = spyOnQuestions(shop, () =>
+      refusals-- > 0 ? refusedQuery(["THROTTLED"]) : undefined,
+    );
+    startWatch([shop]);
+    await shop.mark(1);
+    await sleep(2000);
+    expect(readsOf(shop, "Collection")).toEqual([]);
+    setCollection(shop, 1, []);
+    setCollection(shop, 2, [1, 2, 3]);
+    await waitUntil(async () => (await productsOf(shop, 1)) === 0, 1500);
+    await waitUntil(async () => (await productsOf(shop, 2)) === 3, 1500);
+    // The questions have an end.
+    await sleep(3000);
+    const { length } = questions;
+    await sleep(1000);
+    expect(questions).toHaveLength(length);
+    expect(log).toEqual([]);
+  });
+
+  it("does not read a collection whose products only changed their data", async () => {
+    const shop = await installWith({ 1: [1, 2] });
+    startWatch([shop]);
+    setCollection(shop, 1, [1, 2]);
+    setCollection(shop, 9, [1, 2]);
+    await shop.mark(1);
+    await sleep(1500);
+    // The catalog does not have the second one, because it is not in the Online Store.
+    expect(shop.reads).toEqual([gid("Product", 1)]);
+  });
+
+  it("asks at the same times for a product that changes again and again", async () => {
+    const shop = await installWith({ 1: [1] });
+    // An idle server looks for work each 0.5 seconds, so the product has a new read before each question.
+    startWatch([shop], { everyMs: 1000, forMs: 4000 });
+    let isBusy = true;
+    const busy = (async () => {
+      while (isBusy) {
+        await shop.mark(1);
+        await sleep(100);
+      }
+    })();
+    await sleep(1000);
+    setCollection(shop, 1, [1, 2]);
+    await waitUntil(async () => (await productsOf(shop, 1)) === 2, 4000).finally(() => {
+      isBusy = false;
+    });
+    await busy;
+  });
+
+  it("asks not more for many products, and finds a collection after the first page", async () => {
+    const ids = numbers(300);
+    const shop = await installWith(Object.fromEntries(ids.map((id) => [id, [1]])), 300);
+    const questions = spyOnQuestions(shop);
+    startWatch([shop]);
+    for (const id of ids) setCollection(shop, id, [1]);
+    // The order of the pages is the order of the list, so this one is on the second page.
+    setCollection(shop, 300, [1, 2]);
+    const start = Date.now();
+    await Promise.all(ids.map((id) => shop.mark(id)));
+    await waitUntil(async () => (await productsOf(shop, 300)) === 2);
+    await waitUntil(async () => (await shop.catalog.listProductIds()).length === 300);
+    expect(questions.length).toBeLessThanOrEqual((Date.now() - start) / TIMES.everyMs + 1);
+    expect(readsOf(shop, "Collection").every((id) => id === gid("Collection", 300))).toBe(true);
+  }, 30_000);
+
+  it("reads a large collection with a wait, and lets other changes go first", async () => {
+    const many = numbers(1000);
+    const large = [1, 2, 3, 4, 5];
+    const shop = await installWith(Object.fromEntries(large.map((id) => [id, many])), 1100);
+    const other = await installWith({}, 1);
+    // Each collection has 5 pages with the products that come, and Shopify is slow.
+    const pages: number[] = [];
+    shop.answer = async (answer, id) => {
+      if (!id.includes("/Collection/")) return answer;
+      if (id === gid("Collection", 1)) pages.push(Date.now());
+      await sleep(700);
+      return answer;
+    };
+    startWatch([shop, other]);
+    const waits: number[] = [];
+    const end = Date.now() + 12_000;
+    for (let next = 1; Date.now() < end; next++) {
+      for (const id of large) setCollection(shop, id, numbers(1000 + next));
+      await shop.mark(1);
+      for (const [one, id] of [
+        [shop, 2],
+        [other, 1],
+      ] as const) {
+        const title = `Lamp ${next}`;
+        one.setProduct(id, title);
+        const start = Date.now();
+        await one.mark(id);
+        await waitUntil(async () => (await one.titleOf(id)) === title);
+        waits.push(Date.now() - start);
+      }
+      await sleep(300);
+    }
+    expect(waits.length).toBeGreaterThan(5);
+    expect(Math.max(...waits), "a normal change of the two shops").toBeLessThan(2000);
+    // Each read has 5 pages, thus 7 seconds.
+    const starts = pages.filter((_, index) => index % 5 === 0);
+    expect(starts.length).toBeGreaterThan(1);
+    const pauses = starts.slice(1).map((start, index) => start - (starts[index] ?? 0));
+    expect(Math.min(...pauses), "between two reads of the first collection").toBeGreaterThan(6900);
+  }, 60_000);
+
+  /** Marks a move in collections with these numbers of pages, and gives the seconds before each read. */
+  async function markMoves(shop: TestShop, pages: number[]) {
+    const updatedAt = new Date().toISOString();
+    const moved = pages.map((pages, index) => ({
+      id: gid("Collection", 1001 + index),
+      updatedAt,
+      pages,
+    }));
+    await markMoved(pool, shop.domain, moved);
+    const { rows } = await pool.query<{ wait: number }>(
+      `select extract(epoch from due_at - now())::float8 as wait
+       from shopify_change where shop = $1 order by item_id`,
+      [shop.domain],
+    );
+    return rows.map(({ wait }) => Math.max(0, Math.round(wait)));
+  }
+  const endReads = (shop: TestShop) =>
+    pool.query("update shopify_change set due_at = null, read_at = now() where shop = $1", [
+      shop.domain,
+    ]);
+
+  it("lets a collection wait only for itself and the smaller ones", async () => {
+    const shop = await new TestShop().install();
+    // Before the largest one, there are 31 pages, and 25 are free.
+    expect(await markMoves(shop, [40, 1, 20, 10])).toEqual([8, 0, 0, 0]);
+    await endReads(shop);
+    expect(await markMoves(shop, [40, 1, 20, 10])).toEqual([99, 1, 43, 15]);
+  });
+
+  it("does not let a small collection wait for large ones after its read", async () => {
+    const shop = await new TestShop().install();
+    const pages = [1, 100, 100, 100, 100, 100];
+    await markMoves(shop, pages);
+    await endReads(shop);
+    // On its own, the comparison needs 5 minutes, and more for the pages that are not free.
+    expect(await markMoves(shop, pages)).toEqual([1, 141, 281, 421, 561, 701]);
+  });
+
+  it("lets a collection of one page wait 5 minutes at most, as the comparison does", async () => {
+    const shop = await new TestShop().install();
+    const pages = numbers(400).map(() => 1);
+    expect(Math.max(...(await markMoves(shop, pages)))).toBeLessThanOrEqual(300);
+    await endReads(shop);
+    expect(Math.max(...(await markMoves(shop, pages)))).toBe(300);
+  });
+
+  it("makes a collection earlier that waits for a comparison, but not one after a failure", async () => {
+    const shop = await new TestShop().install();
+    expect(await markCollections(shop, { 1001: 1000, 1002: 1000 }, new Date())).toEqual({
+      1001: 1100,
+      1002: 2500,
+    });
+    expect(await markMoves(shop, [100, 100])).toEqual([0, 105]);
+    // The next questions find the same moves.
+    expect(await markMoves(shop, [100, 100])).toEqual([0, 105]);
+    await pool.query(
+      `update shopify_change set attempts = 8, due_at = now() + interval '250 seconds'
+       where shop = $1`,
+      [shop.domain],
+    );
+    expect(await markMoves(shop, [100, 100])).toEqual([250, 250]);
+  });
+
+  it("finds the move in a comparison, before large collections that did not move", async () => {
+    const all = numbers(24_000);
+    const shop = await installWith({ 1: [1] }, 1);
+    // The comparison finds 388 pages. Only 214 are free, and the collection with the move is the last.
+    for (const id of [2, 3, 4]) setCollection(shop, id, all);
+    setCollection(shop, 1, numbers(25_000));
+    await compareNow(shop);
+    const { rows } = await pool.query<{ isDue: boolean }>(
+      `select due_at <= now() as "isDue" from shopify_change where shop = $1 and item_id = $2`,
+      [shop.domain, gid("Collection", 1)],
+    );
+    expect(rows).toEqual([{ isDue: true }]);
+  });
+
+  it("does not compare the numbers of products that Shopify does not count", async () => {
+    const shop = await installWith({ 1: numbers(26_000), 2: numbers(25_000) }, 1);
+    // For more than 25,000 products, Shopify always tells the same number.
+    setCollection(shop, 1, numbers(26_001));
+    setCollection(shop, 2, numbers(25_001));
+    startWatch([shop]);
+    await shop.mark(1);
+    await waitUntil(() => shop.reads.includes(gid("Collection", 2)));
+    await sleep(1000);
+    expect(shop.reads).not.toContain(gid("Collection", 1));
+  });
 });
 
 it("uses an app that has access, also when the app of the last import is gone", async () => {

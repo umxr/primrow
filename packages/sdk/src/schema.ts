@@ -3499,12 +3499,12 @@ export interface components {
             products: string[];
         } | {
             /**
-             * @description vendor, type, tag, available, option.<name> or metafield.<key>
+             * @description vendor, type, tag, available, option.<name>, metafield.<key> or collection. With "collection", the values are the IDs of collections, and the part selects their products. The `collections` of a rule are different: they tell where the rule operates
              * @example tag
              */
             filter: string;
             /**
-             * @description The exact values, in the default language of the store. A product needs one of them. For "available", one value: "true" or "false"
+             * @description The exact values, in the default language of the store. A product needs one of them. For "available", one value: "true" or "false". A collection that does not exist has no products, and gives no error
              * @example [
              *       "new"
              *     ]

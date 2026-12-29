@@ -204,7 +204,7 @@ The disk needs space for the database three more times: one for the copy, one fo
 - **Did the connection to your server close during an update?** Run the command again. If the new version started, it stays. If the script cannot know which data is correct, it keeps both and tells you. Then select one of these commands:
   - `scripts/server.sh back` brings back the old version and its data from before the update. It saves the present data first.
   - `scripts/server.sh keep` keeps the present version and the present data.
-- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then immediately [go back to the copy](#6-save-your-data) that the bad update made. Look at a shop only after that, because the old version first uses the present data. The changes since the bad update get lost.
+- **Do you want an older version again, although the new one started?** Write its ID at the end of the command, and then immediately [go back to the copy](#6-save-your-data) that the bad update made. Look at a shop only after that, because the old version first uses the present data. For example, it ignores a new type of rule, so shoppers can see products that the rule hides. The changes since the bad update get lost.
   - `git reflog --date=iso` shows the ID and the time of each update, the newest first. The line below the bad update has the ID of the old version.
   - The correct copy is the first one after the time of the bad update, because the script builds the new version before it saves the data. The newest copy is not correct, because each `update` makes one.
   - The server keeps only 14 copies, so do not wait for weeks.

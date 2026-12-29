@@ -1,23 +1,22 @@
 import { isDeepStrictEqual } from "node:util";
-import { createKeys, inTransaction, type StoreId } from "@primrow/core";
+import { createCatalog, createKeys, inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import type { Graphql } from "./api.ts";
-import { type FoundItem, markFound, SECONDS_BETWEEN_COMPARISONS } from "./changes.ts";
+import { type ChangedCollection, COUNT, changedSince, pagesOf } from "./changed-items.ts";
+import { type FoundItem, markFound, markMoved, SECONDS_BETWEEN_COMPARISONS } from "./changes.ts";
 import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
+import { selectMoved } from "./moved-collections.ts";
 import { keepPixel } from "./pixel.ts";
 import { ImportError, type Plan, readAll, readPlan } from "./plan.ts";
-import { MAX_COUNT } from "./read-item.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
 import { connectTheme } from "./theme-connection.ts";
 
 /** They wait for Shopify most of the time. Each one keeps a connection only while it gets a token. */
 const MAX_COMPARISONS = 10;
-/** A larger collection waits as long as one with 250,000 products. */
-const MAX_PAGES = 1000;
 /** To read more items than this only to compare them takes longer than an import. */
 const MAX_FOUND = 10_000;
 
@@ -70,35 +69,25 @@ const FORGET_OLD_READS = `
   where shop = $1 and due_at is null and unread_since is null
     and coalesce(read_at, marked_at) < now() - interval '1 day'`;
 
-/** Without the quotes, Shopify reads only the hour of the time. */
-const changedSince = (type: string, since: Date, fields = "") => `query ($after: String) {
-  page: ${type}(
-    first: 250, after: $after, sortKey: ID,
-    query: "updated_at:>='${since.toISOString().replace(/\.\d+/, "")}'"
-  ) {
-    nodes { id updatedAt ${fields} }
-    pageInfo { hasNextPage endCursor }
-  }
-}`;
-
 /** Gives undefined when there are too many. */
-async function findChanged(graphql: Graphql, since: Date): Promise<FoundItem[] | undefined> {
+async function findChanged(graphql: Graphql, since: Date) {
   type Found = { id: string; updatedAt: string };
   const products = await readAll<Found>(graphql, changedSince("products", since), MAX_FOUND);
-  const collections = await readAll<Found & { productsCount: { count: number } | null }>(
+  const collections = await readAll<ChangedCollection>(
     graphql,
-    changedSince("collections", since, "productsCount { count }"),
+    changedSince("collections", since, COUNT),
     MAX_FOUND,
   );
   if (products.length + collections.length > MAX_FOUND) return undefined;
-  return [
+  const items: FoundItem[] = [
     ...products.map((product) => ({ ...product, pages: 0 })),
-    ...collections.map(({ id, updatedAt, productsCount }) => {
-      const count = productsCount?.count ?? 0;
-      const pages = count > MAX_COUNT ? MAX_PAGES : Math.max(1, Math.ceil(count / 250));
-      return { id, updatedAt, pages };
-    }),
+    ...collections.map(({ id, updatedAt, productsCount }) => ({
+      id,
+      updatedAt,
+      pages: pagesOf(productsCount?.count ?? 0),
+    })),
   ];
+  return { items, collections };
 }
 
 /**
@@ -114,6 +103,7 @@ export async function runComparisons(
   publicUrl?: string,
 ): Promise<void> {
   const keys = createKeys(pool);
+  const catalog = createCatalog(pool);
   async function compare({ since, startedAt, ...comparison }: Comparison) {
     const { shop, runId, storeId, plan } = comparison;
     const graphql = connectApi(comparison, signal);
@@ -140,11 +130,15 @@ export async function runComparisons(
       await queueImportAfter(pool, runId, comparison);
       return;
     }
+    // The watch of the collections does not see a move after an import, or a very late one. The changes
+    // of the shop do not wait for this count, because it is not in the transaction.
+    const moved = await selectMoved(catalog.forStore(storeId), found.collections);
     await inTransaction(pool, async (client) => {
       const { rowCount } = await client.query(COMPLETE, [shop, runId, startedAt]);
       // A new import finds the same changes.
       if (rowCount === 0) return;
-      await markFound(client, shop, found);
+      await markMoved(client, shop, moved);
+      await markFound(client, shop, found.items);
       await client.query(FORGET_OLD_READS, [shop]);
     });
     await comparePrices(graphql, pool, comparison, log);

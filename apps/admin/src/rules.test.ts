@@ -177,7 +177,8 @@ describe("many products", () => {
     [{ filter: "option.Color", values: ["Red"] }, "Color: Red"],
     [{ filter: "metafield.my.fabric", values: ["Wool"] }, "my.fabric: Wool"],
     [tag("1", "2", "3", "4", "5", "6", "7"), "Tag: 1, 2, 3, 4, 5 and 2 more"],
+    [{ filter: "collection", values: ["c1", "c2"] }, "Collection: Title of c1, Title of c2"],
   ])("have a text for a person: %j", (condition, text) => {
-    expect(describeCondition(condition)).toBe(text);
+    expect(describeCondition(condition, (id) => `Title of ${id}`)).toBe(text);
   });
 });

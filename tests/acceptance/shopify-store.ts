@@ -311,6 +311,10 @@ export function toRoot(
             }
           : null;
       },
+      collections: () =>
+        new Connection(
+          store.collections.filter(({ productIds }) => productIds.includes(id)).map(toCollection),
+        ),
       variantsCount: count(variants.length),
       variants: new Connection(
         variants.map((variant, index) => ({

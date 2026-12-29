@@ -115,7 +115,7 @@ interface ProductListProps extends Pick<ReturnType<typeof useList>, "change" | "
 /** One collection or one search, and all that its rule does. */
 export function ProductList(props: ProductListProps) {
   const { callServer, locale, canEdit, view, change, isBusy, children, onMore, onPlan } = props;
-  const { products, total, rules, others, wanted, values } = view;
+  const { products, total, rules, others, collections, wanted, values } = view;
   const { own, shared } = rules;
   /** A plan or the rule for all times is not here, because the person can select it. */
   const fixed = shared.filter((rule) => !view.plans.includes(rule) && rule !== view.usual);
@@ -260,7 +260,7 @@ export function ProductList(props: ProductListProps) {
       />
       <Conditions
         rule={own}
-        {...{ canEdit, values }}
+        {...{ callServer, canEdit, values, collections }}
         onAdd={(action, condition) => edit((rule) => addCondition(rule, action, condition))}
         onRemove={(action, condition) => edit((rule) => removeCondition(rule, action, condition))}
       />

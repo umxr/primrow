@@ -1,65 +1,11 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { useAnswer } from "./answer.ts";
+import { FindCollection } from "./collections.tsx";
 import { DraftBar, type DraftBarProps } from "./draft-bar.tsx";
 import { labelOf, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
 import type { CallServer } from "./server.ts";
 import { type AskPermission, ThemeOrder, useOrder } from "./theme-order.tsx";
-
-interface Collections {
-  collections: { id: string; title: string; products: number }[];
-  total: number;
-}
-
-function FindCollection({
-  callServer,
-  selected,
-  onSelect,
-}: {
-  callServer: CallServer;
-  selected: string | undefined;
-  onSelect: (list: List) => void;
-}) {
-  const [text, setText] = useState("");
-  const query = new URLSearchParams({ q: text.trim(), limit: "10" });
-  const { data, error } = useAnswer<Collections>(callServer, `/v1/collections?${query}`);
-  return (
-    <div>
-      <label>
-        Find a collection{" "}
-        <input
-          type="search"
-          autoComplete="off"
-          maxLength={200}
-          value={text}
-          onChange={({ target }) => setText(target.value)}
-        />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      <ul className="results" aria-label="Collections">
-        {data?.collections.map(({ id, title, products }) => (
-          <li key={id}>
-            <button
-              type="button"
-              aria-pressed={id === selected}
-              onClick={() => onSelect({ collection: id, title })}
-            >
-              {title} <span className="detail">{products.toLocaleString("en")}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {data && (
-        <p className="detail" aria-live="polite">
-          {data.total > data.collections.length
-            ? `${data.collections.length} of ${data.total.toLocaleString("en")} collections. Write a part of the title.`
-            : data.total === 0 && "No collection has this title."}
-        </p>
-      )}
-    </div>
-  );
-}
 
 interface ListStateProps {
   callServer: CallServer;
@@ -132,8 +78,10 @@ function Lists({
         <div className="choices">
           <FindCollection
             callServer={callServer}
+            label="Find a collection"
+            listLabel="Collections"
             selected={list && "collection" in list ? list.collection : undefined}
-            onSelect={select}
+            onSelect={({ id, title }) => select({ collection: id, title })}
           />
           <form onSubmit={search}>
             <label>

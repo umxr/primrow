@@ -57,12 +57,14 @@ function toTargetQuery(target: RuleTarget): Query {
       return { term: { available: { value: target.value } } };
     case "option":
       return isOneOf("every.options", pairsOf(target));
+    case "collection":
+      return inNested("collections", [isOneOf("collections.id", target.values)]);
     default:
       return toProductQuery(target);
   }
 }
 
-export const keyOf = (one: Countable | Filter) =>
+export const keyOf = (one: Countable | Filter | Exclude<RuleTarget, { by: "id" }>) =>
   "name" in one ? `${one.by} ${one.name}` : one.by;
 
 /** Makes one query for all values of a filter, because a search with many queries is slow. */

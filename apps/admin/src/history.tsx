@@ -1,6 +1,7 @@
 import { type MouseEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Author, nameOfAuthor } from "./authors.ts";
 import { describeChanges, type RuleSet } from "./changes.ts";
+import { DELETED_COLLECTION, readTitles } from "./collections.tsx";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
@@ -19,8 +20,6 @@ interface Version {
 
 /** The server keeps so many versions. */
 const MAX_VERSIONS = 100;
-/** The server gives so many collections in one answer. */
-const MAX_TITLES = 100;
 const VERSIONS = "/v1/rules/versions";
 const EMPTY: RuleSet = { rules: [] };
 
@@ -33,18 +32,8 @@ async function readChanges(callServer: CallServer, version: number, before: numb
     needed.add(id);
     return id;
   });
-  const ids = [...needed];
-  const titles = new Map<string, string>();
-  for (let start = 0; start < ids.length; start += MAX_TITLES) {
-    const wanted = ids.slice(start, start + MAX_TITLES).map((id) => ["id", id]);
-    const query = new URLSearchParams([...wanted, ["limit", `${MAX_TITLES}`]]);
-    const { collections } = await callServer<{ collections: { id: string; title: string }[] }>(
-      "GET",
-      `/v1/collections?${query}`,
-    );
-    for (const { id, title } of collections) titles.set(id, title);
-  }
-  return describeChanges(old, after, (id) => titles.get(id) ?? "a deleted collection");
+  const titles = await readTitles(callServer, [...needed]);
+  return describeChanges(old, after, (id) => titles.get(id) ?? DELETED_COLLECTION);
 }
 
 interface ChangesProps {

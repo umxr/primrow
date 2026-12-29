@@ -12,7 +12,7 @@ import {
   textKeys,
 } from "@primrow/search";
 import { toCountable } from "./filters.ts";
-import { isUnique, wellFormed } from "./http.ts";
+import { isUnique, storable, wellFormed } from "./http.ts";
 import { pause } from "./pause.ts";
 
 const MAX_RULES = 1000;
@@ -24,6 +24,13 @@ const MAX_PINNED = 50;
 const MAX_SELECTED = 500;
 /** The engine refuses a search with more than 1,024 parts, and each of these is one part. */
 const MAX_TARGETS = 50;
+/**
+ * The engine reads the products of all these collections in each search of the list, also those that
+ * the shopper does not find. Each collection can be large, so this is less than `MAX_SELECTED`.
+ */
+const MAX_TARGET_COLLECTIONS = 50;
+/** A rule selects the products of these collections. A list has no such filter. */
+const IN_COLLECTION = "collection";
 
 /** Of one text. Each of them makes a search larger. */
 const MAX_SYNONYMS = 10;
@@ -31,13 +38,25 @@ const MAX_SYNONYM_WORDS = 5;
 /** Without this limit, one text such as "a-b-c-..." uses the space of all synonyms in a search. */
 const MAX_SYNONYM_PARTS = 10;
 
-const productId = wellFormed(200).openapi({
+const MAX_ID_LENGTH = 200;
+const productId = wellFormed(MAX_ID_LENGTH).openapi({
   description: "The ID of a product",
   example: "gid://shopify/Product/1",
 });
 
+/** The database must also accept it, so that the admin can ask for the title. */
+const collectionId = storable(MAX_ID_LENGTH);
+const isCollectionId = (id: string) => collectionId.safeParse(id).success;
+
 /** Gives undefined for a filter that a rule cannot have, because it has no exact values. */
-function toTarget({ filter, values }: { filter: string; values: string[] }) {
+function toTarget({
+  filter,
+  values,
+}: {
+  filter: string;
+  values: string[];
+}): RuleTarget | undefined {
+  if (filter === IN_COLLECTION) return { by: "collection", values };
   const one = toCountable(filter);
   if (one?.by === "available") {
     const [value] = values;
@@ -55,7 +74,8 @@ const Products = z
     z
       .strictObject({
         filter: wellFormed(300).openapi({
-          description: "vendor, type, tag, available, option.<name> or metafield.<key>",
+          description:
+            'vendor, type, tag, available, option.<name>, metafield.<key> or collection. With "collection", the values are the IDs of collections, and the part selects their products. The `collections` of a rule are different: they tell where the rule operates',
           example: "tag",
         }),
         values: z
@@ -64,13 +84,19 @@ const Products = z
           .max(MAX_SELECTED)
           .openapi({
             description:
-              'The exact values, in the default language of the store. A product needs one of them. For "available", one value: "true" or "false"',
+              'The exact values, in the default language of the store. A product needs one of them. For "available", one value: "true" or "false". A collection that does not exist has no products, and gives no error',
             example: ["new"],
           }),
       })
-      .refine((target) => toTarget(target) !== undefined, "A rule cannot use this filter"),
+      .refine((target) => toTarget(target) !== undefined, "A rule cannot use this filter")
+      .refine(
+        ({ filter, values }) => filter !== IN_COLLECTION || values.every(isCollectionId),
+        "A value is not the ID of a collection",
+      ),
   ])
   .openapi("RuleProducts");
+const collectionsOf = (target: RuleProducts) =>
+  "filter" in target && target.filter === IN_COLLECTION ? target.values : [];
 const actions = (description: string) =>
   z.array(Products).max(MAX_TARGETS).optional().openapi({ description });
 const sizeOf = (target: RuleProducts) =>
@@ -96,7 +122,7 @@ const OneRule = z
       example: ["shirt", "linen shirt"],
     }),
     collections: z
-      .array(wellFormed(200))
+      .array(wellFormed(MAX_ID_LENGTH))
       .max(MAX_LISTS)
       .optional()
       .openapi({
@@ -148,6 +174,13 @@ const OneRule = z
       [...hide, ...boost, ...bury].reduce((sum, target) => sum + sizeOf(target), 0) <= MAX_SELECTED,
     {
       message: `A rule can have ${MAX_SELECTED} products and values at most, and ${MAX_PINNED} pinned products`,
+    },
+  )
+  .refine(
+    ({ hide = [], boost = [], bury = [] }) =>
+      [...hide, ...boost, ...bury].flatMap(collectionsOf).length <= MAX_TARGET_COLLECTIONS,
+    {
+      message: `A rule can select the products of ${MAX_TARGET_COLLECTIONS} collections in "hide", "boost" and "bury" together`,
     },
   )
   .openapi("Rule");

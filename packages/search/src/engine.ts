@@ -65,6 +65,8 @@ export const MAX_COUNTED_VALUES = 100;
 export type RuleTarget =
   | { by: "id"; values: string[] }
   | { by: "available"; value: boolean }
+  /** The products of these collections, by ID. An unknown collection has no products. */
+  | { by: "collection"; values: string[] }
   | Extract<Filter, { values: string[] }>;
 
 /**
