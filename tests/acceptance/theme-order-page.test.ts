@@ -239,6 +239,52 @@ it("tells the time of the theme after a publication from a different view", asyn
   await published(IN_THE_THEME);
 }, 60_000);
 
+it("promises no time for the theme after the permission is gone, also before the server fails", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const saved = await shop.send("PUT", "rules/draft", {
+    rules: [{ collections: [SUMMER], pin: products(2) }],
+  });
+  const { version } = (await saved.json()) as { version: number };
+  expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(2, 1, 3)), IN_TIME);
+  const state = async () => (await shop.send("GET", "collection-orders")).json();
+  await vi.waitFor(async () => {
+    expect(await state()).toMatchObject({ collections: [{ state: "written" }] });
+  }, IN_TIME);
+  await shop.permit(false);
+
+  await shop.open();
+  await published(NOT_IN_THE_THEME);
+  await show("on");
+  expect(await part().getByText("less than a minute").count()).toBe(0);
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await page.getByRole("heading", { name: /^Winter/ }).waitFor();
+  await published(NOT_IN_THE_THEME);
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
+  await published(NOT_IN_THE_THEME);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(NOT_IN_THE_THEME);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Bring version 1 back" }).click();
+  const inHistory = `Shoppers then get version 1 ${NOT_IN_THE_THEME}`;
+  await page.getByText(inHistory, { exact: true }).waitFor();
+  // The server did not try to write, so it knows no failure.
+  expect(await state()).toEqual({
+    permitted: false,
+    collections: [{ id: SUMMER, state: "written" }],
+  });
+
+  // The theme also keeps the last order when Primrow cannot give the old one back.
+  expect((await shop.send("DELETE", path)).status).toBe(204);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(NOT_IN_THE_THEME);
+}, 60_000);
+
 it("changes nothing when the merchant refuses the permission", async () => {
   const shop = await newShop();
   await shop.open(() => false);
