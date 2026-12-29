@@ -521,6 +521,56 @@ it("compares with the last read, so that only a missed change needs a new one", 
   expect(log).toEqual([]);
 });
 
+/** Does one comparison that Shopify answers. */
+async function compareNow(shop: TestShop) {
+  await pool.query(
+    "update shopify_import set next_comparison_at = now(), compared_at = null where shop = $1",
+    [shop.domain],
+  );
+  const stop = startServer([shop], runComparisons);
+  await waitUntil(async () => (await stateOf(shop))?.lastComparison !== null);
+  await stop();
+}
+
+it("keeps a change that the server gave up until something reads it", async () => {
+  const shop = await new TestShop().install();
+  const longAgo = { updatedAt: new Date(Date.now() - 3_600_000) };
+  for (const id of [1, 2]) shop.setProduct(id, "Old", longAgo);
+  startServer([shop]);
+  await Promise.all([1, 2].map((id) => shop.mark(id)));
+  await waitUntil(shop.areAllDone);
+  // The comparison does not find these two changes, because they are too old.
+  shop.setProduct(1, "New", longAgo);
+  shop.store.products = shop.store.products.filter(({ id }) => id !== 2);
+  shop.answer = () => Promise.reject(new ShopifyError("Shopify refused a query with 500", 500));
+  await Promise.all([1, 2].map((id) => shop.mark(id)));
+  while (!(await shop.areAllDone())) {
+    await pool.query("update shopify_change set due_at = now() where due_at is not null");
+    await sleep(20);
+  }
+  const passDays = () =>
+    pool.query("update shopify_change set read_at = read_at - interval '2 days'");
+
+  await passDays();
+  await passTime(shop, 95);
+  await compareNow(shop);
+  expect(await stateOf(shop)).toMatchObject({ problem: { code: "changes_late" } });
+  expect(await shop.changes()).toHaveLength(2);
+  expect([await shop.titleOf(1), await shop.titleOf(2)]).toEqual(["Old", "Old"]);
+
+  shop.answer = async (answer) => answer;
+  await Promise.all([1, 2].map((id) => shop.mark(id)));
+  await waitUntil(shop.areAllDone);
+  expect(await stateOf(shop)).toMatchObject({ oldestChange: null });
+  // Shopify does not have the second one now.
+  expect([await shop.titleOf(1), await shop.titleOf(2)]).toEqual(["New", undefined]);
+  await compareNow(shop);
+  expect(await shop.changes(), "the reads are new").toHaveLength(2);
+  await passDays();
+  await compareNow(shop);
+  expect(await shop.changes(), "no row stays without an end").toEqual([]);
+}, 30_000);
+
 /** Marks collections with these numbers of pages, and gives the seconds before each read. */
 async function markCollections(
   shop: TestShop,
