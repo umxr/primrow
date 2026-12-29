@@ -222,6 +222,40 @@ it("tells only a problem of the system, and what it means for the shop", async (
   await waitForProblems(/^The server does not answer\. .* products of Shopify/);
 });
 
+it("takes the message about a problem away when the problem is gone, and then asks no more", async () => {
+  const problems = page.getByRole("alert");
+  await page.clock.install();
+  let requests = 0;
+  let search = "down";
+  await page.route("**/readyz", (route) => {
+    requests++;
+    return route.fulfill({ json: { dependencies: { database: "up", search } } });
+  });
+  await page.goto(server.url);
+  await problems.filter({ hasText: "The search engine" }).waitFor();
+  await page.clock.fastForward(30_000);
+  await vi.waitFor(() => expect(requests).toBe(2), WAIT);
+  await problems.filter({ hasText: "The search engine" }).waitFor();
+  search = "up";
+  // The page must have the second answer before it can wait again.
+  await vi.waitFor(async () => {
+    await page.clock.fastForward(30_000);
+    expect(await problems.count()).toBe(0);
+  }, WAIT);
+  // A page can stay open all day.
+  const asked = requests;
+  for (let times = 0; times < 5; times++) await page.clock.fastForward(60_000);
+  await button("Send the link").waitFor();
+  expect(requests).toBe(asked);
+});
+
+it("tells that the server does not answer also when the answer never comes", async () => {
+  await page.route("**/readyz", () => {});
+  await page.goto(server.url);
+  const told = page.getByRole("alert").filter({ hasText: "The server does not answer." });
+  await told.waitFor({ timeout: 15_000 });
+}, 30_000);
+
 describe("the sign-in page", () => {
   it("signs a person in with the link of the email, and out again", async () => {
     const { domain, address, change } = await newShop();

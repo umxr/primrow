@@ -119,7 +119,9 @@ it("tells who changed and published each version, and which one shoppers have", 
   await page.reload();
   // A draft is not a part of the history.
   await waitForVersions(2, 1);
-  await history().getByText("so some numbers are not in this list").waitFor();
+  await history()
+    .getByText("Each saved change uses a number, but only a publication is in this list.")
+    .waitFor();
   const { people } = (await (await server.asMerchant(shop.domain, "/v1/people")).json()) as {
     people: { name: string }[];
   };
