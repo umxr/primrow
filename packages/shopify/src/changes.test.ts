@@ -565,10 +565,10 @@ describe("a product that moves into a collection without a webhook for the colle
     const shop = await installWith(Object.fromEntries(large.map((id) => [id, many])), 1100);
     const other = await installWith({}, 1);
     // Each collection has 5 pages with the products that come, and Shopify is slow.
-    let pages = 0;
+    const pages: number[] = [];
     shop.answer = async (answer, id) => {
       if (!id.includes("/Collection/")) return answer;
-      if (id === gid("Collection", 1)) pages++;
+      if (id === gid("Collection", 1)) pages.push(Date.now());
       await sleep(700);
       return answer;
     };
@@ -593,8 +593,11 @@ describe("a product that moves into a collection without a webhook for the colle
     }
     expect(waits.length).toBeGreaterThan(5);
     expect(Math.max(...waits), "a normal change of the two shops").toBeLessThan(2000);
-    // The calculated wait for all five is 35 seconds, so each one has one read.
-    expect(pages, "the pages of the first collection").toBe(5);
+    // Each read has 5 pages, thus 7 seconds.
+    const starts = pages.filter((_, index) => index % 5 === 0);
+    expect(starts.length).toBeGreaterThan(1);
+    const pauses = starts.slice(1).map((start, index) => start - (starts[index] ?? 0));
+    expect(Math.min(...pauses), "between two reads of the first collection").toBeGreaterThan(6900);
   }, 60_000);
 
   /** Marks a move in collections with these numbers of pages, and gives the seconds before each read. */
