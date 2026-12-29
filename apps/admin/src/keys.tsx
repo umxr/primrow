@@ -1,18 +1,35 @@
 import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { type Author, makerOf } from "./authors.ts";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
+import type { Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
 
-interface ApiKey {
+export interface ApiKey {
   id: string;
   type: "public" | "secret";
   name: string;
   /** Absent for a secret key, except in the answer that makes it. */
   key?: string;
+  /** Absent when the server does not know it. */
+  madeBy?: Author;
+  /** The person at the start of the keys that made this key. Absent when the server does not know it. */
+  personId?: string;
 }
 
-export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwner: boolean }) {
-  const [keys, setKeys] = useState<ApiKey[]>([]);
+interface ApiKeysProps {
+  callServer: CallServer;
+  isOwner: boolean;
+  people: Person[] | undefined;
+  keys: ApiKey[];
+  /** Reads the keys again. */
+  readKeys: () => Promise<void>;
+  /** Shows a change that the server made already. */
+  changeKeys: (change: (keys: ApiKey[]) => ApiKey[]) => void;
+}
+
+export function ApiKeys(props: ApiKeysProps) {
+  const { callServer, isOwner, people, keys, readKeys, changeKeys } = props;
   const [error, setError] = useState<string>();
   const [newSecret, setNewSecret] = useState<ApiKey>();
   /** The key that the merchant wants to delete. The second click deletes it. */
@@ -21,11 +38,8 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    callServer<{ keys: ApiKey[] }>("GET", "/v1/keys").then(
-      ({ keys }) => setKeys(keys),
-      (error: Error) => setError(error.message),
-    );
-  }, [callServer]);
+    readKeys().catch((error: Error) => setError(error.message));
+  }, [readKeys]);
 
   async function run(work: () => Promise<void>) {
     if (isBusy) return;
@@ -44,20 +58,33 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
       form.reset();
       const { key: _, ...withoutKey } = created;
       const isSecret = created.type === "secret";
-      setKeys((keys) => [...keys, isSecret ? withoutKey : created]);
+      changeKeys((keys) => [
+        // A list that the page read at the same time can have the new key already.
+        ...keys.filter(({ id }) => id !== created.id),
+        isSecret ? withoutKey : created,
+      ]);
       if (isSecret) setNewSecret(created);
     });
   }
 
-  function remove({ id }: ApiKey, event: MouseEvent) {
+  function remove({ id, name }: ApiKey, event: MouseEvent) {
     if (selectedId !== id) return setSelectedId(id);
     if (!isDecision(event)) return;
     run(async () => {
-      await callServer("DELETE", `/v1/keys/${id}`);
-      // A person who had the key can have made more keys, and the merchant must see them.
-      setKeys((await callServer<{ keys: ApiKey[] }>("GET", "/v1/keys")).keys);
+      await callServer("DELETE", `/v1/keys/${id}`).catch(async (error) => {
+        // A different owner can be faster. Only the list can tell this, because a proxy also sends 404.
+        await readKeys().catch(() => {});
+        throw error;
+      });
+      changeKeys((keys) => keys.filter((key) => key.id !== id));
       // The button with the focus goes away.
       heading.current?.focus();
+      // A person who had the key can have made more keys, and the merchant must see them.
+      await readKeys().catch(() => {
+        throw new Error(
+          `The key “${name}” is deleted. But the list below can be old, so load this page again.`,
+        );
+      });
     });
   }
 
@@ -71,6 +98,7 @@ export function ApiKeys({ callServer, isOwner }: { callServer: CallServer; isOwn
         {keys.map((key) => (
           <li key={key.id}>
             {key.name} ({key.type}) {key.key && <code>{key.key}</code>}{" "}
+            {key.madeBy && <span className="detail">made by {makerOf(key, people, keys)}</span>}{" "}
             {isOwner && (
               <button
                 type="button"
