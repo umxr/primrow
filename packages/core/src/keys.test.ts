@@ -36,7 +36,9 @@ it("finds the store of a key, and stores no secret key", async () => {
   const open = await keys.create(store, { type: "public", name: "Storefront" });
   const secret = await keys.create(store, { type: "secret", name: "Server" });
   expect([open.key, secret.key].every(hasKeyFormat)).toBe(true);
-  expect(await keys.findOwner(open.key)).toEqual({ id: open.id, type: "public", storeId: store });
+  expect(await keys.findOwner(open.key)).toEqual({
+    ...{ id: open.id, type: "public", storeId: store, isLive: false },
+  });
   expect(await keys.findOwner(secret.key)).toMatchObject({ type: "secret", storeId: store });
   const { key: _, ...withoutKey } = secret;
   expect(await keys.list(store)).toEqual([open, withoutKey]);
@@ -46,6 +48,40 @@ it("finds the store of a key, and stores no secret key", async () => {
     expect(await keys.findOwner(wrong), wrong).toBeUndefined();
   }
 });
+
+it("remembers only the first use of a key by the shoppers", async () => {
+  const store = await newStore();
+  const [one, other] = [
+    await keys.create(store, { type: "public", name: "Theme" }),
+    await keys.create(store, { type: "public", name: "Storefront" }),
+  ];
+  const time = async () =>
+    (await pool.query("select live_at from api_key where id = $1", [one.id])).rows[0].live_at;
+  await keys.markLive(one.id);
+  const first = await time();
+  await keys.markLive(one.id);
+  expect(await time()).toEqual(first);
+  expect(await keys.findOwner(one.key)).toMatchObject({ isLive: true });
+  expect(await keys.findOwner(other.key)).toMatchObject({ isLive: false });
+  await keys.remove(store, one.id);
+  await keys.markLive(one.id);
+});
+
+it("does not wait for another change of the key", async () => {
+  const { id, key } = await keys.create(await newStore(), { type: "public", name: "Theme" });
+  const other = await pool.connect();
+  try {
+    await other.query("begin");
+    await other.query("select 1 from api_key where id = $1 for update", [id]);
+    await keys.markLive(id);
+    expect(await keys.findOwner(key)).toMatchObject({ isLive: false });
+  } finally {
+    await other.query("rollback");
+    other.release();
+  }
+  await keys.markLive(id);
+  expect(await keys.findOwner(key)).toMatchObject({ isLive: true });
+}, 5000);
 
 it("removes only a key of the same store, and all keys of a deleted store", async () => {
   const [store, other] = [await newStore(), await newStore()];

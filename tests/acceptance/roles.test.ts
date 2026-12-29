@@ -176,6 +176,7 @@ describe("the permitted actions", () => {
       undefined,
       ["owner", "editor", "viewer"],
     ],
+    ["POST", "/v1/rules/draft/check", { synonyms: [] }, ["owner", "editor", "viewer"]],
     ["GET", "/v1/reports/searches", undefined, ["owner", "editor", "viewer"]],
     ["GET", "/v1/collection-orders", undefined, ["owner", "editor", "viewer"]],
     ["PUT", `/v1/collection-orders/${ID}`, undefined, ["owner", "editor"]],
@@ -232,8 +233,13 @@ describe("the permitted actions", () => {
       ([method, path]) =>
         `${method} ${path.replace(/\?.*/, "").replace(ID, "{id}").replace("versions/1", "versions/{version}")}`,
     );
-    // These tell only the state of the app.
-    const others = ["POST /shopify/session", "GET /shopify/import", "GET /shopify/theme"];
+    // These tell only the state of the app, or change only what the person sees.
+    const others = [
+      "POST /shopify/session",
+      "GET /shopify/import",
+      "GET /shopify/theme",
+      "DELETE /shopify/first-steps",
+    ];
     expect(ofPeople.toSorted()).toEqual([...tested, ...others].toSorted());
   });
 });

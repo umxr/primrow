@@ -150,6 +150,14 @@ p[role="status"] {
   gap: 0.75rem;
   align-items: center;
 }
+.bar > h2 {
+  margin: 0;
+}
+/* Not higher than the button in the same row, because the text can come later. */
+.bar > h2 + p[role="status"] {
+  margin: 0;
+  padding-block: 0.25rem;
+}
 .bar > button,
 .bar > .buttons {
   margin-left: auto;
@@ -236,6 +244,18 @@ p.note[role="status"]:not(:empty) {
 }
 .rows button {
   flex: none;
+}
+/* Hundreds of entries must not push the rest of the page out of reach. */
+.long {
+  max-height: 24rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.example {
+  width: auto;
+}
+.example :is(th, td) {
+  padding-right: 1.5rem;
 }
 /* The button to publish stays in view in a long list. */
 .draft {
@@ -478,6 +498,37 @@ code {
   margin: 0.4rem 0 0 3.5rem;
   color: #616161;
   font-size: 0.8rem;
+}
+
+.steps {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.steps > li {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid #ebebeb;
+}
+.steps h3,
+.steps p:first-child {
+  margin: 0;
+}
+.steps summary {
+  font-weight: 550;
+}
+.mark {
+  width: 1.5rem;
+  height: 1.5rem;
+  background: #ebebeb;
+  border-radius: 50%;
+  line-height: 1.5rem;
+  text-align: center;
+}
+.mark.complete {
+  background: #cdfee1;
 }
 
 /* The table is wider than a phone. The buttons for a change must stay visible. */

@@ -789,6 +789,8 @@ describe("the people", () => {
   ])("show no action that %s cannot do", async (_, user) => {
     const { domain, ask } = await newShop();
     expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    // The list of the first steps has its own test.
+    expect((await ask("DELETE", "/shopify/first-steps", undefined, user)).status).toBe(204);
     await openInShopify(domain, user);
     await section("API keys").getByText("Theme").waitFor();
     expect(await section("People").getByRole("row").count()).toBe(4);

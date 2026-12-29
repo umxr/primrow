@@ -16,7 +16,14 @@ import { bearerTokenOf, content, Failure } from "./http.ts";
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
-const Session = z.object({ shop: z.string() }).openapi("ShopifySession");
+const Session = z
+  .object({
+    shop: z.string(),
+    hasClosedSteps: z.boolean().openapi({
+      description: "True when this person closed the list of the first steps",
+    }),
+  })
+  .openapi("ShopifySession");
 const ImportCount = z.object({
   imported: z.number().int(),
   skipped: z.number().int().openapi({
@@ -34,7 +41,14 @@ const ImportStatus = z
     collections: ImportCount,
   })
   .openapi("ShopifyImport");
-const Theme = z.object({ state: z.enum(THEME_STATES) }).openapi("ShopifyTheme");
+const Theme = z
+  .object({
+    state: z.enum(THEME_STATES).openapi({
+      description:
+        "`live` when the shoppers got products through the theme, and `connected` before that",
+    }),
+  })
+  .openapi("ShopifyTheme");
 const ID_TOKEN = "shopifyIdToken";
 
 const sessionRoute = createRoute({
@@ -74,6 +88,17 @@ const themeRoute = createRoute({
   },
 });
 
+const closeStepsRoute = createRoute({
+  method: "delete",
+  path: "/shopify/first-steps",
+  summary: "Close the list of the first steps for the person who asks",
+  security: [{ [ID_TOKEN]: [] }],
+  responses: {
+    204: { description: "The page does not show the list again" },
+    401: { description: "The ID token is not valid. Get a new one", content: content(Failure) },
+  },
+});
+
 const idTokenOf = (c: Context) => bearerTokenOf(c) ?? "";
 
 export const shopifyLogin = (shopify: Shopify): PersonLogin => ({
@@ -108,7 +133,7 @@ export function addShopifyRoutes(
   app.openapi(sessionRoute, async (c) => {
     try {
       const { shop } = await shopify.openApp(idTokenOf(c));
-      return c.json({ shop }, 200);
+      return c.json({ shop, hasClosedSteps: await shopify.hasClosedSteps(idTokenOf(c)) }, 200);
     } catch (error) {
       return refuseIdToken(c, error);
     }
@@ -127,6 +152,15 @@ export function addShopifyRoutes(
     try {
       const state = await shopify.readThemeState(shopify.verifyIdToken(idTokenOf(c)));
       return state ? c.json({ state }, 200) : c.json({ error: "The app is not installed" }, 404);
+    } catch (error) {
+      return refuseIdToken(c, error);
+    }
+  });
+
+  app.openapi(closeStepsRoute, async (c) => {
+    try {
+      await shopify.closeSteps(idTokenOf(c));
+      return c.body(null, 204);
     } catch (error) {
       return refuseIdToken(c, error);
     }

@@ -82,6 +82,9 @@ export interface Shopify extends CollectionOrders {
    * installs the app and starts the import of the catalog.
    */
   openApp(idToken: string): Promise<Installation>;
+  /** Tells if the person closed the list of the first steps. False for an unknown person. */
+  hasClosedSteps(idToken: string): Promise<boolean>;
+  closeSteps(idToken: string): Promise<void>;
   /**
    * Does the work of a webhook. Throws an InvalidWebhookError when Shopify did not sign it. After
    * each other error, Shopify must send the webhook again. The result is safe in a log.
@@ -602,6 +605,21 @@ export function createShopify({
       await welcome(idToken);
       await queueImportAfterFailure(pool, installation);
       return installation;
+    },
+    async hasClosedSteps(idToken) {
+      const { shop, userId } = verifyIdToken(idToken, apps);
+      const { rowCount } = await pool.query(
+        "select from shopify_staff where shop = $1 and user_id = $2 and has_closed_steps",
+        [shop, userId],
+      );
+      return rowCount === 1;
+    },
+    async closeSteps(idToken) {
+      const { shop, userId } = verifyIdToken(idToken, apps);
+      await pool.query(
+        "update shopify_staff set has_closed_steps = true where shop = $1 and user_id = $2",
+        [shop, userId],
+      );
     },
     async receiveWebhook(headers, body) {
       const webhook = verifyWebhook(headers, body, apps);

@@ -464,6 +464,8 @@ it("removes one entry with a double click, and not the entry that takes its plac
   }));
   await shop.save({ synonyms });
   await open(shop);
+  // The mouse does not scroll, and each entry must be in the window.
+  await page.setViewportSize({ width: 1280, height: 1400 });
   const box = await button("Remove: hat = cap").boundingBox();
   if (!box) throw new Error("The button is not on the page");
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -475,6 +477,18 @@ it("removes one entry with a double click, and not the entry that takes its plac
   await page.mouse.up({ clickCount: 2 });
   await sleep(500);
   expect((await shop.draft()).synonyms).toEqual([synonyms[0], synonyms[2]]);
+});
+
+it("does not publish with the end of a double click on a different button", async () => {
+  const shop = await newShop();
+  await shop.save({ synonyms: [{ words: ["sofa", "couch"] }] });
+  await open(shop);
+  // The page becomes shorter after "Remove", and "Publish" can come below the mouse.
+  await button("Publish").dispatchEvent("click", { detail: 2 });
+  await sleep(300);
+  expect((await shop.draft()).published).toBe(false);
+  await button("Publish").dblclick();
+  await vi.waitFor(async () => expect((await shop.draft()).published).toBe(true), WAIT);
 });
 
 it("removes the correct one of two entries with the same text on the page", async () => {
@@ -632,6 +646,8 @@ it("lets a viewer see all and change nothing", async () => {
   const init = { method: "PUT", body: JSON.stringify({ role: "viewer" }) };
   const changed = await server.asMerchant(shop.domain, `/v1/people/${viewer?.id}`, init);
   expect(changed.status).toBe(200);
+  // The list of the first steps has its own test.
+  await server.asMerchant(shop.domain, "/shopify/first-steps", { method: "DELETE" }, VIEWER);
   await open(shop, VIEWER);
   await waitForRows("Synonyms", "sofa = couch");
   await section("Redirects").getByText("no redirects").waitFor();

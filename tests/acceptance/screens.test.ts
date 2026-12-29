@@ -882,6 +882,8 @@ it("shows a viewer the products and the rules, but no action", async () => {
   const path = `/v1/people/${people.find(({ isYou }) => !isYou)?.id}`;
   const init = { method: "PUT", body: JSON.stringify({ role: "viewer" }) };
   expect((await server.asMerchant(shop.domain, path, init)).status).toBe(200);
+  // The list of the first steps has its own test.
+  await server.asMerchant(shop.domain, "/shopify/first-steps", { method: "DELETE" }, VIEWER);
 
   await openSummer(shop, VIEWER);
   await waitForOrder(BELT, HAT, COAT, LINEN);

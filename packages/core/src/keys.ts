@@ -22,6 +22,8 @@ export interface KeyOwner {
   id: string;
   type: KeyType;
   storeId: StoreId;
+  /** True after the key gave products to a page that the shoppers see. */
+  isLive: boolean;
 }
 
 export interface Keys {
@@ -41,6 +43,8 @@ export interface Keys {
   remove(storeId: StoreId, id: string): Promise<boolean>;
   /** Gives undefined when the key does not exist. */
   findOwner(key: string): Promise<KeyOwner | undefined>;
+  /** Remembers the first time only. Changes nothing for a key that does not exist. */
+  markLive(id: string): Promise<void>;
 }
 
 export const MAX_KEYS = 50;
@@ -113,10 +117,20 @@ export function createKeys(pool: Pool): Keys {
 
     async findOwner(key) {
       const { rows } = await pool.query<KeyOwner>(
-        `select id, type, store_id as "storeId" from api_key where hash = $1`,
+        `select id, type, store_id as "storeId", live_at is not null as "isLive"
+         from api_key where hash = $1`,
         [hashOf(key)],
       );
       return rows[0];
+    },
+
+    async markLive(id) {
+      await pool.query(
+        // Another change of the key can keep the row for a long time. The next search then tries again.
+        `update api_key set live_at = clock_timestamp()
+         where id = (select id from api_key where id = $1 and live_at is null for update skip locked)`,
+        [id],
+      );
     },
   };
 }

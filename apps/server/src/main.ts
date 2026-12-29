@@ -100,7 +100,12 @@ const app = createApp({
   shopify,
   api: {
     engine: search,
-    keys: { ...createKeys(database), findOwner: createKeys(keyDatabase).findOwner },
+    keys: {
+      ...createKeys(database),
+      findOwner: createKeys(keyDatabase).findOwner,
+      // The searches must not wait for this one.
+      markLive: createKeys(eventDatabase).markLive,
+    },
     people: createPeople(database),
     markets: { ...createMarkets(database), read: createMarkets(keyDatabase).read },
     catalog: createCatalog(database),

@@ -1,14 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CatalogImport } from "./catalog.tsx";
-import { type AppBridge, callFromShopify, readSession } from "./server.ts";
+import { FirstSteps } from "./first-steps.tsx";
+import { type AppBridge, type CallServer, callFromShopify, readSession } from "./server.ts";
 import { Store } from "./store.tsx";
-import { ThemeSetup } from "./theme-setup.tsx";
+
+interface Connected {
+  shop: string;
+  hasClosedSteps: boolean;
+}
 
 /** The page in a frame of the Shopify admin. */
 export function InShopify({ shopify }: { shopify: AppBridge }) {
-  const [result, setResult] = useState<{ shop: string } | { error: string }>();
+  const [result, setResult] = useState<Connected | { error: string }>();
   const [hasSignIn, setHasSignIn] = useState(false);
-  const callServer = useMemo(() => callFromShopify(shopify), [shopify]);
+  /** The first steps must know what the person does in the views. */
+  const [changes, setChanges] = useState<Record<string, number>>({});
+  const callServer = useMemo<CallServer>(() => {
+    const call = callFromShopify(shopify);
+    return async (method, path, data) => {
+      const answer = await call(method, path, data);
+      if (method !== "GET") setChanges((all) => ({ ...all, [path]: (all[path] ?? 0) + 1 }));
+      return answer as never;
+    };
+  }, [shopify]);
   const askPermission = useCallback(
     async (scopes: string[]) => (await shopify.scopes.request(scopes)).result === "granted-all",
     [shopify],
@@ -20,20 +33,23 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
       (session) => setHasSignIn(session !== "off"),
       () => {},
     );
-    callServer<{ shop: string }>("POST", "/shopify/session").then(
-      ({ shop }) => setResult({ shop }),
-      (error: Error) => setResult({ error: error.message }),
+    callServer<Connected>("POST", "/shopify/session").then(setResult, (error: Error) =>
+      setResult({ error: error.message }),
     );
   }, [callServer]);
 
   if (!result) return <p>Connecting your store…</p>;
   if ("error" in result) return <p role="alert">Primrow is not connected. {result.error}</p>;
+  const { shop, hasClosedSteps } = result;
   return (
     <>
-      <p>Connected store: {result.shop}</p>
-      <CatalogImport callServer={callServer} />
-      <ThemeSetup callServer={callServer} shop={result.shop} />
-      <Store {...{ callServer, hasSignIn, askPermission }} />
+      <p>Connected store: {shop}</p>
+      <Store
+        {...{ callServer, hasSignIn, askPermission }}
+        top={({ role, open }) => (
+          <FirstSteps {...{ callServer, shop, role, open, changes }} wasClosed={hasClosedSteps} />
+        )}
+      />
     </>
   );
 }

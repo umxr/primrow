@@ -1,3 +1,4 @@
+import { isDecision } from "./decision.ts";
 import { StickyBar } from "./sticky-bar.tsx";
 
 interface DraftBarProps {
@@ -27,7 +28,7 @@ export function DraftBar({ canEdit, isPublished, canPublish, publish, error }: D
           type="button"
           className="main"
           aria-disabled={!canPublish}
-          onClick={() => canPublish && publish()}
+          onClick={(event) => canPublish && isDecision(event) && publish()}
         >
           Publish
         </button>
