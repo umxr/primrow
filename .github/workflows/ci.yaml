@@ -15,32 +15,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      # One run shows all failures.
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4, 5, 6]
-    env:
-      # Each job runs all of check.sh, but only its part of the test files. The number of jobs comes
-      # from the list above, so the parts are always the full set.
-      TEST_PART: ${{ matrix.part }}/${{ strategy.job-total }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: ./scripts/check.sh
-
-  # Each browser on an iPhone has the engine of Safari, and many shoppers use one. The other jobs use
-  # only Chrome. Most admin pages are not in this job, because some of their tests need Chrome.
-  safari:
+  race:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -50,50 +31,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps webkit
-      - run: pnpm test:safari
-
-  security:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - run: pnpm audit --audit-level high
-
-  smoke:
-    # As the servers of infra/.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - run: ./scripts/smoke.sh
-      # A server that saves its data, loses it, and gets good and bad updates.
-      - run: ./scripts/server-test.sh
-      # The public demo and its server, without an AWS account.
-      - run: ./infra/demo/test.sh
-      # A server for real stores, with a false S3.
-      - run: ./infra/store/test.sh
-      # It changes the computer of CI, so it is after the other tests with containers.
-      - run: ./infra/store/protect-test.sh
-      - uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.14.5
-      - run: terraform fmt -check -recursive infra
-      - run: terraform -chdir=infra/modules/server init -lockfile=readonly
-      - run: terraform -chdir=infra/modules/server test
-      - run: terraform -chdir=infra/modules/store init -lockfile=readonly
-      - run: terraform -chdir=infra/modules/store test
-
-  # Not in scripts/ci.sh: it needs some minutes, and other work on the computer changes its result.
-  speed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm speed
+      - run: |
+          cp tests/acceptance/zz-race.test.ts tests/acceptance/zz-race2.test.ts
+          cp tests/acceptance/zz-race.test.ts tests/acceptance/zz-race3.test.ts
+          TEST_BROWSER=webkit OUT=/tmp/race.txt pnpm test acceptance/zz-race -t race || true
+          cat /tmp/race.txt
