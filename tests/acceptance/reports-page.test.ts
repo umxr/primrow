@@ -381,7 +381,7 @@ it("shows the searches of each month and the products, of all shoppers", async (
        (${store}, '2026-11-01', 1204, 310, 56),
        (${store}, '2026-12-01', 98, 1, 0)`,
   );
-  await open(shop, VIEWER);
+  await open(shop);
   await page.getByRole("heading", { name: "Use of your store" }).waitFor();
   await vi.waitFor(
     async () =>
