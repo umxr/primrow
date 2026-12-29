@@ -546,6 +546,7 @@ it("keeps all large bodies together below 200 MB", () => {
   const { total, perOwner } = MAX_LARGE_BYTES;
   expect(2 * total + MAX_WEBHOOKS_BYTES).toBeLessThan(200_000_000);
   expect(total / perOwner, "stores that can save at the same time").toBeGreaterThanOrEqual(6);
+  expect(perOwner / 1_000_000, "large changes of one store together").toBeGreaterThanOrEqual(5);
 });
 
 it("refuses a deleted secret key for the keys immediately, although it can search for some seconds", async () => {
