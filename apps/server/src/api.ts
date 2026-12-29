@@ -49,7 +49,7 @@ import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { createBodyReader, LARGE_REQUESTS, MAX_SMALL_BODY_BYTES, readBody } from "./body-reader.ts";
 import { CheckError, createCheckedCache, keep, WrongKeysError } from "./checked-cache.ts";
-import { clientOfRequest } from "./client-address.ts";
+import { clientOfRequest, siteOf } from "./client-address.ts";
 import { countLines, EVENTS_DESCRIPTION, MAX_LINES, NewEvents } from "./events.ts";
 import {
   FILTER_RULES,
@@ -99,7 +99,10 @@ const RATE = { perSecond: 100, burst: 200 };
 const EVENT_RATE = { perSecond: 5, burst: 300 };
 /** For all shoppers together, when the server does not know their addresses. */
 const STORE_EVENT_RATE = { perSecond: 100, burst: 2000 };
-/** One address gets this part of the events of a store at once, and again during the next 24 hours. */
+/**
+ * One address, or all IPv6 networks of one customer, get this part of the events of a store at once,
+ * and again during the next 24 hours.
+ */
 const ADDRESS_PART = 1 / 20;
 const DAY_S = 86_400;
 /** For all stores together. A name stays for 24 hours, so there are many. They need 35 MB. */
@@ -1216,7 +1219,7 @@ export function addApi(
           (shopper === undefined
             ? limitStoreEvents(id, count)
             : limitEvents(`${id} ${shopper}`, count) ||
-              limitAddressDay(`${storeId} ${shopper}`, count)) ||
+              limitAddressDay(`${storeId} ${siteOf(shopper)}`, count)) ||
           (await events.save(storeId, { session, market }, all));
         if (waitS > 0) {
           c.header("Retry-After", String(Math.ceil(waitS)));

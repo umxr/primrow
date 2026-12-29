@@ -44,6 +44,16 @@ it("GET /healthz does not use the dependencies", async () => {
   expect((await createApp({ checks: { database: down } }).request("/healthz")).status).toBe(200);
 });
 
+it("tells the browser not to guess a type, and not to give our addresses to other sites", async () => {
+  const app = createApp({ checks: {} });
+  for (const path of ["/healthz", "/openapi.json", "/unknown"]) {
+    const { headers } = await app.request(path);
+    expect(headers.get("x-content-type-options"), path).toBe("nosniff");
+    // With "no-referrer", the forms of our pages have no origin, and the server refuses them.
+    expect(headers.get("referrer-policy"), path).toBe("strict-origin-when-cross-origin");
+  }
+});
+
 it("GET /openapi.json describes each route", async () => {
   const response = await createApp({ checks: {} }).request("/openapi.json");
   const document = (await response.json()) as { paths: Record<string, unknown> };
