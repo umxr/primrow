@@ -1512,6 +1512,29 @@ async function openSlowList() {
 const hasSocks = () =>
   vi.waitFor(async () => expect(await options().count()).toBe(7), { timeout: 2000 });
 
+it("keeps a second click that comes immediately after a press", async () => {
+  withSearch();
+  await page.clock.install();
+  const { x, y, answer } = await openSlowList();
+  await field().fill("sock");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await answer();
+  // The time of the page stops, so a slow computer does not change the time between the presses.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  // On a phone, the click can come some time after the end of the press.
+  await page.clock.runFor(200);
+  expect(await options().count()).toBe(LINEN.length + 1);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.clock.runFor(1000);
+  expect(await options().count()).toBe(LINEN.length + 1);
+  await page.mouse.up();
+  await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
+});
+
 it("shows the new list after a press that is not a click", async () => {
   withSearch();
   // The menu of the browser can hide the end of the press from the page.
