@@ -19,6 +19,11 @@ export interface Person {
   signIn: boolean;
   /** An owner wrote the email address, and no platform knows the person yet. */
   isInvited: boolean;
+  /**
+   * The IDs of the people who led to the invitation. The last one invited this person, the one before
+   * invited that one, and so on. They can be gone now. Absent when the server knows no such person.
+   */
+  invitedBy?: string[];
 }
 
 /** A person who sends a request. An owner must permit each login outside of the platform. */
@@ -80,12 +85,17 @@ export class PeopleConflictError extends Error {
   override name = "PeopleConflictError";
 }
 
-type PersonRow = Omit<Person, "email"> & { email: string | null };
-const toPerson = ({ email, ...person }: PersonRow): Person => ({
+type PersonRow = Omit<Person, "email" | "invitedBy"> & {
+  email: string | null;
+  invitedBy: string[] | null;
+};
+const toPerson = ({ email, invitedBy, ...person }: PersonRow): Person => ({
   ...person,
   ...(email !== null && { email }),
+  ...(invitedBy && { invitedBy }),
 });
-const COLUMNS = 'person.id, name, email, role, signs_in as "signIn", is_invited as "isInvited"';
+const COLUMNS = `person.id, name, email, role, signs_in as "signIn", is_invited as "isInvited",
+  invited_by as "invitedBy"`;
 /**
  * Makes small letters of A to Z only. With other letters, the address of a different person could
  * look the same. In SQL, use `lower(email collate "C")`.
@@ -205,13 +215,17 @@ export function createPeople(pool: Pool): People {
           throw new PeopleConflictError(`The list can have ${MAX_PEOPLE} people at most`);
         }
         const id = randomUUID();
+        // An owner can remove these people later, so the new person has a copy of all IDs.
+        const before = all.find((each) => each.id === changedBy.id)?.invitedBy ?? [];
+        const invitedBy = [...before, changedBy.id];
         // The person has no name until a platform tells it.
         await client.query(
-          `insert into person (id, organization_id, name, email, role, signs_in, is_invited)
-           values ($1, $2, $3, $3, $4, true, true)`,
-          [id, organizationId, email, role],
+          `insert into person
+             (id, organization_id, name, email, role, signs_in, is_invited, invited_by)
+           values ($1, $2, $3, $3, $4, true, true, $5)`,
+          [id, organizationId, email, role, invitedBy],
         );
-        return { id, name: email, email, role, signIn: true, isInvited: true };
+        return { id, name: email, email, role, signIn: true, isInvited: true, invitedBy };
       }),
 
     change: (storeId, personId, changes, changedBy) =>

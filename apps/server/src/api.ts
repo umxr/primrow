@@ -592,6 +592,10 @@ const PersonAnswer = z
       description: "An owner invited the email address, and no platform knows the person yet",
     }),
     isYou: z.boolean().openapi({ description: "True for the person who asks" }),
+    invitedBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to the invitation. The last one invited this person, the one before invited that one, and so on. The IDs stay after the removal of these people. Absent when nobody invited the person, and for an invitation from before the server recorded this",
+    }),
   })
   .openapi("Person");
 /** The largest number that the database accepts. */

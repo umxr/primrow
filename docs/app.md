@@ -172,12 +172,16 @@ Primrow keeps 100 versions. Each saved change uses a number, but only a publicat
 
 The first person who opens the app is an owner, and so is the owner of the Shopify account. Each other person starts as an editor. To change this, an owner selects a different **Role**, and clicks **Save**.
 
-**Invite a person without Shopify.** An owner writes the **Email**, selects a **Role**, and clicks **Invite**. Primrow sends no invitation, so give the person the address that the page shows. The form is there only when your server has [the sign-in without Shopify](people.md#sign-in-without-shopify).
+**Invite a person without Shopify.** An owner writes the **Email**, selects a **Role**, and clicks **Invite**. Primrow sends no invitation, so give the person the address that the page shows. The form is there only when your server has [the sign-in without Shopify](people.md#sign-in-without-shopify). The list shows who invited each person, such as "invited by Olive Example". It shows nothing for a person who opened the app in Shopify without an invitation, and for an invitation from before Primrow recorded this.
 
 **When a person leaves your company,** remove them in Shopify first. A person who can open your Shopify admin can also open Primrow. Then an owner stops the other way into Primrow, because Shopify does not do this:
 
 - Remove the check mark in **Sign-in without Shopify**, and click **Save**.
 - For a person with the mark **Invited**, click **Remove**, and then **Confirm: remove**.
+
+**The people whom this person invited keep their access,** because they can work for you. The page names them with their roles. It also names the people whom these people invited. Primrow removes none of them, so examine if each of them still needs the access. The page tells this also when you change a person to editor or viewer. If these people made API keys, the list of the keys shows their names.
+
+The message stays until your next change of the people. After that, the list still shows "invited by a person without access now" when you removed the person. It shows only the person who sent the invitation, and not the people before that one.
 
 **The API keys of this person continue to operate,** because a website can use them. The page tells which keys the person made. It also names the keys that these keys made. Primrow deletes none of them:
 

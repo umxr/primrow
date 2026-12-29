@@ -1,4 +1,5 @@
 import { type FormEvent, useRef, useState } from "react";
+import { nameOfAuthor } from "./authors.ts";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { ApiKey } from "./keys.tsx";
@@ -16,6 +17,8 @@ export interface Person {
   signIn: boolean;
   isInvited: boolean;
   isYou: boolean;
+  /** The last one invited this person, the one before invited that one, and so on. */
+  invitedBy?: string[];
 }
 
 const roleOptions = ROLES.map((role) => (
@@ -35,6 +38,7 @@ const onlyNew = (person: Person, { role = person.role, signIn = person.signIn }:
 
 interface RowProps {
   person: Person;
+  people: Person[];
   isOwner: boolean;
   hasSignIn: boolean;
   isBusy: boolean;
@@ -43,7 +47,8 @@ interface RowProps {
   onUndo: () => void;
 }
 
-function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUndo }: RowProps) {
+function PersonRow(props: RowProps) {
+  const { person, people, isOwner, hasSignIn, isBusy, onSave, onRemove, onUndo } = props;
   const [changes, setChanges] = useState<Changes>({});
   const [known, setKnown] = useState(person);
   // A new list can have the same value as a change. A later list must not bring the change back.
@@ -58,6 +63,7 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
   const { name, email, role, signIn } = { ...person, ...(isOwner && changes) };
   const change = (next: Changes) => setChanges(onlyNew(person, { ...changes, ...next }));
   const isChanged = Object.keys(changes).length > 0;
+  const inviter = person.invitedBy?.at(-1);
 
   return (
     <tr>
@@ -65,6 +71,11 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
         {name} {person.isYou && <span className="tag">You</span>}
         {person.isInvited && <span className="tag">Invited</span>}
         {email !== name && <div className="detail">{email ?? "No verified email address"}</div>}
+        {inviter && (
+          <div className="detail">
+            invited by {nameOfAuthor({ type: "person", id: inviter }, people, undefined)}
+          </div>
+        )}
       </th>
       <td>
         {isOwner ? (
@@ -149,29 +160,33 @@ function PersonRow({ person, isOwner, hasSignIn, isBusy, onSave, onRemove, onUnd
   );
 }
 
-/** Whose keys the page tells after a change. */
-interface KeysOfPerson {
+/** The person whose keys and invitations the page tells after a change. */
+interface LimitedPerson {
   personId: string;
   /** The new role. Absent when the person must have no access. */
   role?: Role;
   /** The page could not read the keys after the change. */
-  isUnknown: boolean;
+  hasUnknownKeys: boolean;
 }
 
 interface Message {
   text: string;
-  keysOf?: KeysOfPerson;
+  limited?: LimitedPerson;
 }
 
+/** For example: “Shop” (public), “Server” (secret) */
+const listOf = (all: [name: string, detail: string][]) =>
+  all.map(([name, detail]) => `“${name}” (${detail})`).join(", ");
+
 /** The keys of a person continue after the change, because a website can use them. */
-function textOfKeys({ personId, role, isUnknown }: KeysOfPerson, keys: ApiKey[]) {
-  if (isUnknown) {
+function textOfKeys({ personId, role, hasUnknownKeys }: LimitedPerson, keys: ApiKey[]) {
+  if (hasUnknownKeys) {
     return " Primrow cannot tell now if this person made API keys that still operate. Load this page again, and look at the list below.";
   }
   // A public key can only search, and each person can do this.
   const left = keys.filter((key) => key.personId === personId && (!role || key.type === "secret"));
   if (left.length === 0) return "";
-  const names = left.map(({ name, type }) => `“${name}” (${type})`).join(", ");
+  const names = listOf(left.map(({ name, type }) => [name, type]));
   const made = "that this person made, directly or with a different key,";
   const operate = "still operate until an owner deletes them below";
   return `${
@@ -179,6 +194,16 @@ function textOfKeys({ personId, role, isUnknown }: KeysOfPerson, keys: ApiKey[])
       ? ` The secret keys ${made} can do more than the role ${role} permits. They ${operate}`
       : ` The API keys ${made} ${operate}`
   }: ${names}. Before you delete a key, make sure that no website or program uses it.`;
+}
+
+/** The people whom a person invited stay, because they can work for the merchant. */
+function textOfInvited({ personId }: LimitedPerson, people: Person[]) {
+  const left = people.filter(
+    ({ invitedBy, isInvited, signIn }) => invitedBy?.includes(personId) && (signIn || !isInvited),
+  );
+  if (left.length === 0) return "";
+  const names = listOf(left.map(({ name, role }) => [name, role]));
+  return ` The people whom this person invited, directly or through a different person, still have access: ${names}. Examine if each of them still needs it.`;
 }
 
 interface PeopleProps {
@@ -197,7 +222,7 @@ interface PeopleProps {
 export function People(props: PeopleProps) {
   const { callServer, people, isOwner, hasSignIn, onChange, keys, readKeys } = props;
   const [error, setError] = useState<string>();
-  // Without the names of the keys, because an owner can delete a key while the message is there.
+  // Without the names of the keys and the people, because the lists can change after the message comes.
   const [message, setMessage] = useState<Message>();
   const [isBusy, setIsBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -225,10 +250,10 @@ export function People(props: PeopleProps) {
   }
 
   /** Call this only after the change, because the person can make a key until then. */
-  const findKeysOf = async ({ id }: Person, role?: Role): Promise<KeysOfPerson> => ({
+  const limit = async ({ id }: Person, role?: Role): Promise<LimitedPerson> => ({
     personId: id,
     ...(role && { role }),
-    isUnknown: await readKeys().then(
+    hasUnknownKeys: await readKeys().then(
       () => false,
       () => true,
     ),
@@ -238,15 +263,15 @@ export function People(props: PeopleProps) {
     run(async () => {
       await callServer("PUT", `/v1/people/${person.id}`, changes);
       const text = `Saved: ${person.name}.`;
-      if (changes.signIn === false) return { text, keysOf: await findKeysOf(person) };
+      if (changes.signIn === false) return { text, limited: await limit(person) };
       // Do not compare with the old role, because a different owner can have changed it.
       const isLimited = changes.role && changes.role !== "owner";
-      return isLimited ? { text, keysOf: await findKeysOf(person, changes.role) } : { text };
+      return isLimited ? { text, limited: await limit(person, changes.role) } : { text };
     });
   const remove = (person: Person) =>
     run(async () => {
       await callServer("DELETE", `/v1/people/${person.id}`);
-      return { text: `${person.name} has no access now.`, keysOf: await findKeysOf(person) };
+      return { text: `${person.name} has no access now.`, limited: await limit(person) };
     });
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -284,7 +309,12 @@ export function People(props: PeopleProps) {
       )}
       <p role="status">
         {message?.text}
-        {message?.keysOf && textOfKeys(message.keysOf, keys)}
+        {message?.limited && (
+          <>
+            <span className="part">{textOfInvited(message.limited, people)}</span>
+            <span className="part">{textOfKeys(message.limited, keys)}</span>
+          </>
+        )}
       </p>
       <div className="wide">
         <table>
@@ -300,7 +330,7 @@ export function People(props: PeopleProps) {
             {people.map((person) => (
               <PersonRow
                 key={person.id}
-                {...{ person, isOwner, hasSignIn, isBusy }}
+                {...{ person, people, isOwner, hasSignIn, isBusy }}
                 onSave={save}
                 onRemove={remove}
                 onUndo={() => setError(undefined)}

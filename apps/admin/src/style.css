@@ -125,10 +125,16 @@ p[role="status"] {
   padding: 0.6rem 0.8rem;
   background: #e3f6e8;
   border-radius: 0.5rem;
+  /* An email address has no spaces. */
+  overflow-wrap: anywhere;
 }
 [role="status"]:empty {
   padding: 0;
   margin: 0;
+}
+.part:not(:empty) {
+  display: block;
+  margin-top: 0.5rem;
 }
 
 .detail {
