@@ -701,6 +701,14 @@ const WebhookAnswer = z
     waiting: z.number().int().openapi({
       description: "The number of messages that your server did not accept until now",
     }),
+    madeBy: AuthorAnswer.optional().openapi({
+      description:
+        "The person or the secret key that made this webhook. Absent for a webhook from before the server recorded this",
+    }),
+    ledBy: z.array(z.string()).optional().openapi({
+      description:
+        "The IDs of the people who led to this webhook. The last one made it, or made its key. The one before invited this person, and so on. Absent when the server does not know them",
+    }),
     lastAttempt: z
       .object({
         at: z.iso.datetime(),
@@ -2024,10 +2032,15 @@ export function addApi(
       const reason = refuseWebhookUrl(url, webhooksToPrivate);
       if (reason) return c.json({ error: `url: ${reason}` }, 400);
       try {
-        return c.json(toWebhookAnswer(await webhooks.create(c.var.caller.storeId, url)), 201);
+        const { caller } = c.var;
+        const madeBy =
+          caller.type === "person" ? { person: loginOf(caller) } : { keyId: caller.id };
+        const webhook = await webhooks.create(caller.storeId, url, madeBy);
+        return c.json(toWebhookAnswer(webhook), 201);
       } catch (error) {
+        if (error instanceof NotOwnerError) return refuseRole(c, "owner");
         if (error instanceof WebhookLimitError) return c.json({ error: error.message }, 409);
-        // The store went away after the check.
+        // The store or the key went away after the check.
         if (error instanceof UnknownStoreError) {
           return c.json({ error: "The key is not valid" }, 401);
         }
