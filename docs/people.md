@@ -25,6 +25,7 @@ A person can also sign in at the address of your server, with a link in an email
 | `EMAIL_FROM` | The sender of the emails, such as `Primrow <primrow@example.com>`             |
 
 - **An owner must permit it for each person** on the page of the app, or with `PUT /v1/people/{id}` with `{ "signIn": true }`. Shopify does not tell Primrow when a person leaves your company, so also send `"signIn": false` when this occurs. It operates immediately. The sessions of the person also end, but not while a different merchant on your server permits the same address.
+- **When the merchant removes the last app of the store from Shopify,** nobody can sign in to this store or use an old session. Each person keeps the access to other stores. [All of it comes back](shopify.md#when-a-store-leaves) when the merchant opens the app again before the deletion.
 - **An owner can invite an address** on the page of the app, or with `POST /v1/people` with `{ "email": "...", "role": "viewer" }`. Primrow does not send an invitation, so tell the person the address of your server. `DELETE /v1/people/{id}` removes an invited person.
 - `POST /auth/link` sends the link. It operates one time, for 15 minutes. `POST /auth/session` uses it and sets a cookie for 14 days.
 - With the cookie, also send the ID of the store in the header `Primrow-Store`. `GET /auth/session` lists the stores.

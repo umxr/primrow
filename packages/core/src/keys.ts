@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { type StoreId, UnknownStoreError } from "./model.ts";
+import { NOBODY_LEFT, type StoreCondition, type StoreId, UnknownStoreError } from "./model.ts";
 import { type Login, requireOwner } from "./people.ts";
 import { inTransaction } from "./transaction.ts";
 
@@ -24,6 +24,8 @@ export interface KeyOwner {
   storeId: StoreId;
   /** True after the key gave products to a page that the shoppers see. */
   isLive: boolean;
+  /** Refuse the key, because its merchant left the platform. Only a secret key can have it. */
+  hasLeft?: true;
 }
 
 export interface Keys {
@@ -67,7 +69,8 @@ export const hasKeyFormat = (text: string) => KEY.test(text);
 
 const hashOf = (key: string) => createHash("sha256").update(key).digest();
 
-export function createKeys(pool: Pool): Keys {
+/** `hasLeft` tells which stores have no merchant now. */
+export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): Keys {
   return {
     create: (storeId, { type, name, madeBy }) =>
       inTransaction(pool, async (client) => {
@@ -118,12 +121,15 @@ export function createKeys(pool: Pool): Keys {
     },
 
     async findOwner(key) {
-      const { rows } = await pool.query<KeyOwner>(
-        `select id, type, store_id as "storeId", live_at is not null as "isLive"
+      const { rows } = await pool.query<Omit<KeyOwner, "hasLeft"> & { hasLeft: boolean }>(
+        `select id, type, store_id as "storeId", live_at is not null as "isLive",
+           case type when 'secret' then ${hasLeft("api_key.store_id")} else false end as "hasLeft"
          from api_key where hash = $1`,
         [hashOf(key)],
       );
-      return rows[0];
+      if (!rows[0]) return undefined;
+      const { hasLeft: isLeft, ...owner } = rows[0];
+      return { ...owner, ...(isLeft && { hasLeft: true }) };
     },
 
     async markLive(id) {

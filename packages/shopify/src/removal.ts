@@ -1,4 +1,4 @@
-import { createCatalog, inTransaction, type StoreId } from "@primrow/core";
+import { createCatalog, inTransaction, type StoreCondition, type StoreId } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
 import { describeError } from "./errors.ts";
 import type { RunOptions } from "./repeat.ts";
@@ -25,6 +25,16 @@ export const IS_REMOVED = `(tokens is null and opened_at is null
 /** SQL for all apps of a shop. Null when an app is not removed, or when nobody knows it. */
 export const DELETION_AT = `case when bool_and(${IS_REMOVED})
   then max(removed_at) + interval '${DAYS_AFTER_UNINSTALL} days' end`;
+
+/**
+ * SQL that is true from the last uninstall to the deletion of the store. The access of the people and of
+ * the secret keys ends for this time. False for a store that is not from Shopify.
+ */
+export const hasLeft: StoreCondition = (storeId) => `coalesce((
+  select bool_and(${IS_REMOVED})
+  from shopify_shop join shopify_installation on shop = domain
+  where shopify_shop.store_id = ${storeId}
+), false)`;
 
 interface ShopWithoutAccess {
   shop: string;

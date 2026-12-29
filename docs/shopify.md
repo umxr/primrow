@@ -84,6 +84,7 @@ The server deletes the data of the store itself, 7 days after Shopify told it ab
 - When Shopify sends only `shop/redact`, and the merchant left in the first 6 hours after they opened the app, the server does not know that they left. The store then has the state `no access`, and [you decide](self-hosting.md#see-which-store-has-a-problem).
 - A store with two of your apps keeps its data until 7 days after the last uninstall.
 - A store that only lost its access to Shopify also keeps its data. [The log names it](self-hosting.md#watch-it).
+- **The uninstall of the last app ends the access of the people.** Their sessions outside of Shopify and all secret keys get status 403, and Primrow sends no email for the sign-in to this store. The search with a public key and the events operate until the deletion, because the theme can still have the blocks of Primrow. A merchant who opens an app again gets the people, the roles and the keys back in some seconds.
 
 Keep the app in `SHOPIFY_APPS` until the data is gone. Without it, the server accepts no message about the uninstall, and does not see a merchant who comes back. This command shows the stores that still have data:
 

@@ -10,7 +10,7 @@ import { limitBody } from "./body-limit.ts";
 import { clientOf } from "./client-address.ts";
 import { isNotSent, type SendEmail } from "./email.ts";
 import { CALLBACK_PATH, codeOf, type Google, isStoppedByPerson } from "./google.ts";
-import { content, failure } from "./http.ts";
+import { content, failure, refuseAfterRemoval } from "./http.ts";
 import { createRateLimiter } from "./rate-limiter.ts";
 
 export interface SignInDependencies {
@@ -187,6 +187,9 @@ export function addSignInRoutes(
     415: failure("The content type is not application/json"),
     429: failure("Too many requests. Wait for the seconds in Retry-After"),
   };
+  const noStore = failure(
+    "The merchants of all stores of this person removed Primrow, or a different site sent the request",
+  );
   const noSession = failure("There is no session, or it is too old. Sign in again");
 
   app.openapi(
@@ -234,6 +237,7 @@ export function addSignInRoutes(
         },
         401: failure("The link is used, too old or wrong. Ask for a new one"),
         ...refusals,
+        403: noStore,
       },
     }),
     async (c) => {
@@ -242,6 +246,7 @@ export function addSignInRoutes(
       if (!answer) {
         return c.json({ error: "This link is used or too old. Ask for a new one" }, 401);
       }
+      if (answer.stores.length === 0) return refuseAfterRemoval(c);
       startSession(c, session);
       return c.json(answer, 200);
     },
@@ -332,12 +337,14 @@ export function addSignInRoutes(
       responses: {
         200: { description: "The session", content: content(SessionAnswer) },
         401: noSession,
+        403: noStore,
       },
     }),
     async (c) => {
       const session = readCookie(c, publicUrl);
       const answer = session && (await describe(session));
-      return answer ? c.json(answer, 200) : c.json({ error: "Sign in again" }, 401);
+      if (!answer) return c.json({ error: "Sign in again" }, 401);
+      return answer.stores.length > 0 ? c.json(answer, 200) : refuseAfterRemoval(c);
     },
   );
 
