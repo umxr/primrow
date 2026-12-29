@@ -146,17 +146,17 @@ A merchant who still uses Primrow opens the app, and this stops the deletion. Yo
 
 ### Delete the store of a merchant who left
 
-Use this command with the ID of the store from `scripts/server.sh stores`. The server deletes the store 7 days later, if the merchant does not open the app before that. Ask the merchant first, and let the server run for one hour before you use it.
+Ask the merchant first, and let the server run for one hour. Then find the store in the table of `scripts/server.sh stores`, and compare its ID and its domain with the shop of this merchant. Use this command with the ID. The server deletes the store 7 days later, if the merchant does not open the app before that.
 
 ```sh
-docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and not exists (select from shopify_installation where shop = domain and access_expires_at > now() - interval '2 days'))"
+docker compose exec postgres psql -U primrow -c "update shopify_installation set tokens = null, access_expires_at = null, opened_at = null, removed_at = now() where shop = (select domain from shopify_shop where store_id = 'ID-OF-THE-STORE' and not exists (select from shopify_installation where shop = domain and access_expires_at > now() - interval '2 days')) and (access_expires_at is null or access_expires_at <= now() - interval '2 days')"
 ```
 
-The answer `UPDATE 0` means that nothing changed. The command does nothing when an app of the store had access to Shopify in the last 2 days, because a store in use gets new access each hour. So you cannot delete a store in use with a wrong ID. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
+The answer `UPDATE 0` means that nothing changed. The command does nothing when an app of the store had access to Shopify in the last 2 days, because a store in use gets new access each hour. It cannot protect a store that had no access in these 2 days, so a wrong ID can still delete such a store. Each hour, the log then has the ID of the store and the time of the deletion. Older copies still have the data of the store.
 
-**Did Shopify close or freeze the shop?** Shopify can then refuse each question, also the one about the access. The store does not get `no access`, but has the problem that Primrow cannot compare it with Shopify. If the merchant left, use the same command 2 days after the last comparison. Do other stores have the same problem? Then the cause is probably your server and not the shop, so do not use the command.
+**Did Shopify close or freeze the shop?** Shopify can then refuse each question, also the one about the access. The store does not get `no access`, but has the problem that Primrow cannot compare it with Shopify. If the merchant left, use the same command 2 days after the last comparison. Do other stores have the same problem? Then the cause is probably your server and not the shop, so do not use the command. Shopify can also continue to give access to a closed shop that still has the app. The command then does nothing. Try it again later, because it operates 2 days after the access ends.
 
-**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above.
+**To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you use the command above. If you used the command above, the merchant must also open the app, because the command deleted the access to Shopify. This is also necessary when a closed shop opens again.
 
 ```sh
 docker compose exec postgres psql -U primrow -c "update shopify_installation set opened_at = now() from shopify_shop where shop = domain and store_id = 'ID-OF-THE-STORE'"

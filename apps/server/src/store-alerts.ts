@@ -98,7 +98,8 @@ export function findNews(
         `Store ${id} has no app now (app removed). If no merchant opens one, its data goes after ${deletionAt}. After a restore, ask the merchant first, as docs/self-hosting.md tells.`,
       );
     }
-    if (!state && known.deletionAt) {
+    // Not `deletionAt`, because the memory of an older version does not have it.
+    if (!state && known.told.includes(APP_REMOVED)) {
       // The first line already gave the time, so only the end of a late deletion is news.
       if (known.told.some((code) => code !== APP_REMOVED))
         goodLines.push(`Store ${id} is deleted.`);
