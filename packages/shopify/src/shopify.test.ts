@@ -1,6 +1,12 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createCatalog, migrate, type StoreId } from "@primrow/core";
+import {
+  createCatalog,
+  createEvents,
+  migrate,
+  type StoreId,
+  UnknownStoreError,
+} from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -747,6 +753,50 @@ it("keeps the store of a merchant who comes back while the deletion waits", asyn
   expect(await opening).toBeInstanceOf(ShopifyError);
   expect(await deletion).not.toContain(storeId);
   expect(await storesOfShop()).toEqual([storeId]);
+});
+
+it("deletes the removed stores while events arrive, also when one of them stays locked", async () => {
+  const events = createEvents(pool, 200_000);
+  const save = (id: StoreId) =>
+    events.save(id, { session: randomUUID(), market: "uk" }, [
+      { id: randomUUID(), type: "cart", product: "1", quantity: 1 },
+    ]);
+  const ids: StoreId[] = [];
+  // The deletion starts with the store that waits for the longest time.
+  for (const days of [9, 8]) {
+    shop = `events-${days}-${shop}`;
+    await server.openApp(idToken(publicApp));
+    const [id] = await storesOfShop();
+    if (!id) throw new Error("The shop has no store");
+    await save(id);
+    ids.push(id);
+    await sendWebhook(publicApp, "app/uninstalled");
+    await passDays(days);
+  }
+  const [first, second] = ids as [StoreId, StoreId];
+  const deleteWhileLocked = async (work: () => Promise<unknown>) => {
+    const blocker = await pool.connect();
+    await blocker.query("begin");
+    await blocker.query("select from event where store_id = $1 for update", [first]);
+    const deletion = deleteRemoved();
+    await waitForLock();
+    await work();
+    await blocker.query("rollback");
+    blocker.release();
+    return deletion;
+  };
+
+  const log = await deleteWhileLocked(() => sleep(6000));
+  expect(log).toContain(`Store ${first} is busy`);
+  expect(log).toContain(`Store ${second} is deleted`);
+
+  let saved: Promise<unknown> | undefined;
+  const next = await deleteWhileLocked(async () => {
+    saved = save(first).catch((error) => error);
+    await waitForLock(2);
+  });
+  expect(next).toContain(`Store ${first} is deleted`);
+  expect(await saved).toBeInstanceOf(UnknownStoreError);
 });
 
 it("deletes all or nothing when the deletion stops in the middle, and continues later", async () => {
