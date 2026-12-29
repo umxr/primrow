@@ -184,6 +184,12 @@ async function signIn(email: string) {
   await button("Sign out").waitFor();
 }
 
+/**
+ * The page of an owner reads the webhooks last, after it shows the people. When the session ends before
+ * that, this read gets a refusal, and the page goes to the sign-in without an action of the test.
+ */
+const lastRead = () => page.waitForResponse("**/v1/webhooks");
+
 /** The logo in the title of the page. */
 const logo = () => page.getByRole("heading", { level: 1, name: "Primrow" }).locator("img");
 
@@ -472,8 +478,10 @@ describe("the sign-in page", () => {
   it("tells that a link is used also when the old session ended", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
+    const isRead = lastRead();
     await signIn(address("olive"));
     await row("Olive Example").waitFor();
+    await isRead;
     await context.clearCookies();
     await page.route("**/auth/session", async (route) => {
       if (route.request().method() === "POST") {
@@ -628,8 +636,10 @@ describe("the sign-in page", () => {
   it("goes back to the sign-in when the session ends", async () => {
     const { address, change } = await newShop();
     await change("Olive", { signIn: true });
+    const isRead = lastRead();
     await signIn(address("olive"));
     await row("Olive Example").waitFor();
+    await isRead;
     await context.clearCookies();
     await section("API keys").getByLabel("Name").fill("Storefront");
     await button("Create key").click();
