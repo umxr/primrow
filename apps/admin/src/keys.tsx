@@ -4,6 +4,7 @@ import { ignoreHeldKey, isDecision } from "./decision.ts";
 import { focusOn } from "./focus.ts";
 import type { Person } from "./people.tsx";
 import type { CallServer } from "./server.ts";
+import type { ChangeList } from "./server-list.ts";
 
 export interface ApiKey {
   id: string;
@@ -24,8 +25,7 @@ interface ApiKeysProps {
   keys: ApiKey[];
   /** Reads the keys again. */
   readKeys: () => Promise<void>;
-  /** Shows a change that the server made already. */
-  changeKeys: (change: (keys: ApiKey[]) => ApiKey[]) => void;
+  changeKeys: ChangeList<ApiKey>;
 }
 
 export function ApiKeys(props: ApiKeysProps) {
