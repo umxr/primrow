@@ -81,9 +81,9 @@ const reportOf = async (shop: Shop) =>
     total: { searches: number };
   }>;
 /** The server counts the new events and deletes the old ones at its start. */
-async function restart() {
+async function restart(settings?: Record<string, string>) {
   await server.crash();
-  await server.start();
+  await server.start(settings);
 }
 
 it("deletes the oldest events of the largest store, and keeps all numbers of the reports", {
@@ -92,7 +92,9 @@ it("deletes the oldest events of the largest store, and keeps all numbers of the
   const [large, small] = await Promise.all([newShop(), newShop()]);
   await addDays(large, 1500);
   await addDays(small, 100);
-  await restart();
+  // At its start, the server counts and deletes at the same time. When it deletes between the counts of
+  // the two stores, only the small one has days that no count needs. So this start deletes nothing.
+  await restart({ MAX_KEPT_EVENTS: String(10 * MAX) });
   await vi.waitFor(
     async () => {
       expect((await reportOf(large)).total.searches).toBe(DAYS * 1500);

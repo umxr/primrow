@@ -27,7 +27,8 @@ export interface PrimrowServer extends AppRequests {
   readonly pid: number | undefined;
   /** All text that the server wrote. */
   readonly log: string;
-  start(): Promise<void>;
+  /** The settings are only for this start. */
+  start(settings?: Record<string, string>): Promise<void>;
   /** Stops the server as a crash does. */
   crash(): Promise<void>;
   /** Asks the server to stop, as a new release does, and gives its exit code. */
@@ -181,11 +182,11 @@ export async function createPrimrowServer(
     get log() {
       return log;
     },
-    async start() {
+    async start(settings = {}) {
       const started = spawn(
         process.execPath,
         ["--import", file("./shopify-fake.ts"), file("../../apps/server/src/main.ts")],
-        { env },
+        { env: { ...env, ...settings } },
       );
       server = started;
       for (const stream of [started.stdout, started.stderr]) {
