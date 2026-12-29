@@ -936,11 +936,14 @@ describe("the people", () => {
     expect(answer.status, "a website can use the key").toBe(200);
   });
 
+  const webhookRow = (host: string) =>
+    section("Webhooks").getByRole("listitem").filter({ hasText: host });
+  const hasFocus = (locator: Locator) =>
+    vi.waitUntil(() => locator.evaluate((element) => element === document.activeElement), WAIT);
+
   it("leave their webhooks behind, and the page tells the owner which ones", async () => {
     const { domain, address, invite, ask, change } = await newShop();
     const guest = address("guest");
-    const webhookRow = (host: string) =>
-      section("Webhooks").getByRole("listitem").filter({ hasText: host });
     await invite(guest, "owner");
     const answer = page.waitForResponse("**/v1/webhooks");
     await signIn(guest);
@@ -977,8 +980,12 @@ describe("the people", () => {
     expect(await message()).toContain("key.example.com");
 
     await button(/^Delete the webhook .*key\.example\.com/).click();
+    await button("Keep it").click();
+    await hasFocus(button(/^Delete the webhook .*key\.example\.com/));
+    await page.keyboard.press("Enter");
     await button(/^Confirm: delete the webhook .*key\.example\.com/).click();
     await gone(webhookRow("key.example.com"));
+    await hasFocus(section("Webhooks").getByRole("heading"));
     await vi.waitFor(async () => expect(await message()).not.toContain("key.example.com"), WAIT);
     await webhookRow("own.example.com").waitFor();
 
@@ -987,6 +994,54 @@ describe("the people", () => {
     await signIn(address("eda"));
     await section("API keys").waitFor();
     expect(await section("Webhooks").count()).toBe(0);
+  });
+
+  it("leave their webhooks behind also after a lower role, with those of the people they invited", async () => {
+    const { domain, address, ask, change } = await newShop();
+    await change("Eda", { role: "owner" });
+    // For a person of Shopify without the other sign-in, the role is the only thing to change.
+    const guest = { email: address("guest"), role: "owner" };
+    expect((await ask("POST", "/v1/people", guest, EDA)).status).toBe(201);
+    const url = "https://eda.example.com/";
+    expect((await ask("POST", "/v1/webhooks", { url }, EDA)).status).toBe(201);
+    await signIn(guest.email);
+    const made = await page.evaluate(async () => {
+      const { stores } = await (await fetch("/auth/session")).json();
+      return fetch("/v1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json", "primrow-store": stores[0].id },
+        body: JSON.stringify({ url: "https://guest.example.com/" }),
+      }).then(({ status }) => status);
+    });
+    expect(made).toBe(201);
+
+    await openInShopify(domain, OLIVE);
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told(
+      "status",
+      /^Saved: Eda Example\. .*webhooks .*: “https:\/\/eda\.example\.com\/”, “https:\/\/guest\.example\.com\/”/,
+    );
+
+    // A different owner is faster.
+    const { webhooks } = (await (await ask("GET", "/v1/webhooks")).json()) as {
+      webhooks: { id: string; url: string }[];
+    };
+    const id = webhooks.find((webhook) => webhook.url === url)?.id;
+    expect((await ask("DELETE", `/v1/webhooks/${id}`)).status).toBe(204);
+    await button(/^Delete the webhook .*eda/).click();
+    await button(/^Confirm: delete the webhook .*eda/).click();
+    await gone(webhookRow("eda.example.com"));
+    await hasFocus(section("Webhooks").getByRole("heading"));
+
+    // The page of a person who is no owner now has no list of webhooks.
+    await change("Vic", { role: "owner" });
+    await page.reload();
+    await page.getByLabel("Role of Olive Example").selectOption("viewer");
+    await button("Save Olive Example").click();
+    await told("status", "Saved: Olive Example.");
+    await gone(section("Webhooks"));
+    expect(await message()).not.toContain("webhooks");
   });
 
   it("lose their access also when the page cannot read the webhooks", async () => {
