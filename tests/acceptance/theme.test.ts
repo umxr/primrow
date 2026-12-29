@@ -2,7 +2,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page, Request } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { connectDatabase } from "../../apps/server/src/database.ts";
 import {
@@ -1430,16 +1430,45 @@ it("leaves a key with a modifier to the browser, but opens a product in a new ta
   await page.waitForURL(`${shop.url}/products/linen-shirt`);
 });
 
+/**
+ * Holds the next answer with suggestions. The result lets it go, and waits until the page has it. With
+ * a fixed delay, a slow computer gets the answer before the test presses the button.
+ */
+async function holdList(end: "continue" | "abort" = "continue") {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await context.route(
+    /autocomplete/,
+    async (route) => {
+      await released;
+      await route[end]();
+    },
+    { times: 1 },
+  );
+  const isList = (request: Request) => request.url().includes("autocomplete");
+  return async () => {
+    const isEnded =
+      end === "abort"
+        ? page.waitForEvent("requestfailed", isList)
+        : page.waitForEvent("requestfinished", isList);
+    release();
+    await isEnded;
+    await pause(300);
+  };
+}
+
 it("keeps a click while a new list arrives", async () => {
   withSearch();
   await go("/collections/socks");
   await field().fill("linen");
   await waitForOptions([...LINEN, SHOW_ALL]);
-  await delay(/autocomplete/, 300);
+  let answer = await holdList();
   await field().fill("sock");
   await options().nth(1).hover();
   await page.mouse.down();
-  await pause(700);
+  await answer();
   await page.mouse.up();
   await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
 
@@ -1447,11 +1476,11 @@ it("keeps a click while a new list arrives", async () => {
   await go("/collections/socks");
   await field().fill("linen");
   await waitForOptions([...LINEN, SHOW_ALL]);
-  await context.route(/autocomplete/, (route) => route.abort(), { times: 1 });
+  answer = await holdList("abort");
   await field().fill("sock");
   await options().nth(1).hover();
   await page.mouse.down();
-  await pause(300);
+  await answer();
   await page.mouse.up();
   await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
 
@@ -1459,24 +1488,26 @@ it("keeps a click while a new list arrives", async () => {
   await go("/collections/socks");
   await field().fill("linen");
   await waitForOptions([...LINEN, SHOW_ALL]);
+  answer = await holdList();
   await field().fill("sock");
   await options().nth(1).hover();
   await page.mouse.down();
-  await pause(700);
+  await answer();
+  expect(await options().count()).toBe(LINEN.length + 1);
   await page.mouse.move(1, 1);
   await page.mouse.up();
   await vi.waitFor(async () => expect(await options().count()).toBe(7), WAIT);
 });
 
-/** Shows a list of suggestions, and makes the next one slow. Gives the place of the second suggestion. */
+/** Shows a list of suggestions, and holds the next one. Gives the place of the second suggestion. */
 async function openSlowList() {
   await go("/collections/socks");
   await field().fill("linen");
   await waitForOptions([...LINEN, SHOW_ALL]);
-  await delay(/autocomplete/, 300);
+  const answer = await holdList();
   const place = await options().nth(1).boundingBox();
   if (!place) throw new Error("The suggestion must have a place");
-  return { x: place.x + 60, y: place.y + place.height / 2 };
+  return { x: place.x + 60, y: place.y + place.height / 2, answer };
 }
 const hasSocks = () =>
   vi.waitFor(async () => expect(await options().count()).toBe(7), { timeout: 2000 });
@@ -1488,6 +1519,7 @@ it("shows the new list after a press that is not a click", async () => {
   await field().fill("sock");
   await page.mouse.move(place.x, place.y);
   await page.mouse.down({ button: "right" });
+  await place.answer();
   await hasSocks();
   await page.mouse.up({ button: "right" });
 
@@ -1496,6 +1528,7 @@ it("shows the new list after a press that is not a click", async () => {
   await page.mouse.move(place.x, place.y);
   await page.mouse.down();
   await field().fill("sock");
+  await place.answer();
   await hasSocks();
   await page.mouse.up();
 
@@ -1504,7 +1537,7 @@ it("shows the new list after a press that is not a click", async () => {
   await field().fill("sock");
   await page.mouse.move(place.x, place.y);
   await page.mouse.down();
-  await pause(600);
+  await place.answer();
   await field().press("Escape");
   await page.mouse.move(1, 1);
   await page.mouse.up();
@@ -1537,6 +1570,7 @@ it.skipIf(isSafari)("shows the new list after a finger moves it", async () => {
   await field().fill("sock");
   await send("touchStart", place.y);
   for (let i = 1; i <= 6; i++) await send("touchMove", place.y - 10 * i);
+  await place.answer();
   await hasSocks();
   await send("touchEnd");
 
@@ -1544,7 +1578,7 @@ it.skipIf(isSafari)("shows the new list after a finger moves it", async () => {
   place = await openSlowList();
   await field().fill("sock");
   await send("touchStart", place.y);
-  await pause(600);
+  await place.answer();
   await send("touchEnd");
   await page.waitForURL(`${shop.url}/products/linen-shirt-blue`);
 });
