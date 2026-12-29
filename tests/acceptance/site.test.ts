@@ -124,21 +124,33 @@ it("moves each product from the place where the visitor sees it, also during a m
       .getByRole("list", { name: "Products" })
       .getByRole("listitem")
       .evaluateAll((items) => items.map((one) => one.getBoundingClientRect().y));
-  await first(sixth).focus();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(250);
-  const { seen, next } = await page.evaluate((title) => {
-    const items = [...document.querySelectorAll(".row li")];
-    const read = () => items.map((one) => one.getBoundingClientRect()).map(({ x, y }) => [x, y]);
-    // All in one frame, so that the time between the two does not count.
-    const seen = read();
-    items
-      .find((one) => one.querySelector("h2")?.textContent === title)
-      ?.querySelector("button")
-      ?.click();
-    return { seen: seen.flat(), next: read().flat() };
-  }, fifth);
-  const jumps = seen.map((place, index) => Math.abs(place - (next[index] ?? 0)));
+  const { seen, next } = await page.evaluate(
+    async ([one, two]) => {
+      const items = [...document.querySelectorAll(".row li")];
+      const read = () =>
+        items.map((item) => item.getBoundingClientRect()).map(({ x, y }) => [x, y]);
+      const choose = (title?: string) =>
+        items
+          .find((item) => item.querySelector("h2")?.textContent === title)
+          ?.querySelector("button")
+          ?.click();
+      choose(one);
+      // The movement stops in its middle, because in Safari it continues between two reads.
+      for (const movement of document.getAnimations()) {
+        movement.pause();
+        movement.currentTime = 250;
+      }
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const seen = read();
+      choose(two);
+      return { seen, next: read() };
+    },
+    [sixth, fifth],
+  );
+  // One product is above the others, so the movement did not end.
+  expect(new Set(seen.map(([, y]) => y)).size).toBe(2);
+  const after = next.flat();
+  const jumps = seen.flat().map((place, index) => Math.abs(place - (after[index] ?? 0)));
   expect(Math.max(...jumps)).toBeLessThan(2);
   await vi.waitFor(async () => expect((await products())[0]).toBe(fifth), WAIT);
   // The row is then calm: no band and no movement stays.
