@@ -75,10 +75,9 @@ interface Row {
  * An uninstall removes the tokens and the time of the last opening. Without only the tokens, Shopify
  * refused them, and nobody told us about an uninstall.
  *
- * A large collection waits on purpose until its `due_at`, and only then is it late. A product never
- * waits on purpose, and its `due_at` moves after each refusal of Shopify, so its age starts at the
- * first change that nobody read. A row without `due_at` counts when the server stopped to try, until
- * the next import.
+ * The age of a change starts at `unread_since`. It is in the future for a large collection that waits
+ * on purpose. `due_at` cannot tell the age, because it moves after each refusal of Shopify. A change
+ * that the server stopped to try counts until the next import.
  */
 const READ_STATES = `
   select store_id as "storeId", domain, "hasAccess", "isRemoved", state->>'step' as step,
@@ -95,13 +94,12 @@ const READ_STATES = `
   cross join lateral (
     select
       extract(epoch from now() - min(unread_since) filter (where is_product))::float as "oldestProduct",
-      extract(epoch from now() - min(greatest(marked_at, due_at)) filter (where not is_product))::float
+      extract(epoch from now() - min(unread_since) filter (where not is_product))::float
         as "oldestCollection"
     from (
-      select marked_at, due_at, unread_since, item_id like 'gid://shopify/Product/%' as is_product
+      select unread_since, item_id like 'gid://shopify/Product/%' as is_product
       from shopify_change
-      where shop = domain and unread_since is not null
-        and (due_at is null or due_at <= now() or item_id like 'gid://shopify/Product/%')
+      where shop = domain and unread_since <= now()
     ) waiting
   ) change`;
 

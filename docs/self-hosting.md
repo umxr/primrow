@@ -175,7 +175,7 @@ A store has a problem in these cases:
 
 - The import failed, failed 10 times without progress, or is more than 1 hour late.
 - Shopify does not accept the access of the app now, but sent no message about an uninstall.
-- The first change of a product that Primrow could not read is older than 10 minutes, or the change of a collection waits for more than 1 hour after its turn. Large collections can wait some hours for their turn, and this is correct.
+- Primrow could not read a change of a product for 10 minutes, or a change of a collection for 1 hour after its turn. Later changes of the same item do not start this time again. Large collections can wait some hours for their turn, and this is correct.
 - Shopify did not answer a full comparison for 30 minutes.
 - The search index is absent, damaged or from a different version. While the server makes new indexes after an update, a store can wait up to 1 hour.
 

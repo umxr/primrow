@@ -36,14 +36,16 @@ export const SECONDS_BETWEEN_COMPARISONS = 5 * 60;
 
 /**
  * `items` gives the shop, the ID and the time of the next read. A new mark of an item that has a row
- * makes it equal to a new row, but keeps the last read and the time of the first change after it. A webhook can arrive while a comparison adds
- * a wait for the same item, and then the item does not wait.
+ * makes it equal to a new row, but keeps the last read and the first time when the server had to read a
+ * change after it. A webhook can arrive while a comparison adds a wait for the same item, and then the
+ * item does not wait.
  */
 export const mark = (items: string) => `
-  insert into shopify_change (shop, item_id, due_at) ${items}
+  insert into shopify_change (shop, item_id, due_at, unread_since)
+  select *, due_at from (${items}) as item (shop, item_id, due_at)
   on conflict (shop, item_id) do update set
     revision = default, marked_at = default, due_at = least(shopify_change.due_at, excluded.due_at),
-    unread_since = coalesce(shopify_change.unread_since, excluded.unread_since), attempts = default`;
+    unread_since = least(shopify_change.unread_since, excluded.unread_since), attempts = default`;
 
 /** The app must know the shop, because the owner of an app can sign a webhook for any shop. */
 const MARK_ONE = mark(
