@@ -180,6 +180,7 @@ run "alerts" {
     condition = (
       aws_cloudwatch_metric_alarm.stores.comparison_operator == "LessThanThreshold" &&
       aws_cloudwatch_metric_alarm.stores.threshold == 1 &&
+      aws_cloudwatch_metric_alarm.stores.datapoints_to_alarm == 2 &&
       { for query in aws_cloudwatch_metric_alarm.stores.metric_query : query.id => query.expression if query.return_data == true } == { checks = "FILL(sent, 0)" } &&
       # The same names as in scripts/server.sh.
       [
@@ -189,7 +190,7 @@ run "alerts" {
         ]) if query.id == "sent"
       ] == ["Primrow StoresChecked search.example.com Maximum 900"]
     )
-    error_message = "The owner gets an email when nobody examined the stores for 15 minutes."
+    error_message = "The owner gets an email when 2 of 3 checks of the stores are missing."
   }
 
   assert {

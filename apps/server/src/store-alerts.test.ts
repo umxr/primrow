@@ -115,6 +115,59 @@ it("waits longer for the new indexes of a new version", () => {
   ]);
 });
 
+it("does not take one missing check for a stop of the server", () => {
+  const checks: [number, StoreState[]][] = [5, 15, 25].map((at) => [at, [store("a", [LATE])]]);
+  expect(run(checks, running).news).toEqual(["15: Store a has a problem. changes_late."]);
+});
+
+it("remembers a problem while an import runs, so it does not start again after it", () => {
+  const checks = [
+    ...every5(1, [store("a", [LATE])], 5),
+    ...every5(3, [store("a", [], "running")], 10),
+    ...every5(1, [store("a", [LATE])], 25),
+  ];
+  expect(run(checks, running).news).toEqual(["25: Store a has a problem. changes_late."]);
+});
+
+it("tells a store that always has a problem, also when each check finds a different one", () => {
+  const OTHER = problem("comparison_late", { isDelay: true });
+  const inTurn = (count: number, from = 5) =>
+    Array.from({ length: count }, (_, n) =>
+      every5(1, [store("a", [n % 2 ? OTHER : LATE])], from + n * 5),
+    ).flat();
+  expect(run(inTurn(50), running).news).toEqual(["20: Store a has a problem. comparison_late."]);
+
+  const withPause = [0, 1, 2].flatMap((n) => [
+    ...inTurn(3, 5 + n * 20),
+    ...every5(1, [store("a")], 20 + n * 20),
+  ]);
+  expect(run(withPause, running).news, "it ends each time").toEqual([]);
+
+  const index = problem("index_old", { isDelay: true, patienceMinutes: 60 });
+  expect(run(every5(12, [store("a", [index])]), running).news, "normal work").toEqual([]);
+  expect(run(inTurn(3, 60), running).news, "a stop of the server").toEqual([]);
+});
+
+it("starts again when the clock goes back", () => {
+  const day = 24 * 60;
+  const ahead = run(every5(3, [store("a", [LATE]), store("b", [FAILED])], day), running).memory;
+  const { news, memory } = run(every5(5, [store("a", [LATE]), store("b", [FAILED])]), ahead);
+  expect(news, "the operator got both one day ahead").toEqual([]);
+  expect(memory?.startedAt).toBe(5 * 60_000);
+
+  const first = run(every5(1, [store("a", [LATE]), store("b", [FAILED])], day)).memory;
+  expect(run(every5(5, [store("a", [LATE]), store("b", [FAILED])]), first).news).toEqual([
+    "10: Store b has a problem. import_failed.",
+    "20: Store a has a problem. changes_late.",
+  ]);
+
+  const good = run(
+    [...every5(3, [store("a", [FAILED])], day), ...every5(1, [store("a")], day + 15)],
+    running,
+  ).memory;
+  expect(run(every5(4, [store("a")]), good).news).toEqual(["15: Store a is good again."]);
+});
+
 it("starts again with a memory that nobody can read", () => {
   for (const text of ["", "{", "null", "[]", '{"checkedAt": 1}', "news\n{}"]) {
     expect(parseMemory(text), text).toBeUndefined();

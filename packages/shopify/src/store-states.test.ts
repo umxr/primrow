@@ -103,31 +103,30 @@ it.each<[string, Facts, string | undefined]>([
     { import: { ...failed("no_online_store"), compared_at: ago("20 hours") } },
     undefined,
   ],
-  ["a new change", { change: { marked_at: ago("9 minutes") } }, undefined],
-  ["an old change", { change: { marked_at: ago("11 minutes") } }, "changes_late"],
+  ["a new change", { change: { unread_since: ago("9 minutes") } }, undefined],
+  ["an old change", { change: { unread_since: ago("11 minutes") } }, "changes_late"],
   [
     "a product that Shopify refuses again and again",
-    { change: { marked_at: ago("11 minutes"), due_at: "now() + interval '4 minutes'" } },
+    { change: { unread_since: ago("11 minutes"), due_at: "now() + interval '4 minutes'" } },
     "changes_late",
   ],
   [
     "an old change during an import, which reads it too",
     {
       import: { state: running, next_attempt_at: "now()" },
-      change: { marked_at: ago("50 minutes") },
+      change: { unread_since: ago("50 minutes") },
     },
     undefined,
   ],
-  ["a change that is saved", { change: { marked_at: ago("1 hour"), due_at: "null" } }, undefined],
   [
-    "a change that the server gave up",
-    { change: { marked_at: ago("1 hour"), due_at: "null", attempts: "12" } },
-    "changes_late",
+    "a change that is saved",
+    { change: { marked_at: ago("1 hour"), unread_since: "null", due_at: "null" } },
+    undefined,
   ],
   [
-    "a change that it gave up, before a later import",
-    { change: { marked_at: ago("3 hours"), due_at: "null", attempts: "12" } },
-    undefined,
+    "a change that the server gave up",
+    { change: { unread_since: ago("1 hour"), due_at: "null", attempts: "12" } },
+    "changes_late",
   ],
   [
     "a large collection that waits for its turn",
@@ -168,7 +167,7 @@ it.each<[string, Facts, string | undefined]>([
     {
       installations: [{ tokens: "null", opened_at: "null" }],
       import: { ...failed("no_access"), compared_at: ago("40 hours") },
-      change: { marked_at: ago("40 hours") },
+      change: { unread_since: ago("40 hours") },
     },
     undefined,
   ],
@@ -194,7 +193,7 @@ it("gives the ages in seconds, and no age for work that waits on purpose", async
   expect(await stateOf({ change: queued })).toMatchObject({ import: "done", oldestChange: null });
   const state = await stateOf({
     import: { compared_at: ago("120 seconds") },
-    change: { marked_at: ago("90 seconds") },
+    change: { unread_since: ago("90 seconds") },
   });
   expect(state.oldestChange).toBeCloseTo(90, -1);
   expect(state.lastComparison).toBeCloseTo(120, -1);

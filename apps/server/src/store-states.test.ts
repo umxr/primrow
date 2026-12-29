@@ -79,14 +79,43 @@ it("gives the servers one hour while they make new indexes", async () => {
   expect(problemOf(damaged)).toEqual(["index_damaged", undefined]);
 });
 
+const product = (id: string): Product => ({
+  ...{ id, title: { en: "Hat" }, description: { en: "" }, tags: [], images: [] },
+  ...{ publishedIn: [], variants: [], metafields: {} },
+});
+
+it("finds no problem in a store whose app is removed, also without an index", async () => {
+  const removed = await newStore();
+  await pool.query("insert into shopify_shop values ('b.myshopify.com', $1)", [removed]);
+  await pool.query(
+    `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
+     values ('b.myshopify.com', 'app', gen_random_uuid(), now(), 0, '{"step": "done"}')`,
+  );
+  expect((await read(new Map()))(removed)).toBeUndefined();
+});
+
+it("tells the age of the oldest change, and not of the newest one", async () => {
+  const late = await newStore();
+  await createCatalog(pool)
+    .forStore(late)
+    .saveProducts([product("1"), product("2")]);
+  await pool.query(
+    `update product_change set first_marked_at = now() - interval '11 minutes'
+     where store_id = $1 and product_id = '1'`,
+    [late],
+  );
+  expect((await read(new Map([[late as string, { version: VERSION }]])))(late)).toEqual([
+    "index_late",
+    undefined,
+  ]);
+});
+
 it("finds changes that the index does not get, and expects more of them during an import", async () => {
   const [late, importing] = [await newStore(), await newStore()];
-  const product: Product = {
-    ...{ id: "1", title: { en: "Hat" }, description: { en: "" }, tags: [], images: [] },
-    ...{ publishedIn: [], variants: [], metafields: {} },
-  };
   for (const id of [late, importing]) {
-    await createCatalog(pool).forStore(id).saveProducts([product]);
+    await createCatalog(pool)
+      .forStore(id)
+      .saveProducts([product("1")]);
   }
   await pool.query("insert into shopify_shop values ('a.myshopify.com', $1)", [importing]);
   await pool.query(
@@ -108,7 +137,9 @@ it("finds changes that the index does not get, and expects more of them during a
   expect((await read(indexes))(late)).toBeUndefined();
   await wait(11);
   // A later save does not make the wait shorter.
-  await createCatalog(pool).forStore(late).saveProducts([product]);
+  await createCatalog(pool)
+    .forStore(late)
+    .saveProducts([product("1")]);
   expect((await read(indexes))(late)).toEqual(["index_late", undefined]);
   expect((await read(indexes))(importing)).toBeUndefined();
   await wait(61);

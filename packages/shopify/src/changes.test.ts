@@ -15,7 +15,7 @@ import { type Graphql, refusedQuery, ShopifyError } from "./api.ts";
 import { markChange, markFound, runChanges } from "./changes.ts";
 import { runComparisons } from "./compare.ts";
 import { queueRegularImports } from "./import-queue.ts";
-import { type Installation, migrations } from "./index.ts";
+import { type Installation, migrations, readShopStates } from "./index.ts";
 import { type Plan, readPlan } from "./plan.ts";
 
 const clientId = "app";
@@ -326,6 +326,61 @@ it("tries again after an error, but not without an end", async () => {
   shop.answer = async (answer) => answer;
   await shop.mark();
   await waitUntil(async () => (await shop.titleOf()) === "Lamp");
+}, 20_000);
+
+/** Makes the changes of a shop older, as if each one came some minutes earlier. */
+const passTime = ({ domain }: TestShop, minutes: number) =>
+  pool.query(
+    `update shopify_change set unread_since = unread_since - $2 * interval '1 minute',
+       marked_at = marked_at - $2 * interval '1 minute',
+       due_at = least(due_at, clock_timestamp())
+     where shop = $1`,
+    [domain, minutes],
+  );
+async function stateOf({ domain }: TestShop) {
+  const states = [...(await readShopStates(pool)).values()];
+  return states.find((state) => state.domain === domain);
+}
+
+it("finds a busy product that nobody can read, and no other busy product", async () => {
+  const [bad, good] = await Promise.all([new TestShop().install(), new TestShop().install()]);
+  for (const shop of [bad, good]) shop.setProduct(1, "Lamp");
+  bad.answer = () => Promise.reject(new ShopifyError("Shopify refused a query with 500", 500));
+  startServer([bad, good]);
+  // The stock of both products changes each 5 minutes.
+  for (let webhook = 0; webhook < 3; webhook++) {
+    for (const shop of [bad, good]) {
+      const { length } = shop.reads;
+      await shop.mark();
+      await waitUntil(() => shop.reads.length > length);
+      if (shop === good) await waitUntil(shop.areAllDone);
+      await passTime(shop, 5);
+    }
+  }
+  expect(await stateOf(bad)).toMatchObject({ problem: { code: "changes_late" } });
+  expect((await stateOf(bad))?.oldestChange).toBeCloseTo(15 * 60, -2);
+  await good.mark();
+  expect((await stateOf(good))?.oldestChange ?? 0).toBeLessThan(60);
+
+  bad.answer = async (answer) => answer;
+  await bad.mark();
+  await waitUntil(bad.areAllDone);
+  expect(await stateOf(bad)).toMatchObject({ oldestChange: null });
+}, 30_000);
+
+it("starts the age at a webhook that arrives during the read before it", async () => {
+  const shop = await new TestShop().install();
+  shop.setProduct(1, "Old");
+  const release = holdFirstRead(shop);
+  await shop.mark();
+  await passTime(shop, 30);
+  startServer([shop]);
+  await waitUntil(() => shop.reads.length === 1);
+  await shop.mark();
+  shop.answer = () => Promise.reject(new ShopifyError("Shopify refused a query with 500", 500));
+  release();
+  await waitUntil(() => shop.reads.length > 1);
+  expect((await stateOf(shop))?.oldestChange).toBeLessThan(60);
 }, 20_000);
 
 it("waits when Shopify gets too many queries, and does not count this as a failure", async () => {
