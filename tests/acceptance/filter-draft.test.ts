@@ -253,6 +253,26 @@ it("accepts the largest rules and the largest filters together", async () => {
   expect((await draft()).filters).toEqual(filters);
 });
 
+it("refuses filters with a very large number of levels, and keeps the draft", async () => {
+  const before = await draft();
+  const levels = 90_000;
+  const lists = `${"[".repeat(levels)}${"]".repeat(levels)}`;
+  const objects = `${'{"a":'.repeat(levels)}1${"}".repeat(levels)}`;
+  for (const [name, filters] of Object.entries({ lists, objects: `[${objects}]` })) {
+    const response = await fetch(`${server.url}/v1/rules/draft`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${shop.secretKey}`, "content-type": "application/json" },
+      body: `{"rules":[],"filters":${filters}}`,
+    });
+    const answer = await response.json();
+    expect([response.status, answer], name).toEqual([
+      400,
+      { error: expect.stringMatching(/^filters: /) },
+    ]);
+  }
+  expect(await draft()).toEqual(before);
+});
+
 it("has one way to save the filters", async () => {
   expect((await shop.send("GET", "filters")).status).toBe(404);
   expect((await shop.send("PUT", "filters", { filters: [] })).status).toBe(404);
