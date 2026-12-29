@@ -179,6 +179,28 @@ it("continues after a connection that ends during the save", async () => {
   proxy.close();
 });
 
+it("forgets the count when the database ends the connection", async () => {
+  const usage = createUsage(pool);
+  usage.count(store, "searches");
+  const client = await pool.connect();
+  try {
+    await client.query("begin; lock table store_usage in access exclusive mode");
+    // This failure has a code of PostgreSQL too, but nobody knows what the database saved.
+    const saving = expect(usage.save()).rejects.toMatchObject({ severity: "FATAL" });
+    await vi.waitFor(async () => {
+      const end =
+        "select pg_terminate_backend(pid) from pg_stat_activity where wait_event_type = 'Lock'";
+      expect((await pool.query(end)).rowCount).toBe(1);
+    });
+    await saving;
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
+  await usage.save();
+  expect(await searchesOf()).toEqual([]);
+});
+
 it("does not stop two servers that save the same stores in a different order", async () => {
   const stores = await Promise.all(Array.from({ length: 200 }, newStore));
   const servers = [createUsage(pool), createUsage(pool)];
