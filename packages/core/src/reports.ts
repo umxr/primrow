@@ -216,7 +216,7 @@ export const createReports = (pool: Pool): Reports => ({
   },
 
   async refresh() {
-    // Two servers would write the same lines in a different order.
+    // Two servers would write the same lines in a different order. A deletion of a store has this lock too.
     const lock = await tryLock(pool, "report", "all");
     if (!lock) return;
     try {

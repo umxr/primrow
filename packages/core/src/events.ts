@@ -91,12 +91,18 @@ const COLUMNS =
  * Counts only the new events, so a second attempt costs nothing. Requests at the same time do not see
  * the events of each other. Each connection can thus go above the limit by one request, and the
  * requests of a store do not wait for each other before they save.
+ *
+ * A deletion of the store locks the store first and then its other lines. This uses the same order,
+ * because PostgreSQL stops one of two transactions that wait for each other.
  */
 const SAVE = `
-  with today as (
+  with locked as materialized (
+    select from store where id = $1 for key share
+  ), today as (
     select ${TODAY} as day,
            coalesce((select saved from event_day where store_id = $1 and day = ${TODAY}), 0)
              + jsonb_array_length($4) <= $5 as fits
+    from locked
   ), new as (
     insert into event (store_id, session, market_id, ${COLUMNS})
     select $1, $2, $3, ${COLUMNS} from today, jsonb_populate_recordset(null::event, $4) where fits
@@ -128,26 +134,22 @@ export function createEvents(pool: Pool, maxPerDay: number): Events {
     async save(storeId, { session, market }, events) {
       const knownWaitMs = (fullUntil.get(storeId) ?? 0) - performance.now();
       if (knownWaitMs > 0) return knownWaitMs / 1000;
-      try {
-        const { rows } = await pool.query<{ waitS: number }>(SAVE, [
-          ...[storeId, session, market, JSON.stringify(events.flatMap(linesOf)), maxPerDay],
-        ]);
-        const waitS = rows[0]?.waitS ?? 0;
-        if (waitS > 0) fullUntil.set(storeId, performance.now() + waitS * 1000);
-        return waitS;
-      } catch (error) {
-        const isWithoutStore = (error as { code?: string }).code === "23503";
-        if (!isWithoutStore) throw error;
-        throw new UnknownStoreError(`Store ${storeId} does not exist`);
-      }
+      const { rows } = await pool.query<{ waitS: number }>(SAVE, [
+        ...[storeId, session, market, JSON.stringify(events.flatMap(linesOf)), maxPerDay],
+      ]);
+      if (!rows[0]) throw new UnknownStoreError(`Store ${storeId} does not exist`);
+      const { waitS } = rows[0];
+      if (waitS > 0) fullUntil.set(storeId, performance.now() + waitS * 1000);
+      return waitS;
     },
 
     async forgetOld() {
+      // The deletion of a store can lock the same events in a different order. The next run gets them.
       for (let deleted = MAX_DELETED; deleted === MAX_DELETED; ) {
         const { rowCount } = await pool.query(
           `delete from event where ctid = any(array(
            select ctid from event where at < now() - interval '${EVENT_DAYS} days'
-           limit ${MAX_DELETED}
+           limit ${MAX_DELETED} for update skip locked
          ))`,
         );
         deleted = rowCount ?? 0;

@@ -477,11 +477,17 @@ export function createCatalog(pool: Pool): Catalog {
       return id;
     },
     async deleteStore(storeId, client) {
-      await (client ?? pool).query(
-        `with deleted as (delete from store where id = $1 returning id)
-         insert into deleted_store select id from deleted`,
-        [storeId],
-      );
+      const work = async (client: PoolClient) => {
+        // A count of the reports locks its lines before the stores. With this lock, one of the two
+        // waits for the other or does not start.
+        await lockInTransaction(client, "report", "all", "shared");
+        await client.query(
+          `with deleted as (delete from store where id = $1 returning id)
+           insert into deleted_store select id from deleted`,
+          [storeId],
+        );
+      };
+      await (client ? work(client) : inTransaction(pool, work));
     },
     async listStores() {
       const { rows } = await pool.query<{ id: StoreId; defaultLocale: Locale }>(

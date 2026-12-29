@@ -4,14 +4,16 @@ export interface Rate {
   burst: number;
 }
 
+/** They need 2 MB. */
 const MAX_BUCKETS = 10_000;
 
 /**
  * A token bucket for each name, in the memory of this process. The result is 0 when the request can
  * continue, and else the number of seconds until the next one can. A request can cost more than one
- * token, but not more than `burst`.
+ * token, but not more than `burst`. With more than `maxNames`, it forgets the one that was quiet for
+ * the longest time.
  */
-export function createRateLimiter({ perSecond, burst }: Rate) {
+export function createRateLimiter({ perSecond, burst }: Rate, maxNames = MAX_BUCKETS) {
   const buckets = new Map<string, { tokens: number; at: number }>();
   const fullAfterMs = (burst / perSecond) * 1000;
 
@@ -32,7 +34,7 @@ export function createRateLimiter({ perSecond, burst }: Rate) {
     const isAllowed = tokens >= cost;
     buckets.delete(name);
     buckets.set(name, { tokens: isAllowed ? tokens - cost : tokens, at });
-    if (buckets.size > MAX_BUCKETS) buckets.delete(buckets.keys().next().value as string);
+    if (buckets.size > maxNames) buckets.delete(buckets.keys().next().value as string);
     return isAllowed ? 0 : (cost - tokens) / perSecond;
   };
   return Object.assign(limit, { countNames: () => buckets.size });

@@ -100,6 +100,8 @@ const STORE_EVENT_RATE = { perSecond: 100, burst: 2000 };
 /** One address gets this part of the events of a store at once, and again during the next 24 hours. */
 const ADDRESS_PART = 1 / 20;
 const DAY_S = 86_400;
+/** For all stores together. A name stays for 24 hours, so there are many. They need 35 MB. */
+const MAX_ADDRESSES = 200_000;
 /** For one key. The cache of the keys knows the mark before the next attempt. */
 const LIVE_MARK_RATE = { perSecond: 0.1, burst: 1 };
 const RETRY_AFTER_S = 5;
@@ -773,7 +775,10 @@ export function addApi(
   const limitStoreEvents = createRateLimiter(STORE_EVENT_RATE);
   // Each correct request must be possible.
   const addressPart = Math.max(MAX_LINES, maxEventsPerDay * ADDRESS_PART);
-  const limitAddressDay = createRateLimiter({ perSecond: addressPart / DAY_S, burst: addressPart });
+  const limitAddressDay = createRateLimiter(
+    { perSecond: addressPart / DAY_S, burst: addressPart },
+    MAX_ADDRESSES,
+  );
   const limitLiveMarks = createRateLimiter(LIVE_MARK_RATE);
 
   let logAgainAt = 0;
