@@ -1,5 +1,6 @@
 // UMA-382: large requests cannot fill the memory of the server, because it has the data of many stores.
 import { Agent, type ClientRequest, request } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -109,20 +110,21 @@ it("keeps the stalled saves of a store away from the other saves", async () => {
 it("keeps the stalled requests of the shoppers away from the saves", async () => {
   const finishSave = await stall(1, SAVE, RULES, () => bearer(shop));
   const events = JSON.stringify({ events: [] }).padEnd(49_000);
-  // A busy server can read a request only after its last byte came. It then refuses none of them, so
-  // the test tries again. The save stays open in all tries, and the events must not push it out.
-  await vi.waitFor(
-    async () => {
-      const finishEvents = await stall(
-        300,
-        ["POST", `/v1/events?key=${shop.publicKey}`],
-        events,
-        (id) => ({ "x-forwarded-for": `198.51.${id >> 8}.${id % 256}` }),
-      );
-      expect(countOf(await finishEvents(), 429)).toBeGreaterThan(0);
-    },
-    { timeout: 20_000, interval: 500 },
-  );
+  // A server that stops for a moment refuses none of them, so the test tries again.
+  let refused = 0;
+  for (let tries = 0; refused === 0 && tries < 10; tries++) {
+    const finishEvents = await stall(
+      300,
+      ["POST", `/v1/events?key=${shop.publicKey}`],
+      events,
+      (id) => ({ "x-forwarded-for": `198.51.${id >> 8}.${id % 256}` }),
+    );
+    // Without this time, a fast computer sends the last byte before the server reads the first ones.
+    await sleep(200);
+    expect((await saveLarge(shop)).status, "while the shoppers hold their requests").toBe(200);
+    refused = countOf(await finishEvents(), 429);
+  }
+  expect(refused).toBeGreaterThan(0);
   expect(await finishSave()).toEqual([200]);
 });
 

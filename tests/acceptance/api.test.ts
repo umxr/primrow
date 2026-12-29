@@ -301,13 +301,14 @@ it("limits the requests of each key", { timeout: TEST_MS }, async () => {
   const responses: Response[] = [];
   const start = performance.now();
   // Not all at the same moment, because macOS resets new connections when more than 128 wait.
+  // A wrong page counts too, and needs no search. A slow computer thus sends them fast enough.
   for (let wave = 0; wave < 10; wave++) {
-    const requests = Array.from({ length: 100 }, () => busy.read({ q: "tea" }));
+    const requests = Array.from({ length: 100 }, () => busy.read({ q: "tea", page: "x" }));
     responses.push(...(await Promise.all(requests)));
   }
   const seconds = (performance.now() - start) / 1000;
   const refused = responses.filter(({ status }) => status === 429);
-  expect(new Set(responses.map(({ status }) => status))).toEqual(new Set([200, 429]));
+  expect(new Set(responses.map(({ status }) => status))).toEqual(new Set([400, 429]));
   expect(refused.length).toBeGreaterThan(0);
   // 200 at once, and 100 each second. A slow computer thus refuses only some of them.
   expect(responses.length - refused.length).toBeLessThanOrEqual(200 + 100 * seconds);
