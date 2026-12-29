@@ -1128,6 +1128,30 @@ describe("the people", () => {
     expect(await message(), "the key still operates").toContain("“First” (secret)");
   });
 
+  it("leave the people from Shopify to whom they gave a higher role, and the page names them", async () => {
+    const { domain, address, removeGuest } = await shopWithGuest();
+    await page.getByLabel("Role of Eda Example").selectOption("owner");
+    await page.getByLabel("Eda Example can sign in without Shopify").check();
+    await button("Save Eda Example").click();
+    await told("status", "Saved: Eda Example.");
+    await button("Sign out").click();
+    await signIn(address("eda"));
+    await createKey("Second", "secret");
+
+    await openInShopify(domain, OLIVE);
+    await removeGuest();
+    await told("status", "a higher role or the sign-in from this person");
+    await told("status", "still have access: “Eda Example” (owner).");
+    await told("status", "“First” (secret), “Second” (secret)");
+    expect(await message(), "nobody gave more to this person").not.toContain("Vic Example");
+
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await page.getByLabel("Eda Example can sign in without Shopify").uncheck();
+    await button("Save Eda Example").click();
+    await told("status", "Saved: Eda Example.");
+    expect(await message()).not.toContain("still have access");
+  });
+
   it("leave also the keys of the people whom they invited, when these people have no access", async () => {
     const { domain, address, change, guest, removeGuest } = await shopWithGuest();
     const [second, third] = [address("second"), address("third")];
