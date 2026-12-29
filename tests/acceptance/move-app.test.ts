@@ -186,6 +186,44 @@ it("counts an order one time, because only one app keeps a pixel", {
   expect(shopify.mistakes).toEqual([]);
 });
 
+it("keeps the count in the new app when a person opens the old one again", {
+  timeout: 90_000,
+}, async () => {
+  const shop = await newShop();
+  const next = server.of(NEW);
+  const state = async (app: typeof next, method = "GET") => {
+    const answer = await app.asMerchant(shop.domain, "/v1/order-tracking", { method });
+    return [answer.status, ((await answer.json()) as { state?: string }).state];
+  };
+  expect((await next.openApp(shop.domain)).status).toBe(200);
+  await compareUntil(shop, () => expect(connectionOf(newAppIn(shop))).toBeDefined());
+  // The server ignores an opening from before the last one, and the false token is 5 seconds old.
+  await sleep(7000);
+  expect((await server.openApp(shop.domain)).status).toBe(200);
+
+  // The page of the new app is still open in a different tab.
+  newAppIn(shop).canReadEvents = true;
+  expect(await state(next, "PUT")).toEqual([200, "on"]);
+  const onlyNew = () => {
+    expect(newAppIn(shop)).toMatchObject({ canReadEvents: true, pixel: {} });
+    expect([shop.source.pixel, shop.source.canReadEvents]).toEqual([undefined, false]);
+  };
+  onlyNew();
+  expect(await state(next)).toEqual([200, "on"]);
+
+  // Without a rule for all parts, a comparison and a start in the old app remove both pixels.
+  shop.source.canReadEvents = true;
+  shop.source.pixel = { id: gid("WebPixel", 9), settings: newAppIn(shop).pixel?.settings ?? "" };
+  expect(await state(server.of(OLD), "PUT")).toEqual([200, "on"]);
+  onlyNew();
+  const { metafieldReads } = shop.source;
+  await compareUntil(shop, () =>
+    expect(shop.source.metafieldReads).toBeGreaterThan(metafieldReads),
+  );
+  await sleep(1000);
+  onlyNew();
+});
+
 it("asks for the permission of the new app before it orders a collection on Shopify again", {
   timeout: 90_000,
 }, async () => {
