@@ -648,66 +648,6 @@ describe("the sign-in page", () => {
     await button("Send the link").waitFor();
   });
 
-  it("keeps filters that are not saved, until the person decides", async () => {
-    const [one, two] = [await newShop(), await newShop()];
-    const agency = `agency${shops}@example.com`;
-    await one.invite(agency, "owner");
-    await two.invite(agency, "owner");
-    // This server has no search engine, which gives the names of the filters.
-    await page.route("**/v1/filters/available", (route) =>
-      route.fulfill({ json: { filters: [{ name: "vendor" }, { name: "price" }] } }),
-    );
-    await signIn(agency);
-    const store = page.getByRole("combobox", { name: "Store" });
-    await store.selectOption({ label: one.domain });
-    const questions: string[] = [];
-    let isAccepted = false;
-    page.on("dialog", async (dialog) => {
-      questions.push(dialog.message());
-      await (isAccepted ? dialog.accept() : dialog.dismiss());
-    });
-    await button("Filters").click();
-    const names = () => section("Filters").getByRole("heading", { level: 3 }).allTextContents();
-    const add = async () => {
-      await page.getByRole("combobox", { name: "Add a filter" }).selectOption("Vendor");
-      await section("Filters").getByRole("button", { name: "Add", exact: true }).click();
-    };
-    await add();
-
-    await store.selectOption({ label: two.domain });
-    await vi.waitFor(() => expect(questions).toHaveLength(1), WAIT);
-    expect(questions[0]).toContain("not saved");
-    expect(await store.locator("option:checked").textContent()).toBe(one.domain);
-    await button("Sign out").click();
-    await vi.waitFor(() => expect(questions).toHaveLength(2), WAIT);
-    expect(await names()).toEqual(["Vendor"]);
-
-    // The person can sign in with a different tab, and then go on here.
-    const cookies = await context.cookies();
-    await context.clearCookies();
-    await button("Save").click();
-    await told("alert", "Your session ended");
-    expect(await names()).toEqual(["Vendor"]);
-    // A link in this tab would replace the page.
-    await page.goto(`${server.url}/#sign-in=${"a".repeat(43)}`);
-    await vi.waitFor(() => expect(questions).toHaveLength(3), WAIT);
-    expect(await names()).toEqual(["Vendor"]);
-    await context.addCookies(cookies);
-    await button("Save").click();
-    await told("status", /^Saved/);
-    const saved = await one.ask("GET", "/v1/filters");
-    expect(await saved.json()).toMatchObject({ filters: [{ name: "vendor" }] });
-    // Nothing waits, so the page does not ask.
-    await store.selectOption({ label: two.domain });
-    await section("Filters").getByText("Your store has no filters.").waitFor();
-    expect(questions).toHaveLength(3);
-    await add();
-    isAccepted = true;
-    await button("Sign out").click();
-    await button("Send the link").waitFor();
-    expect(questions).toHaveLength(4);
-  });
-
   it("does not exist on a server without its settings", async () => {
     const plain = await createPrimrowServer(database.url, shopify.url, undefined, {
       ADMIN_DIR: pages.folder,

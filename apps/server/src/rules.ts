@@ -1,5 +1,12 @@
 import { z } from "@hono/zod-openapi";
-import type { Redirect, Rule, RuleProducts, RuleSet, SynonymTexts } from "@primrow/core";
+import type {
+  Redirect,
+  Rule,
+  RuleProducts,
+  RuleSet,
+  StoreFilter,
+  SynonymTexts,
+} from "@primrow/core";
 import {
   countTextParts,
   createSynonyms,
@@ -11,7 +18,7 @@ import {
   textKey,
   textKeys,
 } from "@primrow/search";
-import { toCountable } from "./filters.ts";
+import { allStoreFilters, newStoreFilters, toCountable } from "./filters.ts";
 import { isUnique, storable, wellFormed } from "./http.ts";
 import { pause } from "./pause.ts";
 
@@ -589,6 +596,7 @@ export const ruleSetShape = {
     .max(MAX_RULES)
     .optional()
     .openapi({ description: REDIRECTS_DESCRIPTION }),
+  filters: allStoreFilters.optional(),
 };
 
 /** For the requests. */
@@ -611,6 +619,7 @@ export const newRuleSetShape = {
   )
     .optional()
     .openapi({ description: REDIRECTS_DESCRIPTION }),
+  filters: newStoreFilters.optional(),
 };
 
 export const RULES_DESCRIPTION =
@@ -635,6 +644,8 @@ export interface ActiveRules {
   redirectFor(text: string, locale: string): string | undefined;
   /** Absent when the store has none. */
   synonyms?: Synonyms;
+  /** They operate in each list, also in one without a rule. */
+  filters: StoreFilter[];
 }
 
 const toTargets = (all: RuleProducts[] = []) =>
@@ -645,7 +656,7 @@ const toTargets = (all: RuleProducts[] = []) =>
 
 export async function activate(
   version: number,
-  { rules, synonyms = [], redirects = [] }: RuleSet,
+  { rules, synonyms = [], redirects = [], filters = [] }: RuleSet,
 ): Promise<ActiveRules> {
   const pages = new Map<string, string>();
   for (const redirect of redirects) {
@@ -692,6 +703,7 @@ export async function activate(
   };
   return {
     version,
+    filters,
     forText: (text, locale, at) => find(ofText(text, locale), at, ofText(text, "")),
     forCollection: (id, at) => find(ofCollection(id), at),
     placesForText: (text, locale) => placesOf(ofText(text, locale)),

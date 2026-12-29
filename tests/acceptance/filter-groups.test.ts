@@ -77,9 +77,10 @@ interface Shop {
   search(path: string, parameters: Parameters): Promise<Response>;
   /** Gives the body of a correct answer. */
   get(path: string, parameters: Parameters): Promise<Results>;
-  save(filters: unknown, key?: string, basedOn?: number): Promise<Response>;
-  /** Sends a body as it is. */
-  send(body: unknown): Promise<Response>;
+  /** Saves the filters in the draft. */
+  save(filters: unknown, key?: string): Promise<Response>;
+  /** Gives the draft to the shoppers. */
+  publish(version: number): Promise<Response>;
   read(key?: string): Promise<Response>;
 }
 
@@ -109,9 +110,9 @@ async function installShop(domain: string): Promise<Shop> {
       headers: { "x-forwarded-for": address },
     });
   };
-  const send = (body: unknown, key = secretKey) =>
-    fetch(`${server.url}/v1/filters`, {
-      method: "PUT",
+  const send = (method: string, path: string, body: unknown, key = secretKey) =>
+    fetch(`${server.url}/v1/rules/${path}`, {
+      method,
       headers: { ...withKey(key), "content-type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -126,9 +127,9 @@ async function installShop(domain: string): Promise<Shop> {
       expect(response.status, `${JSON.stringify(parameters)} ${answer}`).toBe(200);
       return JSON.parse(answer) as Results;
     },
-    save: (filters, key = secretKey, basedOn) => send({ filters, basedOn }, key),
-    send,
-    read: (key = secretKey) => fetch(`${server.url}/v1/filters`, { headers: withKey(key) }),
+    save: (filters, key) => send("PUT", "draft", { rules: [], filters }, key),
+    publish: (version) => send("POST", "publish", { version }),
+    read: (key = secretKey) => fetch(`${server.url}/v1/rules/draft`, { headers: withKey(key) }),
   };
 }
 
@@ -160,14 +161,13 @@ afterAll(async () => {
 
 const count = (value: string, count: number, label = value): Value => ({ value, label, count });
 
-/** Each answer of `/v1/filters` tells the version of the filters. */
-const version = expect.any(Number);
-
-/** Saves the filters, and waits until the storefront gets them. */
+/** Publishes the filters, and waits until the storefront gets them. */
 async function saveAndWait(filters: StoreFilter[]) {
   const saved = await shop.save(filters);
   expect(saved.status, await saved.clone().text()).toBe(200);
-  expect(await saved.json()).toEqual({ filters, version });
+  const { version, ...draft } = (await saved.json()) as { version: number };
+  expect(draft).toEqual({ published: false, rules: [], filters });
+  expect((await shop.publish(version)).status).toBe(200);
   // The first filter always changes between two tests.
   const names = filters.map(({ name }) => `filter.${name}`);
   await expect
@@ -178,8 +178,8 @@ async function saveAndWait(filters: StoreFilter[]) {
     .toEqual(names);
 }
 
-it("starts without filters, and keeps those that the merchant saves", async () => {
-  expect(await (await shop.read()).json()).toEqual({ filters: [], version: 0 });
+it("starts without filters, and gives those that the merchant publishes", async () => {
+  expect(await (await shop.read()).json()).toEqual({ rules: [], version: 0, published: false });
   expect((await shop.get("search", { count: "store" })).filters).toEqual([]);
 
   const filters: StoreFilter[] = [
@@ -188,13 +188,10 @@ it("starts without filters, and keeps those that the merchant saves", async () =
     { name: "vendor", groups: [{ value: "Marlow", values: ["Marlow Ltd"] }] },
   ];
   await saveAndWait(filters);
-  expect(await (await shop.read()).json()).toEqual({ filters, version });
-  // A client can change the answer and send it back.
-  const back = await shop.send(await (await shop.read()).json());
-  expect(back.status).toBe(200);
+  expect(await (await shop.read()).json()).toMatchObject({ filters, published: true });
   // The admin page has no key.
-  const read = await server.asMerchant(shop.domain, "/v1/filters");
-  expect(await read.json()).toEqual({ filters, version });
+  const read = await server.asMerchant(shop.domain, "/v1/rules/draft");
+  expect(await read.json()).toMatchObject({ filters, published: true });
 });
 
 it("gives the filters in the order of the merchant, with correct groups", async () => {
@@ -305,7 +302,7 @@ it("follows a change of a group in 10 seconds, without a new index", async () =>
 });
 
 it("keeps the filters of each store apart", async () => {
-  expect(await (await other.read()).json()).toEqual({ filters: [], version: 0 });
+  expect(await (await other.read()).json()).toMatchObject({ rules: [], version: 0 });
   expect((await other.get("search", { count: "store" })).filters).toEqual([]);
   expect((await other.get("search", { "filter.option.Color": "Blue" })).total).toBe(1);
 });
@@ -328,7 +325,7 @@ it("refuses filters that cannot operate, and keeps the old ones", async () => {
   const group = (changes: Partial<Group> = {}) => ({ ...BLUE, ...changes });
   const many = (length: number) => Array.from({ length }, (_, index) => `Name ${index}`);
   for (const filters of [
-    undefined,
+    null,
     "price",
     [{ name: "colour" }],
     [{ name: "option." }],
@@ -352,27 +349,6 @@ it("refuses filters that cannot operate, and keeps the old ones", async () => {
   }
   expect((await shop.save([{ name: `option.${"x".repeat(2_000_000)}` }])).status).toBe(413);
   expect(await (await shop.read()).json()).toEqual(before);
-});
-
-it("keeps the change of a different person", async () => {
-  const save = async (name: string, basedOn?: number) => {
-    const response = await other.save([{ name }], undefined, basedOn);
-    return [response.status, ((await response.json()) as { version?: number }).version];
-  };
-  expect(await save("vendor", 0)).toEqual([200, 1]);
-  // A different person also started with no filters.
-  expect((await save("tag", 0))[0]).toBe(409);
-  expect(await save("price", 1)).toEqual([200, 2]);
-  expect((await save("tag", 1))[0]).toBe(409);
-  expect((await save("tag", 3))[0]).toBe(409);
-  const filters = [{ name: "price" }];
-  expect(await (await other.read()).json()).toEqual({ filters, version: 2 });
-  // An old client can send an old answer back. It does not know the status 409.
-  const back = await other.send({ filters, version: 0 });
-  expect([back.status, await back.json()]).toEqual([200, { filters, version: 3 }]);
-  // A server of the merchant can replace all filters at each time.
-  expect(await save("type")).toEqual([200, 4]);
-  for (const basedOn of [-1, 1.5, 2 ** 31]) expect((await save("tag", basedOn))[0]).toBe(400);
 });
 
 it("removes all filters", async () => {

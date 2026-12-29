@@ -1,3 +1,4 @@
+import type { StoreFilter } from "./filters.ts";
 import { isPlan, isSameTime, type Times } from "./times.ts";
 
 /** The products of a rule: these IDs, or each product with one of the values. */
@@ -27,6 +28,7 @@ export interface Draft {
   rules: Rule[];
   synonyms?: Synonym[];
   redirects?: Redirect[];
+  filters?: StoreFilter[];
 }
 
 /** The products that a person looks at: a collection, or the answer to a search. */
@@ -216,18 +218,21 @@ export const FILTER_NAMES: Record<string, string> = {
 export const AVAILABILITY: Record<string, string> = { true: "In stock", false: "Sold out" };
 
 const MAX_NAMED_VALUES = 5;
+/** A rule or a group of a program can have hundreds of values. */
+export function listOf(texts: string[]) {
+  const more = texts.length - MAX_NAMED_VALUES;
+  return `${texts.slice(0, MAX_NAMED_VALUES).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
 
-/** For example "Tag: new, sale". A rule of a program can have hundreds of values. */
+/** For example "Tag: new, sale". */
 export function describe({ filter, values }: Condition, titleOf: (collection: string) => string) {
   // Without a name here, such as "option.Color", the last part is the name of the merchant.
   const name = FILTER_NAMES[filter] ?? filter.slice(filter.indexOf(".") + 1);
-  const more = values.length - MAX_NAMED_VALUES;
   const toText = (value: string) => {
     if (filter === IN_COLLECTION) return titleOf(value);
     return filter === "available" ? (AVAILABILITY[value] ?? value) : value;
   };
-  const text = values.slice(0, MAX_NAMED_VALUES).map(toText).join(", ");
-  return `${name}: ${text}${more > 0 ? ` and ${more} more` : ""}`;
+  return `${name}: ${listOf(values.map(toText))}`;
 }
 
 export const nameOf = (list: List) => ("text" in list ? `“${list.text}”` : list.title);

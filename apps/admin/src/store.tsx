@@ -1,5 +1,4 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useFilters } from "./filters.ts";
 import { Filters } from "./filters-page.tsx";
 import { HelpLink } from "./help.tsx";
 import { History } from "./history.tsx";
@@ -72,9 +71,6 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
 
-  // Not in the view, because the person can open a different view before they save.
-  const filters = useFilters(callServer);
-
   const readPeople = useCallback(async () => {
     setPeople((await callServer<{ people: Person[] }>("GET", "/v1/people")).people);
   }, [callServer]);
@@ -85,8 +81,6 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
   const role = people?.find(({ isYou }) => isYou)?.role;
   const isOwner = role === "owner";
   const canEdit = isOwner || role === "editor";
-  const textOfLost = (view: ViewName, message: string) =>
-    `Your last work in “${VIEWS[view]}” is not complete. ${message}`;
   function select(name: ViewName) {
     remember(name);
     setView(name);
@@ -101,7 +95,8 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
     const buttons = nav.current?.querySelectorAll("button");
     buttons?.[Object.keys(VIEWS).indexOf(name)]?.focus({ preventScroll: true });
   }
-  const onLostIn = (view: ViewName) => (message: string) => setLost(textOfLost(view, message));
+  const onLostIn = (view: ViewName) => (message: string) =>
+    setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
   return (
     <>
       {top?.({ role, open })}
@@ -122,9 +117,6 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
       </nav>
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
-      {view !== "filters" && filters.hasChanges && filters.saveError && (
-        <p role="alert">{textOfLost("filters", filters.saveError)}</p>
-      )}
       {view === "merchandising" && (
         <Merchandising
           {...{ callServer, canEdit, askPermission }}
@@ -132,7 +124,7 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
         />
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
-      {view === "filters" && <Filters {...{ callServer, canEdit, ...filters }} />}
+      {view === "filters" && <Filters {...{ callServer, canEdit }} onLost={onLostIn("filters")} />}
       {view === "reports" && (
         <Reports {...{ callServer, canEdit, askPermission }} onLost={onLostIn("reports")} />
       )}

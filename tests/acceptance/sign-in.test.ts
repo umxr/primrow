@@ -324,16 +324,19 @@ describe("a session", () => {
     const [owner, editor] = [await signIn(one.olive), await signIn(one.eda)];
     const store = (await readSession(owner)).stores[0]?.id as string;
     const otherStore = (await readSession(await signIn(other.olive))).stores[0]?.id as string;
-    const save = { method: "PUT", body: { filters: [{ name: "vendor" }] } };
+    const save = { method: "PUT", body: { rules: [], filters: [{ name: "vendor" }] } };
     const makeKey = { method: "POST", body: { type: "public", name: "Test" } };
 
-    expect((await send("/v1/filters", { cookie: editor, store })).status).toBe(200);
-    expect((await send("/v1/filters", { cookie: editor, store, ...save })).status).toBe(200);
+    expect((await send("/v1/rules/draft", { cookie: editor, store })).status).toBe(200);
+    expect((await send("/v1/rules/draft", { cookie: editor, store, ...save })).status).toBe(200);
     expect((await send("/v1/keys", { cookie: editor, store, ...makeKey })).status).toBe(403);
     expect((await send("/v1/keys", { cookie: owner, store, ...makeKey })).status).toBe(201);
 
     for (const wrong of [otherStore, "not an ID", undefined]) {
-      const answer = await send("/v1/filters", { cookie: owner, ...(wrong && { store: wrong }) });
+      const answer = await send("/v1/rules/draft", {
+        cookie: owner,
+        ...(wrong && { store: wrong }),
+      });
       expect(answer.status, wrong).toBe(401);
     }
     const list = (await (await send("/v1/people", { cookie: editor, store })).json()) as {
@@ -350,7 +353,7 @@ describe("a session", () => {
     const attack = (path: string, count: number, method = "GET") =>
       sendMany(count, () => send(path, { method, cookie: wrong(), store }));
 
-    const answers = await attack("/v1/filters", 300);
+    const answers = await attack("/v1/rules/draft", 300);
     const refused = answers.filter(({ status }) => status === 429);
     // A slow computer accepts more of them, because the limit is for a time.
     expect(answers.filter(({ status }) => status === 401).length).toBeLessThan(250);
@@ -364,18 +367,18 @@ describe("a session", () => {
 
     const attacks = [];
     for (let count = 0; count < 10; count++) {
-      attacks.push(attack("/v1/filters", 30));
-      expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
+      attacks.push(attack("/v1/rules/draft", 30));
+      expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(200);
     }
     const newCookie = await signIn(eda);
-    attacks.push(attack("/v1/filters", 30));
-    expect((await send("/v1/filters", { cookie: newCookie, store })).status, "new").toBe(200);
+    attacks.push(attack("/v1/rules/draft", 30));
+    expect((await send("/v1/rules/draft", { cookie: newCookie, store })).status, "new").toBe(200);
     const signOut = await send("/auth/session", { method: "DELETE", cookie: newCookie });
     expect(signOut.status).toBe(204);
-    expect((await send("/v1/filters", { cookie: newCookie, store })).status, "ended").toBe(401);
+    expect((await send("/v1/rules/draft", { cookie: newCookie, store })).status, "ended").toBe(401);
     await Promise.all(attacks);
     client++;
-    expect((await attack("/v1/filters", 1))[0]?.status, "a different address").toBe(401);
+    expect((await attack("/v1/rules/draft", 1))[0]?.status, "a different address").toBe(401);
   });
 
   it("does not replace a token or a key that is wrong", async () => {
@@ -383,8 +386,8 @@ describe("a session", () => {
     const cookie = await signIn(olive);
     const store = (await readSession(cookie)).stores[0]?.id as string;
     const authorization = "Bearer too-old";
-    expect((await send("/v1/filters", { cookie, store, authorization })).status).toBe(401);
-    expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
+    expect((await send("/v1/rules/draft", { cookie, store, authorization })).status).toBe(401);
+    expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(200);
   });
 
   it("gives no search, because a page of a different site can read the answer", async () => {
@@ -398,7 +401,7 @@ describe("a session", () => {
     const { olive } = await shopWithSignIn();
     const cookie = await signIn(olive);
     const store = (await readSession(cookie)).stores[0]?.id as string;
-    const save = { method: "PUT", body: { filters: [] }, cookie, store };
+    const save = { method: "PUT", body: { rules: [] }, cookie, store };
     for (const origin of [
       "https://evil.example.com",
       "https://search.example.com.evil.com",
@@ -406,7 +409,7 @@ describe("a session", () => {
       "null",
       "",
     ]) {
-      expect((await send("/v1/filters", { ...save, origin })).status, origin).toBe(403);
+      expect((await send("/v1/rules/draft", { ...save, origin })).status, origin).toBe(403);
       expect((await send("/auth/session", { method: "DELETE", cookie, origin })).status).toBe(403);
       const body = { email: olive };
       expect((await send("/auth/link", { method: "POST", body, origin })).status).toBe(403);
@@ -414,7 +417,7 @@ describe("a session", () => {
       const start = await send("/auth/session", { method: "POST", body: token, origin });
       expect(start.status).toBe(403);
     }
-    expect((await send("/v1/filters", save)).status).toBe(200);
+    expect((await send("/v1/rules/draft", save)).status).toBe(200);
   });
 
   it("ends on the server when the person signs out", async () => {
@@ -440,8 +443,11 @@ describe("a session", () => {
       [two.domain, "viewer"],
     ]);
     const statuses = stores.map(async ({ id, role }) => {
-      const body = { filters: [] };
-      return [role, (await send("/v1/filters", { method: "PUT", body, cookie, store: id })).status];
+      const body = { rules: [] };
+      return [
+        role,
+        (await send("/v1/rules/draft", { method: "PUT", body, cookie, store: id })).status,
+      ];
     });
     expect((await Promise.all(statuses)).toSorted()).toEqual([
       ["owner", 200],
@@ -455,14 +461,14 @@ describe("the access of a person", () => {
     const { eda, change, inShopify, open, address, find } = await shopWithSignIn();
     const cookie = await signIn(eda);
     const store = (await readSession(cookie)).stores[0]?.id as string;
-    expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
+    expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(200);
     expect(await change(eda, { signIn: false })).toBe(200);
-    expect((await send("/v1/filters", { cookie, store })).status).toBe(401);
+    expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(401);
     expect((await send("/auth/session", { cookie })).status).toBe(401);
-    expect((await inShopify(EDA, "GET", "/v1/filters")).status, "in Shopify").toBe(200);
+    expect((await inShopify(EDA, "GET", "/v1/rules/draft")).status, "in Shopify").toBe(200);
     // A person who took the cookie must not come back together with the permission.
     expect(await change(eda, { signIn: true })).toBe(200);
-    expect((await send("/v1/filters", { cookie, store })).status, "the old session").toBe(401);
+    expect((await send("/v1/rules/draft", { cookie, store })).status, "the old session").toBe(401);
     expect(await signIn(eda)).toMatch(/primrow_session/);
 
     expect(await open(VIC)).toBe(200);
@@ -479,8 +485,8 @@ describe("the access of a person", () => {
     const { eda, change } = await shopWithSignIn();
     const cookie = await signIn(eda);
     const store = (await readSession(cookie)).stores[0]?.id as string;
-    const body = { filters: [] };
-    const late = await server.hold("/v1/filters", "PUT", body, {
+    const body = { rules: [] };
+    const late = await server.hold("/v1/rules/draft", "PUT", body, {
       headers: { cookie, origin: PUBLIC_URL, "primrow-store": store },
     });
     expect(await change(eda, { signIn: false })).toBe(200);
@@ -516,7 +522,7 @@ describe("the access of a person", () => {
     await lock;
     expect(await revoke).toBe(200);
     expect((await late).map(({ status }) => status)).toEqual([403, 403, 403, 403]);
-    expect((await send("/v1/filters", { cookie, store })).status).toBe(401);
+    expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(401);
   });
 
   it("is not for a different address that only looks the same", async () => {
@@ -577,10 +583,10 @@ describe("an invitation", () => {
 
     const cookie = await signIn(guest);
     const store = (await readSession(cookie)).stores[0]?.id as string;
-    expect((await send("/v1/filters", { cookie, store })).status).toBe(200);
+    expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(200);
     expect((await inShopify(OWNER, "DELETE", `/v1/people/${person.id}`)).status).toBe(204);
     expect((await inShopify(OWNER, "DELETE", `/v1/people/${person.id}`)).status).toBe(404);
-    expect((await send("/v1/filters", { cookie, store })).status).toBe(401);
+    expect((await send("/v1/rules/draft", { cookie, store })).status).toBe(401);
     expect(await find(guest)).toBeUndefined();
   });
 
@@ -613,7 +619,7 @@ describe("an invitation", () => {
         ["Vic Example", "editor", false, false],
       ].toSorted(),
     );
-    expect((await inShopify(EDA, "PUT", "/v1/filters", { filters: [] })).status).toBe(403);
+    expect((await inShopify(EDA, "PUT", "/v1/rules/draft", { rules: [] })).status).toBe(403);
   });
 
   it("cannot be the only owner, and cannot remove a Shopify user", async () => {

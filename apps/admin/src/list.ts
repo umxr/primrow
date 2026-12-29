@@ -50,7 +50,13 @@ export interface Preview {
   total: number;
   partial?: true;
   redirect?: string;
-  filters?: { filter: string; values?: { value: string }[] }[];
+  filters?: {
+    filter: string;
+    values?: { value: string; label: string; count: number }[];
+    /** Only for the price and for a number. */
+    min?: number;
+    max?: number;
+  }[];
   draft: { version: number } & Places;
 }
 export interface NamedProduct {

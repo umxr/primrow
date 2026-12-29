@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { type StoreId, UnknownStoreError } from "./model.ts";
+import { type Locale, type StoreId, UnknownStoreError } from "./model.ts";
 import { inTransaction } from "./transaction.ts";
 import { queueMessages } from "./webhooks.ts";
 
@@ -37,11 +37,29 @@ export interface Redirect {
   url: string;
 }
 
+/** Values that a shopper sees as one value, for example "navy" and "sky" as "blue". */
+export interface ValueGroup {
+  /** The name of the group. A product with this value is also in the group. */
+  value: string;
+  /** The names in other languages. */
+  labels?: Record<Locale, string> | undefined;
+  values: string[];
+}
+
+/** One filter that the merchant selected for the storefront. */
+export interface StoreFilter {
+  /** The name in the API, such as "option.Color". */
+  name: string;
+  groups?: ValueGroup[] | undefined;
+}
+
 /** All that a merchant publishes together. */
 export interface RuleSet {
   rules: Rule[];
   synonyms?: SynonymTexts[] | undefined;
   redirects?: Redirect[] | undefined;
+  /** In the order of the merchant. Absent when the merchant selected none. */
+  filters?: StoreFilter[] | undefined;
 }
 
 /** The last version that the merchant saved. It is 0 when the merchant saved nothing. */
@@ -85,8 +103,10 @@ export class StaleVersionError extends Error {
 export interface RuleSets {
   readDraft(storeId: StoreId): Promise<Draft>;
   /**
-   * Replaces the draft, and the published version stays. Throws a StaleVersionError when `basedOn` is
-   * not the last version, and an UnknownStoreError without a store.
+   * Replaces the draft, and the published version stays. Without `filters`, the draft keeps those of
+   * the last version, because a program that knows only rules must not remove the filters of a
+   * storefront. Throws a StaleVersionError when `basedOn` is not the last version, and an
+   * UnknownStoreError without a store.
    */
   saveDraft(storeId: StoreId, content: RuleSet, options?: ChangeOptions): Promise<Draft>;
   /**
@@ -174,6 +194,15 @@ const tellPublication = (
     data: { version, restoredFrom },
   });
 
+/** Reads them here and not in PostgreSQL, whose functions for JSON refuse the character 0. */
+async function readFilters(client: PoolClient, storeId: StoreId, version: number) {
+  const { rows } = await client.query<{ content: RuleSet }>(
+    "select content from rule_version where store_id = $1 and version = $2",
+    [storeId, version],
+  );
+  return rows[0]?.content.filters;
+}
+
 export function createRuleSets(pool: Pool): RuleSets {
   const change = <T>(storeId: StoreId, work: (client: PoolClient, last: Last) => Promise<T>) =>
     inTransaction(pool, async (client) => {
@@ -206,14 +235,16 @@ export function createRuleSets(pool: Pool): RuleSets {
         const before = last.isDraft ? last.changedBy : [];
         const isKnown = !by || before.some((one) => isSame(one, by));
         const changedBy = isKnown ? before : [...before, by];
+        const { filters = await readFilters(client, storeId, last.version), ...others } = content;
+        const next: RuleSet = { ...others, ...(filters && { filters }) };
         await removeDraft(client, storeId);
         const version = last.version + 1;
         await client.query(
           `insert into rule_version (store_id, version, content, changed_by)
            values ($1, $2, $3, $4)`,
-          [storeId, version, JSON.stringify(content), JSON.stringify(changedBy)],
+          [storeId, version, JSON.stringify(next), JSON.stringify(changedBy)],
         );
-        return { version, published: false, ...content };
+        return { version, published: false, ...next };
       }),
 
     publish: (storeId, version, by) =>

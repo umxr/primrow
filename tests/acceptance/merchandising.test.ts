@@ -289,10 +289,12 @@ describe("the preview", () => {
   });
 
   it("shows the values for a rule, and not the groups of the filters", async () => {
-    await save([]);
     const groups = [{ value: "All", values: ["new", "old"] }];
-    const saved = await shop.send("PUT", "filters", { filters: [{ name: "tag", groups }] });
+    const draft = { rules: [], filters: [{ name: "tag", groups }] };
+    const saved = await shop.send("PUT", "rules/draft", draft);
     expect(saved.status).toBe(200);
+    const { version } = (await saved.json()) as { version: number };
+    expect((await shop.send("POST", "rules/publish", { version })).status).toBe(200);
     const { filters } = await read<{ filters: unknown[] }>("preview/search", {
       ...place,
       count: "tag",
@@ -311,7 +313,7 @@ describe("the preview", () => {
     const collection = `collections/${encodeURIComponent(ALL)}/products`;
     for (const path of ["search", collection]) {
       const parameters = { ...place, "filter.tag": "All" };
-      // The server reads the saved filters again after some seconds.
+      // The server reads the published version again after some seconds.
       const total = async () => (await shop.get(path, parameters)).total;
       await expect.poll(total, { timeout: 15_000 }).toBeGreaterThan(0);
       const expected = { total: await total() };

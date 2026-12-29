@@ -1,3 +1,4 @@
+import { type Group, labelOf, type StoreFilter } from "./filters.ts";
 import {
   ACTION_NAMES,
   type Draft,
@@ -5,12 +6,13 @@ import {
   describeRedirect,
   describeSynonym,
   GROUP_ACTIONS,
+  listOf,
   type Rule,
   type RuleProducts,
 } from "./rules.ts";
 import { describeTimes, isPlan } from "./times.ts";
 
-export type RuleSet = Pick<Draft, "rules" | "synonyms" | "redirects">;
+export type RuleSet = Pick<Draft, "rules" | "synonyms" | "redirects" | "filters">;
 
 /** What is only in the second list, and what is only in the first one. */
 function compare(before: string[], after: string[]) {
@@ -96,6 +98,57 @@ function findOld(before: Rule[], after: Rule[]) {
   return { places, removed: [...free].flatMap((place) => before[place] ?? []) };
 }
 
+/** Only the entries of both lists have an order that can change. */
+function hasNewOrder(before: string[], after: string[]) {
+  const isKept = (one: string) => before.includes(one) && after.includes(one);
+  return before.filter(isKept).join("\n") !== after.filter(isKept).join("\n");
+}
+/** The server and a program can give the names in a different order. */
+const textOfLabels = ({ labels = {} }: Group) => JSON.stringify(Object.entries(labels).toSorted());
+
+function describeGroups(before: Group[], after: Group[]) {
+  const [old, now] = [before, after].map((all) => all.map(({ value }) => value)) as [
+    string[],
+    string[],
+  ];
+  const { added, removed } = compare(old, now);
+  return [
+    ...after
+      .filter(({ value }) => added.includes(value))
+      .map(({ value, values }) => `Group added: ${value} (${listOf(values)}).`),
+    ...removed.map((value) => `Group removed: ${value}.`),
+    ...after.flatMap((group) => {
+      const same = before.find(({ value }) => value === group.value);
+      if (!same) return [];
+      const name = `The group “${group.value}”`;
+      const values = compare(same.values, group.values);
+      return [
+        ...(values.added.length > 0 ? [`${name} now has: ${listOf(values.added)}.`] : []),
+        ...(values.removed.length > 0 ? [`${name} no longer has: ${listOf(values.removed)}.`] : []),
+        ...(textOfLabels(same) === textOfLabels(group)
+          ? []
+          : [`${name} has other names in other languages.`]),
+      ];
+    }),
+    ...(hasNewOrder(old, now) ? ["The groups have a different order."] : []),
+  ];
+}
+
+function describeFilters(before: StoreFilter[] = [], after: StoreFilter[] = []) {
+  const [old, now] = [before.map(({ name }) => name), after.map(({ name }) => name)];
+  const { added, removed } = compare(old, now);
+  return [
+    ...added.map((name) => `Filter added: ${labelOf(name)}`),
+    ...removed.map((name) => `Filter removed: ${labelOf(name)}`),
+    ...after.flatMap(({ name, groups = [] }) => {
+      const same = before.find((filter) => filter.name === name);
+      const texts = describeGroups(same?.groups ?? [], groups);
+      return texts.length > 0 ? [`Filter ${labelOf(name)}: ${texts.join(" ")}`] : [];
+    }),
+    ...(hasNewOrder(old, now) ? ["The filters have a different order."] : []),
+  ];
+}
+
 /** Tells in words what is different in the second version. */
 export function describeChanges(
   before: RuleSet,
@@ -132,5 +185,6 @@ export function describeChanges(
     ...(isSameOrder ? [] : ["The rules have a different order."]),
     ...describeTexts("Synonym", describeSynonym, before.synonyms, after.synonyms),
     ...describeTexts("Redirect", describeRedirect, before.redirects, after.redirects),
+    ...describeFilters(before.filters, after.filters),
   ];
 }

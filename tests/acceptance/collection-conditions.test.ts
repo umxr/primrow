@@ -222,8 +222,8 @@ describe("a refusal", () => {
       const parameters = wrong as unknown as Parameters;
       expect((await shop.search("search", parameters)).status).toBe(400);
     }
-    const filters = { filters: [{ name: "collection" }] };
-    expect((await shop.send("PUT", "filters", filters)).status).toBe(400);
+    const draft = { rules: [], filters: [{ name: "collection" }] };
+    expect((await shop.send("PUT", "rules/draft", draft)).status).toBe(400);
   });
 });
 

@@ -38,6 +38,43 @@ it("keeps each text of a rule", async () => {
   expect(await sets.readNewer(store, "published")).toEqual({ version: 1, content });
 });
 
+it("keeps each text of a filter, also when a save has no filters", async () => {
+  const store = await newStore();
+  const group = {
+    value: "Blau \u0000 🧦",
+    labels: { ["__proto__"]: "x", fr: "é" },
+    values: ["'", "\ud800"],
+  };
+  const filters = [{ name: "vendor" }, { name: `option."Co\\lor"`, groups: [group] }];
+  await sets.saveDraft(store, { ...named("a"), filters });
+  expect(await sets.saveDraft(store, named("b"))).toEqual({
+    version: 2,
+    published: false,
+    ...named("b"),
+    filters,
+  });
+  expect(await sets.readNewer(store, "draft")).toEqual({
+    version: 2,
+    content: { ...named("b"), filters },
+  });
+  // The filters come from the last version, and not from a published one that is older.
+  await sets.publish(store, 2);
+  await sets.saveDraft(store, { ...named("c"), filters: [] });
+  expect(await sets.saveDraft(store, named("d"))).toMatchObject({ filters: [] });
+  const other = await newStore();
+  expect(await sets.saveDraft(other, named("a"))).not.toHaveProperty("filters");
+});
+
+it("keeps the filters of a save that comes at the same time", async () => {
+  const store = await newStore();
+  const filters = [{ name: "vendor" }];
+  const saves = Array.from({ length: 10 }, (_, i) =>
+    sets.saveDraft(store, i === 3 ? { ...named("a"), filters } : named(`${i}`)),
+  );
+  await Promise.all(saves);
+  expect(await sets.readDraft(store)).toMatchObject({ version: 10, filters });
+});
+
 it("sends the content only when it is new", async () => {
   const store = await newStore();
   const empty = { version: 0, content: { rules: [] } };
