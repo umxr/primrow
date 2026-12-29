@@ -13,11 +13,12 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 
 ## What it costs
 
-| Part                                                            | Dollars each month |
-| --------------------------------------------------------------- | ------------------ |
-| Server with 4 GB of memory, 80 GB of disk and 4 TB of traffic   | 24                 |
-| [Check of the address](https://aws.amazon.com/route53/pricing/) | 1 to 2.75          |
-| Copies in S3                                                    | Less than 1        |
+| Part                                                            | Dollars each month            |
+| --------------------------------------------------------------- | ----------------------------- |
+| Server with 4 GB of memory, 80 GB of disk and 4 TB of traffic   | 24                            |
+| [Check of the address](https://aws.amazon.com/route53/pricing/) | 1 to 2.75                     |
+| Copies in S3                                                    | Less than 1                   |
+| [Emails to sign in](https://aws.amazon.com/ses/pricing/)        | 0.10 to 0.16 for 1,000 emails |
 
 You get an email when the full AWS account costs more than 50 dollars in a month. The alert of the demo counts all Lightsail servers, so set `alert_dollars = 45` in `demo/terragrunt.hcl` too.
 
@@ -33,9 +34,10 @@ You get an email when the full AWS account costs more than 50 dollars in a month
    export PRIMROW_STORE_DOMAIN=search.example.com
    export PRIMROW_ALERT_EMAIL=you@example.com
    export PRIMROW_DNS_ZONE=example.com
+   export PRIMROW_MAIL_DOMAIN=
    ```
 
-   `PRIMROW_DNS_ZONE` is the Route 53 zone of your domain in this account. If you have none, write `export PRIMROW_DNS_ZONE=`, and make the record that the output `dns_record` shows.
+   `PRIMROW_DNS_ZONE` is the Route 53 zone of your domain in this account. If you have none, write `export PRIMROW_DNS_ZONE=`, and make the record that the output `dns_record` shows. `PRIMROW_MAIL_DOMAIN` is only for [the emails to sign in](#send-the-emails-to-sign-in).
 
 3. Read the plan, then make the server.
 
@@ -81,7 +83,43 @@ Do this on the server, and not with Terraform:
 sudo /opt/primrow/scripts/server.sh update
 ```
 
-[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes the DNS record that it made, and the search stops.
+[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes the DNS record that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service.
+
+## Send the emails to sign in
+
+People who work outside of the Shopify admin [sign in with a link in an email](../../docs/people.md#sign-in-without-shopify). Amazon SES sends these emails. Leave this part out if all people use the Shopify admin.
+
+1. Do the release steps 1 and 2 again, with the domain of the sender, such as `export PRIMROW_MAIL_DOMAIN=example.com`. Then run `terragrunt plan` and `terragrunt apply`. This makes the keys, a user that can only send emails from this domain, and the DNS records. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself.
+
+   One record, `_dmarc`, tells other companies to put false emails from this domain into the spam folder. Do you also send emails from this domain with a different company? Make sure first that they have a DKIM signature.
+
+2. Wait some minutes, and look if AWS found the records:
+
+   ```sh
+   aws sesv2 get-email-identity --region eu-west-2 --email-identity example.com \
+     --query '[VerifiedForSendingStatus, DkimAttributes.SigningHostedZone, MailFromAttributes.MailFromDomainStatus]'
+   ```
+
+   The correct answer is `true`, `dkim.amazonses.com` and `SUCCESS`. If the second value is different, write it as `dkim_zone` into the `inputs` of `terragrunt.hcl`, and run `terragrunt apply` again.
+
+3. At first, SES sends only to addresses that you verified. In the SES console, select the region London, and click **Request production access**. Select **Transactional**. AWS gives its first answer in 96 hours. Do the last step only after AWS agrees, because an earlier test can fail although all settings are correct.
+
+4. Get the address of the mail service. It has a password, so do not show it to a different person.
+
+   ```sh
+   terragrunt output -raw smtp_url
+   ```
+
+5. On the server, write it into `/opt/primrow/.env` together with the sender, and start Primrow again, as in the release step 6. The sender must be of the same domain:
+
+   ```sh
+   SMTP_URL=smtps://...
+   EMAIL_FROM=Primrow <primrow@example.com>
+   ```
+
+6. Open the address of your server, and send a link to your own address. Look for the email in Gmail and in Outlook, and make sure that it is not in the spam folder.
+
+We did not try this with a real account yet.
 
 ## When you get an alert
 
@@ -142,4 +180,5 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
 - The key of the server is in the state of Terraform and in the start script of the server. It can only add copies and send one number.
+- The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
 - One server is one point of failure. Themes show the products of Shopify when it stops.

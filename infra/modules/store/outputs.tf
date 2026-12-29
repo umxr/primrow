@@ -7,3 +7,17 @@ output "copies" {
   description = "The bucket with the copies of the database."
   value       = aws_s3_bucket.copies.bucket
 }
+
+output "mail_records" {
+  description = "The DNS records of the emails. Terraform makes them when dns_zone has a value."
+  value       = { for record in local.mail_records : "${record.name} ${record.type}" => record.value }
+}
+
+output "smtp_url" {
+  description = "Write this into SMTP_URL in /opt/primrow/.env on the server. It has a password."
+  sensitive   = true
+  value = var.mail_domain == "" ? "" : join("", [
+    "smtps://${aws_iam_access_key.mail[0].id}:${urlencode(aws_iam_access_key.mail[0].ses_smtp_password_v4)}",
+    "@email-smtp.${aws_sesv2_email_identity.mail[0].region}.amazonaws.com:465",
+  ])
+}
