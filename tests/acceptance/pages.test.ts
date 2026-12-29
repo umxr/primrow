@@ -1101,6 +1101,10 @@ describe("the people", () => {
     await button("Invite").click();
     await told("status", `${address("new")} can now sign in`);
     expect(await message()).not.toContain("Eda");
+    await section("People").getByLabel("Email").fill(address("new"));
+    await button("Invite").click();
+    await told("alert", "already in the list");
+    expect(await message(), "an old success next to a refusal").toBe("");
   });
 
   it("stay after the person who invited them gets less access, and the page names them", async () => {
