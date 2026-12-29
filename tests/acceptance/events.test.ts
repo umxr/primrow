@@ -35,7 +35,11 @@ beforeAll(async () => {
   server = await createPrimrowServer(database.url, shopify.url, engine.url, settings);
   await server.start();
   shop = await installShop(server, shopify, "events.myshopify.com", STORE);
-  await waitUntil(async () => (await shop.search("search", { q: "snow" })).status === 200);
+  // A store without products also gives 200. An event needs the markets, which come before the products.
+  await waitUntil(async () => {
+    const answer = await shop.search("search", { q: "snow" });
+    return answer.ok && ((await answer.json()) as { total: number }).total === 1;
+  });
 }, 120_000);
 afterAll(async () => {
   await Promise.all([server?.crash(), shopify?.close()]);
