@@ -35,7 +35,7 @@ export interface ReportOptions {
 
 export interface Reports {
   read(storeId: StoreId, options: ReportOptions): Promise<SearchReport>;
-  /** Counts the new events, forgets old rare texts, and deletes the totals that are too old. */
+  /** Counts the new events, forgets old texts with few uses, and deletes the totals that are too old. */
   refresh(): Promise<void>;
 }
 
@@ -45,6 +45,13 @@ export const RARE_USES = 5;
 
 /** The day in UTC, also when the database has a different time zone. */
 const TODAY = "(now() at time zone 'UTC')::date";
+/**
+ * For one store and one month, so that false searches cannot fill the disk. In 25 months, the lines
+ * need 0.7 GB for usual texts and 7 GB for the longest ones. A report has 1000 texts at most, and they
+ * all fit with one line for each day in 3 markets.
+ */
+export const MAX_OLD_LINES = 100_000;
+
 /** A count of all stores needs some seconds. A longer one must not use the database without an end. */
 const MAX_COUNT_TIME = "5min";
 
@@ -108,19 +115,43 @@ const COUNT = `
   on conflict (store_id, day, market_id, text, currency) do update set amount = excluded.amount
   where old.amount <> excluded.amount`;
 
+/** The new days also tell if a text is rare. */
+const RARE = `
+  select store_id, text, '-infinity'::date as first, ${TODAY} - ${EVENT_DAYS + 1} as last
+  from search_total where text <> ''
+  group by 1, 2
+  having sum(searches + suggestions) < ${RARE_USES} and min(day) < ${TODAY} - ${EVENT_DAYS}`;
+
 /**
- * Moves the numbers of the rare texts to the line without a text. This occurs when the events of a day
- * are away, because the days before have no new count. The new days also tell if a text is rare.
+ * The least used texts of each month, from the line above the limit. Only complete months, so that a
+ * text has all its numbers of a month or none of them.
  */
-const FORGET_RARE = `
-  with rare as (
-    select store_id, text from search_total where text <> ''
-    group by 1, 2
-    having sum(searches + suggestions) < ${RARE_USES} and min(day) < ${TODAY} - ${EVENT_DAYS}
-  ), gone as (
-    delete from search_total using rare
-    where (search_total.store_id, search_total.text) = (rare.store_id, rare.text)
-      and day < ${TODAY} - ${EVENT_DAYS}
+const LITTLE_USED = `
+  select store_id, text, month as first, next_month - 1 as last
+  from (
+    select store_id, text, month, (month + interval '1 month')::date as next_month,
+           sum(count(*)) over (partition by store_id, month order by sum(uses) desc, text collate "C") as lines
+    from (
+      select store_id, text, date_trunc('month', day::timestamp)::date as month,
+             searches + suggestions as uses
+      from search_total where text <> ''
+      union all
+      select store_id, text, date_trunc('month', day::timestamp)::date, 0
+      from search_revenue where text <> ''
+    ) line
+    group by 1, 2, 3
+  ) used
+  where lines > ${MAX_OLD_LINES} and next_month <= ${TODAY} - ${EVENT_DAYS}`;
+
+/**
+ * Moves the numbers of these texts to the line without a text. This occurs when the events of a day
+ * are away, because the days before have no new count.
+ */
+const forget = (texts: string) => `
+  with selected as (${texts}), gone as (
+    delete from search_total using selected
+    where (search_total.store_id, search_total.text) = (selected.store_id, selected.text)
+      and day between first and last
     returning search_total.*
   ), kept as (
     insert into search_total as old
@@ -230,7 +261,10 @@ export const createReports = (pool: Pool): Reports => ({
         `delete from search_total where day < ${TODAY} - interval '${TOTAL_MONTHS} months'`,
       );
       // This reads all totals, and a text gets old only at midnight.
-      if (rows[0]?.isNewDay) await lock.client.query(FORGET_RARE);
+      if (rows[0]?.isNewDay) {
+        await lock.client.query(forget(RARE));
+        await lock.client.query(forget(LITTLE_USED));
+      }
       await lock.client.query("commit");
     } finally {
       await lock.release();
