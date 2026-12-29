@@ -496,9 +496,12 @@ it("gives the same numbers after the change of the day as one count of all event
 });
 
 /** A visit with one search, a click, and one order of 1.00 in each of these currencies. */
-async function buy(text: string, currencies: string[], { market = "uk", daysBack = 0 } = {}) {
+async function buy(
+  text: string,
+  currencies: string[],
+  { market = "uk", daysBack = 0, products = [{ product: "1", quantity: 1, amount: "1.00" }] } = {},
+) {
   const search = searchFor(text);
-  const products = [{ product: "1", quantity: 1, amount: "1.00" }];
   const events = [
     search,
     { id: randomUUID(), type: "click", search: search.id, product: "1", position: 1 } as const,
@@ -553,6 +556,28 @@ it("keeps the revenue of a text in ten currencies for each day and market", asyn
     [store],
   );
   expect(rows.map(({ line }) => line)).toEqual(["0 fr 0 0 0", "0 uk 1 1 1", "1 uk 0 0 0"]);
+});
+
+it("keeps the currencies with the most orders, and not with the most products or money", async () => {
+  await buy("world", [...EARLY, ...EARLY]);
+  // One order with three products of 100.00.
+  const products = Array.from({ length: 3 }, () => ({
+    ...{ product: "1", quantity: 1, amount: "100.00" },
+  }));
+  await buy("world", ["AAA"], { products });
+  await createReports(pool).refresh();
+  const twice = EARLY.map((currency) => `${currency} 2`);
+  expect(await revenueOf()).toEqual({ "0 uk world": twice, "0 uk": ["XXX 300"] });
+});
+
+it("does not look at the currencies of a different store", async () => {
+  const today = "(now() at time zone 'UTC')::date";
+  const other = await newStore();
+  await add(today, ["world"], { storeId: other });
+  await addRevenue(today, "world", LATE, other);
+  await buy("world", [...EARLY, ...LATE]);
+  await createReports(pool).refresh();
+  expect(await revenueOf()).toEqual({ "0 uk world": once(EARLY), "0 uk": once(LATE) });
 });
 
 it("keeps a currency of a text that has a line, also when others have more orders later", async () => {

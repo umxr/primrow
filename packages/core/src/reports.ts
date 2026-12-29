@@ -133,6 +133,7 @@ const MAX_CURRENCIES = 10;
  *
  * The revenue in the currencies above the maximum goes to the line without a text. A currency that
  * already has a line keeps it. Else an earlier line would stay, and its revenue would count two times.
+ * "placed" selects the store and the days before the join. Else PostgreSQL reads the lines of all stores.
  *
  * PostgreSQL expects one event for a store that it does not know yet. It can then compare each search
  * with each action, so `countStore` does not permit such a plan.
@@ -145,7 +146,7 @@ const COUNT = `
     from event
     where store_id = $2 and type <> 'search' and at >= $1::timestamp at time zone 'UTC'
   ), led as materialized (
-    select type, currency, amount, first_value(search_id) over (
+    select id, type, currency, amount, first_value(search_id) over (
              partition by store_id, session, product_id, clicks order by at, type <> 'click', id, line
            ) as search_id
     from action where clicks > 0
@@ -161,7 +162,8 @@ const COUNT = `
     from event left join outcome on id = outcome.search_id
     where store_id = $2 and type = 'search' and at >= $1::timestamp at time zone 'UTC'
   ), revenue as materialized (
-    select store_id, day, market_id, text, led.currency, sum(led.amount) as amount, count(*) as orders
+    select store_id, day, market_id, text, led.currency, sum(led.amount) as amount,
+           count(distinct led.id) as orders
     from led join result on led.search_id = result.id
     where led.type = 'order'
     group by 1, 2, 3, 4, 5
@@ -170,7 +172,9 @@ const COUNT = `
            case when old.amount is null and row_number() over (
              partition by day, market_id, text order by old.amount is null, orders desc, currency
            ) > ${MAX_CURRENCIES} then '' else text end as text
-    from revenue left join search_revenue as old using (store_id, day, market_id, text, currency)
+    from revenue left join (
+      select * from search_revenue where store_id = $2 and day >= $1::date
+    ) as old using (store_id, day, market_id, text, currency)
   ), once as (
     select store_id, day, market_id, text, count(total) > 0 as searched,
            bool_or(total = 0) as without_results, bool_or(partial and total > 0) as partial,
