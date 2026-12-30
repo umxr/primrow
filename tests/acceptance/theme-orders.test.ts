@@ -149,16 +149,19 @@ it("leaves no pixel in the shop when a comparison runs while the merchant ends t
     };
   });
   // Shopify deleted the pixel, and the app still has the permission to make a new one.
-  const end = track(one, "DELETE");
+  const stop = track(one, "DELETE");
   await isHeld;
   expect(one.source.pixel).toBeUndefined();
+  // A different person starts the count again, but the permission of the merchant ends now.
+  const start = track(one, "PUT");
   // The server waits 5 seconds for an answer of Shopify, so the hold must be shorter.
   for (let tries = 0; tries < 10 && !one.source.pixel; tries++) {
     await shopifyDriver.requestComparison(database.url, one.domain, "recent");
     await sleep(300);
   }
   release();
-  expect(await end).toEqual([204, ""]);
+  expect(await stop).toEqual([204, ""]);
+  expect((await start)[0]).toBe(409);
   expect([one.source.pixel, one.source.canReadEvents]).toEqual([undefined, false]);
   const { metafieldReads } = one.source;
   await compareUntil(one, () =>
@@ -166,6 +169,30 @@ it("leaves no pixel in the shop when a comparison runs while the merchant ends t
   );
   expect(one.source.pixel).toBeUndefined();
   expect(shopify.mistakes).toEqual([]);
+}, 60_000);
+
+it("refuses a click when too many of the same store wait", async () => {
+  const one = await newShop();
+  await isConnected(one);
+  one.source.canReadEvents = true;
+  expect(await track(one, "PUT")).toEqual([200, "on"]);
+  one.source.latency = 1000;
+  // The helper of the shop sends a refused request again, so this test does not use it.
+  const click = async () => {
+    const headers = { authorization: `Bearer ${one.secretKey}` };
+    const answer = await fetch(`${server.url}/v1/order-tracking`, { method: "PUT", headers });
+    return [answer.status, answer.headers.get("retry-after")];
+  };
+  const answers = await Promise.all(Array.from({ length: 6 }, click));
+  one.source.latency = 0;
+  expect(answers).toContainEqual([200, null]);
+  expect(answers).toContainEqual([429, "1"]);
+  for (const answer of answers)
+    expect([
+      [200, null],
+      [429, "1"],
+    ]).toContainEqual(answer);
+  expect(await click()).toEqual([200, null]);
 }, 60_000);
 
 it("keeps the pixel correct", async () => {
