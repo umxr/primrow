@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DELETED_COLLECTION, type NamedCollection, readTitles } from "./collections.tsx";
 import { type CallServer, ServerError } from "./server.ts";
-import { useLost } from "./unsaved.ts";
+import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
 /** Asks the merchant for permissions of Shopify. Gives false after a refusal. */
 export type AskPermission = (scopes: string[]) => Promise<boolean>;
@@ -98,11 +98,17 @@ export function useOrder(
   const isNeeded = namesAll || collectionId !== undefined || isPublished;
   useEffect(() => {
     if (!isNeeded) return;
-    void read();
+    let isOpen = true;
+    // The person can turn an order on and open this view before the server has the order.
+    void allSaved().then(() => {
+      if (isOpen) void read();
+    });
     return () => {
+      isOpen = false;
       newest.current++;
     };
-  }, [read, isNeeded, collectionId]);
+    // `isPublished`: a different person can start an order before this person publishes.
+  }, [read, isNeeded, collectionId, isPublished]);
   const all = orders !== "none" ? (orders?.collections ?? []) : [];
   const order = all.find(({ id }) => id === collectionId);
   const watched = namesAll ? all : all.filter(({ id }) => id === collectionId);
@@ -152,8 +158,7 @@ export function SortedCollections(props: SortedCollectionsProps) {
   /** `ids` tells the collections that the page asked for, because a new one can come later. */
   const [titles, setTitles] = useState<{ ids: string; found?: Map<string, string> }>();
   const [isOpen, setIsOpen] = useState(false);
-  // After an error, the last answer can be old.
-  const collections = typeof orders === "object" && !error ? orders.collections : [];
+  const collections = typeof orders === "object" ? orders.collections : [];
   const ids = JSON.stringify(collections.map(({ id }) => id));
   // The number must not wait for the names, so they are a different request.
   useEffect(() => {
@@ -187,7 +192,13 @@ export function SortedCollections(props: SortedCollectionsProps) {
       <summary id="sorted-collections">
         Collections that Primrow sorts in your theme: {error ? "not known" : collections.length}
       </summary>
-      {error && <p className="detail">The server does not tell them now. The page asks again.</p>}
+      {error && (
+        <p className="detail">
+          {collections.length > 0
+            ? "This list can be old, because the server does not answer now. The page asks again."
+            : "The server does not tell them now. The page asks again."}
+        </p>
+      )}
       {!error && collections.length === 0 && (
         <p className="detail">Each collection has the order that you selected in Shopify.</p>
       )}
@@ -197,8 +208,10 @@ export function SortedCollections(props: SortedCollectionsProps) {
           and click “Give the old order back”. Primrow cannot do it after that.
         </p>
       )}
-      {collections.length > 0 && titles && !found && (
-        <p className="detail">The names are not available now. Load this page again.</p>
+      {collections.length > 0 && !found && (
+        <p className="detail">
+          {titles ? "The names are not available now. Load this page again." : "Reading the names…"}
+        </p>
       )}
       {found && named.length > 0 && (
         <ul className="results" aria-label="Collections that Primrow sorts">
@@ -267,6 +280,7 @@ export function ThemeOrder(props: ThemeOrderProps) {
   }
   /** The answer can get lost after the server did the work. A 404 tells that the order is gone. */
   async function send(method: "PUT" | "DELETE") {
+    const isDone = askBeforeClose();
     try {
       await callServer(method, `/v1/collection-orders/${encodeURIComponent(collectionId)}`);
     } catch (error) {
@@ -275,6 +289,8 @@ export function ThemeOrder(props: ThemeOrderProps) {
       const found = now?.collections.find(({ id }) => id === collectionId);
       const isWanted = found !== undefined && isOn(found);
       if (!now || isWanted !== (method === "PUT")) throw error;
+    } finally {
+      isDone();
     }
   }
   /** Gives false when the merchant refused. */
