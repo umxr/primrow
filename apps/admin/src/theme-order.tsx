@@ -44,12 +44,12 @@ const READ_AGAIN_AFTER_FAILURE_MS = 10_000;
 /** A permission can go away, and a different person can turn the order off. */
 const READ_AGAIN_WHEN_WRITTEN_MS = 30_000;
 
-/** A read without an answer must not stop the later ones. */
-const LONGEST_READ_MS = 15_000;
+/** A request without an answer must not stop the later ones. */
+const LONGEST_WAIT_MS = 15_000;
 const noAnswer = () =>
   new Promise<never>((_, reject) => {
     const error = new Error("The server does not answer. Try again later.");
-    setTimeout(() => reject(error), LONGEST_READ_MS);
+    setTimeout(() => reject(error), LONGEST_WAIT_MS);
   });
 
 const readOrders = (callServer: CallServer) =>
@@ -282,7 +282,8 @@ export function ThemeOrder(props: ThemeOrderProps) {
   async function send(method: "PUT" | "DELETE") {
     const isDone = askBeforeClose();
     try {
-      await callServer(method, `/v1/collection-orders/${encodeURIComponent(collectionId)}`);
+      const path = `/v1/collection-orders/${encodeURIComponent(collectionId)}`;
+      await Promise.race([callServer(method, path), noAnswer()]);
     } catch (error) {
       if (error instanceof ServerError && error.status !== 404) throw error;
       const now = await read();
