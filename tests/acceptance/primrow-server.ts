@@ -65,6 +65,8 @@ export interface PrimrowServer extends AppRequests {
   listStores(options?: string[], input?: string): Promise<CommandResult>;
   /** Runs the command that stops Primrow for one store, or starts it again. */
   switchStore(...options: string[]): Promise<CommandResult>;
+  /** Runs the command that gives a store the maximums of a plan, or removes them. */
+  changePlan(...options: string[]): Promise<CommandResult>;
   url: string;
 }
 
@@ -285,5 +287,6 @@ export async function createPrimrowServer(
       fetch(`${url}/shopify/import`, { headers: { authorization: `Bearer ${idToken(shop)}` } }),
     listStores: (options = [], input = "") => run("stores.ts", options, input),
     switchStore: (...options) => run("switch-store.ts", options),
+    changePlan: (...options) => run("store-plan.ts", options),
   };
 }
