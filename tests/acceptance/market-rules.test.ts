@@ -173,6 +173,10 @@ it("limits the rules of a list in each market, and not in all markets together",
   ];
   expect(await isAccepted(...four, before, after)).toBe(true);
   expect(await isAccepted(...four, before, after, { ...forAll, startsAt: time })).toBe(false);
+  // After one of the five stops, the market still has four.
+  const later = { ...forAll, startsAt: time };
+  expect(await isAccepted(...four, before, later)).toBe(true);
+  expect(await isAccepted(...four, before, later, later)).toBe(false);
 });
 
 it("refuses markets that cannot be right", async () => {
