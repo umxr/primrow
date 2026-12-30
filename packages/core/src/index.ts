@@ -65,6 +65,7 @@ export {
   ROLES,
   type Role,
 } from "./people.ts";
+export { type Plan, type PlanUse, readPlanUses, setPlan } from "./plans.ts";
 export { findOrdered } from "./positions.ts";
 export {
   createReports,

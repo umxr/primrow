@@ -1,5 +1,6 @@
 import { DatabaseError, type Pool } from "pg";
 import type { StoreId } from "./model.ts";
+import { type Plan, readPlan } from "./plans.ts";
 
 /** What a shopper gets: a page of a search, a page of a collection, or suggestions for a text. */
 export type Use = "searches" | "collections" | "suggestions";
@@ -10,6 +11,8 @@ export interface StoreUsage {
   products: number;
   /** The newest month is first. A month without a use is not in the list. The months are in UTC. */
   months: (Counts & { month: string })[];
+  /** Absent for a store without a maximum. */
+  plan?: Plan;
 }
 
 /** How much each store uses Primrow, for the plans. It counts all shoppers, and keeps only numbers. */
@@ -100,7 +103,7 @@ export function createUsage(pool: Pool): Usage {
       }
     },
     async read(storeId) {
-      const [products, months] = await Promise.all([
+      const [products, months, plan] = await Promise.all([
         pool.query<{ count: number }>(
           "select count(*)::int as count from product where store_id = $1",
           [storeId],
@@ -112,8 +115,13 @@ export function createUsage(pool: Pool): Usage {
            from store_usage where store_id = $1 order by store_usage.month desc limit ${MONTHS}`,
           [storeId],
         ),
+        readPlan(pool, storeId),
       ]);
-      return { products: products.rows[0]?.count ?? 0, months: months.rows };
+      return {
+        products: products.rows[0]?.count ?? 0,
+        months: months.rows,
+        ...(plan && { plan }),
+      };
     },
   };
 }

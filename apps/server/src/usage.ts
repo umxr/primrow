@@ -17,6 +17,17 @@ export const StoreUsage = z
       .openapi({
         description: "The newest one is first. A month without a use is not in the list",
       }),
+    plan: z
+      .object({
+        name: z.string().openapi({ example: "Basic" }),
+        maxProducts: count("The maximum number of products"),
+        maxSearches: count("The maximum number of `searches` in one month"),
+      })
+      .optional()
+      .openapi({
+        description:
+          "What the operator of the server agreed with the merchant. The search does not stop above it. Absent for a store without a maximum",
+      }),
   })
   .openapi("StoreUsage");
 

@@ -1,3 +1,4 @@
+import type { PlanUse } from "@primrow/core";
 import { isPresent, type StoreState } from "./store-states.ts";
 
 const UNITS = [
@@ -12,6 +13,14 @@ function formatAge(seconds: number | null): string {
   if (seconds === null) return "-";
   const [unit, size] = UNITS.find(([, size]) => seconds >= 2 * size) ?? ["s", 1];
   return `${Math.floor(seconds / size)} ${unit}`;
+}
+
+/** The number that is nearer to its maximum. Only a store above its plan has more than 100%. */
+function formatPlan(plan: PlanUse | undefined): string {
+  if (!plan) return "-";
+  const { name, products, maxProducts, searches, maxSearches } = plan;
+  const percent = Math.max((products * 100) / maxProducts, (searches * 100) / maxSearches);
+  return `${name} ${percent > 100 ? Math.ceil(percent) : Math.floor(percent)}%`;
 }
 
 const HEADER = ["STATE", "STORE", "SHOP", "IMPORT", "OLDEST CHANGE", "COMPARED", "INDEX"];
@@ -34,8 +43,14 @@ export function formatStores(stores: readonly StoreState[]): string {
   if (stores.length === 0) return "This server has no store";
   const isBad = ({ problems }: StoreState) => Number(problems.some(isPresent));
   const sorted = stores.toSorted((a, b) => isBad(b) - isBad(a) || (a.id < b.id ? -1 : 1));
-  const rows = [HEADER, ...sorted.map(toCells)];
-  const widths = HEADER.map((_, column) =>
+  // Most servers have no plans.
+  const hasPlans = stores.some(({ plan }) => plan);
+  const header = hasPlans ? [...HEADER, "PLAN"] : HEADER;
+  const rows = [
+    header,
+    ...sorted.map((one) => [...toCells(one), ...(hasPlans ? [formatPlan(one.plan)] : [])]),
+  ];
+  const widths = header.map((_, column) =>
     Math.max(...rows.map((row) => row[column]?.length ?? 0)),
   );
   const table = rows.map((row) =>

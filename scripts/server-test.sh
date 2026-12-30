@@ -171,6 +171,11 @@ if [ "$part" = data ]; then
   expect "an ID that is wrong is an error" no "$(yes_if scripts/server.sh stop-store "$leaver")"
   expect "a server that does not run is a different error" 2 \
     "$(COMPOSE_PROJECT_NAME=none scripts/server.sh stop-store "$store" >/dev/null 2>&1 || echo $?)"
+  scripts/server.sh set-plan "$store" "Small shop" 2000 10000
+  expect "the operator sees the plan of the store" "Small shop" "$(scripts/server.sh stores | grep -o "Small shop" || true)"
+  expect "a store with a plan is good" "good" "$(scripts/server.sh stores | sed -n 2p | cut -d' ' -f1)"
+  scripts/server.sh remove-plan "$store"
+  expect "the operator can remove the plan" "" "$(scripts/server.sh stores | grep -o "PLAN" || true)"
   add_merchants
   expect "an uninstall is no problem" "good: app removed" "$(state_of_leaver)"
   data_before="$(data)"

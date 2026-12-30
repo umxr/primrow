@@ -3641,6 +3641,15 @@ export interface components {
                 /** @description The answers with suggestions while a shopper writes */
                 suggestions: number;
             }[];
+            /** @description What the operator of the server agreed with the merchant. The search does not stop above it. Absent for a store without a maximum */
+            plan?: {
+                /** @description The maximum number of products */
+                maxProducts: number;
+                /** @description The maximum number of `searches` in one month */
+                maxSearches: number;
+                /** @example Basic */
+                name: string;
+            };
             /** @description The products of the store now, also the ones that shoppers cannot see */
             products: number;
         };

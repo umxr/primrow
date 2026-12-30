@@ -7,6 +7,7 @@ import { type ApiKey, ApiKeys } from "./keys.tsx";
 import type { StoreFacts } from "./list.ts";
 import { Merchandising } from "./merchandising.tsx";
 import { type Message, People, type Person, type Role } from "./people.tsx";
+import { PlanNote } from "./plan.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import { useList } from "./server-list.ts";
@@ -110,6 +111,7 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
           Primrow again.
         </p>
       )}
+      <PlanNote callServer={callServer} />
       {top?.({ role, open })}
       <nav aria-label="Primrow" ref={nav}>
         {(Object.keys(VIEWS) as ViewName[]).map((name) => (
