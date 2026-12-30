@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The rules for a commit that need no judgment. `pnpm install` turns this hook on.
+# The rules for a commit that need no judgment. `bun install` turns this hook on.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"

@@ -4,20 +4,25 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
-  "packageManager": "pnpm@11.29.1",
+  "packageManager": "bun@1.4.5",
   "engines": {
     "node": ">=24"
   },
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "examples/*"
+  ],
   "scripts": {
     "dev:services": "docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres opensearch",
-    "dev": "pnpm --parallel --filter './apps/*' dev",
-    "dev:shopify": "pnpm --filter @primrow/admin build && pnpm --filter @primrow/server dev:shopify",
+    "dev": "bun run --filter './apps/*' dev",
+    "dev:shopify": "bun run --filter @primrow/admin build && bun run --filter @primrow/server dev:shopify",
     "lint": "biome ci .",
     "format": "biome check --write .",
-    "typecheck": "pnpm -r typecheck && tsc -p extensions && tsc -p tests",
+    "typecheck": "bun run --filter '*' typecheck && tsc -p extensions && tsc -p tests",
     "test": "./scripts/start-docker.sh && vitest run ${TEST_PART:+--shard=$TEST_PART}",
-    "test:safari": "TEST_BROWSER=webkit pnpm test acceptance/theme acceptance/demo.test acceptance/hydrogen acceptance/site.test",
-    "build": "pnpm -r build",
+    "test:safari": "TEST_BROWSER=webkit bun run test acceptance/theme acceptance/demo.test acceptance/hydrogen acceptance/site.test",
+    "build": "bun run --filter '*' build",
     "check": "./scripts/check.sh",
     "speed": "./scripts/start-docker.sh && node tests/speed/speed.ts",
     "smoke": "./scripts/smoke.sh",
@@ -32,5 +37,10 @@
     "playwright-core": "~1.66.1",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
-  }
+  },
+  "overrides": {
+    "svgo>css-select": "^7.0.0",
+    "svgo>css-what": "^8.1.0"
+  },
+  "trustedDependencies": []
 }

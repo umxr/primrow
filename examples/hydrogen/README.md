@@ -11,7 +11,7 @@ You need a Primrow server with a connected Shopify store. The [documentation of 
 1. In the Primrow app, make a public key and a secret key.
 2. In this folder, copy `.env.example` to `.env` and write your values in it.
 3. Set the country and the language of your shop in [`app/market.ts`](app/market.ts). Shopify must know the language, for example `en`, `fr` or `pt-BR`, but not `en-GB`.
-4. Run `pnpm install` and `pnpm dev`, and open http://localhost:5173.
+4. Run `bun install` and `bun run dev`, and open http://localhost:5173.
 
 | Setting                       | Value                                                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -21,7 +21,7 @@ You need a Primrow server with a connected Shopify store. The [documentation of 
 | `PUBLIC_STORE_DOMAIN`         | The `.myshopify.com` domain of your store                                                             |
 | `PUBLIC_STOREFRONT_API_TOKEN` | The public token of the Storefront API. A store with a password needs it                              |
 
-`pnpm build` and `pnpm start` run the shop as in production. The build contains the values with `VITE_`, and the server reads the others when it starts. `pnpm start` writes the address of each page in its log, with the text of the search. A shopper can write personal data there, so use a server without this log for a real shop.
+`bun run build` and `bun run start` run the shop as in production. The build contains the values with `VITE_`, and the server reads the others when it starts. `bun run start` writes the address of each page in its log, with the text of the search. A shopper can write personal data there, so use a server without this log for a real shop.
 
 To use this folder outside of the repository, get the SDK from npm. In the `package.json` of your copy, remove the line with `workspace:*`. Then run `npm install @primrow/sdk`.
 

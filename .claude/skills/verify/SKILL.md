@@ -14,7 +14,7 @@ description: Run Primrow and use the part that changed, to prove that a change w
 scripts/stack.sh up
 ```
 
-The script starts PostgreSQL, OpenSearch and the server at http://127.0.0.1:13100. It works from a fresh clone and needs only Docker, Node 24 and pnpm. Its services and data are separate from the services of the owner. Run it again after each code change.
+The script starts PostgreSQL, OpenSearch and the server at http://127.0.0.1:13100. It works from a fresh clone and needs only Docker, Node 24 and Bun. Its services and data are separate from the services of the owner. Run it again after each code change.
 
 This step is complete when the script prints `Ready`.
 
@@ -33,7 +33,7 @@ List each behaviour that the diff changes. For each one, do the action that a us
     --screenshot=/tmp/primrow.png http://127.0.0.1:13100/
   ```
 
-- **Docker, configuration or startup:** also run `pnpm smoke`.
+- **Docker, configuration or startup:** also run `bun run smoke`.
 
 Use only invented data. This step is complete when you saw the result of each behaviour on the list.
 

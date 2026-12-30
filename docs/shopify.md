@@ -139,7 +139,7 @@ We tested this move with a copy of the functions of Shopify, but not with a real
 
 ## Test on a development store
 
-1. Do the steps in [Develop](https://github.com/umxr/primrow/blob/main/CONTRIBUTING.md#develop), but not `pnpm dev`.
+1. Do the steps in [Develop](https://github.com/umxr/primrow/blob/main/CONTRIBUTING.md#develop), but not `bun run dev`.
 2. Set `ENCRYPTION_KEY` in the `.env` file. Shopify CLI gives the client ID, the secret and the public address to the server, so `PUBLIC_URL` in the `.env` file has no effect here.
 3. Run `shopify app dev`. If you cannot use the app in `shopify.app.toml`, do steps 1, 2 and 4 of [Use your own app](#use-your-own-app) first, with the address `https://example.com`. In the new file, set `automatically_update_urls_on_dev = true`, so that Shopify CLI gives your computer to the app. Then add `--config <name>`.
 4. Open the preview link and install the app. The page shows the domain of the connected store and the import of the catalog.

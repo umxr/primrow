@@ -1,0 +1,9 @@
+[install]
+# A bad version of a package is usually found on its first day. In seconds.
+minimumReleaseAge = 86400
+# `overrides` in package.json: Astro contains svgo, which asks for old versions with known faults.
+# Remove them when `bun audit` passes without them.
+
+[test]
+# `bun test` starts the test runner of Bun, and our tests need Vitest.
+preload = ["./scripts/refuse-bun-test.ts"]

@@ -28,8 +28,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "build": "tsc -p tsconfig.build.json",
-    "types": "node scripts/types.ts",
-    "prepack": "pnpm build"
+    "types": "node scripts/types.ts"
   },
   "devDependencies": {
     "openapi-typescript": "^7.13.0",

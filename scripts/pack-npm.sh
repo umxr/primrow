@@ -18,4 +18,12 @@ own="packages/$name/package.json"
 present="$(jq -r '"\(.name) \(.version)"' "$own")"
 [ "$present" = "@primrow/$name $version" ] || refuse "$own has $present"
 
-pnpm --filter "@primrow/$name" pack --pack-destination "$2"
+bun run --filter "@primrow/$name" build
+# In the repository, the package gives its source files, which npm does not get. `publishConfig` has the
+# fields for npm. Other programs read the package at the same time, so only a copy gets them.
+copy="$(mktemp -d)"
+trap 'rm -rf "$copy"' EXIT
+tar -cf - --exclude node_modules -C "packages/$name" . | tar -xf - -C "$copy"
+jq '. + (.publishConfig | del(.access)) | .publishConfig |= {access}' "$own" >"$copy/package.json"
+mkdir -p "$2"
+npm pack "$copy" --ignore-scripts --pack-destination "$2"

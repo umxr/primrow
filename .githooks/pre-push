@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs lint and the type checks before each push. `pnpm install` turns this hook on.
+# Runs lint and the type checks before each push. `bun install` turns this hook on.
 # It runs no tests, because no tool finds all tests that a change can break. GitHub runs them all.
 set -euo pipefail
 
@@ -18,5 +18,5 @@ fi
 # Git sets these variables for hooks. They can confuse other tools.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 echo "pre-push: lint and types. This hook runs no tests..."
-pnpm lint
-pnpm typecheck
+bun run lint
+bun run typecheck

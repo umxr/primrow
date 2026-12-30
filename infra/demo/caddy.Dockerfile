@@ -1,15 +1,15 @@
 # Caddy with the home page and the documentation. Build it from the root folder:
 # docker build -f infra/demo/caddy.Dockerfile .
 FROM node:24-slim AS build
-RUN npm install --global pnpm@11.29.1
+RUN npm install --global bun@1.4.5
 WORKDIR /app
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY package.json bun.lock tsconfig.base.json ./
 COPY apps/site/package.json apps/site/
-RUN pnpm install --frozen-lockfile --filter @primrow/site
+RUN bun install --frozen-lockfile --filter @primrow/site
 COPY assets assets
 COPY docs docs
 COPY apps/site apps/site
-RUN pnpm --filter @primrow/site build
+RUN bun run --filter @primrow/site build
 
 FROM caddy:2
 COPY --from=build /app/apps/site/dist /srv/site

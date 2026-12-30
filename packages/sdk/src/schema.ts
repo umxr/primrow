@@ -1,4 +1,4 @@
-// The command "pnpm --filter @primrow/sdk types" made this file from /openapi.json.
+// The command "bun run --filter @primrow/sdk types" made this file from /openapi.json.
 
 export interface paths {
     "/healthz": {

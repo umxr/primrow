@@ -29,11 +29,10 @@ jobs:
       TEST_PART: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       - run: ./scripts/check.sh
       - name: Show the requests and pages of the browser tests that failed
         if: failure()
@@ -46,22 +45,21 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps webkit
-      - run: pnpm test:safari
+      - run: bun install --frozen-lockfile
+      - run: bun run playwright-core install --with-deps webkit
+      - run: bun run test:safari
 
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - run: pnpm audit --audit-level high
+      - uses: oven-sh/setup-bun@v2
+      - run: bun audit --audit-level high
 
   smoke:
     # As the servers of infra/.
@@ -95,10 +93,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm speed
+      - run: bun install --frozen-lockfile
+      - run: bun run speed
