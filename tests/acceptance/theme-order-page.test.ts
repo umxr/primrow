@@ -232,6 +232,23 @@ it("tells the correct number also when the person continues before the work is d
   await isSorted(0);
 }, 120_000);
 
+it("tells the correct number also when the person opens a different view and comes back", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await route.continue();
+  });
+  await shop.open();
+  await isSorted(0);
+  await show("off");
+  await button(TURN_ON).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("heading", { name: "History", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Merchandising", exact: true }).click();
+  await isSorted(1);
+}, 60_000);
+
 it("tells the work of a different person when somebody opens the line", async () => {
   const shop = await newShop();
   await shop.permit(true);
@@ -278,13 +295,47 @@ it("tells the number also when the names do not come", async () => {
   await show("off");
   await button(TURN_ON).click();
   await told("status", "Your theme shows the order of the published rules");
-  await page.route(/\/v1\/collections\?id=/, (route) =>
-    route.fulfill({ status: 500, json: { error: "The server has a fault." } }),
-  );
+  let answer = () => {};
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(/\/v1\/collections\?id=/, async (route) => {
+    await isAnswered;
+    await route.fulfill({ status: 500, json: { error: "The server has a fault." } });
+  });
   await isSorted(1);
   await sorted().locator("summary").click();
+  await sorted().getByText("Reading the names…").waitFor();
+  answer();
   await sorted().getByText("The names are not available now").waitFor();
   await isSorted(1);
+}, 60_000);
+
+it("keeps the names and the focus when one read fails", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await page.clock.install();
+  await openInShopify(page, server, shop.domain);
+  await isSorted(1);
+  await sorted().locator("summary").click();
+  const summer = sorted().getByRole("button", { name: /^Summer/ });
+  await summer.focus();
+  let isFailing = true;
+  await page.route("**/v1/collection-orders", (route) =>
+    isFailing
+      ? route.fulfill({ status: 500, json: { error: "The server has a fault." } })
+      : route.continue(),
+  );
+  await page.clock.fastForward(30_000);
+  await isSorted("not known");
+  await sorted().getByText("This list can be old").waitFor();
+  isFailing = false;
+  await page.clock.fastForward(10_000);
+  await isSorted(1);
+  expect(await summer.evaluate((node) => node === document.activeElement)).toBe(true);
 }, 60_000);
 
 it("does not tell 0 when the page cannot know the collections that Primrow sorts", async () => {
@@ -373,6 +424,22 @@ it("tells the time of the theme after a publication from a different view", asyn
   // This view does not know the state yet, and the message does not wait for it.
   await published(IN_THE_LIST);
   answer();
+  await published(IN_THE_THEME);
+}, 60_000);
+
+it("tells the time of the theme after a publication when a different person started the order", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await openInShopify(page, server, shop.domain);
+  await isSorted(0);
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await page.getByRole("combobox", { name: "Rule for Lamp 2" }).selectOption("Pin");
+  await page.getByText("Your store has changes that shoppers do not see").waitFor();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
   await published(IN_THE_THEME);
 }, 60_000);
 
