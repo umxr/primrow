@@ -8,7 +8,7 @@
   "group-pull-request-title-pattern": "chore: release ${branch}",
   "plugins": ["node-workspace"],
   "packages": {
-    ".": { "include-component-in-tag": false, "make-latest": true },
+    ".": { "package-name": "", "include-component-in-tag": false, "make-latest": true },
     "apps/admin": {},
     "apps/demo": {},
     "apps/server": {},

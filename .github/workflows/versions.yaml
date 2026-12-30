@@ -20,3 +20,15 @@ jobs:
     steps:
       # The full ID and not a tag, because this job can write to the repository.
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+      # The tool only warns when it cannot make the tags of a merged release, and then it makes no
+      # more versions. The empty "package-name" in its settings prevents one such case.
+      - name: Fail when a merged release has no tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stopped=$(gh pr list --repo "$GITHUB_REPOSITORY" --state merged --limit 100 --json number,labels \
+            --jq '.[] | select(any(.labels[]; .name == "autorelease: pending")) | .number')
+          if [ -n "$stopped" ]; then
+            echo "::error::No tags for release pull request $stopped. See Versions in CONTRIBUTING.md."
+            exit 1
+          fi

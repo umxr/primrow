@@ -76,7 +76,7 @@ Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the 
 
 Each package has its own version, and Primrow has one version for all of them. `.release-please-manifest.json` contains these versions, and `"."` is the version of Primrow. The tag `v0.2.0` thus tells which version of each package is in Primrow 0.2.0.
 
-The title of your pull request and the folders that it changes set the next versions. A paragraph in the text of its commit that starts with `feat:`, `fix:` or `BREAKING CHANGE:` counts too.
+The title of your pull request and the folders that it changes set the next versions. A line in the text of its commit that starts with a type, such as `feat:` or `fix(core):`, or with `BREAKING CHANGE:` counts too.
 
 | Title                                 | Next version below 1.0.0 | Next version from 1.0.0 |
 | ------------------------------------- | ------------------------ | ----------------------- |
@@ -95,9 +95,11 @@ The title of your pull request and the folders that it changes set the next vers
 
 **To make the versions,** the owner opens this pull request, selects **Approve workflows to run**, and merges it when all checks pass. The merge makes the tags. It does not deploy.
 
-Before this merge, wait until the job **Versions** of the last merge is complete, and look for a new version of Primrow in the text. Without this, a package can get a new version that no version of Primrow contains. Do not change the title.
+Before this merge, wait until the job **Versions** of the last merge is complete, and look at `.release-please-manifest.json` in the changed files. The line `"."` must change, because it is the version of Primrow. If it does not, the new versions of the packages are in no version of Primrow: select its version yourself, as the next paragraph tells. Do not change the title.
 
 **To select the version of Primrow yourself,** merge a pull request that changes only a file outside of the packages, such as `README.md`. The message of its commit on `main` must end with the line `Release-As: 1.0.0`. Do not use an empty commit, because it gives this version to all packages.
+
+When the job **Versions** fails because a merged release has no tags, no new versions come until you correct it. Make each missing tag and its release on the commit of that merge by hand, and change the label of the pull request from `autorelease: pending` to `autorelease: tagged`.
 
 A new package needs a line in `release-please-config.json` and in the manifest. A test fails without them.
 
