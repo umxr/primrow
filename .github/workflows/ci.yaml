@@ -64,7 +64,7 @@ jobs:
           key: webkit-packages-${{ env.WEEK }}
           restore-keys: webkit-packages-
       - run: pnpm exec playwright-core install --with-deps webkit
-      # Removes the packages that Ubuntu replaced. If not, each new cache is larger than the last one.
+      # Removes the packages that Ubuntu no longer supplies. If not, each new cache is larger than the last one.
       - run: sudo apt-get autoclean
       - run: pnpm test:safari
 
