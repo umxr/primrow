@@ -53,16 +53,19 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The mirror of Ubuntu is sometimes too slow for the 140 MB of packages. apt gets only the packages
-      # that are not in this folder.
-      - uses: actions/cache@v6
-        with:
-          path: /tmp/webkit-packages/*.deb
-          key: webkit-packages-${{ hashFiles('package.json') }}
-          restore-keys: webkit-packages-
+      # that are not in this folder. GitHub never changes a saved cache, so each week makes a new one.
       - run: |
           mkdir -p /tmp/webkit-packages/partial
           echo 'Dir::Cache::Archives "/tmp/webkit-packages";' | sudo tee /etc/apt/apt.conf.d/99webkit-packages
+          echo "WEEK=$(date +%G-%V)" >>"$GITHUB_ENV"
+      - uses: actions/cache@v6
+        with:
+          path: /tmp/webkit-packages/*.deb
+          key: webkit-packages-${{ env.WEEK }}
+          restore-keys: webkit-packages-
       - run: pnpm exec playwright-core install --with-deps webkit
+      # Removes the packages that Ubuntu replaced. If not, each new cache is larger than the last one.
+      - run: sudo apt-get autoclean
       - run: pnpm test:safari
 
   security:
