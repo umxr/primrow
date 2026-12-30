@@ -115,6 +115,30 @@ The merge makes the tags. It does not deploy. Do not change the title of this pu
 
 A new package needs a line in `release-please-config.json` and in the manifest. A test fails without them.
 
+## Publish to npm
+
+Each public package has the name `@primrow/<folder>`, such as `@primrow/sdk`. All others have `"private": true`. A tag does not publish a package. The owner does it:
+
+1. In **Actions**, select **Publish to npm**, then **Run workflow**. Write the tag of the package, such as `sdk-v0.1.1`.
+2. When both jobs are green, open **Staged Packages** in your account on [npm](https://www.npmjs.com). Look at the files and the version, then approve it with your second factor. Before that, nobody can install it.
+
+The workflow has no npm token, and it cannot approve a version. A version on npm cannot change. If it has a fault, publish a new version.
+
+**A new package** must exist on npm before GitHub can publish it:
+
+1. In the settings of the repository, make the environment `npm`, and permit only the branch `main`. Do this only one time.
+2. Publish the first version from your computer. Use its tag:
+
+   ```sh
+   git fetch --tags && git checkout sdk-v0.1.0 && pnpm install
+   pnpm --filter @primrow/sdk pack --pack-destination /tmp/primrow-npm
+   npm login && npm publish /tmp/primrow-npm/primrow-sdk-0.1.0.tgz --access public
+   ```
+
+3. On npm, open the settings of the package. In **Trusted publishing**, select GitHub Actions, and write the user `umxr`, the repository `primrow`, the workflow `release-npm.yaml` and the environment `npm`. Permit only `npm stage publish`.
+4. In **Publishing access**, select **Require two-factor authentication and disallow tokens**.
+5. Publish the next version with the workflow in less than 2 days. If you do not, npm removes the setting of step 3, and you must make it again.
+
 ## Structure
 
 | Folder              | Contents                                         |
