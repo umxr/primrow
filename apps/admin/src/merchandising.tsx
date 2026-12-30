@@ -145,9 +145,14 @@ export function Merchandising({ callServer, ...others }: MerchandisingProps) {
   const [store, setStore] = useState<StoreFacts>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    callServer<StoreFacts>("GET", "/v1/store").then(setStore, (error: Error) =>
-      setError(error.message),
+    let isNewest = true;
+    callServer<StoreFacts>("GET", "/v1/store").then(
+      (store) => isNewest && setStore(store),
+      ({ message }: Error) => isNewest && setError(message),
     );
+    return () => {
+      isNewest = false;
+    };
   }, [callServer, imports]);
 
   // The first answer stays after an error of the second one, because a person can work here already.

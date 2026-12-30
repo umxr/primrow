@@ -39,7 +39,8 @@ const ImportCount = z.object({
 const ImportStatus = z
   .object({
     state: z.enum(["running", "done", "failed"]).openapi({
-      description: "`done` when the catalog is complete and shoppers can search in it",
+      description:
+        "`done` when the catalog is complete and the store has a search index. The last products can come into it some seconds later",
     }),
     reason: z
       .enum(IMPORT_FAILURES)
