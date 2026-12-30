@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/umxr/primrow/compare/example-hydrogen-v0.1.0...example-hydrogen-v0.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **examples:** show new products only with their own filters ([#233](https://github.com/umxr/primrow/issues/233)) ([46987eb](https://github.com/umxr/primrow/commit/46987eb76c749bb4f5ab8725fee13776a33223b9))
+
 ## 0.1.0 (2026-12-30)
 
 
