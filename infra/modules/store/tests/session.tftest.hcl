@@ -51,6 +51,16 @@ run "session" {
   }
 
   assert {
+    condition     = [for part in jsondecode(aws_iam_role_policy.session.policy).Statement : part.Resource] == ["*"]
+    error_message = "AWS gives these actions only for all resources. With a different value, the server cannot connect."
+  }
+
+  assert {
+    condition     = aws_iam_role.session.name == "primrow-store-session"
+    error_message = "infra/store/README.md gives this name to the command that makes the activation."
+  }
+
+  assert {
     condition     = aws_iam_role_policy.session.role == aws_iam_role.session.id
     error_message = "The server uses this role, so without its permissions the owner cannot open a terminal."
   }

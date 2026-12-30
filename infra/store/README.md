@@ -262,21 +262,42 @@ The firewall refuses SSH from your computer. **Connect using SSH** in the Lights
 4. On your computer, install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), and open a terminal with the ID of the server:
 
    ```sh
+   export AWS_PROFILE=your-profile
    aws ssm start-session --region eu-west-2 --target mi-0123456789abcdef0
    ```
 
-You are then the user `ssm-user`, and all commands of this guide with `sudo` operate. This command shows the ID again, and if the server is `Online`:
+You are then the user `ssm-user`, and all commands of this guide with `sudo` operate. AWS closes the terminal after 20 minutes in which you type nothing, also while a command runs. So use **Connect using SSH** for a long command.
+
+This command shows the ID again, and if the server is `Online`:
 
 ```sh
 aws ssm describe-instance-information --region eu-west-2 \
-  --query 'InstanceInformationList[].[ComputerName, InstanceId, PingStatus]' --output text
+  --query 'InstanceInformationList[].[Name, InstanceId, PingStatus]' --output text
 ```
 
-**To stop this access,** or after you lost the server, use its ID in this command. A server that you keep also needs `sudo snap remove amazon-ssm-agent`.
+**To stop this access,** for example because you lost your computer, do these steps. After you lost the server, only step 2 is necessary.
 
-```sh
-aws ssm deregister-managed-instance --region eu-west-2 --instance-id mi-0123456789abcdef0
-```
+1. Close the terminals that are open, because the next steps do not close them. The first command shows their IDs. Use the second one for each ID.
+
+   ```sh
+   aws ssm describe-sessions --region eu-west-2 --state Active --query 'Sessions[].[SessionId, Target]' --output text
+   ```
+
+   ```sh
+   aws ssm terminate-session --region eu-west-2 --session-id the-id
+   ```
+
+2. Remove the server from Systems Manager:
+
+   ```sh
+   aws ssm deregister-managed-instance --region eu-west-2 --instance-id mi-0123456789abcdef0
+   ```
+
+3. On the server, in the window of **Connect using SSH**, remove the agent:
+
+   ```sh
+   sudo snap remove amazon-ssm-agent
+   ```
 
 We did not try this with a real account yet.
 
