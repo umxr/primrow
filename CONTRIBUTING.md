@@ -115,6 +115,32 @@ The merge makes the tags. It does not deploy. Do not change the title of this pu
 
 A new package needs a line in `release-please-config.json` and in the manifest. A test fails without them.
 
+## Publish to npm
+
+Each public package has the name `@primrow/<folder>`, such as `@primrow/sdk`. All others have `"private": true`. A tag does not publish a package. The owner does it:
+
+1. In **Actions**, select **Publish to npm**, then **Run workflow**. Write the tag of the package, such as `sdk-v0.1.1`.
+2. When both jobs are green, open **Staged Packages** in your account on [npm](https://www.npmjs.com). Look at the files and the version, then approve it with your second factor. The summary of the run shows the commit. It must be the commit of the merged pull request `chore: release main` that made this version. Before that, nobody can install it.
+
+The workflow has no npm token, and it cannot approve a version. A version on npm cannot change. If it has a fault, publish a new version.
+
+**A new package** must exist on npm before GitHub can publish it:
+
+1. In the settings of the repository, make the environment `npm`, and permit only the branch `main`. Do this only one time.
+2. Publish the first version from your computer. Use a new clone, because an old folder can put changed files into the version:
+
+   ```sh
+   folder="$(mktemp -d)" &&
+   git clone --branch sdk-v0.1.0 https://github.com/umxr/primrow "$folder/primrow" && cd "$folder/primrow" &&
+   pnpm install && pnpm --filter @primrow/sdk pack --pack-destination "$folder" &&
+   npm login && npm publish "$folder/primrow-sdk-0.1.0.tgz" --access public
+   ```
+
+3. On npm, open the settings of the package. In **Publishing access**, select **Require two-factor authentication and disallow tokens**.
+4. Change the pages that tell that the package is not on npm yet, such as `docs/api.md` and `examples/hydrogen/README.md`.
+5. Wait until the next version has its tag. Then open **Trusted publishing** in the settings on npm, and select GitHub Actions. Write the user `umxr`, the repository `primrow`, the workflow `release-npm.yaml` and the environment `npm`. Leave all other actions off, because npm always permits `npm stage publish`.
+6. Publish that version with the workflow, and approve it, in less than 2 days. After 2 days without a publication, the configuration of step 5 expires. Then delete it and make it again.
+
 ## Structure
 
 | Folder              | Contents                                         |
