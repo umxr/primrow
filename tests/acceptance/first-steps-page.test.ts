@@ -457,8 +457,10 @@ it("shows the filters also when the search index gets the last products after th
   await page.route("**/v1/filters/available", async (route) => {
     const time = source.isHeld ? "before" : "after";
     const answer = await route.fetch();
+    // During the import, the store can have no search index, and the answer is then an error.
+    if (time === "before" || answer.ok()) answers[time]++;
+    if (!answer.ok()) return route.fulfill({ response: answer });
     const body = (await answer.json()) as { filters: { name: string }[] };
-    answers[time]++;
     // The first read after the import comes before the products are in the index.
     if (time === "after" && answers.after === 1)
       body.filters = body.filters.filter(({ name }) => !name.startsWith("option."));
