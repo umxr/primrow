@@ -49,11 +49,26 @@ export function textOfFailedSave(error: unknown): string {
     : `${text.replace(/\.$/, "")}. Your last changes can be lost. Look at the page, and make them again if they are not there.`;
 }
 
-/** The browser gives only a technical text when there is no connection. */
-const ask = (path: string, init?: RequestInit) =>
-  fetch(path, init).catch(() => {
-    throw new Error("The server does not answer. Try again later.");
-  });
+/** A slow database, or a proxy that does not reach the server, for example during a restart. */
+const isUnavailable = (status: number) => [502, 503, 504].includes(status);
+const READ_AGAIN_MS = 1000;
+
+/**
+ * Reads one more time after a failure, because most of them are short and the page would stay without
+ * this part. It sends a change only one time, because the server can have it already.
+ */
+async function ask(path: string, init?: RequestInit): Promise<Response> {
+  const isRead = (init?.method ?? "GET") === "GET";
+  const send = () => fetch(path, init).catch(() => undefined);
+  let response = await send();
+  if (isRead && (!response || isUnavailable(response.status))) {
+    await new Promise((resolve) => setTimeout(resolve, READ_AGAIN_MS));
+    response = await send();
+  }
+  // The browser gives only a technical text when there is no connection.
+  if (!response) throw new Error("The server does not answer. Try again later.");
+  return response;
+}
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
