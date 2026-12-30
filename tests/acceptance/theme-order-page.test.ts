@@ -655,6 +655,23 @@ it("shows a lost request as a failure, but not a lost answer", async () => {
   expect(await part().getByRole("alert").count()).toBe(0);
 }, 60_000);
 
+it("goes on when the answer to a change never comes", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.clock.install();
+  await shop.open();
+  await show("off");
+  // The server does the work, but the page does not learn it.
+  await page.route("**/v1/collection-orders/*", (route) => void route.fetch());
+  await button(TURN_ON).click();
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await page.clock.fastForward(15_000);
+  await isSorted(1);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(IN_THE_THEME);
+}, 60_000);
+
 it("does not show an old state that arrives late", async () => {
   const shop = await newShop();
   await shop.permit(true);
