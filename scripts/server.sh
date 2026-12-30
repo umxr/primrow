@@ -249,7 +249,7 @@ watch() {
 
 # The two parameters in AWS are the request of GitHub and the result of this server.
 parameter() { # GetParameter or PutParameter, name, more JSON
-  aws --max-time 60 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
+  aws --max-time 20 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
     --data "{\"Name\":\"/$(setting RELEASES_NAME)/$2\"${3:-}}" "$(setting RELEASES_URL)"
 }
 # All people can read this in the log of GitHub, so it has only the texts of this file.
@@ -261,15 +261,11 @@ tell_github() {
 # Prints why this server must not do the request, or nothing.
 refusal() { # commit, time
   local age clock
-  age=$(($(date +%s) - $2))
   clock="$(date -u +%H%M)"
-  # infra/store/release.sh waits longer than this, so nothing starts after GitHub reported a failure.
-  if [ "$age" -gt 600 ] || [ "$age" -lt -600 ]; then
-    echo "The approval is older than 10 minutes, or the clock of the server is wrong."
-  elif [ -e "$(git rev-parse --git-path primrow-update)" ]; then
+  if [ -e "$state" ]; then
     echo "An earlier update did not end. A person must select the data on the server."
-  # infra/store/protect.sh lets Ubuntu restart at 04:00.
-  elif [ "$clock" -ge 0330 ] && [ "$clock" -lt 0430 ]; then
+  # infra/store/protect.sh lets Ubuntu restart at 04:00, and a slow update needs more than 30 minutes.
+  elif [ "$clock" -ge 0300 ] && [ "$clock" -lt 0430 ]; then
     echo "Ubuntu can restart the server at 04:00 UTC. Start the release again after 04:30 UTC."
   elif ! git fetch --quiet origin; then
     echo "The server cannot get the version from GitHub."
@@ -278,23 +274,37 @@ refusal() { # commit, time
   # An older version writes wrong data into a newer database.
   elif ! git merge-base --is-ancestor HEAD "$1"; then
     echo "The server has a newer version, or one that is not in the branch main."
+  else
+    # The last check, because `git fetch` can be slow. infra/store/release.sh waits 3 minutes longer than
+    # this, so nothing starts after GitHub reported a failure.
+    age=$(($(date +%s) - $2))
+    if [ "$age" -gt 600 ] || [ "$age" -lt -60 ]; then
+      echo "The approval is older than 10 minutes, or the clock of the server is wrong."
+    fi
   fi
 }
 # GitHub has no access to this server. It writes the commit that the owner approved, and the time, into AWS.
 # This does each request one time, because a bad version stays bad until a person looks at it.
 release() {
-  local memory answer commit request reason
+  local memory answer commit reason
   if [ -z "$(setting RELEASES_URL)" ]; then return; fi
   memory="$(git rev-parse --git-path primrow-release)"
-  # The last release still runs.
-  if command -v flock >/dev/null; then
-    exec 8>"$memory.lock"
-    flock --nonblock 8 || return 0
-  fi
-  answer="$memory.answer"
-  parameter GetParameter request || stop "The server cannot ask AWS for a release"
+  answer="$(mktemp)"
+  parameter GetParameter request || {
+    rm "$answer"
+    stop "The server cannot ask AWS for a release"
+  }
   request="$(sed -nE 's/.*"Value": ?"([0-9a-f]{40} [0-9]{10})".*/\1/p' "$answer")"
-  if [ -z "$request" ] || [ "$request" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
+  rm "$answer"
+  answer=""
+  if [ -z "$request" ]; then return; fi
+  # A different command can change all that this examines, so it has the lock from here to the end. If that
+  # command still runs, the next minute tries again.
+  if command -v flock >/dev/null; then
+    lock
+    flock --nonblock 9 || return 0
+  fi
+  if [ "$request" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
   commit="${request% *}"
 
   reason="$(refusal "$commit" "${request#* }")"
@@ -314,17 +324,21 @@ release() {
     *) exit 1 ;;
   esac
 
-  # A separate process, because Bash does not stop at an error inside of `if`.
-  if scripts/server.sh update "$commit"; then
+  # `update` can stop at each line, so only the trap knows the result.
+  # shellcheck disable=SC2154 # The trap itself sets it.
+  trap 'code=$?; explain "$code"; tell_result "$code"' EXIT
+  update "$commit"
+  exit
+}
+# shellcheck disable=SC2329 # The trap uses it.
+tell_result() { # exit code
+  if [ "$1" -eq 0 ]; then
     tell_github "done: The server has the new version."
-    return
-  fi
-  if [ -e "$(git rev-parse --git-path primrow-update)" ]; then
+  elif [ -e "$state" ]; then
     tell_github "failed: The update stopped in the middle. A person must select the data on the server."
   else
     tell_github "failed: The server has the version $(git rev-parse HEAD). The cause is in /var/log/primrow.log on the server."
   fi
-  exit 1
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table
@@ -511,9 +525,9 @@ update() {
 
 # After an update that did not end, only a person knows which data is correct.
 # shellcheck disable=SC2329 # The trap uses it.
-explain() {
-  code=$?
-  if [ "$code" -eq 0 ] || [ ! -e "$state" ]; then return; fi
+explain() { # exit code
+  # In a trap, `return` without a number gives the code from before the trap, and `set -e` then stops the trap.
+  if [ "$1" -eq 0 ] || [ ! -e "$state" ]; then return 0; fi
   cat >&2 <<EOT
 An update from the version $(head -n 1 "$state") did not end. Correct the cause above, and then select:
   scripts/server.sh back   The old version, and its data from before the update
@@ -523,9 +537,10 @@ EOT
 }
 
 # Two commands at the same time would use the same names. macOS has no flock.
+lock() { exec 9>"$(git rev-parse --git-path primrow-lock)"; }
 one_at_a_time() {
   command -v flock >/dev/null || return 0
-  exec 9>"$(git rev-parse --git-path primrow-lock)"
+  lock
   flock --nonblock 9 && return
   echo "A different scripts/server.sh runs now. This one waits." >&2
   flock --timeout 1800 9 || stop "The different one did not end"
@@ -552,6 +567,8 @@ main() {
     *) sed -n '3,16p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
+  copy=""
+  state="$(git rev-parse --git-path primrow-update)"
   # These do not wait for a copy or an update.
   case "$1" in
     stores)
@@ -583,8 +600,6 @@ main() {
       ;;
   esac
   one_at_a_time
-  copy=""
-  state="$(git rev-parse --git-path primrow-update)"
   old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
     copy)
@@ -601,7 +616,7 @@ main() {
       ;;
     back | keep) [ -n "$old" ] || stop "No update is open" ;;
   esac
-  trap explain EXIT
+  trap 'explain "$?"' EXIT
   case "$1" in
     restore) restore "$file" ;;
     update) update "${2:-main}" ;;

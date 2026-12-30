@@ -178,22 +178,24 @@ When one command fails, the next ones do not run. Correct the cause before you c
 - The approval is older than 10 minutes, for example because the server was away.
 - The commit is not in the branch `main`, or the server has a newer version. An older version writes wrong data into a newer database.
 - An earlier update did not end.
-- It is between 03:30 and 04:30 (UTC), because Ubuntu can restart the server at 04:00.
+- It is between 03:00 and 04:30 (UTC), because Ubuntu can restart the server at 04:00.
 
-A refused request changes nothing. Correct the cause, and start the workflow again.
+While a different command of `server.sh` runs, the request waits. A refused request changes nothing. When you cancel the workflow after the approval, the server still does the request. Correct the cause, and start the workflow again.
 
 **When the second job fails,** it shows one of these texts. All people can read this log, so the cause is only on the server, in `/var/log/primrow.log`.
 
-| Text                                 | What to do                                                                                                               |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `The server has the version …`       | Usually, this is the old version with its data. Open `/readyz`, then look for the cause in the log                       |
-| `The update stopped in the middle`   | Select `back` or `keep`, as [the guide](../../docs/self-hosting.md#update) tells                                         |
-| `The server did not get the request` | The server is away, or it has no line `server.sh release` in `/etc/cron.d/primrow`. It does not start this request later |
-| `The update did not end`             | It can still run. `sudo tail -n 20 /var/log/primrow.log` shows it. Do not start a second one before it ends              |
+| Text                                 | What to do                                                                                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `The server has the version …`       | Usually, this is the old version with its data. Open `/readyz`, then look for the cause in the log                                                                                          |
+| `The update stopped in the middle`   | Select `back` or `keep`, as [the guide](../../docs/self-hosting.md#update) tells                                                                                                            |
+| `The server did not get the request` | The server is away, a different command of `server.sh` ran for more than 10 minutes, or `/etc/cron.d/primrow` has no line `server.sh release`. The server does not start this request later |
+| `The update did not end`             | It can still run. `sudo tail -n 20 /var/log/primrow.log` shows it. Do not start a second one before it ends                                                                                 |
 
 An update from GitHub does not change `shopify.app.toml` in your Shopify app, the images of PostgreSQL, or Ubuntu. The monthly steps above stay necessary.
 
 ### Give GitHub the access
+
+You also need the demo in the same AWS account, because one step makes all roles for GitHub. First do [all steps of its guide](../README.md#give-github-the-access). They also make the environment `store` and its role, so only the steps 1 to 3 and 5 here are then left. **Do not make the roles before all three environments exist,** because GitHub makes a missing environment without protection.
 
 Do this one time. Each step needs the one before it. A server that you made with this version already has the lines of step 3.
 
@@ -219,8 +221,8 @@ Do this one time. Each step needs the one before it. A server that you made with
    sudo /opt/primrow/scripts/server.sh release
    ```
 
-4. In the settings of the repository on GitHub, make the environment `store`. Permit only the branch `main`. Add yourself as a required reviewer, and do not let administrators go around this rule. Do this before the next step, because GitHub makes a missing environment without protection.
-5. Make the role for GitHub, as in step 6 of [the guide of the demo](../README.md#give-github-the-access). Read the output `roles`, and write the role of `store` into the secret `AWS_ROLE` of the environment `store`.
+4. Does GitHub release your demo from before this version? Then the environment `store` is missing. Make it in the settings of the repository. Permit only the branch `main`, add yourself as a required reviewer, and do not let administrators go around this rule. Then do step 6 of [the guide of the demo](../README.md#give-github-the-access) again in your newest clone. The plan must only add one role and its policy.
+5. Read the output `roles` of `infra/access`, and write the role of `store` into the secret `AWS_ROLE` of the environment `store`.
 
 We did not try this with the real server yet.
 

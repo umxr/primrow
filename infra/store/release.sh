@@ -17,19 +17,27 @@ request="$1 $begin"
 aws ssm put-parameter --name /primrow-store/request --value "$request" --overwrite >/dev/null
 echo "The server gets the request in approximately one minute."
 
-last=""
+last="" known=""
 while true; do
-  result="$(aws ssm get-parameter --name /primrow-store/result --query Parameter.Value --output text)"
-  # A result of an earlier release has a different time.
-  if [[ "$result" == "$request "* ]]; then result="${result#"$request "}"; else result=""; fi
-  if [ "$result" != "$last" ]; then echo "$result"; fi
-  last="$result"
+  # AWS can be away for a moment, and the server possibly does the request already.
+  if result="$(aws ssm get-parameter --name /primrow-store/result --query Parameter.Value --output text)"; then
+    known=yes
+    # A result of an earlier release has a different time.
+    if [[ "$result" == "$request "* ]]; then result="${result#"$request "}"; else result=""; fi
+    if [ "$result" != "$last" ]; then echo "$result"; fi
+    last="$result"
+  fi
   waited=$(($(date +%s) - begin))
-  case "$result" in
+  case "$last" in
     done*) exit ;;
     failed*) fail "The release failed. Read infra/store/README.md." ;;
-    # After 10 minutes, the server refuses the request.
-    "") [ "$waited" -le 720 ] || fail "The server did not get the request, and it will not start it later. Read infra/store/README.md." ;;
+    # The server refuses a request after 10 minutes, and then needs some time to tell it.
+    "")
+      if [ "$waited" -gt 780 ]; then
+        [ -n "$known" ] || fail "AWS did not give the result. Look at the server. Read infra/store/README.md."
+        fail "The server did not get the request, and it will not start it later. Read infra/store/README.md."
+      fi
+      ;;
     # The access to AWS ends after one hour.
     *) [ "$waited" -le 3300 ] || fail "The update did not end in 55 minutes. Look at the server. Read infra/store/README.md." ;;
   esac
