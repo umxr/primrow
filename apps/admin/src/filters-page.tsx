@@ -372,6 +372,8 @@ export function Filters({ callServer, canEdit, onLost, imports }: FiltersProps) 
     draft?.version,
   );
   const valuesOf = (name: string) => {
+    // After an error, the preview can be from before the last change.
+    if (errorOfPreview) return [];
     const counted = preview?.filters?.find(({ filter }) => filter === `filter.${name}`);
     return counted ? describeValues(counted) : [];
   };

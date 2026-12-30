@@ -88,6 +88,12 @@ export function FindCollection(props: FindCollectionProps) {
           </li>
         ))}
       </ul>
+      {data && data.collections.length > 0 && (
+        <p className="detail">
+          These numbers also have products that shoppers cannot see, such as drafts and hidden
+          products.
+        </p>
+      )}
       {data && (
         <p className="detail" aria-live="polite">
           {data.total > data.collections.length
