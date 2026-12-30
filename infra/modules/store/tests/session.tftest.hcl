@@ -52,7 +52,7 @@ run "session" {
 
   assert {
     condition     = [for part in jsondecode(aws_iam_role_policy.session.policy).Statement : part.Resource] == ["*"]
-    error_message = "AWS gives these actions only for all resources. With a different value, the server cannot connect."
+    error_message = "The server gets its ID only after AWS has this role. With a different value, the server cannot connect."
   }
 
   assert {

@@ -275,11 +275,14 @@ aws ssm describe-instance-information --region eu-west-2 \
   --query 'InstanceInformationList[].[Name, InstanceId, PingStatus]' --output text
 ```
 
-**To stop this access,** for example because you lost your computer, do these steps. After you lost the server, only step 2 is necessary.
+**Did you lose your computer?** First stop its AWS key or its sign-in, because a person who has it can open a new terminal at any time. Then do the next steps on a different computer.
 
-1. Close the terminals that are open, because the next steps do not close them. The first command shows their IDs. Use the second one for each ID.
+**To stop this access,** do these steps. After you lost the server, only step 2 is necessary.
+
+1. Close the terminals that are open, because the next steps do not close them. The first command shows the ID of each terminal and the ID of its server. Use the second one for each terminal of this server.
 
    ```sh
+   export AWS_PROFILE=your-profile
    aws ssm describe-sessions --region eu-west-2 --state Active --query 'Sessions[].[SessionId, Target]' --output text
    ```
 
