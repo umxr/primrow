@@ -83,6 +83,8 @@ jobs:
       - run: terraform -chdir=infra/modules/server test
       - run: terraform -chdir=infra/modules/store init -lockfile=readonly
       - run: terraform -chdir=infra/modules/store test
+      - run: terraform -chdir=infra/modules/access init -lockfile=readonly
+      - run: terraform -chdir=infra/modules/access test
 
   # Not in scripts/ci.sh: it needs some minutes, and other work on the computer changes its result.
   speed:

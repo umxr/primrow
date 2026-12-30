@@ -1,0 +1,108 @@
+name: Release the demo
+
+# Only a person starts it. The second job waits for the approval of the owner. See infra/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A version of Primrow, such as v0.2.0
+        required: true
+
+permissions: {}
+
+# A release that stops in the middle leaves the demo without a server, so a new one waits.
+concurrency:
+  group: release-demo
+  cancel-in-progress: false
+
+env:
+  PRIMROW_DOMAIN: ${{ vars.PRIMROW_DOMAIN }}
+  PRIMROW_DNS_ZONE: ${{ vars.PRIMROW_DNS_ZONE }}
+  # Secrets, so that GitHub hides them in the public log.
+  PRIMROW_AWS_ACCOUNT: ${{ secrets.PRIMROW_AWS_ACCOUNT }}
+  PRIMROW_ALERT_EMAIL: ${{ secrets.PRIMROW_ALERT_EMAIL }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: demo-plan
+    permissions: &permissions
+      contents: read
+      id-token: write
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - name: Examine the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      # The full IDs and not tags, because these actions run with access to AWS.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          persist-credentials: false
+      - &terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.5
+          terraform_wrapper: false
+      - &terragrunt
+        name: Install Terragrunt
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/terragrunt" https://github.com/gruntwork-io/terragrunt/releases/download/v1.1.0/terragrunt_linux_amd64
+          echo "acdf04d4a9d480228b19bcd995df549e6e2ce2d2125fe17d514371598a59f6c1  $RUNNER_TEMP/terragrunt" | sha256sum --check
+          sudo install "$RUNNER_TEMP/terragrunt" /usr/local/bin/terragrunt
+      # The role comes from the environment of the job. Only the role of `demo` can write.
+      - &access
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: eu-west-2
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          mask-aws-account-id: true
+      - name: Show what changes
+        id: plan
+        run: |
+          changes=$(./infra/demo/release.sh plan)
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "changes<<END_OF_CHANGES"
+            echo "$changes"
+            echo "END_OF_CHANGES"
+          } >>"$GITHUB_OUTPUT"
+          {
+            echo "## Release of $GITHUB_REPOSITORY $(git describe --tags --exact-match)"
+            if [ -z "$changes" ]; then echo "The demo already has this version."; else
+              echo "The demo is away for some minutes. Its data is new after the release."
+              echo '```'
+              echo "$changes"
+              echo '```'
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.changes != ''
+    runs-on: ubuntu-24.04
+    # `release.sh check` waits for 40 minutes at most.
+    timeout-minutes: 60
+    environment:
+      name: demo
+      url: https://${{ vars.PRIMROW_DOMAIN }}/demo
+    permissions: *permissions
+    steps:
+      # The commit that the owner approved. A person can move a tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - *terraform
+      - *terragrunt
+      - *access
+      - name: Replace the server
+        env:
+          APPROVED: ${{ needs.plan.outputs.changes }}
+        run: ./infra/demo/release.sh apply
+      - name: Wait until the demo operates
+        run: ./infra/demo/release.sh check

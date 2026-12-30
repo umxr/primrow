@@ -12,6 +12,8 @@ resource "aws_lightsail_instance" "server" {
   bundle_id         = var.size
   # Docker hides the address of an IPv6 client. All visitors would then share one limit.
   ip_address_type = "ipv4"
+  # The access of GitHub to this server looks at this tag. See infra/modules/access.
+  tags = { server = var.name }
   user_data = templatefile("${path.module}/start.sh.tftpl", {
     commit = var.commit
     start  = "PRIMROW_DOMAIN=${var.domain} ./infra/demo/start.sh"
