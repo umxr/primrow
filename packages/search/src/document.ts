@@ -4,10 +4,10 @@ import type { PriceRange } from "./engine.ts";
 import { toSearchable, typeKeysOf } from "./words.ts";
 
 /**
- * Increase it with each change of the document or of its mapping. The servers then make a new index
- * for each store.
+ * Increase it with each change of the document, of its mapping or of the word rules. The servers then
+ * make a new index for each store. Without a new version, an index keeps the old rules.
  */
-export const DOCUMENT_VERSION = 9;
+export const DOCUMENT_VERSION = 10;
 
 /** Each word has the same importance in one field. Fewer fields make each search faster. */
 export const TEXT_FIELDS = [

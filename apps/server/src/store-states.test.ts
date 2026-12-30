@@ -3,11 +3,11 @@ import { SearchEngineError } from "@primrow/search";
 import { migrations } from "@primrow/shopify";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { DOCUMENT_VERSION as VERSION } from "../../../packages/search/src/document.ts";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { readStoreStates } from "./store-states.ts";
 import { formatStores } from "./store-table.ts";
 
-const VERSION = 9;
 let database: TestDatabase;
 let pool: Pool;
 beforeAll(async () => {

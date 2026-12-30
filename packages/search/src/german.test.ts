@@ -373,6 +373,12 @@ const FORMS = `
   Fee Feen
   Statue Statuen
   Mate
+  Falter Faltern
+  Falte Falten
+  langärmelig langärmlig langärmelige langärmliger langaermeliges
+  kurzärmelig kurzärmlig kurzärmelige kurzärmliges
+  halbärmelig halbärmlig
+  Langarm
 `
   .trim()
   .split("\n")
@@ -422,6 +428,11 @@ describe("a compound word", () => {
     ["Basecaps", "base", "caps"],
     ["Regalsysteme", "regal", "systeme"],
     ["Butterkekse", "butter", "kekse"],
+    ["Wolldecke", "woll", "decke"],
+    ["Postkarten", "post", "karten"],
+    ["Papiertüte", "papier", "tute"],
+    ["Geschenktüten", "geschenk", "tuten"],
+    ["Zuckertüte", "zucker", "tute"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });
@@ -438,7 +449,7 @@ describe("a compound word", () => {
     ...["Black", "Komitee", "Kakteen", "Mangold", "Metamorphosen", "Geschwindigkeitsmesser"],
     ...["Powerbank", "Datenbank", "Steckdose", "Fernglas", "Zahnseide", "Kernbuche", "Madeleine"],
     ...["Maschinenwäsche", "Handwäsche", "einrühren", "unterrühren"],
-    ...["Landscape", "Handicap"],
+    ...["Landscape", "Handicap", "Institute", "Forschungsinstituten", "Substitute"],
   ])("%s has no head", (word) => {
     expect(splitCompound(word, "de")).toBeUndefined();
   });
