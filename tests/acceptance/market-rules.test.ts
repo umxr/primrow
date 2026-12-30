@@ -185,8 +185,9 @@ it("keeps the market when more than 5 rules are for texts that are equal only in
   });
   await save(
     rule("shirt", US, 3),
-    ...["shirt", "shirt", "shirt"].map((text) => rule(text, UK, 2)),
     ...["shirter", "shirter", "shirter"].map((text) => rule(text, UK, 1)),
+    // The rules of the exact text come first.
+    ...["shirt", "shirt", "shirt"].map((text) => rule(text, UK, 2)),
   );
   const inGerman = (market: string) => draftIn(market, "search", { q: "shirt", locale: "de" });
   expect(await inGerman(UK)).toEqual([2, 1, 3]);
