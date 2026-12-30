@@ -17,7 +17,7 @@ import { createPrimrowServer, findPort, type PrimrowServer } from "./primrow-ser
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const DEMO = join(ROOT, "apps/demo");
 const run = promisify(execFile);
-/** Not with pnpm, because it first tries to install the packages of the copy. */
+/** Not with the package manager, because the copy is not a part of its workspaces. */
 const build = (env: NodeJS.ProcessEnv) =>
   run(join(copy, "node_modules/.bin/react-router"), ["build"], { cwd: copy, env });
 const WAIT = { timeout: 5000 };
