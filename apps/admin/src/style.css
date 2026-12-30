@@ -231,6 +231,7 @@ h3 {
 .note,
 p.note[role="status"]:not(:empty) {
   padding: 0.6rem 0.8rem;
+  overflow-wrap: anywhere;
   background: #fff3d6;
   border-radius: 0.5rem;
 }

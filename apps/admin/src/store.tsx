@@ -7,6 +7,7 @@ import { type ApiKey, ApiKeys } from "./keys.tsx";
 import type { StoreFacts } from "./list.ts";
 import { Merchandising } from "./merchandising.tsx";
 import { type Message, People, type Person, type Role } from "./people.tsx";
+import { PlanNote } from "./plan.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import { useList } from "./server-list.ts";
@@ -126,6 +127,8 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
           Help
         </HelpLink>
       </nav>
+      {/* Below the buttons, because it comes late and must not move them. */}
+      <PlanNote callServer={callServer} />
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
       {view === "merchandising" && (

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useAnswer } from "./answer.ts";
 import { labelOf, type StoreFacts } from "./list.ts";
 import { OrderTracking, type OrderTrackingProps } from "./order-tracking.tsx";
+import type { StoreUsage } from "./plan.tsx";
 
 interface Numbers {
   searches: number;
@@ -205,10 +206,6 @@ function Results({ report, only }: { report: Report; only: boolean }) {
   );
 }
 
-interface StoreUsage {
-  products: number;
-  months: { month: string; searches: number; collections: number; suggestions: number }[];
-}
 const monthOf = (month: string) =>
   new Date(month).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -223,6 +220,13 @@ function StoreUse({ callServer }: Pick<OrderTrackingProps, "callServer">) {
         <p>
           Your store has {numberOf(data.products)} {data.products === 1 ? "product" : "products"} in
           Primrow. This number also has the products that shoppers cannot see, such as drafts.
+        </p>
+      )}
+      {data?.plan && (
+        <p>
+          Your plan is {data.plan.name}, for {numberOf(data.plan.maxProducts)} products and{" "}
+          {numberOf(data.plan.maxSearches)} searches each month. Only the search pages count for the
+          plan. Your search does not stop above it.
         </p>
       )}
       {data?.months.length === 0 && <p>Primrow has not counted a search yet.</p>}

@@ -237,6 +237,7 @@ This command shows one line for each store. The stores with a problem are first,
 | `OLDEST CHANGE` | How long the oldest change waits that shoppers do not see yet. `-` means that no change waits       |
 | `COMPARED`      | The time since the last full comparison with Shopify, with the prices. There is one every 5 minutes |
 | `INDEX`         | `ready` is correct. Without a `ready` index, the search of the store does not operate               |
+| `PLAN`          | Only when a store has [a plan](#give-a-store-a-plan): how much of it the store uses                 |
 
 A store has a problem in these cases:
 
@@ -271,6 +272,25 @@ It writes a text only when a store has the same problem for 5 minutes or differe
 
 ```sh
 docker compose exec opensearch curl -X DELETE "http://127.0.0.1:9200/primrow-ID-OF-THE-STORE-*"
+```
+
+### Give a store a plan
+
+Do you operate Primrow for other shops, and did you agree a maximum with each merchant? Then tell the server the name of the plan, the number of products, and the number of searches for each month:
+
+```sh
+scripts/server.sh set-plan ID-OF-THE-STORE Small 2000 10000
+```
+
+- **Nothing stops:** a store above its plan keeps its search. Primrow takes no payment and does not change the plan.
+- **The merchant** sees the plan at the end of **Reports**. When the store has 80% of a maximum, the app shows a note above all views, and tells the merchant to ask you for a larger plan.
+- **You** see the column `PLAN` in the table of `stores`. It has the number that is nearer to its maximum: `Small 85%` can be 1,700 products or 8,500 searches in this month. More than 100% is above the plan. This is not a problem of the store, so the regular check sends no message.
+- **What counts:** [the search pages of a month in UTC](reports.md#see-how-much-your-store-uses-primrow), and all products, also the ones that shoppers cannot see. A search by a program with the public key counts too, so look at the reports together with the merchant before you ask for more money.
+
+Write the command again to change the plan. Without a plan, a store has no maximum:
+
+```sh
+scripts/server.sh remove-plan ID-OF-THE-STORE
 ```
 
 ## Tell the server about your proxy

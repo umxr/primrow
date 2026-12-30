@@ -5,6 +5,7 @@
 // The exit code is 0 without a problem, 1 when a store has a problem, and 2 when nobody can know it.
 // With --alert, a problem of a store also gives 0, because the check itself operates.
 import { text } from "node:stream/consumers";
+import { readPlanUses } from "@primrow/core";
 import { createOpenSearchEngine } from "@primrow/search";
 import { loadConfig } from "./config.ts";
 import { connectDatabase } from "./database.ts";
@@ -42,10 +43,10 @@ const database = connectDatabase(config.DATABASE_URL, {
 });
 const engine = createOpenSearchEngine({ url: config.OPENSEARCH_URL });
 
-const { stores, engineError } = await readStoreStates(database, engine).catch((error) =>
-  // As for a migration, the message of a database error can contain data, but its code cannot.
-  fail(`The database does not answer: ${error.code ?? error.message}`),
-);
+// As for a migration, the message of a database error can contain data, but its code cannot.
+const databaseFailed = (error: Error & { code?: string }) =>
+  fail(`The database does not answer: ${error.code ?? error.message}`);
+const { stores, engineError } = await readStoreStates(database, engine).catch(databaseFailed);
 const hasProblem = ({ problems }: StoreState) => problems.some(isPresent);
 
 if (isAlert) {
@@ -54,7 +55,7 @@ if (isAlert) {
   const { memory, lines } = findNews(stores, parseMemory(await text(process.stdin)), Date.now());
   console.log([JSON.stringify(memory), ...lines].join("\n"));
 } else {
-  console.log(formatStores(stores));
+  console.log(formatStores(stores, await readPlanUses(database).catch(databaseFailed)));
   if (engineError) console.error(`The search engine does not answer: ${engineError.message}`);
   process.exitCode = engineError ? 2 : stores.some(hasProblem) ? 1 : 0;
 }
