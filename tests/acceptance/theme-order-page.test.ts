@@ -58,6 +58,11 @@ afterEach(async () => {
 
 const part = () => page.getByRole("group", { name: "Order in your Shopify theme" });
 const button = (name: string) => part().getByRole("button", { name });
+/** The old list stays until the new one comes, and a click on it has no effect on the new one. */
+async function select(name: "Summer" | "Winter") {
+  await page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole("heading", { name: new RegExp(`^${name}`) }).waitFor();
+}
 /** The state is always visible. The text and the buttons are visible after a click on it. */
 const show = (state: string) =>
   part().getByText(`Order in your Shopify theme: ${state}`).click(IN_TIME);
@@ -141,7 +146,7 @@ it("asks for the permission, and gives the theme the order until the person turn
   await published(IN_THE_THEME);
 
   // Each collection has its own state, and a search has none.
-  await page.getByRole("button", { name: /^Winter/ }).click();
+  await select("Winter");
   await show("off");
   await button(TURN_ON).waitFor();
   // "Publish" sends the changes of all lists, also from here.
@@ -150,7 +155,7 @@ it("asks for the permission, and gives the theme the order until the person turn
   await page.getByRole("button", { name: "Show", exact: true }).click();
   await page.getByRole("heading", { name: /lamp/ }).waitFor();
   expect(await part().count()).toBe(0);
-  await page.getByRole("button", { name: /^Summer/ }).click();
+  await select("Summer");
   await show("on");
   await published(IN_THE_THEME);
   await button(TURN_OFF).focus();
@@ -217,13 +222,13 @@ it("tells the correct number also when the person continues before the work is d
   await isSorted(0);
   await show("off");
   await button(TURN_ON).click();
-  await page.getByRole("button", { name: /^Winter/ }).click();
+  await select("Winter");
   await show("off");
   await isSorted(1);
   await button(TURN_ON).click();
   await isSorted(2);
   await button(TURN_OFF).click();
-  await page.getByRole("button", { name: /^Summer/ }).click();
+  await select("Summer");
   await show("on");
   await button(TURN_OFF).click();
   await page.getByLabel("Search text").fill("lamp");
@@ -275,7 +280,7 @@ it("does not replace a new number with an old answer", async () => {
   });
   await openInShopify(page, server, shop.domain);
   await vi.waitFor(() => expect(old.release).toBeDefined(), WAIT);
-  await page.getByRole("button", { name: /^Summer/ }).click();
+  await select("Summer");
   await show("off");
   await button(TURN_ON).click();
   await isSorted(1);
@@ -465,8 +470,7 @@ it("promises no time for the theme after the permission is gone, also before the
   await told("alert", "Primrow has no permission");
   expect(await part().getByText("Your theme shows the order").count()).toBe(0);
   expect(await part().getByText("less than a minute").count()).toBe(0);
-  await page.getByRole("button", { name: /^Winter/ }).click();
-  await page.getByRole("heading", { name: /^Winter/ }).waitFor();
+  await select("Winter");
   await published(NOT_IN_THE_THEME);
   await page.getByLabel("Search text").fill("lamp");
   await page.getByRole("button", { name: "Show", exact: true }).click();
@@ -741,7 +745,7 @@ it("leaves the focus where the person works, and tells about a failure after the
 
   await button(TURN_OFF).click();
   await vi.waitFor(() => expect(answers).toHaveLength(2), WAIT);
-  await page.getByRole("button", { name: /^Winter/ }).click();
+  await select("Winter");
   await show("off");
   answers[1]?.();
   await page.getByRole("alert").filter({ hasText: "The server has a fault" }).waitFor();
@@ -804,13 +808,13 @@ it("tells a person outside of the Shopify admin where to give the permission", a
     }),
   );
   await page.goto(server.url);
-  await page.getByRole("button", { name: /^Summer/ }).click();
+  await select("Summer");
   await show("off");
   await part().getByText("Open Primrow in the Shopify admin").waitFor();
   expect(await part().getByRole("button").count()).toBe(0);
   await shop.permit(true);
   await page.reload();
-  await page.getByRole("button", { name: /^Summer/ }).click();
+  await select("Summer");
   await show("off");
   await button(TURN_ON).click();
   await told("status", "Your theme shows the order of the published rules");

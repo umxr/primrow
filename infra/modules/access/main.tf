@@ -1,5 +1,5 @@
-# Lets GitHub Actions release the demo without a permanent AWS key. A person applies this, and not
-# GitHub. The store server is in the same account, so each permission names the demo.
+# Lets GitHub Actions release without a permanent AWS key. A person applies this, and not GitHub. The two
+# servers are in the same account, so each permission names the server that it is for.
 
 data "aws_caller_identity" "account" {}
 data "aws_region" "server" {}
@@ -7,9 +7,13 @@ data "aws_region" "server" {}
 locals {
   servers = "arn:aws:lightsail:${data.aws_region.server.region}:${data.aws_caller_identity.account.account_id}:Instance/*"
   state   = "arn:aws:s3:::${var.state_bucket}/${var.state_key}"
-  issuer  = "token.actions.githubusercontent.com"
-  # The environment `demo` waits for the approval of the owner.
-  environments = { plan = "demo-plan", deploy = "demo" }
+  # infra/modules/store/releases.tf makes them.
+  parameters = "arn:aws:ssm:${data.aws_region.server.region}:${data.aws_caller_identity.account.account_id}:parameter/${var.store}"
+  issuer     = "token.actions.githubusercontent.com"
+  # The environments `demo` and `store` wait for the approval of the owner.
+  environments = { plan = "demo-plan", deploy = "demo", store = "store" }
+  # A new name makes a new role, and GitHub then has the old one.
+  names = { plan = "${var.name}-github-plan", deploy = "${var.name}-github-deploy", store = "${var.store}-github" }
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -19,7 +23,7 @@ resource "aws_iam_openid_connect_provider" "github" {
 
 resource "aws_iam_role" "github" {
   for_each = local.environments
-  name     = "${var.name}-github-${each.key}"
+  name     = local.names[each.key]
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -36,7 +40,7 @@ resource "aws_iam_role" "github" {
 
 # What Terraform reads to make a plan. AWS cannot limit these Lightsail actions to one server.
 resource "aws_iam_role_policy" "read" {
-  for_each = aws_iam_role.github
+  for_each = { for part in ["plan", "deploy"] : part => aws_iam_role.github[part] }
   name     = "read"
   role     = each.value.id
   policy = jsonencode({
@@ -124,6 +128,19 @@ resource "aws_iam_role_policy" "write" {
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource = ["${local.state}.tflock"]
       },
+    ]
+  })
+}
+
+# The store server gets each new version itself. GitHub only tells it which one, and reads the result.
+resource "aws_iam_role_policy" "store" {
+  name = "release"
+  role = aws_iam_role.github["store"].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = "ssm:PutParameter", Resource = "${local.parameters}/request" },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = "${local.parameters}/result" },
     ]
   })
 }

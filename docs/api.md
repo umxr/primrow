@@ -1,6 +1,6 @@
 # Search with the API
 
-Do you use JavaScript or TypeScript? [`@primrow/sdk`](https://github.com/umxr/primrow/blob/main/packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. It is not on npm yet, so build it from this repository. The [example storefront with Hydrogen](https://github.com/umxr/primrow/blob/main/examples/hydrogen/README.md) uses it for a search page, collection pages, filters and suggestions.
+Do you use JavaScript or TypeScript? [`@primrow/sdk`](https://github.com/umxr/primrow/blob/main/packages/sdk/README.md) sends these requests for you, and an example search needs 9 lines. Install it with `npm install @primrow/sdk`. The [example storefront with Hydrogen](https://github.com/umxr/primrow/blob/main/examples/hydrogen/README.md) uses it for a search page, collection pages, filters and suggestions.
 
 The page of the app has a section **API keys**. Each key has one of two types:
 

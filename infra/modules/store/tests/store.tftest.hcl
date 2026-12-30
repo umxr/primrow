@@ -49,6 +49,8 @@ run "first_start" {
         "COPIES_KEY=${aws_iam_access_key.server.id}:${aws_iam_access_key.server.secret}",
         "infra/store/start.sh",
         "scripts/server.sh copy",
+        "RELEASES_URL=https://ssm.eu-west-2.amazonaws.com/\n",
+        "RELEASES_NAME=primrow-store\n",
       ] : strcontains(aws_lightsail_instance.server.user_data, text)
     ])
     error_message = "The first start needs the version, the domain and the place of the copies, and makes a copy each night."
@@ -68,6 +70,11 @@ run "first_start" {
   assert {
     condition     = can(regex("(?s)\n?echo '[*] \\* \\* \\* \\* root /opt/primrow/scripts/server.sh answers .*>>/etc/cron.d/primrow.*infra/store/start.sh", aws_lightsail_instance.server.user_data))
     error_message = "The server must ask its own address each minute, also when its first start stops."
+  }
+
+  assert {
+    condition     = can(regex("(?s)\n?echo '[*] \\* \\* \\* \\* root /opt/primrow/scripts/server.sh release .*>>/etc/cron.d/primrow.*infra/store/start.sh", aws_lightsail_instance.server.user_data))
+    error_message = "The server must ask for an approved version each minute, also when its first start stops."
   }
 
   assert {
@@ -97,8 +104,10 @@ run "copies" {
       { Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::copies/*" },
       { Effect = "Allow", Action = "cloudwatch:PutMetricData", Resource = "*", Condition = { StringEquals = { "cloudwatch:namespace" = "Primrow" } } },
       { Effect = "Allow", Action = "sns:Publish", Resource = "arn:aws:sns:eu-west-2:123456789012:primrow-store" },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = aws_ssm_parameter.release["request"].arn },
+      { Effect = "Allow", Action = "ssm:PutParameter", Resource = aws_ssm_parameter.release["result"].arn },
     ]
-    error_message = "A person who takes the server can add copies and send you emails, but cannot read or delete a copy."
+    error_message = "A person who takes the server can add copies, send you emails and tell a false result of a release, but cannot read or delete a copy."
   }
 
   assert {
@@ -123,6 +132,13 @@ run "copies" {
       aws_s3_bucket_public_access_block.copies.restrict_public_buckets,
     ])
     error_message = "No person outside the account can read a copy."
+  }
+}
+
+run "releases" {
+  assert {
+    condition     = { for key, part in aws_ssm_parameter.release : key => part.name } == { request = "/primrow-store/request", result = "/primrow-store/result" }
+    error_message = "infra/store/release.sh, scripts/server.sh and infra/access use these names."
   }
 }
 

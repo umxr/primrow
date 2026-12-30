@@ -27,6 +27,7 @@ git ls-files -z --cached --others --exclude-standard | tar --null -cf - -T - | t
 cleanup() {
   code=$?
   cd "$place/server" 2>/dev/null || cd "$place/origin"
+  if [ -n "${aws:-}" ]; then kill "$aws" 2>/dev/null || true; fi
   if [ "$code" -ne 0 ]; then
     docker compose logs --tail 40 || true
     cat "$place/interrupted" 2>/dev/null || true
@@ -321,7 +322,31 @@ echo "own file" >own.toml
 git add own.toml
 files() { git diff HEAD --stat | cat; }
 files_before="$(files)"
-PATH="$place/bin:$PATH" scripts/server.sh update
+# This update comes from GitHub, through a false AWS. tests/acceptance/store-release.test.ts has the other cases.
+printf '#!/bin/sh\nif [ "$*" = "-u +%%H%%M" ]; then echo 1200; else exec %s "$@"; fi\n' "$(command -v date)" >"$place/bin/date"
+chmod +x "$place/bin/date"
+cat >"$place/aws.mjs" <<'JS'
+import { appendFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+const [folder, Value] = process.argv.slice(2);
+const server = createServer(async (request, response) => {
+  const body = JSON.parse(Buffer.concat(await request.toArray()).toString());
+  if (body.Value) appendFileSync(`${folder}/told`, `${body.Value}\n`);
+  response.end(JSON.stringify(body.Value ? {} : { Parameter: { Value } }));
+});
+server.listen(0, "127.0.0.1", () => writeFileSync(`${folder}/aws-port`, String(server.address().port)));
+JS
+request="$second $(date +%s)"
+node "$place/aws.mjs" "$place" "$request" &
+aws=$!
+for _ in $(seq 300); do [ -s "$place/aws-port" ] && break; kill -0 "$aws"; sleep 0.1; done
+printf 'COPIES_KEY=test:test\nRELEASES_URL=http://127.0.0.1:%s/\nRELEASES_NAME=primrow-store\n' "$(cat "$place/aws-port")" >.env
+PATH="$place/bin:$PATH" scripts/server.sh release
+kill "$aws"
+aws=""
+rm .env
+expect "GitHub learns that the server has the version" "$request started|$request done: The server has the new version.|" \
+  "$(tr '\n' '|' <"$place/told")"
 expect "an update gets the newest version" "$second" "$(version)"
 expect "no merchant can change data after the copy" "postgres" "$(grep -E 'postgres|server' "$place/running")"
 expect "the new version runs" 0 "$(sql "select count(*) from new_in_second")"

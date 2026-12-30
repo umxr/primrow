@@ -13,6 +13,7 @@ mock_provider "aws" {
 
 variables {
   name         = "primrow-demo"
+  store        = "primrow-store"
   state_bucket = "primrow-terraform-123456789012"
   state_key    = "demo/terraform.tfstate"
   address_arn  = "arn:aws:lightsail:eu-west-2:123456789012:StaticIp/11111111-2222-3333-4444-555555555555"
@@ -32,8 +33,12 @@ run "sign_in" {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         "token.actions.githubusercontent.com:sub" = "repo:umxr@20203468/primrow@1508574473:environment:demo"
       } }
+      store = { StringEquals = {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = "repo:umxr@20203468/primrow@1508574473:environment:store"
+      } }
     }
-    error_message = "Only the two GitHub environments of this repository can sign in, each with its own role. A pattern such as * lets other workflows in."
+    error_message = "Only the three GitHub environments of this repository can sign in, each with its own role. A pattern such as * lets other workflows in."
   }
 }
 
@@ -117,5 +122,25 @@ run "deploy_changes_only_the_demo" {
       strcontains(action, "*") || startswith(action, "iam:") || startswith(action, "route53:") || startswith(action, "budgets:")
     ])
     error_message = "A release changes no access, no DNS record and no alert. A person does that."
+  }
+}
+
+run "store_only_gets_a_request" {
+  assert {
+    condition = jsondecode(aws_iam_role_policy.store.policy).Statement == [
+      { Effect = "Allow", Action = "ssm:PutParameter", Resource = "arn:aws:ssm:eu-west-2:123456789012:parameter/primrow-store/request" },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:eu-west-2:123456789012:parameter/primrow-store/result" },
+    ] && aws_iam_role_policy.store.role == aws_iam_role.github["store"].id
+    error_message = "GitHub must not change the server of real stores. It can only ask for a version."
+  }
+
+  assert {
+    # A new name makes a new role, and the environments on GitHub have the ARN of the old one.
+    condition = { for part, role in aws_iam_role.github : part => role.name } == {
+      plan   = "primrow-demo-github-plan"
+      deploy = "primrow-demo-github-deploy"
+      store  = "primrow-store-github"
+    }
+    error_message = "The roles of the demo keep their names."
   }
 }
