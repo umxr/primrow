@@ -62,12 +62,14 @@ export const readKeptOrders = (callServer: CallServer): Promise<KeptOrders> =>
 
 /**
  * Reads the state again and again while this collection has our order, or gets it. A view without a
- * collection needs the state only for the time after a publication, so it reads one time then.
+ * collection needs the state only for the time after a publication, so it reads one time then. A view
+ * that names all collections with our order needs the state of each one.
  */
 export function useOrder(
   callServer: CallServer,
   collectionId: string | undefined,
   isPublished: boolean,
+  namesAll = false,
 ) {
   const [orders, setOrders] = useState<CollectionOrders | "none">();
   const [error, setError] = useState<string>();
@@ -93,24 +95,26 @@ export function useOrder(
     }
   }, [callServer]);
 
-  const isNeeded = collectionId !== undefined || isPublished;
+  const isNeeded = namesAll || collectionId !== undefined || isPublished;
   useEffect(() => {
     if (!isNeeded) return;
     void read();
     return () => {
       newest.current++;
     };
-  }, [read, isNeeded]);
-  const order =
-    orders !== "none" ? orders?.collections.find(({ id }) => id === collectionId) : undefined;
-  const isMoving = order !== undefined && order.state !== "written" && !order.failure;
-  const isSettled = order?.state === "written" && !error;
+  }, [read, isNeeded, collectionId]);
+  const all = orders !== "none" ? (orders?.collections ?? []) : [];
+  const order = all.find(({ id }) => id === collectionId);
+  const watched = namesAll ? all : all.filter(({ id }) => id === collectionId);
+  const isMoving = watched.some(({ state, failure }) => state !== "written" && !failure);
+  const isSettled = watched.every(({ state }) => state === "written") && !error;
   const pause = isMoving
     ? READ_AGAIN_MS
     : isSettled
       ? READ_AGAIN_WHEN_WRITTEN_MS
       : READ_AGAIN_AFTER_FAILURE_MS;
-  const isDone = orders === "none" || !collectionId || (!order && !error);
+  const isWatching = namesAll || collectionId !== undefined;
+  const isDone = orders === "none" || !isWatching || (watched.length === 0 && !error);
   useEffect(() => {
     if (isDone || answers === 0) return;
     const timer = setTimeout(read, pause);
@@ -134,66 +138,79 @@ interface SortedCollectionsProps {
   callServer: CallServer;
   canEdit: boolean;
   onSelect: (collection: NamedCollection) => void;
-  /** After a change of this number, the page reads the collections again. */
-  version: number;
+  theme: ReturnType<typeof useOrder>;
 }
 
 /**
  * A merchant must give each old order back before they uninstall the app, so this part names the
- * collections. It also shows 0, because the merchant needs this answer.
+ * collections. It also shows 0, because the merchant needs this answer. A wrong 0 is the worst fault:
+ * the merchant then leaves, and nobody can give the order back.
  */
 export function SortedCollections(props: SortedCollectionsProps) {
-  const { callServer, canEdit, onSelect, version } = props;
-  const [sorted, setSorted] = useState<
-    (CollectionOrder & NamedCollection)[] | "none" | "unknown"
-  >();
+  const { callServer, canEdit, onSelect, theme } = props;
+  const { orders, error, read } = theme;
+  /** `ids` tells the collections that the page asked for, because a new one can come later. */
+  const [titles, setTitles] = useState<{ ids: string; found?: Map<string, string> }>();
+  const [isOpen, setIsOpen] = useState(false);
+  // After an error, the last answer can be old.
+  const collections = typeof orders === "object" && !error ? orders.collections : [];
+  const ids = JSON.stringify(collections.map(({ id }) => id));
+  // The number must not wait for the names, so they are a different request.
   useEffect(() => {
+    if (!isOpen || ids === "[]") return;
     let isNewest = true;
-    async function read() {
-      const orders = await readKeptOrders(callServer);
-      if (typeof orders === "string") return orders;
-      const ids = orders.collections.map(({ id }) => id);
-      const titles = await readTitles(callServer, ids);
-      return orders.collections
-        .map((order) => ({ ...order, title: titles.get(order.id) ?? DELETED_COLLECTION }))
-        .sort((a, b) => a.title.localeCompare(b.title));
-    }
-    read()
-      .catch(() => "unknown" as const)
-      .then((answer) => isNewest && setSorted(answer));
+    readTitles(callServer, JSON.parse(ids)).then(
+      (found) => isNewest && setTitles({ ids, found }),
+      () => isNewest && setTitles({ ids }),
+    );
     return () => {
       isNewest = false;
     };
-  }, [callServer, version]);
+  }, [callServer, ids, isOpen]);
 
-  if (!sorted || sorted === "none") return null;
+  if (orders === "none" || (!orders && !error)) return null;
+  const { ids: known, found } = titles ?? {};
+  const titleOf = (id: string) => found?.get(id) ?? (known === ids ? DELETED_COLLECTION : "…");
+  const named = collections
+    .map((order) => ({ ...order, title: titleOf(order.id) }))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  /** A different person can change the collections while this part is closed. */
+  function toggle(isOpen: boolean) {
+    setIsOpen(isOpen);
+    if (isOpen) void read();
+  }
   return (
-    <details aria-labelledby="sorted-collections">
+    <details
+      aria-labelledby="sorted-collections"
+      onToggle={({ currentTarget }) => toggle(currentTarget.open)}
+    >
       <summary id="sorted-collections">
-        Collections that Primrow sorts in your theme:{" "}
-        {sorted === "unknown" ? "not known" : sorted.length}
+        Collections that Primrow sorts in your theme: {error ? "not known" : collections.length}
       </summary>
-      {sorted === "unknown" ? (
-        <p className="detail">The server did not tell them. Load this page again.</p>
-      ) : (
-        <>
-          <p className="detail">
-            {sorted.length === 0
-              ? "Each collection has the order that you selected in Shopify."
-              : canEdit &&
-                "Before you uninstall the app, open each one and click “Give the old order back”. Primrow cannot do it after that."}
-          </p>
-          <ul className="results" aria-label="Collections that Primrow sorts">
-            {sorted.map(({ id, title, state }) => (
-              <li key={id}>
-                <button type="button" onClick={() => onSelect({ id, title })}>
-                  {title}
-                  {state !== "written" && <span className="detail"> {STATES[state]}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
+      {error && <p className="detail">The server does not tell them now. The page asks again.</p>}
+      {!error && collections.length === 0 && (
+        <p className="detail">Each collection has the order that you selected in Shopify.</p>
+      )}
+      {canEdit && collections.length > 0 && (
+        <p className="detail">
+          Before you uninstall the app, select each collection, open “Order in your Shopify theme”
+          and click “Give the old order back”. Primrow cannot do it after that.
+        </p>
+      )}
+      {collections.length > 0 && titles && !found && (
+        <p className="detail">The names are not available now. Load this page again.</p>
+      )}
+      {found && named.length > 0 && (
+        <ul className="results" aria-label="Collections that Primrow sorts">
+          {named.map(({ id, title, state }) => (
+            <li key={id}>
+              <button type="button" onClick={() => onSelect({ id, title })}>
+                {title}
+                {state !== "written" && <span className="detail"> {STATES[state]}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </details>
   );

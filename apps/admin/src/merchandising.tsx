@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { FindCollection } from "./collections.tsx";
 import { DraftBar, type DraftBarProps } from "./draft-bar.tsx";
 import { labelOf, type StoreFacts, useList, type Wanted } from "./list.ts";
@@ -14,19 +14,11 @@ interface ListStateProps {
   bar: Omit<DraftBarProps, "time">;
   /** The list of a search has none. */
   collectionId: string | undefined;
-  /** Shopify gets or loses our order for this collection. */
-  onSorted: () => void;
+  theme: ReturnType<typeof useOrder>;
 }
 
 /** Tells where the shoppers have the last changes of this list, and when. */
-function ListState({ bar, collectionId, onSorted, ...others }: ListStateProps) {
-  const theme = useOrder(others.callServer, collectionId, bar.isPublished);
-  const state = theme.order?.state;
-  const last = useRef(state);
-  useEffect(() => {
-    if (last.current !== state) onSorted();
-    last.current = state;
-  }, [state, onSorted]);
+function ListState({ bar, collectionId, theme, ...others }: ListStateProps) {
   return (
     <>
       <DraftBar {...bar} time={theme.time} />
@@ -65,8 +57,6 @@ function Lists({
     onLost,
   );
   const select = (list: List) => setWanted({ list, market, pages: 1 });
-  const [sorts, setSorts] = useState(0);
-  const onSorted = useCallback(() => setSorts((number) => number + 1), []);
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,6 +70,10 @@ function Lists({
     JSON.stringify([rest.list, rest.market, rest.plan, rest.isForMarket ?? false]);
   const isOther = textOf(view?.wanted) !== textOf(wanted);
   const shown = error && !isLost && isOther ? undefined : view;
+  const shownList = shown?.wanted.list;
+  const collectionId = shownList && "collection" in shownList ? shownList.collection : undefined;
+  // One reader for the list and for the line with all collections, so that both tell the same.
+  const theme = useOrder(callServer, collectionId, isPublished, true);
   /** The person can select a market, a plan and more before the list of the last choice comes. */
   function selectMore(shown: Wanted, part: Partial<Wanted>) {
     const isSame = wanted && JSON.stringify(wanted.list) === JSON.stringify(shown.list);
@@ -128,8 +122,7 @@ function Lists({
           )}
         </div>
         <SortedCollections
-          {...{ callServer, canEdit }}
-          version={sorts}
+          {...{ callServer, canEdit, theme }}
           onSelect={({ id, title }) => select({ collection: id, title })}
         />
       </section>
@@ -143,11 +136,8 @@ function Lists({
           onMore={() => selectMore(shown.wanted, { pages: shown.wanted.pages + 1 })}
         >
           <ListState
-            {...{ callServer, askPermission, onLost, onSorted }}
+            {...{ callServer, askPermission, onLost, collectionId, theme }}
             bar={{ canEdit, isPublished, canPublish, publish, error }}
-            collectionId={
-              "collection" in shown.wanted.list ? shown.wanted.list.collection : undefined
-            }
           />
         </ProductList>
       )}
