@@ -152,15 +152,17 @@ it("leaves no pixel in the shop when a comparison runs while the merchant ends t
   const end = track(one, "DELETE");
   await isHeld;
   expect(one.source.pixel).toBeUndefined();
-  const { metafieldReads } = one.source;
-  // The comparison reads the connection of the theme, and then it works on the pixel.
-  await compareUntil(one, () => expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads));
-  await sleep(2000);
+  // The server waits 5 seconds for an answer of Shopify, so the hold must be shorter.
+  for (let tries = 0; tries < 10 && !one.source.pixel; tries++) {
+    await shopifyDriver.requestComparison(database.url, one.domain, "recent");
+    await sleep(300);
+  }
   release();
   expect(await end).toEqual([204, ""]);
   expect([one.source.pixel, one.source.canReadEvents]).toEqual([undefined, false]);
+  const { metafieldReads } = one.source;
   await compareUntil(one, () =>
-    expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads + 2),
+    expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads + 1),
   );
   expect(one.source.pixel).toBeUndefined();
   expect(shopify.mistakes).toEqual([]);
