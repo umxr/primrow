@@ -91,7 +91,7 @@ describe("the server", () => {
   const release = (env: Record<string, string> = {}) =>
     run(
       "sh",
-      ["-c", 'if [ -n "$LOG" ]; then exec >"$LOG" 2>&1; fi; exec scripts/server.sh release'],
+      ["-c", 'if [ -n "$LIMIT" ]; then trap "" XFSZ; ulimit -f "$LIMIT"; fi; if [ -n "$LOG" ]; then exec >>"$LOG" 2>&1; fi; exec scripts/server.sh release'],
       clone,
       {
         PATH: `${bin}:${process.env.PATH}`,
@@ -113,6 +113,9 @@ describe("the server", () => {
       "RELEASES_NAME=primrow-store",
       "",
     ].join("\n");
+    const stop = `pid=$PPID
+while ps -o args= -p $pid | grep -q "server.sh release"; do script=$pid; pid=$(ps -o ppid= -p $pid); done
+kill -TERM $script`;
     // The database has no second copy of the data, and each other command succeeds.
     program(
       "server-bin",
@@ -121,11 +124,9 @@ describe("the server", () => {
 case "$*" in
   *"count(*)"*) echo 0 ;;
   *"compose ps"*)
-    if [ -n "$SIGNAL" ]; then
-      pid=$PPID
-      while ps -o args= -p $pid | grep -q "server.sh release"; do script=$pid; pid=$(ps -o ppid= -p $pid); done
-      kill -TERM $script
-    fi ;;
+    if [ -n "$SIGNAL" ]; then ${stop}; fi ;;
+  # The new version does not start.
+  *"compose up"*) [ -z "$BAD_START" ] || ! grep -q "compose build" "${calls}" || exit 1 ;;
   *"compose build"*)
     [ -z "$DURING_BUILD" ] || sh -c "$DURING_BUILD" 9>&-
     [ -z "$BAD_BUILD" ] || { echo private-words; exit 1; } ;;
@@ -137,6 +138,12 @@ esac`,
       `if [ "$*" = "-u +%H%M" ]; then echo "$CLOCK"; else exec /bin/date "$@"; fi`,
     );
     program("server-bin", "sleep", "");
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    program(
+      "server-bin",
+      "git",
+      `if [ "$1" = fetch ] && [ -n "$SIGNAL_CHECKS" ]; then ${stop}; fi; exec "${realGit}" "$@"`,
+    );
   });
   afterAll(() => aws.close());
 
@@ -371,6 +378,28 @@ esac`,
     },
   );
 
+  it("tells GitHub the failure when the disk of the log becomes full during the build", async () => {
+    const request = ask(second);
+    const LOG = join(place, "log");
+    writeFileSync(LOG, "");
+    // The shell limits the size of each file, so only the log becomes full.
+    const DURING_BUILD = `head -c 2000000 /dev/zero >>"${LOG}"`;
+    await release({ LOG, DURING_BUILD, BAD_START: "yes", LIMIT: "2000" });
+    expect(told).toEqual([
+      expect.stringMatching(new RegExp(`^${request} started`)),
+      expect.stringMatching(new RegExp(`^${request} failed`)),
+    ]);
+  });
+
+  it("tells GitHub the failure when a signal stops the checks before the update", async () => {
+    const request = ask(second);
+    await release({ SIGNAL_CHECKS: "yes" });
+    expect(told).toEqual([expect.stringMatching(new RegExp(`^${request} failed`))]);
+    expect(await release()).toEqual({ status: 0, text: "" });
+    expect(version()).toBe(first);
+    expect(builds()).toBe(0);
+  });
+
   it("reports an error when AWS does not answer", async () => {
     refuse = "AmazonSSM.GetParameter";
     expect((await release()).status).toBe(1);
@@ -457,12 +486,12 @@ esac`,
       status: 1,
       text: expect.stringContaining("Look at the server"),
     });
-    expect(text).not.toContain("did not get");
+    expect(text).not.toContain("did not start");
   });
 
   it("fails when the server does not see the request", async () => {
     const { status, text } = await release(["none"]);
-    expect({ status, text }).toEqual({ status: 1, text: expect.stringContaining("did not get") });
+    expect({ status, text }).toEqual({ status: 1, text: expect.stringContaining("did not start") });
     // The server refuses a request after 10 minutes. It then has 3 minutes for a slow AWS and a clock that is
     // some seconds wrong, so nothing starts after this text.
     expect(Number(readFileSync(join(place, "minutes"), "utf8"))).toBeGreaterThanOrEqual(13);
