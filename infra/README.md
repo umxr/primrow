@@ -108,6 +108,8 @@ Open the server in the Lightsail console, and select **Connect using SSH**. No o
 
 Run `git pull` in your clone and give all settings of step 2 again. Without `PRIMROW_DNS_ZONE`, Terraform removes the DNS records that it made. Then run `terragrunt plan && terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
 
+Do not use `scripts/server.sh update` here. It is for [servers that you host for stores](../docs/self-hosting.md), and it refuses a complete server of the demo.
+
 ## Release a new version from GitHub
 
 The workflow **Release the demo** does this without a permanent AWS key:
