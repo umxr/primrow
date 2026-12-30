@@ -13,19 +13,15 @@ refuse() {
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || refuse "use a version of Primrow, such as v0.3.0"
 [ -n "${SHOPIFY_APP_CONFIG:-}" ] || refuse "SHOPIFY_APP_CONFIG is empty"
 
-value() { sed -nE "s/^$1 *= *\"([^\"]*)\".*/\1/p" <<<"$SHOPIFY_APP_CONFIG"; }
-# All people can read the log on GitHub, and Shopify CLI writes the name of the app there.
-if [ "${GITHUB_ACTIONS:-}" = true ]; then
-  address="$(value application_url)"
-  for text in "$(value name)" "${address#https://}" "$(value client_id)"; do
-    [ -z "$text" ] || echo "::add-mask::$text"
-  done
-fi
-
 printf '%s\n' "$SHOPIFY_APP_CONFIG" >shopify.app.release.toml
 node scripts/shopify-app.ts release >/dev/null
+
+# All people can read the log on GitHub, and Shopify CLI writes names there that can be of a merchant.
+log=/dev/stdout
+[ "${GITHUB_ACTIONS:-}" != true ] || log=/dev/null
 
 # Shopify accepts each name only one time, so the name also has the number of the run.
 shopify app deploy --config release --no-release --no-input \
   --version "$version-${GITHUB_RUN_NUMBER:-0}.${GITHUB_RUN_ATTEMPT:-0}" \
-  --source-control-url "https://github.com/umxr/primrow/tree/$version"
+  --source-control-url "https://github.com/umxr/primrow/tree/$version" >"$log" 2>&1 ||
+  refuse "Shopify CLI failed. To see its text, use this script on your computer"

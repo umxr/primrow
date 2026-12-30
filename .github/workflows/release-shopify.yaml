@@ -43,7 +43,8 @@ jobs:
           package-manager-cache: false
       # The blocks and the pixel use no packages, so this job does not install those of Primrow.
       - name: Install Shopify CLI
-        run: npm install --global --ignore-scripts @shopify/cli@5.2.9
+        # The date also keeps the versions of the packages that it uses.
+        run: npm install --global --ignore-scripts --before 2026-12-30 @shopify/cli@5.2.9
       - name: Send the version
         env:
           VERSION: ${{ inputs.version }}
@@ -52,4 +53,5 @@ jobs:
           SHOPIFY_CLI_NO_ANALYTICS: "1"
         run: |
           ./scripts/send-shopify-app.sh "$VERSION"
-          echo "Shopify has $VERSION from the commit $(git rev-parse HEAD), but merchants do not get it yet. Release it in the [Dev Dashboard](https://dev.shopify.com/dashboard), in **Versions** of the app." >>"$GITHUB_STEP_SUMMARY"
+          # GitHub hides each line of a secret, also a line with only a square bracket. So this has none.
+          echo "Shopify has $VERSION from the commit $(git rev-parse HEAD), but merchants do not get it yet. Release it in **Versions** of the app: https://dev.shopify.com/dashboard" >>"$GITHUB_STEP_SUMMARY"

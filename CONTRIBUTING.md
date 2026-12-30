@@ -147,14 +147,20 @@ The theme blocks, the pixel and the permissions of Primrow go to each Shopify ap
 
 1. Release the server with this version first, because the new blocks can need it.
 2. In **Actions**, select **Send to Shopify**, then **Run workflow**. Write the version of Primrow, such as `v0.3.0`, and select the environment of the app.
-3. When the job is green, open the app in the [Dev Dashboard](https://dev.shopify.com/dashboard), and then **Versions**. Look at the new version, and release it. Before that, merchants do not get it.
+3. When the job is green, open the app in the [Dev Dashboard](https://dev.shopify.com/dashboard), and then **Versions**. Look at the new version. It must have the theme blocks and the pixel, because a release without one of them deletes it and its data from the stores. Then release it. Before that, merchants do not get it.
 
 The version must be newer than `v0.2.0`, because the older ones do not have the script. The workflow never releases a version. But Shopify has no token that can only send, so a person with the token can also release.
 
+**When the job fails,** its log does not have the text of Shopify, because all people can read the log and the text can have the name of a merchant. To see the text, use the script on your computer, in the clone with this version. This also makes a version without a release:
+
+```sh
+SHOPIFY_APP_CONFIG="$(cat shopify.app.my-shop.toml)" ./scripts/send-shopify-app.sh v0.3.0
+```
+
 **A new app** needs these steps one time. First do steps 1 to 4 of [Use your own app](docs/shopify.md#use-your-own-app).
 
-1. In the Dev Dashboard, make a [service account](https://shopify.dev/docs/apps/build/cli-for-apps/service-accounts) with the permission **App development** for only this app. Its token expires after 180 days at most.
-2. In the settings of the repository, make an environment, and permit only the branch `main`. Its name must start with `shopify-`. All people can see it, so do not use the name of the merchant.
+1. In the Dev Dashboard, open the app, and then **Settings**. In **App CLI automation token**, click **Manage**, and then **Add service account**. Select the permission **App development** and this app. Copy the token, because Shopify shows it only one time. It expires after 180 days at most. [Shopify explains each step](https://shopify.dev/docs/apps/build/cli-for-apps/service-accounts).
+2. In the settings of the repository, make an environment. Permit only the branch `main`, and make yourself the necessary reviewer. Its name must start with `shopify-`. All people can see it, so do not use the name of the merchant.
 3. Give the environment the file of the app and the token. The second command asks for the token:
 
    ```sh
