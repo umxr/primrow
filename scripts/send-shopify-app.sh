@@ -17,11 +17,11 @@ printf '%s\n' "$SHOPIFY_APP_CONFIG" >shopify.app.release.toml
 node scripts/shopify-app.ts release >/dev/null
 
 # All people can read the log on GitHub, and Shopify CLI writes names there that can be of a merchant.
-log=/dev/stdout
-[ "${GITHUB_ACTIONS:-}" != true ] || log=/dev/null
+exec 3>&1
+[ "${GITHUB_ACTIONS:-}" != true ] || exec 3>/dev/null
 
 # Shopify accepts each name only one time, so the name also has the number of the run.
 shopify app deploy --config release --no-release --no-input \
   --version "$version-${GITHUB_RUN_NUMBER:-0}.${GITHUB_RUN_ATTEMPT:-0}" \
-  --source-control-url "https://github.com/umxr/primrow/tree/$version" >"$log" 2>&1 ||
+  --source-control-url "https://github.com/umxr/primrow/tree/$version" >&3 2>&3 ||
   refuse "Shopify CLI failed. To see its text, use this script on your computer"
