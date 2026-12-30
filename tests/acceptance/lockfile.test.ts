@@ -19,7 +19,9 @@ const registry = createServer((request, response) => {
   asked.push(decodeURIComponent(request.url ?? ""));
   const time = { "1.0.0": ago(1000), "1.0.1": ago(25), "1.0.2": ago(1) };
   response.statusCode = request.url === "/unknown" ? 404 : 200;
-  response.end(JSON.stringify({ time }));
+  const version = { dist: { integrity: HASH } };
+  const versions = { "1.0.0": version, "1.0.1": version, "1.0.2": version };
+  response.end(JSON.stringify({ time, versions }));
 });
 beforeAll(() => new Promise<void>((done) => void registry.listen(0, "127.0.0.1", done)));
 afterAll(() => void registry.close());
@@ -33,7 +35,7 @@ ${entries.map((entry, index) => `    "package-${index}": ${entry},\n`).join("\n"
 `;
 
 /** Runs the check in a clone. `main` has the first lock file, and the working folder the second. */
-async function check(main: string[] | undefined, own: string[]) {
+async function check(main: string[] | undefined, own: string[], start = "") {
   const folder = mkdtempSync(join(tmpdir(), "primrow-lockfile-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "pipe" });
   git("init", "--quiet", "--initial-branch=main");
@@ -42,7 +44,7 @@ async function check(main: string[] | undefined, own: string[]) {
   git("add", ".");
   git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "start");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  writeFileSync(join(folder, "bun.lock"), lockfile(own));
+  writeFileSync(join(folder, "bun.lock"), lockfile(own).replace("{", `{ ${start}`));
 
   asked.length = 0;
   const { port } = registry.address() as AddressInfo;
@@ -82,13 +84,37 @@ it.each([
   ["a Git repository", '["a@github:someone/a#abc123", {}, "someone-a-abc123"]'],
   ["a different registry", `["a@1.0.0", "https://example.com/a/-/a-1.0.0.tgz", {}, "${HASH}"]`],
   ["a package without a hash", '["a@1.0.0", "", {}, ""]'],
+  ["a Git repository that looks like a version", `["a@github:someone/a", "", {}, "${HASH}"]`],
+  [
+    "an address that looks like our own package",
+    '["a@http://localhost/a.tgz?x=@workspace:", {}, ""]',
+  ],
 ])("refuses %s, also when main has it", async (_, entry) => {
   const { status, output } = await check([entry], [entry]);
   expect(status).toBe(1);
   expect(output).toContain("a@");
 });
 
-it("refuses a version whose age it cannot find", async () => {
-  expect((await check([], [npm("unknown@1.0.0")])).status).toBe(1);
-  expect((await check([], [npm("a@9.9.9")])).status).toBe(1);
+it.each(["unknown@1.0.0", "a@9.9.9"])("refuses a version without an age: %s", async (spec) => {
+  const { status, output } = await check([], [npm(spec)]);
+  expect(status).toBe(1);
+  expect(output).toContain(spec);
 });
+
+it("refuses a different hash for a version that main has", async () => {
+  const other = `["a@1.0.0", "", {}, "sha512-${"A".repeat(86)}=="]`;
+  const { status, output } = await check([npm("a@1.0.0")], [other]);
+  expect(status).toBe(1);
+  expect(output).toContain("a@1.0.0");
+});
+
+// Bun reads the first object with this name, and JSON.parse the last one.
+it.each(['"packages"', '"p\\u0061ckages"'])(
+  "refuses a second list of packages: %s",
+  async (name) => {
+    const hidden = `["a@https://example.com/a.tgz", {}, "${HASH}"]`;
+    const { status, output } = await check([], [npm("a@1.0.0")], `${name}: { "a": ${hidden} },`);
+    expect(status).toBe(1);
+    expect(output).toContain("bun.lock");
+  },
+);
