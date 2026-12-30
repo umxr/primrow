@@ -1,0 +1,57 @@
+name: Send to Shopify
+
+# Only a person starts it. It gives one Shopify app a version, but merchants do not get it before the
+# owner releases it on Shopify. See "Send a version to a Shopify app" in CONTRIBUTING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A version of Primrow, such as v0.3.0
+        required: true
+      app:
+        description: The environment of the app
+        type: environment
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release-shopify-${{ inputs.app }}
+  cancel-in-progress: false
+
+jobs:
+  send:
+    # The other environments are not for Shopify.
+    if: startsWith(inputs.app, 'shopify-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ inputs.app }}
+    permissions:
+      contents: read
+    steps:
+      # The full IDs and not tags, because this job has access to the app of a merchant.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a tag of code that is not in main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The blocks and the pixel use no packages, so this job does not install those of Primrow.
+      - name: Install Shopify CLI
+        # The date also keeps the versions of the packages that it uses.
+        run: npm install --global --ignore-scripts --before 2026-12-30 @shopify/cli@5.2.9
+      - name: Send the version
+        env:
+          VERSION: ${{ inputs.version }}
+          SHOPIFY_APP_CONFIG: ${{ secrets.SHOPIFY_APP_CONFIG }}
+          SHOPIFY_SERVICE_ACCOUNT_TOKEN: ${{ secrets.SHOPIFY_SERVICE_ACCOUNT_TOKEN }}
+          SHOPIFY_CLI_NO_ANALYTICS: "1"
+        run: |
+          ./scripts/send-shopify-app.sh "$VERSION"
+          # GitHub hides each line of a secret, also a line with only a square bracket. So this has none.
+          echo "Shopify has $VERSION from the commit $(git rev-parse HEAD), but merchants do not get it yet. Release it in **Versions** of the app: https://dev.shopify.com/dashboard" >>"$GITHUB_STEP_SUMMARY"
