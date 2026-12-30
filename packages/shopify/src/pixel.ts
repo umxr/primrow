@@ -74,7 +74,8 @@ const active = new Map<StoreId, Promise<void>>();
  * app cannot delete that pixel, so it would count for ever.
  *
  * This is not a lock in the database, because a lock needs a connection during the calls to Shopify,
- * and ten comparisons would take all connections. So it does not see a second server process.
+ * and the imports and the merchants need the same connections. So it does not see a second server
+ * process.
  */
 export async function inPixelTurn<T>(storeId: StoreId, work: () => Promise<T>): Promise<T> {
   while (active.has(storeId)) await active.get(storeId);
@@ -82,6 +83,14 @@ export async function inPixelTurn<T>(storeId: StoreId, work: () => Promise<T>): 
   const end = () => void active.delete(storeId);
   active.set(storeId, result.then(end, end));
   return result;
+}
+
+/**
+ * For a comparison. It does nothing while a merchant changes the pixel, because the next comparison
+ * comes soon. If it waited, one store could take the places of all comparisons.
+ */
+export async function ifPixelIsFree(storeId: StoreId, work: () => Promise<void>): Promise<void> {
+  if (!active.has(storeId)) await inPixelTurn(storeId, work);
 }
 
 /** Changes nothing. */
