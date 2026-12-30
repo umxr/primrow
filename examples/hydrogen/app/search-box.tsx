@@ -1,5 +1,5 @@
 import type { Product } from "@primrow/sdk";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { Form, Link, useLocation, useNavigate } from "react-router";
 import { primrow } from "./primrow.ts";
 
@@ -31,7 +31,8 @@ export function SearchBox() {
   // The address can also change without the field, for example when the shopper goes back. After a
   // search from the field, it can already have a newer text, which must stay. A new
   // search can also stop another one, and `q` then stays the same.
-  useEffect(() => {
+  // Not `useEffect`, as in product-list.tsx.
+  useLayoutEffect(() => {
     if (q === shown.current) return;
     shown.current = q;
     if (field.current) field.current.value = q;
