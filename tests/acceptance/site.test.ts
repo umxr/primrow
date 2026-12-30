@@ -256,6 +256,8 @@ it("lets a merchant ask for access on a phone, after they know what comes next",
   const color = (one: Element) => getComputedStyle(one).backgroundColor;
   expect(await email.evaluate(color)).not.toBe(await part.evaluate(color));
   expect(await email.evaluate(color)).not.toBe("rgb(255, 255, 255)");
+  const ink = await email.evaluate((one) => getComputedStyle(one).color);
+  expect(ink).not.toBe(await email.evaluate(color));
   // A visitor without an email program on this device can copy the address.
   expect(await part.getByText("hello@umar.codes").isVisible()).toBe(true);
 });
