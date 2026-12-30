@@ -52,19 +52,24 @@ function explainFailure(context: BrowserContext) {
     waiting.add(request);
     note(`asks ${nameOf(request)}`);
   });
-  context.on("response", (response) => {
-    waiting.delete(response.request());
-    note(`gets ${response.status()} ${nameOf(response.request())}`);
-  });
+  // The body can stop after the status, so the answer is complete only at `requestfinished`.
+  context.on("response", (response) =>
+    note(`gets ${response.status()} ${nameOf(response.request())}`),
+  );
+  context.on("requestfinished", (request) => waiting.delete(request));
   context.on("requestfailed", (request) => {
     waiting.delete(request);
     note(`fails ${nameOf(request)} ${request.failure()?.errorText}`);
   });
+  const noteWaiting = () => {
+    for (const request of waiting) note(`has no complete answer to ${nameOf(request)}`);
+    waiting.clear();
+  };
   const close = context.close.bind(context);
   context.close = async (options) => {
     // The report of the failure comes after this, and the page is gone then. A closed page also ends
     // its requests.
-    for (const request of waiting) note(`has no answer to ${nameOf(request)}`);
+    noteWaiting();
     for (const page of context.pages()) {
       const text = await page.locator("body").innerText({ timeout: 1000 }).catch(String);
       note(`shows ${withoutQuery(page.url())}\n${text.slice(0, 2000)}`);
@@ -72,7 +77,8 @@ function explainFailure(context: BrowserContext) {
     await close(options);
   };
   onTestFailed(({ task }) => {
-    const report = `The last requests and pages of "${task.name}":\n${lines.slice(-60).join("\n")}\n`;
+    noteWaiting(); // A failed test can leave a context open.
+    const report = `The last requests and pages of "${task.name}" in ${task.file.name}:\n${lines.slice(-60).join("\n")}\n`;
     console.error(report);
     // `check.sh` shows only the end of the output, so CI shows this file.
     const folder = process.env.RUNNER_TEMP;
