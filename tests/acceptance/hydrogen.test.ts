@@ -333,6 +333,25 @@ it("never removes what the shopper writes", async () => {
   expect(await searchBox().inputValue()).toBe("linen");
 });
 
+it("never shows the products of a new search with the filters of the old one", async () => {
+  await go("/search?q=linen&filter.option.Color=Red");
+  expect(await page.getByRole("checkbox", { name: /^Red/ }).isChecked()).toBe(true);
+  // The first change of the page that shows the new product. A later look can miss the fault.
+  const checked = page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        new MutationObserver((_, observer) => {
+          if (document.querySelector(".products h2")?.textContent !== "Wool scarf") return;
+          observer.disconnect();
+          resolve(document.querySelectorAll(".filters :checked[type=checkbox]").length);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      }),
+  );
+  await searchBox().fill("wool sc");
+  await searchBox().press("Enter");
+  expect(await checked).toBe(0);
+});
+
 it("shows the filters of the products also after a search that stops a click", async () => {
   await go("/search?q=linen");
   await slowDown("search");
