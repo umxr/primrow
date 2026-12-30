@@ -9,6 +9,7 @@
 /tests/acceptance/          @umxr
 /package.json               @umxr
 /bunfig.toml                @umxr
+/.npmrc                     @umxr
 /biome.json                 @umxr
 /vitest.config.ts           @umxr
 tsconfig*.json              @umxr
