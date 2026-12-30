@@ -44,6 +44,8 @@ bun run dev:services   # PostgreSQL and OpenSearch
 bun run dev            # server on port 3000, admin on port 5173
 ```
 
+To stop `bun run dev`, press Ctrl-C. A signal to only its process ID stops Bun, but not the two servers. A script or an agent must thus start each server in its folder, with `bun run dev`.
+
 | Command            | Function                                       |
 | ------------------ | ---------------------------------------------- |
 | `bun run check`    | Install, lint, type checks, tests and build    |
@@ -92,7 +94,7 @@ The title of your pull request and the folders that it changes set the next vers
 - **Do not write HTML, `&lt;` or a type such as `Promise<Result>`** in a title, or in a line that counts in the text of the commit. Backticks do not help. release-please reads these as HTML, and can lose a tag.
 - **Primrow gets the largest change of all,** also from folders without a version, such as `infra`.
 
-[release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release main`. Each merge to `main` that gives a new version updates it. Do not change a version or a `CHANGELOG.md` by hand.
+[release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release main`. Each merge to `main` that gives a new version updates it. Do not change a version or a `CHANGELOG.md` by hand. `bun.lock` also contains the versions of our own packages, and release-please does not change them. After a release, `bun install` thus changes `bun.lock`: commit this with your next change.
 
 **To make the versions,** the owner does these steps:
 

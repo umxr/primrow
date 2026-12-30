@@ -17,7 +17,8 @@ ARG VITE_PRIMROW_URL VITE_PRIMROW_KEY VITE_DEMO_URL
 RUN bun run --filter @primrow/demo build
 
 FROM base AS packages
-RUN bun install --frozen-lockfile --production --filter @primrow/demo
+# Without `--omit=peer`, Bun also installs Vite and TypeScript, which only the build needs.
+RUN bun install --frozen-lockfile --production --omit=peer --filter @primrow/demo
 
 # Bun only installs the packages, so the server does not contain it.
 FROM node:24-slim
