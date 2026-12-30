@@ -210,8 +210,7 @@ const monthOf = (month: string) =>
   new Date(month).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 
 /** All shoppers are in these numbers, so they are higher than the ones of the report. */
-function StoreUse({ callServer }: Pick<OrderTrackingProps, "callServer">) {
-  const { data, error } = useAnswer<StoreUsage>(callServer, "/v1/usage");
+function StoreUse({ data, error }: { data?: StoreUsage; error?: string }) {
   return (
     <>
       <h3>Use of your store</h3>
@@ -286,6 +285,7 @@ export function Reports(props: OrderTrackingProps) {
   const wanted = `/v1/reports/searches?${query}`;
   const { data, error, path } = useAnswer<Report>(callServer, wanted);
   const isReading = path !== wanted;
+  const usage = useAnswer<StoreUsage>(callServer, "/v1/usage");
   const markets = store?.markets ?? [];
   const problem = (isReading ? undefined : error) ?? storeError;
   return (
@@ -337,8 +337,9 @@ export function Reports(props: OrderTrackingProps) {
         opened from a search or a suggestion. A text with 0 searches is a suggestion that a shopper
         opened.
       </p>
-      <StoreUse callServer={callServer} />
-      <OrderTracking {...props} />
+      <StoreUse {...usage} />
+      {/* The answers above move it down, and a button that moves during a press gets no click. */}
+      {path && usage.path && <OrderTracking {...props} />}
     </section>
   );
 }
