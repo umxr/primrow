@@ -167,6 +167,17 @@ it.concurrent("gives the theme the order of the rules until the merchant turns i
   expect(shop.shown(1)).toEqual(products(1, 6, 5, 4, 3, 2));
 });
 
+// UMA-324: Shopify has one order for the shoppers of all markets.
+it.concurrent("gives the theme only the rules for all markets", { timeout: TEST_MS }, async () => {
+  const shop = await openShop([{ id: 1, title: "All", productIds: ALL }]);
+  await shop.publish(
+    { collections: [collection(1)], markets: [gid("Market", 1)], pin: products(5) },
+    { collections: [collection(1)], pin: products(3) },
+  );
+  expect(await shop.turn(true, 1)).toBe(204);
+  await vi.waitFor(() => expect(shop.shown(1)).toEqual(products(3, 1, 2, 4, 5, 6)), IN_TIME);
+});
+
 it.concurrent("follows the start and the end of a rule", { timeout: TEST_MS }, async () => {
   const shop = await openShop([{ id: 1, title: "All", productIds: ALL }]);
   await shop.turn(true, 1);

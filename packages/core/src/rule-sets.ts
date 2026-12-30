@@ -22,6 +22,8 @@ export interface Rule {
   hide?: RuleProducts[] | undefined;
   boost?: RuleProducts[] | undefined;
   bury?: RuleProducts[] | undefined;
+  /** The IDs of the markets whose shoppers get the rule. Absent for all markets. */
+  markets?: string[] | undefined;
   /** The rule operates from this time, in the form of ISO 8601. Absent for "always". */
   startsAt?: string | undefined;
   /** The rule does not operate at this time and later. */

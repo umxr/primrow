@@ -80,6 +80,32 @@ it("knows a rule whose times have a different time zone", () => {
   expect(changesOf(before, after)).toEqual([expect.stringMatching(/Pin has 1 more product\.$/)]);
 });
 
+it("tells that a rule is only for some markets", () => {
+  const forTwo = { ...shirt, markets: ["1", "2"], pin: ["1"] };
+  const forAll = { ...shirt, pin: ["1"] };
+  expect(changesOf([forAll], [forTwo, forAll])).toEqual([
+    "“shirt” (only in 2 markets): Pin has 1 more product.",
+  ]);
+  // The order of the markets has no effect.
+  const other = { ...forTwo, markets: ["2", "1"], pin: ["1", "2"] };
+  expect(changesOf([forAll, forTwo], [forAll, other])).toEqual([
+    "“shirt” (only in 2 markets): Pin has 1 more product.",
+  ]);
+  // The rule of the first market goes away, and the one of the second market has more.
+  const [first, second] = [
+    { ...shirt, markets: ["1"], pin: ["1"] },
+    { ...shirt, markets: ["2"], pin: ["2"] },
+  ];
+  expect(changesOf([first, second], [{ ...second, pin: ["2", "3"] }])).toEqual([
+    "“shirt” (only in 1 market): Pin has 1 more product.",
+    "“shirt” (only in 1 market): the rule is gone.",
+  ]);
+  const plan = { ...forTwo, markets: ["1"], startsAt: "2027-01-01T09:00:00Z" };
+  expect(changesOf([plan], [])).toEqual([
+    expect.stringMatching(/^“shirt” \(only in 1 market, from .+\): the rule is gone\.$/),
+  ]);
+});
+
 it("tells a new name, and a name that goes away", () => {
   const rule = { ...shirt, pin: ["1"] };
   expect(changesOf([rule], [{ ...rule, name: "Sale" }])).toEqual([

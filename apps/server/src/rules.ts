@@ -27,6 +27,7 @@ const MAX_RULES = 1000;
 const MAX_RULES_OF_LIST = 5;
 const MAX_LISTS = 50;
 const MAX_PINNED = 50;
+const MAX_MARKETS = 50;
 /** All IDs and filter values of one rule, without the pinned products. */
 const MAX_SELECTED = 500;
 /** The engine refuses a search with more than 1,024 parts, and each of these is one part. */
@@ -148,6 +149,17 @@ const OneRule = z
     hide: actions("These products are not in the list"),
     boost: actions("These products are before the normal products"),
     bury: actions("These products are after the normal products"),
+    markets: z
+      .array(wellFormed(MAX_ID_LENGTH))
+      .min(1)
+      .max(MAX_MARKETS)
+      .refine(isUnique, "A market is in the list two times")
+      .optional()
+      .openapi({
+        description:
+          "The rule operates only for the shoppers of these markets. Without it, it operates in all markets. `GET /v1/store` gives the IDs. A market that does not exist has no shoppers, and gives no error",
+        example: ["gid://shopify/Market/1"],
+      }),
     startsAt: dateTime.optional().openapi({
       description: "The rule operates from this time. Without it, it operates immediately",
       example: "2027-11-26T09:00:00Z",
@@ -247,26 +259,50 @@ async function hasOnePage(redirects: Redirect[]) {
   return true;
 }
 
-/** Finds a list with too many rules that operate at the same time. */
+/** Counts the rules that a shopper of each market gets in one list. */
+function countRulesOfList() {
+  let forAll = 0;
+  const own = new Map<string, number>();
+  /** How many markets have so many own rules. A search for the maximum would read all markets. */
+  const markets = Array.from({ length: MAX_RULES_OF_LIST + 1 }, () => 0);
+  const addMarkets = (count: number, change: 1 | -1) => {
+    markets[count] = (markets[count] ?? 0) + change;
+  };
+  return {
+    /** False when the shoppers of a market now get too many rules. */
+    change({ markets: ids }: Rule, change: 1 | -1) {
+      if (!ids) forAll += change;
+      for (const id of ids ?? []) {
+        const before = own.get(id) ?? 0;
+        const after = before + change;
+        if (after > MAX_RULES_OF_LIST) return false;
+        own.set(id, after);
+        addMarkets(before, -1);
+        addMarkets(after, 1);
+      }
+      const most = markets.findLastIndex((count, rules) => rules > 0 && count > 0);
+      return forAll + Math.max(most, 0) <= MAX_RULES_OF_LIST;
+    },
+  };
+}
+
+/** Finds a list with too many rules that operate at the same time in one market. */
 async function hasFewRulesAtOnce(rules: Rule[]) {
-  const changes = new Map<string, [time: number, change: 1 | -1][]>();
+  const changes = new Map<string, [time: number, change: 1 | -1, rule: Rule][]>();
   for (const rule of rules) {
     await pause();
     for (const list of countedListsOf(rule)) {
       const all = changes.get(list) ?? [];
       changes.set(list, all);
-      all.push([startOf(rule), 1], [endOf(rule), -1]);
+      all.push([startOf(rule), 1, rule], [endOf(rule), -1, rule]);
     }
   }
   for (const all of changes.values()) {
     await pause();
     // One rule can start at the time when a different one ends.
     all.sort(([one, up], [other, down]) => (one === other ? up - down : one - other));
-    let count = 0;
-    for (const [, change] of all) {
-      count += change;
-      if (count > MAX_RULES_OF_LIST) return false;
-    }
+    const counts = countRulesOfList();
+    for (const [, change, rule] of all) if (!counts.change(rule, change)) return false;
   }
   return true;
 }
@@ -606,7 +642,7 @@ export const newRuleSetShape = {
     "Rule",
     mustPass(
       hasFewRulesAtOnce,
-      `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at the same time`,
+      `A search text or a collection can be in ${MAX_RULES_OF_LIST} rules at the same time, for the shoppers of one market`,
     ),
   ),
   synonyms: listInParts(OneSynonym, "Synonym", refuseSynonyms)
@@ -625,21 +661,36 @@ export const newRuleSetShape = {
 export const RULES_DESCRIPTION =
   "Pinned products are first, then boosted, then normal, then buried. In each group, the products keep their usual order. For a product with more than one action, the first of these wins: hide, pin, bury, boost. When two rules pin products, those of the first rule are first. A shopper who sorts by price gets the products of the rules, in the order of the price.";
 
+/** The places of rules in the rule set. */
+export interface PlacesOfList {
+  /** The rules for the shoppers of the market. */
+  own: number[];
+  otherMarkets: number[];
+}
+
 /** All rules of one list together. */
 export interface ActiveListRules extends ListRules {
   /** The places of these rules in the rule set. */
   places: number[];
 }
 
+/** Who gets the rules. */
+export interface Audience {
+  /** In milliseconds since 1970. */
+  at: number;
+  /** Without a market, only the rules for all markets operate. */
+  market?: string;
+}
+
 /** The rules in a form that answers a search fast. */
 export interface ActiveRules {
   version: number;
-  /** Gives undefined for a list without a rule at this time, in milliseconds since 1970. */
-  forText(text: string, locale: string, at: number): ActiveListRules | undefined;
-  forCollection(id: string, at: number): ActiveListRules | undefined;
-  /** The places of all rules of the list, also those that operate at a different time. */
-  placesForText(text: string, locale: string): number[];
-  placesForCollection(id: string): number[];
+  /** Gives undefined for a list without a rule for this audience. */
+  forText(text: string, locale: string, audience: Audience): ActiveListRules | undefined;
+  forCollection(id: string, audience: Audience): ActiveListRules | undefined;
+  /** All rules of the list, also those that operate at a different time. */
+  placesForText(text: string, locale: string, market: string): PlacesOfList;
+  placesForCollection(id: string, market: string): PlacesOfList;
   /** The address of a page for this text. */
   redirectFor(text: string, locale: string): string | undefined;
   /** Absent when the store has none. */
@@ -664,12 +715,18 @@ export async function activate(
     for (const list of listsOf(redirect)) if (!pages.has(list)) pages.set(list, redirect.url);
   }
   // The lists of a rule share its content, because a rule can have many lists and many products.
-  const lists = new Map<string, (ActiveListRules & { start: number; end: number })[]>();
+  type OneRule = ActiveListRules & {
+    start: number;
+    end: number;
+    markets: Set<string> | undefined;
+  };
+  const lists = new Map<string, OneRule[]>();
   for (const [place, rule] of rules.entries()) {
     await pause();
     const own = {
       start: startOf(rule),
       end: endOf(rule),
+      markets: rule.markets && new Set(rule.markets),
       places: [place],
       hide: toTargets(rule.hide),
       pin: rule.pin ?? [],
@@ -682,14 +739,26 @@ export async function activate(
       else lists.set(list, [own]);
     }
   }
-  const placesOf = (list: string) => (lists.get(list) ?? []).flatMap(({ places }) => places);
-  const activeIn = (list: string, at: number) =>
-    lists.get(list)?.filter(({ start, end }) => start <= at && at < end) ?? [];
-  const find = (list: string, at: number, exactList = list): ActiveListRules | undefined => {
-    let all = activeIn(list, at);
+  const isFor = ({ markets }: OneRule, market: string | undefined) =>
+    !markets || (market !== undefined && markets.has(market));
+  function placesOf(list: string, market: string): PlacesOfList {
+    const all = lists.get(list) ?? [];
+    const placesWhere = (isOwn: boolean) =>
+      all.flatMap((rule) => (isFor(rule, market) === isOwn ? rule.places : []));
+    return { own: placesWhere(true), otherMarkets: placesWhere(false) };
+  }
+  const activeIn = (list: string, { at, market }: Audience) =>
+    lists.get(list)?.filter((rule) => rule.start <= at && at < rule.end && isFor(rule, market)) ??
+    [];
+  const find = (
+    list: string,
+    audience: Audience,
+    exactList = list,
+  ): ActiveListRules | undefined => {
+    let all = activeIn(list, audience);
     // Only texts that are equal in German can have so many. The rules of the exact text come first.
     if (all.length > MAX_RULES_OF_LIST) {
-      all = [...new Set([...activeIn(exactList, at), ...all])].slice(0, MAX_RULES_OF_LIST);
+      all = [...new Set([...activeIn(exactList, audience), ...all])].slice(0, MAX_RULES_OF_LIST);
     }
     return all.length === 0
       ? undefined
@@ -704,10 +773,10 @@ export async function activate(
   return {
     version,
     filters,
-    forText: (text, locale, at) => find(ofText(text, locale), at, ofText(text, "")),
-    forCollection: (id, at) => find(ofCollection(id), at),
-    placesForText: (text, locale) => placesOf(ofText(text, locale)),
-    placesForCollection: (id) => placesOf(ofCollection(id)),
+    forText: (text, locale, audience) => find(ofText(text, locale), audience, ofText(text, "")),
+    forCollection: (id, audience) => find(ofCollection(id), audience),
+    placesForText: (text, locale, market) => placesOf(ofText(text, locale), market),
+    placesForCollection: (id, market) => placesOf(ofCollection(id), market),
     redirectFor: (text, locale) => pages.get(ofText(text, "")) ?? pages.get(ofText(text, locale)),
     ...(synonyms.length > 0 && {
       synonyms: await createSynonyms(synonyms.map(toDirections), pause),

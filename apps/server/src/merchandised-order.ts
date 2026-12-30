@@ -17,8 +17,9 @@ interface Dependencies {
 
 /**
  * Gives a function for all products of a collection in the order that shoppers see now, without a
- * market, a language or a limit. A shop platform has one order for all of them. It cannot hide a
- * product in only one collection, so the hidden products are last.
+ * market, a language or a limit. A shop platform has one order for all of them, so a rule for only
+ * some markets does not operate here. The platform cannot hide a product in only one collection, so
+ * the hidden products are last.
  */
 export function createMerchandisedOrder({ catalog, ruleSets, engine, turns }: Dependencies) {
   const known = new Map<StoreId, ActiveRules>();
@@ -39,7 +40,7 @@ export function createMerchandisedOrder({ catalog, ruleSets, engine, turns }: De
     const collection = await catalog.forStore(storeId).readCollectionForMerchant(collectionId);
     if (!collection) return undefined;
     const { productIds } = collection;
-    const rules = (await readRules(storeId))?.forCollection(collectionId, Date.now());
+    const rules = (await readRules(storeId))?.forCollection(collectionId, { at: Date.now() });
     if (!rules) return productIds;
 
     async function mark(rules: ListRules) {

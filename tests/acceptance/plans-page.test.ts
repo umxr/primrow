@@ -186,6 +186,47 @@ it("changes the usual rule during a sale, and keeps the sale before it", async (
   await waitForOrder(HAT, BELT, LINEN);
 });
 
+it("does not change a rule for one market, and keeps it before the rule for all markets", async () => {
+  const shop = await newShop([
+    { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
+    { id: 2, countries: ["US"], currency: "USD", rate: 1 },
+  ]);
+  const forUs = { ...usual, markets: [gid("Market", 2)], pin: [product(2)] };
+  await shop.save(forUs);
+  await open(shop);
+  await waitForOrder(LINEN, HAT, BELT);
+  await ruleOf(BELT).selectOption("Pin");
+  await shop.waitForRules(forUs, usual);
+  await waitForOrder(BELT, LINEN, HAT);
+
+  await page.getByRole("combobox", { name: "Market" }).selectOption(gid("Market", 2));
+  await waitForOrder(HAT, BELT, LINEN);
+  await page.getByText("Other rules also operate here, and you cannot change them").waitFor();
+  // The card shows the rule for all markets, which the person changes here.
+  expect(await ruleOf(HAT).inputValue()).toBe("");
+  await ruleOf(LINEN).selectOption("Pin");
+  await shop.waitForRules(forUs, { ...usual, pin: [product(3), product(1)] });
+  await waitForOrder(HAT, BELT, LINEN);
+});
+
+it("puts a new sale before the usual rule, also when a rule for a different market is last", async () => {
+  const shop = await newShop([
+    { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
+    { id: 2, countries: ["US"], currency: "USD", rate: 1 },
+  ]);
+  const forUs = { ...usual, markets: [gid("Market", 2)], pin: [product(1)] };
+  await shop.save(usual, forUs);
+  await open(shop);
+  await page.getByText("Plan a sale").click();
+  await field("Start").fill("2030-05-01T09:00");
+  await field("End").fill("2030-05-03T18:00");
+  await button("Add the plan").click();
+  await page.getByText("This plan has no rule yet").waitFor();
+  await ruleOf(HAT).selectOption("Pin");
+  await shop.waitForRules(sale, usual, forUs);
+  await waitForOrder(HAT, BELT, LINEN);
+});
+
 it("changes the times of a plan, and removes a plan", async () => {
   const shop = await newShop();
   await shop.save(sale, usual);
