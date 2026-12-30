@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createCatalog, inTransaction, migrate } from "@primrow/core";
+import { createCatalog, inTransaction, migrate, type StoreId } from "@primrow/core";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
@@ -16,6 +16,7 @@ import { markChange, markFound, markMoved, runChanges } from "./changes.ts";
 import { runComparisons } from "./compare.ts";
 import { queueRegularImports } from "./import-queue.ts";
 import { type Installation, migrations, readShopStates } from "./index.ts";
+import { inPixelTurn } from "./pixel.ts";
 import { type Plan, readPlan } from "./plan.ts";
 
 const clientId = "app";
@@ -55,6 +56,7 @@ class TestShop {
     collections: [],
   };
   plan!: Plan;
+  storeId!: StoreId;
   catalog!: ReturnType<ReturnType<typeof createCatalog>["forStore"]>;
   /** The ID of each item that a server read, in the order of the requests. */
   reads: string[] = [];
@@ -76,6 +78,7 @@ class TestShop {
     this.plan = await readPlan(this.graphql, () => {});
     const catalog = createCatalog(pool);
     const storeId = await catalog.createStore({ defaultLocale: "en" });
+    this.storeId = storeId;
     this.catalog = catalog.forStore(storeId);
     await this.catalog.saveMarkets(this.plan.markets);
     await pool.query("insert into shopify_shop (domain, store_id) values ($1, $2)", [
@@ -880,15 +883,27 @@ it("compares with the last read, so that only a missed change needs a new one", 
 });
 
 /** Does one comparison that Shopify answers. */
-async function compareNow(shop: TestShop) {
+async function compareNow(shop: TestShop, run = runComparisons) {
   await pool.query(
     "update shopify_import set next_comparison_at = now(), compared_at = null where shop = $1",
     [shop.domain],
   );
-  const stop = startServer([shop], runComparisons);
+  const stop = startServer([shop], run);
   await waitUntil(async () => (await stateOf(shop))?.lastComparison !== null);
   await stop();
 }
+
+it("completes a comparison while a merchant changes the pixel", async () => {
+  const shop = await new TestShop().install();
+  const { promise, resolve: release } = Promise.withResolvers<void>();
+  const click = inPixelTurn(shop.storeId, () => promise);
+  // Only some comparisons run together, so a wait here would stop those of the other stores.
+  await compareNow(shop, (options, pool, connectApi) =>
+    runComparisons(options, pool, connectApi, "https://search.example.com"),
+  );
+  release();
+  await click;
+});
 
 it("does not count a comparison that Shopify refuses at the first request", async () => {
   const shop = await new TestShop().install();

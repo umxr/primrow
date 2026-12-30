@@ -35,6 +35,8 @@ interface AppOfShop {
   pixel?: { id: string; settings: string } | undefined;
   pixelWrites: number;
   refusesPixel: boolean;
+  /** Shopify takes a permission away only after this promise. */
+  beforeRevoke?: (() => Promise<void>) | undefined;
 }
 
 /**
@@ -457,6 +459,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         shop.throttled--;
         throw new Refusal("Throttled", "THROTTLED");
       }
+      if (String(query).includes("appRevokeAccessScopes")) await app.beforeRevoke?.();
       let hold: unknown;
       const store = toRoot(
         shop.store,

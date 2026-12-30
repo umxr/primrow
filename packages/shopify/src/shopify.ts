@@ -27,7 +27,7 @@ import { describeError } from "./errors.ts";
 import { createImports, type ImportStatus } from "./import.ts";
 import { queueImport, queueImportAfterFailure } from "./import-queue.ts";
 import { createKeptOrders, type KeptOrders, type OrderOf, runKeptOrders } from "./kept-orders.ts";
-import { keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
+import { inPixelTurn, keepPixel, type PixelState, readPixelState, removePixel } from "./pixel.ts";
 import { readLocales } from "./plan.ts";
 import {
   describeWait,
@@ -638,32 +638,34 @@ export function createShopify({
       const ask = await askFor(storeId);
       return ask ? readPixelState(ask, { keys, storeId, url }) : "off";
     },
-    async start(storeId) {
-      const [working, ...others] = await findInstallations(storeId);
-      if (!working) return "off";
-      const state = await keepPixel(askAs(working), { keys, storeId, url });
-      if (state !== "on") return state;
-      for (const other of others) {
-        // The pixel is on, and the next comparison tries this again.
-        await removePixel(askAs(other)).catch((error) =>
-          log(`The pixel of a second app of store ${storeId} stays: ${describeError(error)}`),
-        );
-      }
-      return state;
-    },
-    async stop(storeId) {
-      let isComplete = true;
-      for (const installation of await findInstallations(storeId)) {
-        try {
-          await removePixel(askAs(installation));
-        } catch (error) {
-          if (!(error instanceof LostAppError)) throw error;
-          isComplete = false;
-          log(`The pixel of an app of store ${storeId} stays: ${describeError(error)}`);
+    start: (storeId) =>
+      inPixelTurn(storeId, async () => {
+        const [working, ...others] = await findInstallations(storeId);
+        if (!working) return "off";
+        const state = await keepPixel(askAs(working), { keys, storeId, url });
+        if (state !== "on") return state;
+        for (const other of others) {
+          // The pixel is on, and the next comparison tries this again.
+          await removePixel(askAs(other)).catch((error) =>
+            log(`The pixel of a second app of store ${storeId} stays: ${describeError(error)}`),
+          );
         }
-      }
-      return isComplete;
-    },
+        return state;
+      }),
+    stop: (storeId) =>
+      inPixelTurn(storeId, async () => {
+        let isComplete = true;
+        for (const installation of await findInstallations(storeId)) {
+          try {
+            await removePixel(askAs(installation));
+          } catch (error) {
+            if (!(error instanceof LostAppError)) throw error;
+            isComplete = false;
+            log(`The pixel of an app of store ${storeId} stays: ${describeError(error)}`);
+          }
+        }
+        return isComplete;
+      }),
   });
 
   /** The webhook about a new permission can come late. Without an answer, nothing changes. */

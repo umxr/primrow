@@ -734,6 +734,8 @@ export function addApi(
   const largeTurns = createTurns({ total: 2, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   /** A small request does not wait for the large ones. */
   const smallTurns = createTurns({ total: 8, perStore: 4, perClient: 4 }, MAX_LARGE_WAIT_MS);
+  /** Each change of the count needs some answers of the shop platform, one after the other. */
+  const trackingTurns = createTurns({ total: 10, perStore: 1, perClient: 1 }, MAX_LARGE_WAIT_MS);
   const merchantBodies = createBodyReader(MAX_LARGE_BYTES);
   const shopperBodies = createBodyReader(MAX_LARGE_BYTES);
   const limitRequests = createRateLimiter(RATE);
@@ -1108,6 +1110,20 @@ export function addApi(
       engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
   });
 
+  async function waitInLine(
+    c: Context<{ Variables: { caller: Caller } }>,
+    line: Turns,
+    tasks: string,
+    next: () => Promise<void>,
+  ) {
+    const { storeId, id: client } = c.var.caller;
+    try {
+      await line.take({ storeId, client }, next);
+    } catch (error) {
+      if (error instanceof NoTurnError) return refuseTurn(c, error.isOwnFault, tasks);
+      throw error;
+    }
+  }
   /** Must be behind `allow`, which reads the body. */
   const takeTurn = (turnsFor: (bytes: number) => Turns | undefined) =>
     createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
@@ -1115,15 +1131,11 @@ export function addApi(
       const body = await c.req.arrayBuffer().catch(() => undefined);
       const line = body?.byteLength && turnsFor(body.byteLength);
       if (!line) return next();
-      const { storeId, id: client } = c.var.caller;
-      try {
-        return await line.take({ storeId, client }, next);
-      } catch (error) {
-        if (error instanceof NoTurnError)
-          return refuseTurn(c, error.isOwnFault, line === largeTurns ? LARGE_REQUESTS : "requests");
-        throw error;
-      }
+      return waitInLine(c, line, line === largeTurns ? LARGE_REQUESTS : "requests", next);
     });
+  const takeTrackingTurn = createMiddleware<{ Variables: { caller: Caller } }>((c, next) =>
+    waitInLine(c, trackingTurns, "changes of the count", next),
+  );
   /** The full content is in memory until the end, so many small requests also need a line. */
   const takeTurnBySize = takeTurn((bytes) => (isLarge(bytes) ? largeTurns : smallTurns));
 
@@ -1909,7 +1921,8 @@ export function addApi(
       summary: "Count the cart and the orders of the shoppers who permit the analytics",
       description:
         "The merchant must first give the app the permission in the admin of the shop. The report about the searches then has the cart, the orders and the revenue.",
-      ...forMerchants("editor"),
+      security: merchantSecurity,
+      middleware: [allow(["secret", "person"], "editor"), takeTrackingTurn] as const,
       responses: {
         200: { description: "The new state", content: content(Tracking) },
         409: failure("The app has no permission to read the events of the shoppers"),
@@ -1931,7 +1944,8 @@ export function addApi(
       path: "/v1/order-tracking",
       summary: "Stop to count the cart and the orders",
       description: "The app also gives its permission back. The present numbers stay.",
-      ...forMerchants("editor"),
+      security: merchantSecurity,
+      middleware: [allow(["secret", "person"], "editor"), takeTrackingTurn] as const,
       responses: {
         204: { description: "The shop sends nothing more" },
         409: failure(
