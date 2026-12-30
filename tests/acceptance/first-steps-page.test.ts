@@ -449,6 +449,32 @@ it("shows the filters of the products when the first import ends", {
   await page.getByRole("list", { name: "Preview of Size" }).getByText("M").waitFor();
 });
 
+it("shows the filters also when the search index gets the last products after the import", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  const answers = { before: 0, after: 0 };
+  await page.route("**/v1/filters/available", async (route) => {
+    const time = source.isHeld ? "before" : "after";
+    const answer = await route.fetch();
+    // During the import, the store can have no search index, and the answer is then an error.
+    if (time === "before" || answer.ok()) answers[time]++;
+    if (!answer.ok()) return route.fulfill({ response: answer });
+    const body = (await answer.json()) as { filters: { name: string }[] };
+    // The first read after the import comes before the products are in the index.
+    if (time === "after" && answers.after === 1)
+      body.filters = body.filters.filter(({ name }) => !name.startsWith("option."));
+    await route.fulfill({ json: body });
+  });
+  await openInShopify(page, server, domain);
+  await button("Filters").click();
+  await vi.waitFor(() => expect(answers.before).toBe(1), WAIT);
+  source.isHeld = false;
+  const size = page.getByRole("option", { name: "Size" });
+  await size.waitFor({ ...WAIT, state: "attached" });
+  expect(answers.after).toBeGreaterThan(1);
+});
+
 it("completes with the first list of a collection also", { timeout: 60_000 }, async () => {
   const shop = await newShop();
   const connection = await connect(shop);

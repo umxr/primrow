@@ -14,6 +14,11 @@ interface ImportStatus {
 }
 
 const IMPORT_POLL_MS = 2000;
+/**
+ * The search index gets the last products approximately 1 second after the import. The last read is
+ * for a server with much work.
+ */
+const READS_AFTER_IMPORT_MS = [0, 3000, 10_000];
 
 /** What the merchant can do, for each reason that needs an action. */
 const IMPORT_HELP: Record<string, ReactNode> = {
@@ -43,14 +48,14 @@ export type CatalogStatus = ImportStatus | "loading" | "unreachable";
 
 /**
  * Asks again until the import ends. `imports` changes when it ends while the page is open, because
- * all that the page read before is then old.
+ * all that the page read before is then old. It changes again when the search index has all products.
  */
 export function useCatalog(callServer: CallServer) {
   const [status, setStatus] = useState<CatalogStatus>("loading");
   const [imports, setImports] = useState(0);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
+    let timers: ReturnType<typeof setTimeout>[] = [];
     let isActive = true;
     let isFirst = true;
     const update = async () => {
@@ -60,14 +65,17 @@ export function useCatalog(callServer: CallServer) {
       if (!isActive) return;
       setStatus(next);
       const isEnd = next !== "unreachable" && next.state !== "running";
-      if (!isEnd) timer = setTimeout(update, IMPORT_POLL_MS);
-      else if (!isFirst) setImports((count) => count + 1);
+      if (!isEnd) timers = [setTimeout(update, IMPORT_POLL_MS)];
+      else if (!isFirst) {
+        const readAgain = () => setImports((count) => count + 1);
+        timers = READS_AFTER_IMPORT_MS.map((ms) => setTimeout(readAgain, ms));
+      }
       isFirst = false;
     };
     update();
     return () => {
       isActive = false;
-      clearTimeout(timer);
+      for (const timer of timers) clearTimeout(timer);
     };
   }, [callServer]);
 
