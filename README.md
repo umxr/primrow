@@ -6,7 +6,7 @@ Open source search and merchandising for e-commerce. Shopify comes first, and ot
 
 **[Try the demo](https://primrow.com/demo):** search in an invented shop, then change the results as the merchant. You need no account.
 
-**Status:** early development. The catalog follows each change on Shopify. Your own storefront or a Shopify theme can search it, a merchant can change the results with rules, and a report shows what the shoppers search. There are no releases yet, and `main` can change each day.
+**Status:** early development. The catalog follows each change on Shopify. Your own storefront or a Shopify theme can search it, a merchant can change the results with rules, and a report shows what the shoppers search. `main` can change each day.
 
 ## Start the full system
 

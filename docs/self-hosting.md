@@ -2,7 +2,7 @@
 
 This guide goes from an empty server to a storefront that searches with Primrow. It uses Docker Compose on one Linux server.
 
-**Primrow is in early development.** It has no releases yet, and `main` can change each day. Try it with a development store before you use it in a real one.
+**Primrow is in early development.** `main` can change each day. Try it with a development store before you use it in a real one.
 
 ## 1. What you need
 

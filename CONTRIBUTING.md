@@ -72,6 +72,31 @@ To fill a database with that store, set `DATABASE_URL` and run `pnpm --filter @p
 
 Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the repository also contains a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `.claude/`.
 
+## Versions
+
+Each package has its own version, and Primrow has one version for all of them. `.release-please-manifest.json` contains these versions, and `"."` is the version of Primrow. The tag `v0.2.0` thus tells which version of each package is in Primrow 0.2.0.
+
+The title of your pull request and the folders that it changes set the next versions:
+
+| Title                                 | Next version below 1.0.0 | Next version from 1.0.0 |
+| ------------------------------------- | ------------------------ | ----------------------- |
+| `fix(core): ...`, `perf(search): ...` | 0.1.0 to 0.1.1           | 1.0.0 to 1.0.1          |
+| `feat(sdk): ...`                      | 0.1.0 to 0.2.0           | 1.0.0 to 1.1.0          |
+| `feat(sdk)!: ...`, not compatible     | 0.1.0 to 0.2.0           | 1.0.0 to 2.0.0          |
+| `docs`, `test`, `ci`, `chore`         | No new version           | No new version          |
+
+- **The folders count, and not the name in the brackets.** `feat(admin)` that also changes `packages/core` gives both a new version.
+- **A package that uses a changed package** gets a small new version too. `server` uses `core`, so a correction in `core` also changes the version of `server`.
+- **Primrow gets the largest change of all,** also from folders without a version, such as `infra`.
+
+[release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release`. Each merge to `main` updates it. Do not change a version or a `CHANGELOG.md` by hand.
+
+**To make the versions,** the owner opens this pull request, selects **Approve workflows to run**, and merges it when all checks pass. The merge makes the tags. It does not deploy.
+
+**To select the version of Primrow yourself,** merge a pull request that changes only a file outside of the packages, such as `README.md`. The message of its commit on `main` must end with the line `Release-As: 1.0.0`. Do not use an empty commit, because it gives this version to all packages.
+
+A new package needs a line in `release-please-config.json` and in the manifest. A test fails without them.
+
 ## Structure
 
 | Folder              | Contents                                         |
