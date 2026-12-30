@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.2](https://github.com/umxr/primrow/compare/demo-v0.1.1...demo-v0.1.2) (2026-12-30)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/example-hydrogen bumped to 0.1.2
+    * @primrow/sdk bumped to 0.1.1
+
 ## [0.1.1](https://github.com/umxr/primrow/compare/demo-v0.1.0...demo-v0.1.1) (2026-12-30)
 
 
