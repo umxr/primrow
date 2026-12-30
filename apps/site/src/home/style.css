@@ -384,7 +384,7 @@ h1 {
 @media (max-width: 40rem) {
   /* The three links stay on one line on a phone of 360 px. */
   nav {
-    column-gap: 0.85rem;
+    column-gap: 0.75rem;
   }
   /* A screen reader still tells the names of the columns. */
   thead {
