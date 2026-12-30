@@ -32,22 +32,28 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
 
 **Is the app for a store of a different company?** Then make it in a [Partner organization](https://shopify.dev/docs/apps/launch/distribution/select-distribution-method). The Dev Dashboard of a store has no card **Distribution**, and you cannot continue without it.
 
-1. In the [Dev Dashboard](https://dev.shopify.com/dashboard), go to **Apps** and click **Create app**. Select **Start from Dev Dashboard**, give it a name, and click **Create**.
-2. Open **Settings** of the app. Copy the **Client ID** from the card **Credentials**, and use it in the root folder of your clone of Primrow:
+1. In the [Dev Dashboard](https://dev.shopify.com/dashboard), go to **Apps** and click **Create app**. Select **Start from Dev Dashboard**, give it a name, and click **Create**. If the dialog **Release version** opens, click **Release**. This first version is empty, and step 3 replaces it.
+2. Open **Settings** of the app. Copy the **Client ID** from the card **Credentials**, and use it on your computer, in the root folder of your clone of Primrow:
 
    ```sh
    node scripts/shopify-app.ts my-shop CLIENT-ID https://search.example.com
    ```
 
    This writes `shopify.app.my-shop.toml` with the permissions and the webhooks that Primrow needs. It also tells Shopify that the theme blocks use your server, because [Shopify refuses an app that does not tell this](https://shopify.dev/docs/apps/build/security/storefront/declare-network-access). The merchant sees the `name` in this file, and you can change it. Do not change other parts, because the next update removes these changes. Git ignores the file, so keep a copy outside of the clone, or write it again with the same command.
-3. Send the configuration, the theme blocks and the pixel to Shopify:
+3. On your computer, send the configuration, the theme blocks and the pixel to Shopify:
 
    ```sh
    shopify app deploy --config my-shop
    ```
 
-4. In the Dev Dashboard, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Without it, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
-5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again.
+4. In the Dev Dashboard, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Shopify can ask you to verify your account first, for example with a passkey. Without this access, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
+5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again, because it reads its settings only at the start. Then examine the result from your computer:
+
+   ```sh
+   curl --silent --output /dev/null --write-out '%{http_code}\n' --request POST https://search.example.com/shopify/webhooks
+   ```
+
+   The answer `401` is correct, because this message has no signature of Shopify. The answer `404` shows that the server has no app: look at `SHOPIFY_APPS`, and start the server again.
 6. Is the store not in your Shopify organization? Then do the steps in [Give the app to a store of a different company](#give-the-app-to-a-store-of-a-different-company) now. If it is in your organization, open the app in the Dev Dashboard and click **Install app**.
 7. Open the app in the Shopify admin. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list does not come back after the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
 
@@ -65,18 +71,18 @@ You can operate Primrow for other companies without the App Store. Shopify calls
 
 Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then continue here:
 
-1. **Find the address that Shopify sees.** Use this command on the server. Use it two times, and also after a restart of the server. The address must stay the same.
+1. **Find the address that Shopify sees.** Use this command on the server, in the folder of Primrow. On [our AWS server](https://github.com/umxr/primrow/tree/main/infra/store), this is `/opt/primrow`, and the command needs `sudo`. Use it two times, and also after a restart of the server. The address must stay the same.
 
    ```sh
    docker compose exec server node -e 'fetch("https://checkip.amazonaws.com").then((answer) => answer.text()).then(console.log)'
    ```
 
-2. **Permit only this address.** Since November 2026, Shopify does not install a new custom app in the store of a different company without [an IP allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist). In the Dev Dashboard, open the app, go to **Settings**, and find the card **IP allowlist**. Create a policy, select **Allow some external requests**, add a rule with the address, and add the app under **Assigned apps**. Set **Enforcement** to **Enforced**, and save. Shopify needs up to 30 minutes for the change. You can use one policy for all your apps on this server. From 1 January 2027, one older app without a policy stops the installation of all your apps in stores of other companies. [The same rule](https://shopify.dev/docs/apps/build/security/storefront/declare-network-access) applies to an app that does not tell its server. So also give the policy to your older apps, and update and deploy them.
+2. **Permit only this address.** Since November 2026, Shopify does not install a new custom app in the store of a different company without [an IP allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist). In the Dev Dashboard, open **Settings** of your organization, and then **Network policies**. The card **IP allowlist** in the settings of the app also goes there. Create a policy, select **Allow some external requests**, add a rule with the address, and add the app under **Assigned apps**. Set **Enforcement** to **Enforced**, and save. A new policy is **Not enforced** at first, and then it protects nothing. Shopify needs up to 30 minutes for the change. An app has one policy, but one policy can have many apps. So use one policy for all your apps on this server. From 1 January 2027, one older app without a policy stops the installation of all your apps in stores of other companies. [The same rule](https://shopify.dev/docs/apps/build/security/storefront/declare-network-access) applies to an app that does not tell its server. So also give the policy to your older apps, and update and deploy them.
 3. **Select the distribution.** On the **Home** page of the app, find the card **Distribution**, and click **Select distribution method**. Select custom distribution. You cannot change this later for this app.
-4. **Make the link.** Click **Manage custom install link**, and write the `myshopify.com` domain of the store. Click **Generate link**, and send the link to the owner of the store.
+4. **Make the link.** The page for the link opens in the Partner Dashboard. Write the `myshopify.com` domain of the store, and compare it with the domain that the owner of the store gave you. **You cannot change the store later,** so a wrong domain needs a new app. Is the store not in a Plus organization? Then clear the box **Allow multi-store install for one Plus organization**, which is on at first. Click **Generate link**, and send the link to the owner of the store.
 5. The owner opens the link and installs the app. Then the app shows the import and the list **First steps**.
 
-We did not test the installation from such a link with a real store yet.
+We tested the installation from such a link on 30 December 2026, with a development store in the organization of the app. The products were in Primrow approximately 1 minute later. We did not test it with a store of a different company yet.
 
 ### When a store leaves
 
