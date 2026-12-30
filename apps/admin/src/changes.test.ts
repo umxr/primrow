@@ -4,7 +4,12 @@ import { describeChanges, type RuleSet } from "./changes.ts";
 const shirt = { queries: ["shirt"] };
 const hat = { queries: ["hat"] };
 const changesOf = (before: RuleSet["rules"], after: RuleSet["rules"]) =>
-  describeChanges({ rules: before }, { rules: after }, (id) => id);
+  describeChanges(
+    { rules: before },
+    { rules: after },
+    (id) => id,
+    (id) => `market ${id}`,
+  );
 
 it("compares each of two rules for the same text", () => {
   const first = { ...shirt, pin: ["1"] };
@@ -97,12 +102,12 @@ it("tells that a rule is only for some markets", () => {
     { ...shirt, markets: ["2"], pin: ["2"] },
   ];
   expect(changesOf([first, second], [{ ...second, pin: ["2", "3"] }])).toEqual([
-    "“shirt” (only in 1 market): Pin has 1 more product.",
-    "“shirt” (only in 1 market): the rule is gone.",
+    "“shirt” (only market 2): Pin has 1 more product.",
+    "“shirt” (only market 1): the rule is gone.",
   ]);
   const plan = { ...forTwo, markets: ["1"], startsAt: "2027-01-01T09:00:00Z" };
   expect(changesOf([plan], [])).toEqual([
-    expect.stringMatching(/^“shirt” \(only in 1 market, from .+\): the rule is gone\.$/),
+    expect.stringMatching(/^“shirt” \(only market 1, from .+\): the rule is gone\.$/),
   ]);
 });
 
@@ -121,7 +126,12 @@ it("does not tell the names in other languages when only their order is differen
   });
   const before = withLabels({ fr: "Bleu", de: "Blau" });
   const compare = (labels: Record<string, string>) =>
-    describeChanges(before, withLabels(labels), (id) => id);
+    describeChanges(
+      before,
+      withLabels(labels),
+      (id) => id,
+      (id) => id,
+    );
   expect(compare({ de: "Blau", fr: "Bleu" })).toEqual([]);
   expect(compare({ de: "Blau", fr: "Bleue" })).toEqual([
     expect.stringContaining("“Blue” has other names in other languages."),

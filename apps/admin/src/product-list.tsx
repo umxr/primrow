@@ -1,9 +1,17 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useAnswer } from "./answer.ts";
 import { Conditions } from "./conditions.tsx";
-import { hasMore, type Preview, type useList, type View } from "./list.ts";
+import {
+  hasMore,
+  type Market,
+  type Preview,
+  type useList,
+  type View,
+  type Wanted,
+} from "./list.ts";
 import { Plans } from "./plans.tsx";
 import { type Place, ProductCard } from "./product-card.tsx";
+import { RuleMarket } from "./rule-market.tsx";
 import {
   type Action,
   actionOf,
@@ -16,7 +24,6 @@ import {
   setAction,
 } from "./rules.ts";
 import type { CallServer } from "./server.ts";
-import type { Times } from "./times.ts";
 
 interface NamedListProps {
   title: string;
@@ -105,20 +112,21 @@ interface ProductListProps extends Pick<ReturnType<typeof useList>, "change" | "
   callServer: CallServer;
   locale: string;
   canEdit: boolean;
+  markets: Market[];
   view: View;
   /** The state of the draft, and the button to publish it. */
   children: ReactNode;
   onMore: () => void;
-  onPlan: (plan: Times | undefined) => void;
+  /** Selects a different rule of this list. */
+  onRule: (part: Pick<Wanted, "plan" | "isForMarket">) => void;
 }
 
 /** One collection or one search, and all that its rule does. */
 export function ProductList(props: ProductListProps) {
-  const { callServer, locale, canEdit, view, change, isBusy, children, onMore, onPlan } = props;
+  const { callServer, locale, canEdit, view, change, isBusy, children, onMore, onRule } = props;
   const { products, total, rules, others, collections, wanted, values } = view;
   const { own, shared } = rules;
-  /** A plan or the rule for all times is not here, because the person can select it. */
-  const fixed = shared.filter((rule) => !view.plans.includes(rule) && rule !== view.usual);
+  const fixed = shared.filter((rule) => !view.selectable.includes(rule));
   const [dragged, setDragged] = useState<string>();
   const [target, setTarget] = useState<Place>();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -164,7 +172,11 @@ export function ProductList(props: ProductListProps) {
         {nameOf(wanted.list)}
       </h2>
       {children}
-      <Plans {...{ view, canEdit, change }} onSelect={onPlan} />
+      <RuleMarket
+        {...{ view, canEdit, markets: props.markets }}
+        onSelect={(isForMarket) => onRule({ isForMarket })}
+      />
+      <Plans {...{ view, canEdit, change }} onSelect={(plan) => onRule({ plan })} />
       {view.redirect && (
         <p className="note">
           Shoppers go to {view.redirect} for this text, and do not see these products.

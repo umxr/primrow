@@ -1,11 +1,11 @@
 import type { StoreFilter } from "./filters.ts";
-import { isPlan, isSameTime, type Times } from "./times.ts";
+import { isPlan, isSameTime, type Limits } from "./times.ts";
 
 /** The products of a rule: these IDs, or each product with one of the values. */
 export type RuleProducts = { products: string[] } | { filter: string; values: string[] };
 export type Condition = Extract<RuleProducts, { filter: string }>;
 
-export interface Rule extends Times {
+export interface Rule extends Limits {
   name?: string;
   queries?: string[];
   collections?: string[];
@@ -13,8 +13,6 @@ export interface Rule extends Times {
   boost?: RuleProducts[];
   bury?: RuleProducts[];
   hide?: RuleProducts[];
-  /** The IDs of the markets whose shoppers get the rule. Absent for all markets. */
-  markets?: string[];
 }
 
 export type Synonym = { words: string[] } | { from: string[]; to: string[] };
@@ -43,7 +41,10 @@ export type Action = "pin" | GroupAction;
 
 /** The rules of the store, as one list needs them. */
 export interface ListRules {
-  /** The rule for this list and for no other one, at the selected time. The page changes only this. */
+  /**
+   * The rule for this list and for no other one, at the selected time and for the selected shoppers.
+   * The page changes only this.
+   */
   own: Rule;
   /** All other rules of the store. */
   others: Rule[];
@@ -53,19 +54,22 @@ export interface ListRules {
   shared: Rule[];
 }
 
-/** The rule is for one list only and for all markets, so a page for this list can change it. */
-const isForOne = ({ queries = [], collections = [], markets }: Rule) =>
-  queries.length + collections.length === 1 && !markets;
+const isForSame = ({ markets: one }: Limits, { markets: other }: Limits) =>
+  one?.length === other?.length && (one ?? []).every((id) => other?.includes(id));
+
+/** The rule is for one list only and for these shoppers, so a page for this list can change it. */
+const isForOne = (rule: Rule, limits: Limits) =>
+  (rule.queries?.length ?? 0) + (rule.collections?.length ?? 0) === 1 && isForSame(rule, limits);
 
 /** The rules for this list and for no other one, which have a start or an end. */
-export const plansOf = (rules: Rule[], places: number[]) =>
+export const plansOf = (rules: Rule[], places: number[], limits: Limits = {}) =>
   places
     .toSorted((one, other) => one - other)
     .flatMap((place) => rules[place] ?? [])
-    .filter((rule) => isForOne(rule) && isPlan(rule));
+    .filter((rule) => isForOne(rule, limits) && isPlan(rule));
 
 /** A sale is more special than a usual rule, and one market is more special than all markets. */
-const rankOf = (rule: Rule) => (isPlan(rule) ? 2 : 0) + (rule.markets ? 1 : 0);
+const rankOf = (rule: Limits) => (isPlan(rule) ? 2 : 0) + (rule.markets ? 1 : 0);
 
 /** The rules of a list as places in the draft. Only the server knows which texts are equal. */
 export interface Places {
@@ -76,14 +80,14 @@ export interface Places {
   otherMarkets?: number[];
 }
 
-/** The own rule is that of the plan, or without a plan the one for all times. */
+/** The own rule has these limits. Without limits, it is the one for all times and all markets. */
 export function splitRules(
   rules: Rule[],
   { rules: places, otherTimes, otherMarkets = [] }: Places,
   list: List,
-  plan: Times = {},
+  limits: Limits = {},
 ): ListRules {
-  const isOwn = (rule: Rule) => isForOne(rule) && isSameTime(rule, plan);
+  const isOwn = (rule: Rule) => isForOne(rule, limits) && isSameTime(rule, limits);
   // The clock of the person can be different from that of the server.
   const all = [...places, ...otherTimes, ...otherMarkets];
   const ownPlace = all.find((place) => rules[place] && isOwn(rules[place]));
@@ -92,12 +96,12 @@ export function splitRules(
     place !== ownPlace && rules[place] ? [rules[place]] : [],
   );
   const lists = "text" in list ? { queries: [list.text] } : { collections: [list.collection] };
-  const empty: Rule = { ...lists, ...plan };
+  const empty: Rule = { ...lists, ...limits };
   const ranked = all.flatMap((place) => {
     const rule = rules[place];
     return rule && place !== ownPlace ? [{ rank: rankOf(rule), place: others.indexOf(rule) }] : [];
   });
-  const rank = rankOf(plan);
+  const rank = rankOf(limits);
   // The first rule wins, and a person who pins a product wants to see it first.
   const before = [
     ...(shared[0] ? [others.indexOf(shared[0])] : []),

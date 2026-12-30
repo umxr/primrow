@@ -201,7 +201,7 @@ it("does not change a rule for one market, and keeps it before the rule for all 
 
   await page.getByRole("combobox", { name: "Market" }).selectOption(gid("Market", 2));
   await waitForOrder(HAT, BELT, LINEN);
-  await page.getByText("Other rules also operate here, and you cannot change them").waitFor();
+  await page.getByText("The rule for only this market also operates here").waitFor();
   // The card shows the rule for all markets, which the person changes here.
   expect(await ruleOf(HAT).inputValue()).toBe("");
   await ruleOf(LINEN).selectOption("Pin");

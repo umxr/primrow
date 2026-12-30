@@ -155,13 +155,13 @@ export function describeChanges(
   before: RuleSet,
   after: RuleSet,
   titleOf: (collection: string) => string,
+  marketOf: (id: string) => string,
 ): string[] {
   const nameOf = ({ queries = [], collections = [], markets = [], ...rule }: Rule) => {
     const lists = [...queries.map((text) => `“${text}”`), ...collections.map(titleOf)].join(", ");
     const limits = [
-      ...(markets.length > 0
-        ? [`only in ${markets.length} market${markets.length === 1 ? "" : "s"}`]
-        : []),
+      ...(markets.length > 1 ? [`only in ${markets.length} markets`] : []),
+      ...(markets.length === 1 ? markets.map((id) => `only ${marketOf(id)}`) : []),
       ...(isPlan(rule) ? [describeTimes(rule)] : []),
     ];
     return limits.length > 0 ? `${lists} (${limits.join(", ")})` : lists;

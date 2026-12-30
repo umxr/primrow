@@ -3,6 +3,7 @@ import { type Author, nameOfAuthor } from "./authors.ts";
 import { describeChanges, type RuleSet } from "./changes.ts";
 import { DELETED_COLLECTION, readTitles } from "./collections.tsx";
 import { ignoreHeldKey, isDecision } from "./decision.ts";
+import { labelOf, type StoreFacts } from "./list.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
@@ -26,14 +27,24 @@ const EMPTY: RuleSet = { rules: [] };
 async function readChanges(callServer: CallServer, version: number, before: number | undefined) {
   const read = (version: number) => callServer<RuleSet>("GET", `${VERSIONS}/${version}`);
   const [after, old] = await Promise.all([read(version), before ? read(before) : EMPTY]);
-  // The first call finds the collections that the text needs.
-  const needed = new Set<string>();
-  describeChanges(old, after, (id) => {
+  // The first call finds the collections and the markets that the text needs.
+  const [collections, named] = [new Set<string>(), new Set<string>()];
+  const addTo = (needed: Set<string>) => (id: string) => {
     needed.add(id);
     return id;
-  });
-  const titles = await readTitles(callServer, [...needed]);
-  return describeChanges(old, after, (id) => titles.get(id) ?? DELETED_COLLECTION);
+  };
+  describeChanges(old, after, addTo(collections), addTo(named));
+  const [titles, { markets }] = await Promise.all([
+    readTitles(callServer, [...collections]),
+    named.size > 0 ? callServer<Pick<StoreFacts, "markets">>("GET", "/v1/store") : { markets: [] },
+  ]);
+  const labels = new Map(markets.map((market) => [market.id, labelOf(market)]));
+  return describeChanges(
+    old,
+    after,
+    (id) => titles.get(id) ?? DELETED_COLLECTION,
+    (id) => labels.get(id) ?? "a deleted market",
+  );
 }
 
 interface ChangesProps {
