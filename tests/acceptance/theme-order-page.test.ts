@@ -162,6 +162,56 @@ it("asks for the permission, and gives the theme the order until the person turn
   expect(await part().evaluate((node) => node.contains(document.activeElement))).toBe(true);
 }, 120_000);
 
+/** All collections with an order from Primrow, also when the person selected none. */
+const sorted = () => page.getByRole("group", { name: "Collections that Primrow sorts" });
+const isSorted = (count: number | string) =>
+  sorted()
+    .getByText(`Collections that Primrow sorts in your theme: ${count}`, { exact: true })
+    .waitFor({ timeout: IN_TIME.timeout });
+
+it("names each collection that the merchant must give back before they uninstall the app", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  await isSorted(0);
+  for (const name of [/^Summer/, /^Winter/]) {
+    await page.getByRole("button", { name }).click();
+    await show("off");
+    await button(TURN_ON).click();
+    await told("status", "Your theme shows the order of the published rules");
+  }
+  await isSorted(2);
+
+  // A merchant who comes back after some months does not know which ones they selected.
+  await page.reload();
+  await isSorted(2);
+  await sorted().locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await sorted().getByText("Before you uninstall the app").waitFor();
+  for (const [name, left] of [
+    ["Summer", 1],
+    ["Winter", 0],
+  ] as const) {
+    await sorted().getByRole("button", { name, exact: true }).click();
+    await page.getByRole("heading", { name }).waitFor();
+    await show("on");
+    await button(TURN_OFF).click();
+    await isSorted(left);
+  }
+  expect(await sorted().getByRole("button").count()).toBe(0);
+  // The number is 0 only when Shopify has the old order.
+  expect(shop.shown()).toEqual(products(1, 2, 3));
+}, 120_000);
+
+it("does not tell 0 when the page cannot know the collections that Primrow sorts", async () => {
+  const shop = await newShop();
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ status: 500, json: { error: "The server has a fault." } }),
+  );
+  await shop.open();
+  await isSorted("not known");
+}, 60_000);
+
 it("tells the same time before an old version comes back", async () => {
   const shop = await newShop();
   await shop.permit(true);
@@ -494,6 +544,9 @@ it("shows nothing when the server has no connection to Shopify", async () => {
   await isRead;
   await page.getByRole("heading", { name: /Winter/ }).waitFor();
   await vi.waitFor(async () => expect(await part().count()).toBe(0), WAIT);
+  await page.reload();
+  await page.getByRole("button", { name: /^Winter/ }).waitFor();
+  expect(await sorted().count()).toBe(0);
 }, 60_000);
 
 it("leaves the focus where the person works, and tells about a failure after they left", async () => {
@@ -550,6 +603,7 @@ it("shows a viewer the state, but no button", async () => {
   await show("off");
   await part().getByText("the order that you selected in Shopify").waitFor();
   expect(await part().getByRole("button").count()).toBe(0);
+  await isSorted(0);
   expect(
     await part()
       .getByText(/Show this order in your theme|uninstall/)
