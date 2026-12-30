@@ -2,6 +2,15 @@
 import Fonts from "../Fonts.astro";
 import noScript from "../home/no-script.css?url";
 import "../home/style.css";
+
+const CONTACT = "hello@umar.codes";
+// Email programs need "%20" for a space and "%0D%0A" for a new line, so URLSearchParams is not correct here.
+const QUESTIONS = [
+  "Address of my shop:",
+  "Number of products:",
+  "What I want to change in my search or my collections:",
+].join("\r\n\r\n");
+const askForAccess = `mailto:${CONTACT}?subject=${encodeURIComponent("Access to Primrow")}&body=${encodeURIComponent(QUESTIONS)}`;
 ---
 
 <!doctype html>
@@ -29,6 +38,7 @@ import "../home/style.css";
       <header>
         <a class="name" href="/"><img src="/icon.svg" alt="" width="48" height="48">Primrow</a>
         <nav aria-label="Main">
+          <a href="#access">Ask for access</a>
           <a href="/docs">Documentation</a>
           <a href="https://github.com/umxr/primrow">Code</a>
         </nav>
@@ -120,12 +130,23 @@ import "../home/style.css";
         </ol>
       </section>
 
+      <section class="words" id="access" aria-labelledby="access-title">
+        <h2 id="access-title">Ask for access</h2>
+        <p class="lead">You need no server of your own. We will operate Primrow for the first shops, and we invite them one at a time. Primrow is in early development, so you try it in a copy of your theme first.</p>
+        <ul class="steps plain">
+          <li><h3>What you get</h3><p>Search for your shop, with the rules and the reports in your Shopify admin. We help you add Primrow to your theme.</p></li>
+          <li><h3>What it costs</h3><p>From 39 US dollars each month, after a free trial of 21 days. The price goes up with your products and searches, not with your sales. Primrow on your own server is free.</p></li>
+          <li><h3>What happens next</h3><p>We answer your email with questions about your shop. When you are happy with the result in the copy of your theme, you show it to your shoppers.</p></li>
+        </ul>
+        <p class="actions ask"><a class="button" href={askForAccess}>Write an email</a> <span>{CONTACT}</span></p>
+      </section>
+
       <section class="plum">
         <div class="code">
           <div>
             <h2>Open source, on your own server</h2>
             <p>Read it, change it and host it yourself. Your theme gets the products with two blocks. Your own storefront uses the API, or the SDK, which has no dependencies.</p>
-            <p><strong>Primrow is in early development.</strong> There are no releases yet. Try it with a development store before you use it in a real one.</p>
+            <p><strong>Primrow is in early development.</strong> There are no releases yet. If you host it yourself, try it with a development store before you use it in a real one.</p>
             <p class="actions"><a class="button" href="/docs/self-hosting/">Host it yourself</a> <a href="/docs/api/">Search with the API</a></p>
           </div>
           <pre><code>git clone https://github.com/umxr/primrow

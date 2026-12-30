@@ -266,6 +266,11 @@ The list shows who made each key. It shows nothing for a key that Primrow made i
 - **"The server does not answer."** Your theme then shows the products of Shopify. Load the page again after some minutes. If the message stays, tell the person who operates the server.
 - **"Your last changes can be lost."** The app does not know if it saved them. Look for your last changes on the page, and make them again if they are not there.
 
+**Do you need help?** It depends on the server:
+
+- **We operate Primrow for you.** Write to [hello@umar.codes](mailto:hello@umar.codes). Give the address of your shop, the time, and the message that you saw. Do not send passwords, keys, or data about your customers.
+- **You or your developer operate the server.** Read [Run Primrow on your own server](self-hosting.md), or [open an issue on GitHub](https://github.com/umxr/primrow/issues). All people can read an issue, so do not write secrets or details of your shop there. Did you find a security fault? [Send a private report](https://github.com/umxr/primrow/security/advisories/new).
+
 ## Turn Primrow off in your theme
 
 Do this when shoppers see wrong products, and before you uninstall the app. It takes some minutes. Your rules stay in Primrow.

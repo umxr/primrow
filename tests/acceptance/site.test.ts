@@ -220,6 +220,48 @@ it("fits a phone", async () => {
   expect(scroll).toBeLessThanOrEqual(client);
 });
 
+// UMA-374: a merchant without a server asks for access from a phone.
+it("lets a merchant ask for access on a phone, after they know what comes next", async () => {
+  await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  // The visitor does not have to look for it below the full page.
+  const menu = page.getByRole("navigation");
+  const tops = await menu
+    .getByRole("link")
+    .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().top));
+  expect(new Set(tops).size, "lines of the menu").toBe(1);
+  await menu.getByRole("link", { name: "Ask for access" }).tap();
+  const part = page.getByRole("region", { name: "Ask for access" });
+  await vi.waitFor(async () => {
+    const top = await part.evaluate((one) => one.getBoundingClientRect().top);
+    expect(Math.abs(top)).toBeLessThan(2);
+  }, WAIT);
+  for (const title of ["What you get", "What it costs", "What happens next"]) {
+    expect(await part.getByRole("heading", { name: title }).isVisible()).toBe(true);
+  }
+  const cost = part.getByRole("listitem").filter({ hasText: "What it costs" });
+  expect(await cost.textContent()).toContain("From 39 US dollars each month");
+  expect(await cost.textContent()).toContain("a free trial of 21 days");
+  expect(await part.textContent()).toContain("in early development");
+  const email = part.getByRole("link", { name: "Write an email" });
+  const address = new URL((await email.getAttribute("href")) ?? "");
+  expect(address.protocol + address.pathname).toBe("mailto:hello@umar.codes");
+  // An email program shows a "+" as it is, so a space must be "%20".
+  expect(address.search).not.toContain("+");
+  expect(address.searchParams.get("subject")).toBe("Access to Primrow");
+  expect(address.searchParams.get("body")?.split("\r\n\r\n")).toEqual([
+    "Address of my shop:",
+    "Number of products:",
+    "What I want to change in my search or my collections:",
+  ]);
+  const color = (one: Element) => getComputedStyle(one).backgroundColor;
+  expect(await email.evaluate(color)).not.toBe(await part.evaluate(color));
+  expect(await email.evaluate(color)).not.toBe("rgb(255, 255, 255)");
+  const ink = await email.evaluate((one) => getComputedStyle(one).color);
+  expect(ink).not.toBe(await email.evaluate(color));
+  // A visitor without an email program on this device can copy the address.
+  expect(await part.getByText("hello@umar.codes").isVisible()).toBe(true);
+});
+
 it("gives a shared link a title, a text and a large picture", async () => {
   const tag = (name: string) =>
     page.locator(`meta[property="${name}"], meta[name="${name}"]`).getAttribute("content");
