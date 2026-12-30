@@ -20,6 +20,8 @@ All parts are below one domain:
 | `demo/terragrunt.hcl` | The settings of the demo                                                         |
 | `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much |
 | `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS |
+| `demo/release.sh`     | Releases a new version from GitHub Actions                                       |
+| `access`              | Lets GitHub Actions replace the server of the demo, and nothing else             |
 
 ## What it costs
 
@@ -106,6 +108,55 @@ Open the server in the Lightsail console, and select **Connect using SSH**. No o
 
 Run `git pull` in your clone and give all settings of step 2 again. Without `PRIMROW_DNS_ZONE`, Terraform removes the DNS records that it made. Then run `terragrunt plan && terragrunt apply` again. The address stays the same, but the demo is away for some minutes. Do not release more than 5 times in one week, because Let's Encrypt gives only 5 certificates for the same names in that time.
 
+## Release a new version from GitHub
+
+The workflow **Release the demo** does this without a permanent AWS key:
+
+1. In **Actions**, select **Release the demo**, then **Run workflow**. Write a version, such as `v0.2.0`.
+2. The first job shows which parts change. It can only read from AWS.
+3. Read them, then approve the second job. It replaces the server, and waits until the demo operates.
+
+GitHub can only replace the server. When a version also changes the address, the DNS records or the alert, the first job stops, and a person must release this version as above. The log is public, so it shows only the names of the parts.
+
+**If the second job stops,** the demo can be without a server, and the workflow cannot repair it. A person does this on a computer with full access. First select the version that you released, because Terraform releases the commit of your clone:
+
+```sh
+git fetch --tags && git checkout v0.2.0
+```
+
+Then give all settings again, as above, but do not run `git pull`.
+
+- The step **Replace the server** failed: run `terragrunt plan && terragrunt apply`. If Terraform tells that the state has a lock, make sure that no release runs. Then run `terragrunt force-unlock` with the ID from the message.
+- The step **Wait until the demo operates** failed: look for a problem as above, or make the server again with `terragrunt apply -replace=aws_lightsail_instance.server`. A new run of the workflow only tells that the demo already has this version.
+
+After the repair, run `git switch main`.
+
+### Give GitHub the access
+
+Do this one time, and in this sequence. The tag `server` of each server limits the access, so the tags come first. GitHub makes a missing environment without protection, so the environments come before the roles.
+
+1. Release a version that has the folder `infra/access`, as above. The demo then has its tag.
+2. **Do you also have a store server in this account?** Run `terragrunt apply` for it, with all its settings. Without its tag, GitHub could give it the tag of the demo and then delete it.
+3. Look at the tags. The demo must have `primrow-demo`, and no server can have `None`.
+
+   ```sh
+   aws lightsail get-instances --region eu-west-2 --query "instances[].[name, tags[?key=='server'] | [0].value]" --output text
+   ```
+
+4. In the settings of the repository, make the environments `demo-plan` and `demo`. Permit only the branch `main` for both. For `demo`, add yourself as a required reviewer, and do not let administrators go around this rule.
+5. Also there, make a rule for the tags `v*` that refuses to change or delete a tag. Do not refuse new tags, because the job **Versions** makes them.
+6. Look up how GitHub names your repository, and make the two roles. Use the settings of the first release.
+
+   ```sh
+   export PRIMROW_GITHUB_SUBJECT="$(gh api repos/umxr/primrow/actions/oidc/customization/sub --jq .sub_claim_prefix)"
+   cd ../access && terragrunt plan && terragrunt apply
+   ```
+
+7. Give each environment the secret `AWS_ROLE` with its role from the output `roles`.
+8. Give the repository the variables `PRIMROW_DOMAIN` and `PRIMROW_DNS_ZONE`, and the secrets `PRIMROW_AWS_ACCOUNT` and `PRIMROW_ALERT_EMAIL`.
+
+Be ready to repair the demo during the first release from GitHub. No test shows how AWS examines the tag of a new server, and a refusal comes after the old server is gone.
+
 ## Remove it
 
 `terragrunt destroy` removes the server, its address, the alert, and the DNS records that Terraform made. If you made the DNS records by hand, delete them. Also empty and delete the bucket `primrow-terraform-` with your account number. It keeps old versions, and AWS deletes only an empty bucket.
@@ -115,6 +166,9 @@ Run `git pull` in your clone and give all settings of step 2 again. Without `PRI
 ```sh
 terraform -chdir=infra/modules/server init
 terraform -chdir=infra/modules/server test
+terraform -chdir=infra/modules/access init
+terraform -chdir=infra/modules/access test
+pnpm test demo-release
 infra/demo/test.sh
 ```
 

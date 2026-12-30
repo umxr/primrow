@@ -32,6 +32,11 @@ run "first_start" {
   }
 
   assert {
+    condition     = aws_lightsail_instance.server.tags == tomap({ server = var.name })
+    error_message = "GitHub can change a server with the tag of the demo. This tag keeps it away from the store."
+  }
+
+  assert {
     condition     = aws_lightsail_instance.server.ip_address_type == "ipv4"
     error_message = "Docker hides the address of an IPv6 client, and all visitors then share one limit."
   }

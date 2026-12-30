@@ -33,6 +33,11 @@ run "release" {
   }
 
   assert {
+    condition     = aws_lightsail_instance.server.tags == tomap({ server = var.name })
+    error_message = "The access of GitHub to the demo looks at this tag. See infra/modules/access/main.tf."
+  }
+
+  assert {
     condition     = aws_lightsail_instance.server.name != aws_lightsail_static_ip.server.name
     error_message = "Lightsail refuses a server with the name of the address, because all its resources share one set of names."
   }
