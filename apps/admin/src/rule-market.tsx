@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { labelOf, type Market, type View } from "./list.ts";
 import { hasAction } from "./rules.ts";
 
@@ -10,6 +11,7 @@ interface RuleMarketProps {
 /** A list has one rule for all markets, and one more rule for each market. */
 export function RuleMarket({ view, markets, onSelect }: RuleMarketProps) {
   const { wanted, rules, selectable } = view;
+  const id = useId();
   const market = markets.find(({ id }) => id === wanted.market);
   const isForMarket = wanted.isForMarket ?? false;
   const hasRule = selectable.some((rule) => rule.markets && hasAction(rule));
@@ -20,16 +22,16 @@ export function RuleMarket({ view, markets, onSelect }: RuleMarketProps) {
 
   return (
     <div className="plans">
-      <label>
-        Who gets the rule{" "}
-        <select
-          value={isForMarket ? "one" : "all"}
-          onChange={({ target }) => onSelect(target.value === "one")}
-        >
-          <option value="all">All markets</option>
-          <option value="one">Only {labelOf(market)}</option>
-        </select>
-      </label>
+      {/* A label around the list would also have the texts of its options. */}
+      <label htmlFor={id}>Who gets the rule</label>{" "}
+      <select
+        id={id}
+        value={isForMarket ? "one" : "all"}
+        onChange={({ target }) => onSelect(target.value === "one")}
+      >
+        <option value="all">All markets</option>
+        <option value="one">Only {labelOf(market)}</option>
+      </select>
       {!isForMarket && operatesToo(true) && (
         <p className="note">
           The rule for only this market also operates here. To change it, select it above.
