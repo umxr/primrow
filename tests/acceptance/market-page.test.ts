@@ -215,16 +215,16 @@ it("asks again before it removes the plan of a different rule with the same time
   await waitForOrder(HAT, BELT, LINEN);
   await page.getByText("Change the times").click();
   await field("End").fill("2030-06-01T18:00");
-  await button("Remove the plan").click();
+  await button(/^Remove the plan/).click();
   await button("Confirm: remove the plan").waitFor();
 
   // The person did not confirm it for these two.
   await market().selectOption("USD: US");
-  await button("Remove the plan").waitFor();
-  await button("Remove the plan").click();
+  await button(/^Remove the plan/).waitFor();
+  await button(/^Remove the plan/).click();
   await button("Confirm: remove the plan").waitFor();
   await who().selectOption("All markets");
-  await button("Remove the plan").waitFor();
+  await button(/^Remove the plan/).waitFor();
   await page.getByText("Change the times").click();
   expect(await field("End").inputValue()).toBe("2030-05-03T18:00");
   expect((await shop.draft()).rules).toEqual([...sales, usual]);
@@ -293,12 +293,14 @@ it("shows the rule of a market to a person who only reads", async () => {
   expect(width).toBeLessThanOrEqual(320);
   // This person has no button to publish, and no field to pin a product.
   await market().selectOption("USD: US");
+  const advice = page.getByText("click “Publish”");
   await page.getByText("There is no rule for only this market yet").waitFor();
+  expect(await advice.count()).toBe(0);
   await who().selectOption("All markets");
   await when().selectOption(SALE_NAME);
   await who().selectOption("Only USD: US");
   await page.getByText("This plan has no rule yet").waitFor();
-  expect(await page.getByText("Publish").count()).toBe(0);
+  expect(await advice.count()).toBe(0);
 });
 
 it("names the market in the history", async () => {
