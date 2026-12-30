@@ -37,7 +37,7 @@ jobs:
       - run: ./scripts/check.sh
       - name: Show the requests and pages of the browser tests that failed
         if: failure()
-        run: cat "$RUNNER_TEMP/browser-failures.log" || echo "No browser test failed."
+        run: cat "$RUNNER_TEMP/browser-failures.log" || echo "No browser test made a report."
 
   # Each browser on an iPhone has the engine of Safari, and many shoppers use one. The other jobs use
   # only Chrome. Most admin pages are not in this job, because some of their tests need Chrome.
