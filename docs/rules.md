@@ -44,7 +44,7 @@ A rule can operate only for the shoppers of some markets:
 
 - `GET /v1/store` with a secret key gives the IDs of the markets and their countries.
 - Without `markets`, a rule operates in all markets. A shopper gets the rules for all markets and those for their own market. Put the rule for one market first, if its pinned products must be first.
-- A market that does not exist gives no error. After a merchant removes a market in Shopify, its rules do nothing.
+- A market that does not exist gives no error. After a merchant removes a market in Shopify, its rules do nothing, but they still count for the limits.
 - **The order in your Shopify theme:** Shopify has only one order of a collection for all markets. So Primrow [writes this order](app.md#the-usual-collection-pages-of-your-theme) only from the rules for all markets.
 - Synonyms, redirects and filters operate in all markets.
 

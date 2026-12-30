@@ -209,6 +209,24 @@ it("does not change a rule for one market, and keeps it before the rule for all 
   await waitForOrder(HAT, BELT, LINEN);
 });
 
+it("puts a new sale before the usual rule, also when a rule for a different market is last", async () => {
+  const shop = await newShop([
+    { id: 1, countries: ["GB"], currency: "GBP", rate: 1 },
+    { id: 2, countries: ["US"], currency: "USD", rate: 1 },
+  ]);
+  const forUs = { ...usual, markets: [gid("Market", 2)], pin: [product(1)] };
+  await shop.save(usual, forUs);
+  await open(shop);
+  await page.getByText("Plan a sale").click();
+  await field("Start").fill("2030-05-01T09:00");
+  await field("End").fill("2030-05-03T18:00");
+  await button("Add the plan").click();
+  await page.getByText("This plan has no rule yet").waitFor();
+  await ruleOf(HAT).selectOption("Pin");
+  await shop.waitForRules(sale, usual, forUs);
+  await waitForOrder(HAT, BELT, LINEN);
+});
+
 it("changes the times of a plan, and removes a plan", async () => {
   const shop = await newShop();
   await shop.save(sale, usual);

@@ -150,7 +150,7 @@ const OneRule = z
     boost: actions("These products are before the normal products"),
     bury: actions("These products are after the normal products"),
     markets: z
-      .array(wellFormed(MAX_ID_LENGTH).min(1))
+      .array(wellFormed(MAX_ID_LENGTH))
       .min(1)
       .max(MAX_MARKETS)
       .refine(isUnique, "A market is in the list two times")

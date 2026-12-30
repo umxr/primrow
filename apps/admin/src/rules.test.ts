@@ -175,6 +175,23 @@ describe("the rules of a list", () => {
         { ...sale, pin: ["s", "z"] },
       ]);
     });
+
+    it("put a new sale before it and before the usual rule", () => {
+      const times = { startsAt: "2027-11-26T09:00:00Z" };
+      const sale = { ...created, ...times };
+      expect(pinned([forUs, own], at([0, 1]), times)).toEqual([sale, forUs, own]);
+      expect(pinned([forUs, own], at([1], [], [0]), times)).toEqual([sale, forUs, own]);
+      expect(pinned([own, forUs], at([0], [], [1]), times)).toEqual([sale, own, forUs]);
+      // But a sale in one market keeps the first places.
+      const forBoth = { ...forUs, ...times };
+      expect(pinned([forBoth, own], at([1], [], [0]), times)).toEqual([forBoth, sale, own]);
+      // A change of this sale does not move it before a rule that the person does not see.
+      const known = { ...own, ...times };
+      expect(pinned([forUs, known], at([1], [], [0]), times)).toEqual([
+        forUs,
+        { ...known, pin: ["a", "z"] },
+      ]);
+    });
   });
 
   it("keep the text of the rule when the person wrote an equal one", () => {

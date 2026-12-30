@@ -61,7 +61,24 @@ A rule for a search operates only for this text. The rule for "shirt" does not c
 
 **To undo a rule,** select **No rule** below the product. For a hidden product, click **Show** in **Hidden products**. For a rule for many products, click **Remove**. For a rule of a sale, first select its plan in **Time of the rule**. Then click **Publish**.
 
-**Market.** You see this field when your store has more than one market. It selects the prices and the products of the preview. A rule always operates in all markets.
+**Market.** You see this field when your store has more than one market. It selects the prices and the products of the preview.
+
+### Make a rule for one market
+
+A rule usually operates in all markets. To put different products first in one market:
+
+1. Select the list, and select the market in **Market**.
+2. In **Who gets the rule**, select **Only** with the name of this market.
+3. Give the products their place. The page saves these changes only for this market.
+4. Click **Publish**.
+
+The shoppers of this market get this rule and also the rule for all markets. Where the two pin products, the products of this market are first. When the rule for all markets hides a product, the rule for one market cannot show it again. A sale for all markets is before the usual rule of one market.
+
+- **Plan a sale** also operates here. The plan is then only for this market.
+- To change the rule for all markets again, select **All markets**.
+- To remove the rule of the market, undo each of its actions.
+- The usual product list of your Shopify theme does not get this rule, because Shopify has one order for all markets.
+- A program can make [one rule for more than one market](rules.md#make-a-rule-for-some-markets). The page shows this rule, but cannot change it.
 
 ### The usual collection pages of your theme
 
