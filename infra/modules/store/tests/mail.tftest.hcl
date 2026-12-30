@@ -4,7 +4,7 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:s3:::copies" }
   }
   mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:us-east-1:123456789012:primrow-store" }
+    defaults = { arn = "arn:aws:sns:eu-west-2:123456789012:primrow-store" }
   }
   mock_resource "aws_sesv2_email_identity" {
     defaults = {

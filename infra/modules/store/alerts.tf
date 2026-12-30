@@ -1,47 +1,49 @@
 resource "aws_sns_topic" "alerts" {
-  region = local.alerts_region
-  name   = var.name
+  name = var.name
 }
 
 # AWS sends an email with a link, and the owner must open it before the first alert.
 resource "aws_sns_topic_subscription" "alerts" {
-  region    = local.alerts_region
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
   endpoint  = var.alert_email
 }
 
-resource "aws_route53_health_check" "server" {
-  fqdn              = var.domain
-  type              = "HTTPS"
-  port              = 443
-  resource_path     = "/readyz"
-  request_interval  = 30
-  failure_threshold = 3
-  tags              = { Name = var.name }
-}
-
+# The server asks its own public address each minute, and sends this number when Primrow answers. A Route 53
+# health check would ask from outside, but its numbers are only in us-east-1. An AWS organization can forbid
+# all regions but the one of the server, so everything here is in that region.
 resource "aws_cloudwatch_metric_alarm" "ready" {
-  region              = local.alerts_region
   alarm_name          = "${var.name}-does-not-answer"
   alarm_description   = "Primrow does not answer. Themes show the products of Shopify now. Read infra/store/README.md."
-  namespace           = "AWS/Route53"
-  metric_name         = "HealthCheckStatus"
-  dimensions          = { HealthCheckId = aws_route53_health_check.server.id }
-  statistic           = "Minimum"
   comparison_operator = "LessThanThreshold"
   threshold           = 1
-  period              = 60
   # An update stops the search for a shorter time.
   evaluation_periods = 5
   treat_missing_data = "breaching"
   alarm_actions      = [aws_sns_topic.alerts.arn]
   ok_actions         = [aws_sns_topic.alerts.arn]
+
+  metric_query {
+    id = "sent"
+    metric {
+      namespace   = "Primrow"
+      metric_name = "Answers"
+      dimensions  = { Server = var.domain }
+      period      = 60
+      stat        = "Maximum"
+    }
+  }
+  # When a minute has no number, AWS looks for an older one, and the email then comes too late.
+  metric_query {
+    id          = "answers"
+    expression  = "FILL(sent, 0)"
+    label       = "Answers of Primrow"
+    return_data = true
+  }
 }
 
 # scripts/server.sh sends this number after each copy, one time each night. So no number means no copy.
 resource "aws_cloudwatch_metric_alarm" "copy" {
-  region              = local.alerts_region
   alarm_name          = "${var.name}-has-no-new-copy"
   alarm_description   = "The last copy of the database is older than one day, or less than 20% of the disk is free. Read infra/store/README.md."
   comparison_operator = "LessThanThreshold"
@@ -73,7 +75,6 @@ resource "aws_cloudwatch_metric_alarm" "copy" {
 # scripts/server.sh sends this number after each check of the stores, every 5 minutes. The server itself
 # sends the emails about a store, so a check that stopped must have its own alert. One check can be absent, for example during an update.
 resource "aws_cloudwatch_metric_alarm" "stores" {
-  region              = local.alerts_region
   alarm_name          = "${var.name}-does-not-check-stores"
   alarm_description   = "In the last 15 minutes, 2 of 3 checks of the stores did not operate or could not send their email, so a problem of a store can be unknown. Read infra/store/README.md."
   comparison_operator = "LessThanThreshold"

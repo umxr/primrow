@@ -1,11 +1,6 @@
 # One Lightsail server for real stores. Its database has data that cannot come back, so no release
 # replaces it, and each night a copy goes to S3.
 
-locals {
-  # Route 53 writes the results of its checks only in this region.
-  alerts_region = "us-east-1"
-}
-
 resource "aws_lightsail_instance" "server" {
   # All Lightsail resources of a region share one set of names, and the address has `var.name`.
   name              = "${var.name}-server"
@@ -20,8 +15,8 @@ resource "aws_lightsail_instance" "server" {
       domain       = var.domain
       copies_url   = "https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/"
       copies_key   = "${aws_iam_access_key.server.id}:${aws_iam_access_key.server.secret}"
-      metrics_url  = "https://monitoring.${local.alerts_region}.amazonaws.com/"
-      alerts_url   = "https://sns.${local.alerts_region}.amazonaws.com/"
+      metrics_url  = "https://monitoring.${aws_sns_topic.alerts.region}.amazonaws.com/"
+      alerts_url   = "https://sns.${aws_sns_topic.alerts.region}.amazonaws.com/"
       alerts_topic = aws_sns_topic.alerts.arn
     })
   })

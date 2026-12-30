@@ -14,14 +14,13 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 
 ## What it costs
 
-| Part                                                            | Dollars each month            |
-| --------------------------------------------------------------- | ----------------------------- |
-| Server with 4 GB of memory, 80 GB of disk and 4 TB of traffic   | 24                            |
-| [Check of the address](https://aws.amazon.com/route53/pricing/) | 1 to 2.75                     |
-| Copies in S3                                                    | Less than 1                   |
-| [Emails to sign in](https://aws.amazon.com/ses/pricing/)        | 0.10 to 0.16 for 1,000 emails |
+| Part                                                          | Dollars each month            |
+| ------------------------------------------------------------- | ----------------------------- |
+| Server with 4 GB of memory, 80 GB of disk and 4 TB of traffic | 24                            |
+| Copies in S3                                                  | Less than 1                   |
+| [Emails to sign in](https://aws.amazon.com/ses/pricing/)      | 0.10 to 0.16 for 1,000 emails |
 
-The alerts cost nothing. [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) gives 10 metrics, 10 alarms and 1,000,000 requests each month without a cost, and [SNS](https://aws.amazon.com/sns/faqs/) gives 1,000 emails. This server uses 2 metrics, 3 alarms and approximately 9,000 requests, with 1 store and with 50 stores.
+The alerts cost nothing. [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) gives 10 metrics, 10 alarms and 1,000,000 requests each month without a cost, and [SNS](https://aws.amazon.com/sns/faqs/) gives 1,000 emails. This server uses 3 metrics, 3 alarms and approximately 52,000 requests, with 1 store and with 50 stores.
 
 You get an email when the full AWS account costs more than 50 dollars in a month. The alert of the demo counts all Lightsail servers, so set `alert_dollars = 45` in `demo/terragrunt.hcl` too.
 
@@ -84,11 +83,18 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 6. Connect [your Shopify app](../../docs/shopify.md#use-your-own-app). Write its settings into `/opt/primrow/.env`, and start Primrow again:
 
    ```sh
-   sudo nano /opt/primrow/.env
+   sudo bash -c 'read -rp "Client ID: " id; read -rsp "Secret: " secret; echo
+     printf "SHOPIFY_APPS=%s:%s\nENCRYPTION_KEY=%s\n" "$id" "$secret" "$(openssl rand -base64 32)" >>/opt/primrow/.env'
    ```
 
    ```sh
    cd /opt/primrow && sudo docker compose up --detach --wait
+   ```
+
+   Use the first command one time only, because it makes a new key each time. The secret does not show while you type it. To correct a value later, use `sudo nano /opt/primrow/.env`. This command shows the key:
+
+   ```sh
+   sudo grep '^ENCRYPTION_KEY=' /opt/primrow/.env
    ```
 
    Keep the `ENCRYPTION_KEY` in your password manager too. It is not in the copies, and without it each merchant must open the app again.
@@ -134,14 +140,16 @@ When one command fails, the next ones do not run. Correct the cause before you c
 - `upgrade` also updates Docker, which stops Primrow for a moment.
 - OpenSearch changes only with a new version of Primrow.
 
-**Does the server come from a version without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
+**Does the server come from a version with the alerts in `us-east-1`, or without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
 
-1. Update the server as above, and use `terragrunt apply`. It shows the `alerts_topic`. The alert `does-not-check-stores` comes until you complete step 2.
-2. On the server, write the settings and the regular check:
+1. Update the server as above, and use `terragrunt apply`. It shows the new `alerts_topic`. Open the link in the new email from AWS. You get alerts until you complete step 2.
+2. On the server, write the settings and the regular checks. The last line of a setting counts, so an old one can stay:
 
    ```sh
-   printf 'ALERTS_URL=%s\nALERTS_TOPIC=%s\n' https://sns.us-east-1.amazonaws.com/ YOUR-ALERTS-TOPIC | sudo tee -a /opt/primrow/.env
+   printf 'METRICS_URL=%s\nALERTS_URL=%s\nALERTS_TOPIC=%s\n' https://monitoring.eu-west-2.amazonaws.com/ https://sns.eu-west-2.amazonaws.com/ YOUR-ALERTS-TOPIC | sudo tee -a /opt/primrow/.env
+   sudo sed -i '/server.sh watch/d' /etc/cron.d/primrow
    echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' | sudo tee -a /etc/cron.d/primrow
+   echo '* * * * * root /opt/primrow/scripts/server.sh answers >>/var/log/primrow.log 2>&1' | sudo tee -a /etc/cron.d/primrow
    ```
 
    Without news, no email shows that the topic is correct. With a wrong topic, the alert `does-not-check-stores` comes after the first news, and the news stays on the server until you correct the topic.
@@ -308,4 +316,6 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
 - The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you. The containers cannot read this start script.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
+- The server asks its own address each minute, and AWS sends the alert `does-not-answer` when 5 minutes have no answer. No computer outside of AWS London asks. So this alert can miss a fault that only people outside have, for example in the network between them and AWS.
+- All alerts are in the region of the server. When this region has a fault, you possibly get no email.
 - One server is one point of failure. Themes show the products of Shopify when it stops.
