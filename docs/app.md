@@ -94,7 +94,7 @@ Do your collection pages show the usual product list of your theme, and not the 
 - The order is the same in all markets.
 - When you move a product by hand in Shopify, Primrow puts it back.
 
-To stop, click **Give the old order back**. Do this for each collection before you uninstall the app, because Primrow cannot do it after that.
+To stop, click **Give the old order back**. Do this for each collection before you uninstall the app, because Primrow cannot do it after that. **Collections that Primrow sorts in your theme** names them, and the number must then be 0.
 
 ### Move sold out products to the end
 
@@ -281,10 +281,10 @@ Do this when shoppers see wrong products, and before you uninstall the app. It t
 2. Select the search page in the list at the top. In the themes Dawn and Horizon, its name is **Search**.
 3. Show the product list of the theme again: point to it on the left side, and click the eye. In Dawn and Horizon, its name is **Search results**.
 4. Hide Primrow: find the section that contains **Products and filters**, point to it, and click its eye. Its name is **Apps** in Dawn, and **Section** in Horizon. If it also contains a different app, open the section and hide only **Products and filters**.
-5. Look at the page. You must see one list of products. Click **Save**.
-6. Do steps 2 to 5 for the collection pages. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon. If your theme has more than one template for collections, do it for each one that has Primrow.
+5. The page can have no products now, because the editor opens it without a search text. This is correct. Click **Save**. Then search for a product in your shop. You must see one list of products.
+6. Do steps 2 to 4 for the collection pages. Here the editor must show one list of products. Click **Save**. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon. If your theme has more than one template for collections, do it for each one that has Primrow.
 7. Open **App embeds** on the left side, and turn off the search suggestions of Primrow. If you turned off the suggestions of your theme, turn them on again. In Dawn, they are in **Theme settings** > **Search behavior**. Click **Save**.
-8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. Click **Give the old order back** for each of these collections. If the app does not open, do this when the server operates again, and before you uninstall the app.
+8. Does Primrow [write the order of a collection to your theme](#the-usual-collection-pages-of-your-theme)? This does not stop with the steps above. In **Merchandising**, open **Collections that Primrow sorts in your theme**. Click each collection in this list, open **Order in your Shopify theme**, and click **Give the old order back**. The number must then be 0, usually after some seconds. If the app does not open, do this when the server operates again, and before you uninstall the app.
 
 **Do not only uninstall the app.** You hid the product list of the theme when you added Primrow. Without step 3, shoppers then see a page without products.
 

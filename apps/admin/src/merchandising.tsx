@@ -5,7 +5,7 @@ import { labelOf, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
 import type { CallServer } from "./server.ts";
-import { type AskPermission, ThemeOrder, useOrder } from "./theme-order.tsx";
+import { type AskPermission, SortedCollections, ThemeOrder, useOrder } from "./theme-order.tsx";
 
 interface ListStateProps {
   callServer: CallServer;
@@ -14,11 +14,11 @@ interface ListStateProps {
   bar: Omit<DraftBarProps, "time">;
   /** The list of a search has none. */
   collectionId: string | undefined;
+  theme: ReturnType<typeof useOrder>;
 }
 
 /** Tells where the shoppers have the last changes of this list, and when. */
-function ListState({ bar, collectionId, ...others }: ListStateProps) {
-  const theme = useOrder(others.callServer, collectionId, bar.isPublished);
+function ListState({ bar, collectionId, theme, ...others }: ListStateProps) {
   return (
     <>
       <DraftBar {...bar} time={theme.time} />
@@ -70,6 +70,10 @@ function Lists({
     JSON.stringify([rest.list, rest.market, rest.plan, rest.isForMarket ?? false]);
   const isOther = textOf(view?.wanted) !== textOf(wanted);
   const shown = error && !isLost && isOther ? undefined : view;
+  const shownList = shown?.wanted.list;
+  const collectionId = shownList && "collection" in shownList ? shownList.collection : undefined;
+  // One reader for the list and for the line with all collections, so that both tell the same.
+  const theme = useOrder(callServer, collectionId, isPublished, true);
   /** The person can select a market, a plan and more before the list of the last choice comes. */
   function selectMore(shown: Wanted, part: Partial<Wanted>) {
     const isSame = wanted && JSON.stringify(wanted.list) === JSON.stringify(shown.list);
@@ -117,6 +121,10 @@ function Lists({
             </label>
           )}
         </div>
+        <SortedCollections
+          {...{ callServer, canEdit, theme }}
+          onSelect={({ id, title }) => select({ collection: id, title })}
+        />
       </section>
       {!shown && (error ? <p role="alert">{error}</p> : wanted && <p>Reading the products…</p>)}
       {shown && (
@@ -128,11 +136,8 @@ function Lists({
           onMore={() => selectMore(shown.wanted, { pages: shown.wanted.pages + 1 })}
         >
           <ListState
-            {...{ callServer, askPermission, onLost }}
+            {...{ callServer, askPermission, onLost, collectionId, theme }}
             bar={{ canEdit, isPublished, canPublish, publish, error }}
-            collectionId={
-              "collection" in shown.wanted.list ? shown.wanted.list.collection : undefined
-            }
           />
         </ProductList>
       )}

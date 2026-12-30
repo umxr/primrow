@@ -255,6 +255,9 @@ p.note[role="status"]:not(:empty) {
   width: 0;
   min-width: 100%;
 }
+.choices + details {
+  margin-top: 0.75rem;
+}
 .results li {
   padding: 0;
 }

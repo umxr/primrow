@@ -162,6 +162,191 @@ it("asks for the permission, and gives the theme the order until the person turn
   expect(await part().evaluate((node) => node.contains(document.activeElement))).toBe(true);
 }, 120_000);
 
+/** All collections with an order from Primrow, also when the person selected none. */
+const sorted = () => page.getByRole("group", { name: "Collections that Primrow sorts" });
+const isSorted = (count: number | string) =>
+  sorted()
+    .getByText(`Collections that Primrow sorts in your theme: ${count}`, { exact: true })
+    .waitFor({ timeout: IN_TIME.timeout });
+
+it("names each collection that the merchant must give back before they uninstall the app", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  await isSorted(0);
+  for (const name of [/^Summer/, /^Winter/]) {
+    await page.getByRole("button", { name }).click();
+    await show("off");
+    await button(TURN_ON).click();
+    await told("status", "Your theme shows the order of the published rules");
+  }
+  await isSorted(2);
+
+  // A merchant who comes back after some months does not know which ones they selected.
+  await page.reload();
+  await isSorted(2);
+  await sorted().locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await sorted().getByText("Before you uninstall the app").waitFor();
+  await sorted().getByText("open “Order in your Shopify theme”").waitFor();
+  for (const [name, left] of [
+    ["Summer", 1],
+    ["Winter", 0],
+  ] as const) {
+    await sorted().getByRole("button", { name, exact: true }).click();
+    await page.getByRole("heading", { name }).waitFor();
+    await show("on");
+    await button(TURN_OFF).click();
+    await isSorted(left);
+  }
+  expect(await sorted().getByRole("button").count()).toBe(0);
+  expect(await sorted().getByRole("list").count()).toBe(0);
+  // The number is 0 only when Shopify has the old order.
+  expect(shop.shown()).toEqual(products(1, 2, 3));
+}, 120_000);
+
+it("tells the correct number also when the person continues before the work is done", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    // The server can ask Shopify for the permissions first.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await shop.open();
+  await isSorted(0);
+  await show("off");
+  await button(TURN_ON).click();
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await show("off");
+  await isSorted(1);
+  await button(TURN_ON).click();
+  await isSorted(2);
+  await button(TURN_OFF).click();
+  await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("on");
+  await button(TURN_OFF).click();
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
+  await isSorted(0);
+}, 120_000);
+
+it("tells the correct number also when the person opens a different view and comes back", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.route("**/v1/collection-orders/*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await route.continue();
+  });
+  await shop.open();
+  await isSorted(0);
+  await show("off");
+  await button(TURN_ON).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("heading", { name: "History", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Merchandising", exact: true }).click();
+  await isSorted(1);
+}, 60_000);
+
+it("tells the work of a different person when somebody opens the line", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  await isSorted(0);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  const answer = await server.asMerchant(shop.domain, `/v1/${path}`, { method: "PUT" });
+  expect(answer.status).toBe(204);
+  await sorted().locator("summary").click();
+  await isSorted(1);
+}, 60_000);
+
+it("does not replace a new number with an old answer", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const old: { release?: () => void } = {};
+  await page.route("**/v1/collection-orders", async (route) => {
+    if (old.release) return route.continue();
+    const response = await route.fetch();
+    await new Promise<void>((resolve) => {
+      old.release = resolve;
+    });
+    await route.fulfill({ response });
+  });
+  await openInShopify(page, server, shop.domain);
+  await vi.waitFor(() => expect(old.release).toBeDefined(), WAIT);
+  await page.getByRole("button", { name: /^Summer/ }).click();
+  await show("off");
+  await button(TURN_ON).click();
+  await isSorted(1);
+  const isAnswered = page.waitForEvent("requestfinished", (request) =>
+    request.url().endsWith("/v1/collection-orders"),
+  );
+  old.release?.();
+  await isAnswered;
+  await page.waitForTimeout(300);
+  await isSorted(1);
+}, 60_000);
+
+it("tells the number also when the names do not come", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await shop.open();
+  await show("off");
+  await button(TURN_ON).click();
+  await told("status", "Your theme shows the order of the published rules");
+  let answer = () => {};
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(/\/v1\/collections\?id=/, async (route) => {
+    await isAnswered;
+    await route.fulfill({ status: 500, json: { error: "The server has a fault." } });
+  });
+  await isSorted(1);
+  await sorted().locator("summary").click();
+  await sorted().getByText("Reading the names…").waitFor();
+  answer();
+  await sorted().getByText("The names are not available now").waitFor();
+  await isSorted(1);
+}, 60_000);
+
+it("keeps the names and the focus when one read fails", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await page.clock.install();
+  await openInShopify(page, server, shop.domain);
+  await isSorted(1);
+  await sorted().locator("summary").click();
+  const summer = sorted().getByRole("button", { name: /^Summer/ });
+  await summer.focus();
+  let isFailing = true;
+  await page.route("**/v1/collection-orders", (route) =>
+    isFailing
+      ? route.fulfill({ status: 500, json: { error: "The server has a fault." } })
+      : route.continue(),
+  );
+  await page.clock.fastForward(30_000);
+  await isSorted("not known");
+  await sorted().getByText("This list can be old").waitFor();
+  isFailing = false;
+  await page.clock.fastForward(10_000);
+  await isSorted(1);
+  expect(await summer.evaluate((node) => node === document.activeElement)).toBe(true);
+}, 60_000);
+
+it("does not tell 0 when the page cannot know the collections that Primrow sorts", async () => {
+  const shop = await newShop();
+  await page.route("**/v1/collection-orders", (route) =>
+    route.fulfill({ status: 500, json: { error: "The server has a fault." } }),
+  );
+  await shop.open();
+  await isSorted("not known");
+}, 60_000);
+
 it("tells the same time before an old version comes back", async () => {
   const shop = await newShop();
   await shop.permit(true);
@@ -233,11 +418,28 @@ it("tells the time of the theme after a publication from a different view", asyn
   await page.getByRole("combobox", { name: "Rule for Lamp 2" }).selectOption("Pin");
   await page.getByText("Your store has changes that shoppers do not see").waitFor();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
-  // The message does not wait for the state of the theme.
+  // The page knows the state from before.
+  await published(IN_THE_THEME);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  // This view does not know the state yet, and the message does not wait for it.
   await published(IN_THE_LIST);
   answer();
   await published(IN_THE_THEME);
-  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+}, 60_000);
+
+it("tells the time of the theme after a publication when a different person started the order", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await openInShopify(page, server, shop.domain);
+  await isSorted(0);
+  await page.getByLabel("Search text").fill("lamp");
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  await page.getByRole("heading", { name: /lamp/ }).waitFor();
+  const path = `collection-orders/${encodeURIComponent(SUMMER)}`;
+  expect((await shop.send("PUT", path)).status).toBe(204);
+  await page.getByRole("combobox", { name: "Rule for Lamp 2" }).selectOption("Pin");
+  await page.getByText("Your store has changes that shoppers do not see").waitFor();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
   await published(IN_THE_THEME);
 }, 60_000);
 
@@ -453,6 +655,23 @@ it("shows a lost request as a failure, but not a lost answer", async () => {
   expect(await part().getByRole("alert").count()).toBe(0);
 }, 60_000);
 
+it("goes on when the answer to a change never comes", async () => {
+  const shop = await newShop();
+  await shop.permit(true);
+  await page.clock.install();
+  await shop.open();
+  await show("off");
+  // The server does the work, but the page does not learn it.
+  await page.route("**/v1/collection-orders/*", (route) => void route.fetch());
+  await button(TURN_ON).click();
+  await vi.waitFor(() => expect(shop.shown()).toEqual(products(3, 1, 2)), IN_TIME);
+  await page.getByRole("button", { name: /^Winter/ }).click();
+  await page.clock.fastForward(15_000);
+  await isSorted(1);
+  await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  await published(IN_THE_THEME);
+}, 60_000);
+
 it("does not show an old state that arrives late", async () => {
   const shop = await newShop();
   await shop.permit(true);
@@ -494,6 +713,9 @@ it("shows nothing when the server has no connection to Shopify", async () => {
   await isRead;
   await page.getByRole("heading", { name: /Winter/ }).waitFor();
   await vi.waitFor(async () => expect(await part().count()).toBe(0), WAIT);
+  await page.reload();
+  await page.getByRole("button", { name: /^Winter/ }).waitFor();
+  expect(await sorted().count()).toBe(0);
 }, 60_000);
 
 it("leaves the focus where the person works, and tells about a failure after they left", async () => {
@@ -546,10 +768,18 @@ it("shows a viewer the state, but no button", async () => {
     method: "PUT",
     body: JSON.stringify({ role: "viewer" }),
   });
+  await shop.permit(true);
+  const winter = `/v1/collection-orders/${encodeURIComponent(gid("Collection", 2))}`;
+  expect((await server.asMerchant(shop.domain, winter, { method: "PUT" })).status).toBe(204);
   await shop.open(undefined, VIEWER);
   await show("off");
   await part().getByText("the order that you selected in Shopify").waitFor();
   expect(await part().getByRole("button").count()).toBe(0);
+  // The advice is for a person who can do it.
+  await isSorted(1);
+  await sorted().locator("summary").click();
+  await sorted().getByRole("button", { name: "Winter", exact: true }).waitFor();
+  expect(await sorted().getByText("uninstall").count()).toBe(0);
   expect(
     await part()
       .getByText(/Show this order in your theme|uninstall/)
