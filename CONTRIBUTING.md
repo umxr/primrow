@@ -151,9 +151,11 @@ The theme blocks, the pixel and the permissions of Primrow go to each Shopify ap
 
 The version must be newer than `v0.2.0`, because the older ones do not have the script. The workflow never releases a version. But Shopify has no token that can only send, so a person with the token can also release.
 
-**When the job fails,** its log does not have the text of Shopify, because all people can read the log and the text can have the name of a merchant. To see the text, use the script on your computer, in the clone with this version. This also makes a version without a release:
+**When the job fails,** its log does not have the text of Shopify, because all people can read the log and the text can have the name of a merchant. First make sure that the token of the environment is not expired. Then use the script on your computer, in a clone without changed files, to see the text. It uses your own sign-in and not the token. If it is successful, Shopify has a version without a release, and the cause is probably the token.
 
 ```sh
+shopify auth login
+git fetch --tags && git switch --detach v0.3.0 &&
 SHOPIFY_APP_CONFIG="$(cat shopify.app.my-shop.toml)" ./scripts/send-shopify-app.sh v0.3.0
 ```
 
