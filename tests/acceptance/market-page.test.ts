@@ -162,6 +162,17 @@ it("finds the rule of a market again, and changes only this one", async () => {
   await page.getByText("There is no rule for only this market yet").waitFor();
 });
 
+it("does not keep the list of the other rule when the read after the choice fails", async () => {
+  const shop = await newShop();
+  await shop.save(forUk, usual);
+  await open(shop);
+  await page.route(/preview/, (route) => route.fulfill({ status: 500, json: { error: "Broken" } }));
+  await who().selectOption("Only GBP: GB");
+  await told("alert", "Broken");
+  // A click on a card of the old list would change the rule for all markets.
+  expect(await cards().count()).toBe(0);
+});
+
 it("plans a sale for one market", async () => {
   const shop = await newShop();
   const saleForAll = { ...usual, ...SALE, pin: [product(1)] };
