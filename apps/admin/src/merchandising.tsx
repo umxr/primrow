@@ -63,10 +63,15 @@ function Lists({
 
   const list = wanted?.list;
   /** After an error, the old list must not stay below the name of the list that the person selected. */
-  const isOther =
-    view?.wanted.market !== wanted?.market ||
-    JSON.stringify([view?.wanted.list, view?.wanted.plan]) !== JSON.stringify([list, wanted?.plan]);
+  const textOf = ({ pages, ...rest }: Partial<Wanted> = {}) =>
+    JSON.stringify([rest.list, rest.market, rest.plan, rest.isForMarket ?? false]);
+  const isOther = textOf(view?.wanted) !== textOf(wanted);
   const shown = error && !isLost && isOther ? undefined : view;
+  /** The person can select a market, a plan and more before the list of the last choice comes. */
+  function selectMore(shown: Wanted, part: Partial<Wanted>) {
+    const isSame = wanted && JSON.stringify(wanted.list) === JSON.stringify(shown.list);
+    setWanted({ ...(isSame ? wanted : { ...shown, market }), ...part });
+  }
   return (
     <>
       <section aria-labelledby="merchandising">
@@ -114,10 +119,9 @@ function Lists({
         <ProductList
           // The fields of a list belong to this list only.
           key={JSON.stringify(shown.wanted.list)}
-          {...{ callServer, locale, canEdit, view: shown, change, isBusy }}
-          // The person can select a market before its list comes.
-          onPlan={(plan) => setWanted({ ...shown.wanted, market, plan, pages: 1 })}
-          onMore={() => setWanted({ ...shown.wanted, market, pages: shown.wanted.pages + 1 })}
+          {...{ callServer, locale, canEdit, markets, view: shown, change, isBusy }}
+          onRule={(part) => selectMore(shown.wanted, { ...part, pages: 1 })}
+          onMore={() => selectMore(shown.wanted, { pages: shown.wanted.pages + 1 })}
         >
           <ListState
             {...{ callServer, askPermission, onLost }}

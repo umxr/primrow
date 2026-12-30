@@ -13,6 +13,7 @@ import {
   momentOf,
   type Times,
   timeOf,
+  timesOf,
   toField,
 } from "./times.ts";
 
@@ -31,7 +32,7 @@ function TimesForm({ title, action, times = {}, taken = [], onSave }: TimesFormP
     const data = new FormData(event.currentTarget);
     const startsAt = fromField(String(data.get("start")), times.startsAt);
     const endsAt = fromField(String(data.get("end")), times.endsAt);
-    const next = { ...(startsAt && { startsAt }), ...(endsAt && { endsAt }) };
+    const next = timesOf({ ...(startsAt && { startsAt }), ...(endsAt && { endsAt }) });
     if (!isInOrder(next)) return setError("The end must be after the start.");
     if (taken.some((one) => isSameTime(one, next))) {
       return setError("This list has a different plan with these times.");
@@ -159,7 +160,10 @@ export function Plans({ view: { wanted, plans, rules }, canEdit, change, onSelec
         <select
           ref={choice}
           value={selected}
-          onChange={({ target }) => onSelect(all[Number(target.value)])}
+          onChange={({ target }) => {
+            const plan = all[Number(target.value)];
+            onSelect(plan && timesOf(plan));
+          }}
         >
           <option value={-1}>Always</option>
           {all.map((one, index) => (

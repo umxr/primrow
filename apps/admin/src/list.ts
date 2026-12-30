@@ -14,7 +14,7 @@ import {
   splitRules,
 } from "./rules.ts";
 import { type CallServer, isStale, textOfFailedSave } from "./server.ts";
-import { momentOf, type Times } from "./times.ts";
+import { type Limits, momentOf, type Times } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
 export interface Market {
@@ -73,6 +73,8 @@ export interface Wanted {
   pages: number;
   /** The rule of this plan, and the list at a time when it operates. */
   plan?: Times | undefined;
+  /** The rule for only the shoppers of this market, and not the one for all markets. */
+  isForMarket?: boolean;
 }
 
 /** The products and the rules of one version of the draft. */
@@ -80,10 +82,10 @@ export interface View extends Omit<Preview, "draft" | "filters"> {
   wanted: Wanted;
   draft: Draft;
   rules: ListRules;
-  /** The rule for this list only, for all times. */
-  usual?: Rule | undefined;
-  /** The rules for this list only, which have a start or an end. */
+  /** The rules for this list and these shoppers only, which have a start or an end. */
   plans: Rule[];
+  /** The rules that the person can select here and then change. */
+  selectable: Rule[];
   /** The products of the own rule that are not in the list. */
   others: Map<string, NamedProduct>;
   /** The titles of the collections in the conditions of the own rule. A deleted one has none. */
@@ -118,7 +120,7 @@ async function readNames(callServer: CallServer, ids: string[]) {
 }
 
 async function readView(callServer: CallServer, locale: string, wanted: Wanted): Promise<View> {
-  const { list, market, pages, plan } = wanted;
+  const { list, market, pages, plan, isForMarket } = wanted;
   const query = new URLSearchParams({ locale, market, limit: String(PAGE_SIZE) });
   if ("text" in list) query.set("q", list.text);
   const moment = plan && momentOf(plan);
@@ -145,9 +147,16 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
     if (all.some((preview) => preview.draft.version !== draft.version)) continue;
 
     const { draft: used, filters = [], ...rest } = first;
-    const rules = splitRules(draft.rules, used, list, plan);
-    const { own: usual } = splitRules(draft.rules, used, list);
-    const plans = plansOf(draft.rules, [...used.rules, ...used.otherTimes]);
+    const [forAll, forOne] = [{}, { markets: [market] }];
+    const plansFor = (limits: Limits) =>
+      plansOf(draft.rules, [...used.rules, ...used.otherTimes], limits);
+    const limits = isForMarket ? forOne : forAll;
+    const rules = splitRules(draft.rules, used, list, { ...limits, ...plan });
+    const plans = plansFor(limits);
+    const selectable = [forAll, forOne].flatMap((limits) => [
+      splitRules(draft.rules, used, list, limits).own,
+      ...plansFor(limits),
+    ]);
     const products = all.flatMap((preview) => preview.products);
     const inList = new Set(products.map(({ id }) => id));
     const missing = [...(rules.own.pin ?? []), ...hiddenBy(rules.own)].filter(
@@ -164,7 +173,7 @@ async function readView(callServer: CallServer, locale: string, wanted: Wanted):
       ]),
     );
     return {
-      ...{ ...rest, products, wanted, draft, rules, usual, plans },
+      ...{ ...rest, products, wanted, draft, rules, plans, selectable },
       ...{ others, collections, values },
     };
   }

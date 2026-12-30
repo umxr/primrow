@@ -139,8 +139,41 @@ describe("the rules of a list", () => {
       expect(pinned([shared, forUs, own], at([0, 2], [], [1]))).toEqual([shared, forUs, more]);
       // A rule for one market behind the rule for all markets is the decision of a program.
       expect(pinned([own, forUs], at([0, 1]))).toEqual([more, forUs]);
+    });
+
+    it("have it as the own rule only when the person selected its market", () => {
+      expect(splitRules([own, forUs], at([0, 1]), SUMMER, { markets: ["us"] }).own).toBe(forUs);
+      const empty = { collections: ["c1"], markets: ["uk"] };
+      expect(splitRules([own, forUs], at([0], [], [1]), SUMMER, { markets: ["uk"] }).own).toEqual(
+        empty,
+      );
+      const both = { ...forUs, markets: ["us", "uk"] };
+      expect(splitRules([both], at([0]), SUMMER, { markets: ["us"] }).own).not.toBe(both);
+    });
+
+    it("put a new rule after the more special ones, and before the more usual ones", () => {
       const times = { startsAt: "2027-11-26T09:00:00Z" };
-      expect(pinned([forUs], at([0]), times)).toEqual([forUs, { ...created, ...times }]);
+      const [US, sale] = [{ markets: ["us"] }, { ...own, ...times, pin: ["s"] }];
+      // A sale in one market, a sale, a rule for one market, and the usual rule.
+      expect(pinned([own], at([0]), US)).toEqual([{ ...created, ...US }, own]);
+      expect(pinned([sale, own], at([1], [0]), US)).toEqual([sale, { ...created, ...US }, own]);
+      expect(pinned([forUs, own], at([1], [], [0]), times)).toEqual([
+        { ...created, ...times },
+        forUs,
+        own,
+      ]);
+      const special = { ...US, ...times };
+      expect(pinned([sale, forUs, own], at([1, 2], [0]), special)).toEqual([
+        { ...created, ...special },
+        sale,
+        forUs,
+        own,
+      ]);
+      // A change of a rule that exists does not move it before the rule of a market that is not shown.
+      expect(pinned([forUs, sale], at([1], [], [0]), times)).toEqual([
+        forUs,
+        { ...sale, pin: ["s", "z"] },
+      ]);
     });
   });
 

@@ -4,6 +4,12 @@ export interface Times {
   endsAt?: string;
 }
 
+/** When a rule operates, and for whom. */
+export interface Limits extends Times {
+  /** The IDs of the markets whose shoppers get the rule. Absent for all markets. */
+  markets?: string[];
+}
+
 export const timeOf = (text: string) =>
   new Date(text).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
@@ -18,6 +24,11 @@ const read = (text: string | undefined, other: number) => (text ? Date.parse(tex
 const startOf = ({ startsAt }: Times) => read(startsAt, -Infinity);
 const endOf = ({ endsAt }: Times) => read(endsAt, Infinity);
 
+/** Only the times of a rule, and not its products. */
+export const timesOf = ({ startsAt, endsAt }: Times): Times => ({
+  ...(startsAt && { startsAt }),
+  ...(endsAt && { endsAt }),
+});
 export const isPlan = ({ startsAt, endsAt }: Times) => Boolean(startsAt || endsAt);
 export const isInOrder = (times: Times) => startOf(times) < endOf(times);
 /** A program can write one time in different forms. */
