@@ -52,7 +52,8 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "primrow"]
       interval: 10s
       timeout: 5s
-      start_period: 30s
+      # As for OpenSearch.
+      start_period: 600s
       start_interval: 1s
 
   opensearch:
@@ -85,7 +86,9 @@ services:
         ]
       interval: 10s
       timeout: 5s
-      start_period: 90s
+      # After this time, Docker calls a slow start a fault and does not start the server. A new server of AWS
+      # has only 20% of its processor for some minutes. In a test with 25%, 90 seconds were not sufficient.
+      start_period: 600s
       start_interval: 1s
 
 volumes:
