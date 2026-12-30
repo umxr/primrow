@@ -37,7 +37,7 @@ while true; do
     "")
       if [ "$waited" -gt 780 ]; then
         [ -n "$known" ] || fail "AWS did not give the result. Look at the server. Read infra/store/README.md."
-        fail "The server did not get the request, and it will not start it later. Read infra/store/README.md."
+        fail "The server did not start the request, and it will not start it later. Read infra/store/README.md."
       fi
       ;;
     # The access to AWS ends after one hour.

@@ -259,6 +259,7 @@ tell_github() {
   echo "Release $request: $1" || true
   parameter PutParameter result ",\"Value\":\"$request $1\",\"Overwrite\":true" ||
     stop "AWS does not know the result of the release"
+  if [ "$1" != started ]; then ended=yes; fi
 }
 # Prints why this server must not do the request, or nothing.
 refusal() { # commit, time
@@ -310,6 +311,9 @@ release() {
   # Before all other work, so that nothing can start this request again. A full disk stops the release here.
   echo "$request" >"$memory"
   commit="${request% *}"
+  ended=""
+  # This can stop at each line, so only the trap knows the result.
+  trap 'tell_result "$?"' EXIT
 
   reason="$(refusal "$commit" "${request#* }")"
   if [ -n "$reason" ]; then
@@ -321,14 +325,13 @@ release() {
     return
   fi
   tell_github "started"
-
-  # `update` can stop at each line, so only the trap knows the result.
-  trap 'explain "$?"; tell_result' EXIT
   update "$commit"
   exit
 }
 # shellcheck disable=SC2329 # The trap uses it.
-tell_result() {
+tell_result() { # exit code
+  if [ -n "$ended" ]; then return 0; fi
+  explain "$1"
   # Not the exit code, because Bash sometimes gives 0 after a signal.
   if [ -e "$state" ]; then
     tell_github "failed: The update stopped in the middle. A person must select the data on the server."

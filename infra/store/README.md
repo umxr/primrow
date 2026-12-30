@@ -184,12 +184,13 @@ While a different command of `server.sh` runs, the request waits. A refused requ
 
 **When the second job fails,** it shows one of these texts. All people can read this log, so the cause is only on the server, in `/var/log/primrow.log`.
 
-| Text                                 | What to do                                                                                                                                                                                  |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `The server has the version …`       | Usually, this is the old version with its data. Open `/readyz`, then look for the cause in the log                                                                                          |
-| `The update stopped in the middle`   | Select `back` or `keep`, as [the guide](../../docs/self-hosting.md#update) tells                                                                                                            |
-| `The server did not get the request` | The server is away, a different command of `server.sh` ran for more than 10 minutes, or `/etc/cron.d/primrow` has no line `server.sh release`. The server does not start this request later |
-| `The update did not end`             | It can still run. `sudo tail -n 20 /var/log/primrow.log` shows it. Do not start a second one before it ends                                                                                 |
+| Text                                   | What to do                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `The server has the version …`         | Usually, this is the old version with its data. Open `/readyz`, then look for the cause in the log                                                                                                            |
+| `The update stopped in the middle`     | Select `back` or `keep`, as [the guide](../../docs/self-hosting.md#update) tells                                                                                                                              |
+| `The server did not start the request` | The server is away, its disk is full, a different command of `server.sh` ran for more than 10 minutes, or `/etc/cron.d/primrow` has no line `server.sh release`. The server does not start this request later |
+| `The update did not end`               | It can still run, or the server stopped during it. `sudo tail -n 20 /var/log/primrow.log` shows it. Do not start a second one before it ends                                                                  |
+| `AWS did not give the result`          | GitHub cannot read the result, but the server possibly has the new version. Look at `/readyz` and the log                                                                                                     |
 
 An update from GitHub does not change `shopify.app.toml` in your Shopify app, the images of PostgreSQL, or Ubuntu. The monthly steps above stay necessary.
 
