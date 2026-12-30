@@ -2,6 +2,7 @@
 // Shopify does this, because the theme has no part in the checkout.
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { driver as shopifyDriver } from "../../packages/shopify/src/acceptance-driver.ts";
@@ -129,6 +130,39 @@ it("gives Shopify a pixel only with the permission, and takes both away again", 
     expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads + 1),
   );
   expect([one.source.pixelWrites, one.source.canWrite]).toEqual([pixelWrites + 1, true]);
+  expect(shopify.mistakes).toEqual([]);
+}, 60_000);
+
+it("leaves no pixel in the shop when a comparison runs while the merchant ends the count", async () => {
+  const one = await newShop();
+  await isConnected(one);
+  one.source.canReadEvents = true;
+  expect(await track(one, "PUT")).toEqual([200, "on"]);
+  let release = () => {};
+  const isReleased = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const isHeld = new Promise<void>((resolve) => {
+    one.source.beforeRevoke = () => {
+      resolve();
+      return isReleased;
+    };
+  });
+  // Shopify deleted the pixel, and the app still has the permission to make a new one.
+  const end = track(one, "DELETE");
+  await isHeld;
+  expect(one.source.pixel).toBeUndefined();
+  const { metafieldReads } = one.source;
+  // The comparison reads the connection of the theme, and then it works on the pixel.
+  await compareUntil(one, () => expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads));
+  await sleep(2000);
+  release();
+  expect(await end).toEqual([204, ""]);
+  expect([one.source.pixel, one.source.canReadEvents]).toEqual([undefined, false]);
+  await compareUntil(one, () =>
+    expect(one.source.metafieldReads).toBeGreaterThan(metafieldReads + 2),
+  );
+  expect(one.source.pixel).toBeUndefined();
   expect(shopify.mistakes).toEqual([]);
 }, 60_000);
 
