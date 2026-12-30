@@ -8,7 +8,10 @@ export interface Author {
 
 type Named = { id: string; name: string };
 
-/** A text for the middle of a sentence. The people are absent when the page does not have them. */
+/**
+ * A text for the middle of a sentence. The people or the keys are absent when the page does not have
+ * them.
+ */
 export function nameOfAuthor(
   { type, id }: Author,
   people: Person[] | undefined,
@@ -18,6 +21,7 @@ export function nameOfAuthor(
     if (!people) return "a person";
     return people.find((person) => person.id === id)?.name ?? "a person without access now";
   }
-  const key = keys?.find((key) => key.id === id);
+  if (!keys) return "a key";
+  const key = keys.find((key) => key.id === id);
   return key ? `the key “${key.name}”` : "a deleted key";
 }

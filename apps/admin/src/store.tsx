@@ -77,8 +77,12 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   /** The work of a view that is not open now. */
   const [lost, setLost] = useState<string>();
 
+  /** The number of the newest question. An older list can come after a newer one. */
+  const newestRead = useRef(0);
   const readPeople = useCallback(async () => {
-    setPeople((await callServer<{ people: Person[] }>("GET", "/v1/people")).people);
+    const number = ++newestRead.current;
+    const { people } = await callServer<{ people: Person[] }>("GET", "/v1/people");
+    if (number === newestRead.current) setPeople(people);
   }, [callServer]);
   useEffect(() => {
     readPeople().catch((error: Error) => setError(error.message));
