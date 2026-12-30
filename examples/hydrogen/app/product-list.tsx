@@ -1,5 +1,5 @@
 import type { FilterValues, Product } from "@primrow/sdk";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { Form, Link, useLocation, useSubmit } from "react-router";
 import { formatPrice } from "./market.ts";
 import { PAGE_SIZE, type ShopResults } from "./primrow.ts";
@@ -85,7 +85,8 @@ export function Filters({
 
   // The address can also change without the form, for example when the shopper goes back. After a
   // change by the form, the fields can already have a newer text, which must stay.
-  useEffect(() => {
+  // `useEffect` is too late: the browser then shows the new products with the old filters for a moment.
+  useLayoutEffect(() => {
     const address = new URLSearchParams(location.search);
     if (address.toString() === shown.current) return;
     shown.current = address.toString();

@@ -333,6 +333,35 @@ it("never removes what the shopper writes", async () => {
   expect(await searchBox().inputValue()).toBe("linen");
 });
 
+it("never shows the products of a search with the text and the filters of another one", async () => {
+  await go("/search?q=linen&filter.option.Color=Red");
+  await waitForTitles("Linen shirt");
+  /** The fields at the first change of the page that shows the product. A later look can miss a fault. */
+  const fieldsWith = (title: string) =>
+    page.evaluate(
+      (title) =>
+        new Promise((resolve) => {
+          new MutationObserver((_, observer) => {
+            if (document.querySelector(".products h2")?.textContent !== title) return;
+            observer.disconnect();
+            resolve({
+              text: document.querySelector<HTMLInputElement>("[role=combobox][name=q]")?.value,
+              filters: document.querySelectorAll(".filters :checked[type=checkbox]").length,
+            });
+          }).observe(document.body, { childList: true, subtree: true, characterData: true });
+        }),
+      title,
+    );
+  const search = fieldsWith("Wool scarf");
+  await searchBox().fill("wool sc");
+  await searchBox().press("Enter");
+  expect(await search).toEqual({ text: "wool sc", filters: 0 });
+
+  const back = fieldsWith("Linen shirt");
+  await page.goBack();
+  expect(await back).toEqual({ text: "linen", filters: 1 });
+});
+
 it("shows the filters of the products also after a search that stops a click", async () => {
   await go("/search?q=linen");
   await slowDown("search");
