@@ -86,7 +86,7 @@ async function ask(shop: Shop, count: number, path = "search") {
 interface Usage {
   products: number;
   months: { month: string; searches: number }[];
-  plan?: { name: string; maxProducts: number; maxSearches: number };
+  plan?: { name: string; maxProducts: number; maxSearches: number; searches: number };
 }
 async function readUsage(shop: Shop) {
   const answer = await shop.send("GET", "usage");
@@ -122,12 +122,14 @@ it("tells the merchant and the operator, and the search continues", {
   await setPlan(shop.id, "Basic", 5, 10);
   await Promise.all([ask(shop, 7), ask(shop, 9, LIST), ask(shop, 9, "autocomplete"), ask(free, 9)]);
   await waitForSearches(shop, 7);
-  expect((await readUsage(shop)).plan).toEqual({ name: "Basic", maxProducts: 5, maxSearches: 10 });
+  const basic = { name: "Basic", maxProducts: 5, maxSearches: 10 };
+  expect((await readUsage(shop)).plan).toEqual({ ...basic, searches: 7 });
   expect(await planInTable(shop.id)).toBe("Basic 70%");
   expect(await planInTable(free.id)).toBe("-");
   await openInShopify(page, server, shop.domain);
   await page.getByRole("button", { name: "Reports", exact: true }).click();
   await page.getByText("Your plan is Basic, for 5 products and 10 searches each month.").waitFor();
+  await page.getByText("Only the search pages count").waitFor();
   expect(await note().count()).toBe(0);
 
   await ask(shop, 1);
@@ -157,6 +159,8 @@ it("tells the merchant and the operator, and the search continues", {
 
 it("looks at the products too, and only at the searches of this month", async () => {
   const shop = await newShop();
+  // The clock of the merchant can be wrong, and the server knows the month.
+  await page.clock.setSystemTime(Date.now() - 31 * 24 * 60 * 60_000);
   await database.run(
     `insert into store_usage values
        ('${shop.id}', (date_trunc('month', now() at time zone 'UTC') - interval '1 month')::date, 999, 0, 0)`,
@@ -180,6 +184,14 @@ it("looks at the products too, and only at the searches of this month", async ()
   await note().filter({ hasText: "above" }).waitFor();
   expect(await note().textContent()).toContain("3 of the 2 products");
   expect(await planInTable(shop.id)).toBe("Smallest 150%");
+
+  // The merchant must know both, or they ask for a plan that is too small.
+  await database.run(
+    `insert into store_usage values
+       ('${shop.id}', date_trunc('month', now() at time zone 'UTC')::date, 9, 0, 0)`,
+  );
+  await page.reload();
+  await note().filter({ hasText: "3 of the 2 products and 9 of the 10 searches" }).waitFor();
 });
 
 it("refuses a wrong command, and changes nothing", async () => {
@@ -201,12 +213,17 @@ it("refuses a wrong command, and changes nothing", async () => {
     ["remove", shop.id, "Basic"],
     ["remove"],
     ["change", shop.id],
+    ["change", shop.id, "Pro", "5", "10"],
+    ["set", shop.id, "Pro", "2147483648", "10"],
   ];
   const answers = await Promise.all(wrong.map((options) => server.changePlan(...options)));
   expect(answers.map(({ code }) => code)).toEqual(wrong.map(() => 2));
+  // The command refuses these itself, and not the database.
+  expect(answers.map(({ errors }) => errors).join("\n")).not.toContain("database");
   for (const id of ["none", "00000000-0000-4000-8000-000000000000"]) {
     expect((await server.changePlan("set", id, "Pro", "5", "10")).code).toBe(1);
     expect((await server.changePlan("remove", id)).code).toBe(1);
   }
-  expect((await readUsage(shop)).plan).toEqual({ name: "Basic", maxProducts: 5, maxSearches: 10 });
+  const basic = { name: "Basic", maxProducts: 5, maxSearches: 10, searches: 0 };
+  expect((await readUsage(shop)).plan).toEqual(basic);
 });
