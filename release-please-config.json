@@ -4,7 +4,8 @@
   "initial-version": "0.1.0",
   "bump-minor-pre-major": true,
   "make-latest": false,
-  "group-pull-request-title-pattern": "chore: release ${version}",
+  "commit-search-depth": 2000,
+  "group-pull-request-title-pattern": "chore: release ${branch}",
   "plugins": ["node-workspace"],
   "packages": {
     ".": { "include-component-in-tag": false, "make-latest": true },
