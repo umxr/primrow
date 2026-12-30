@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!pnpm-lock.yaml",
+      "!**/CHANGELOG.md",
       "!assets",
       "!.claude/skills/pstack",
       "!packages/sdk/src/schema.ts"

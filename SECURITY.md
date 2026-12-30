@@ -16,7 +16,7 @@ You get an answer in the report. We tell you there when the correction is in `ma
 
 ## Which version gets corrections
 
-Primrow is in early development and has no releases yet. Corrections go only into `main`, so [update your installation](docs/self-hosting.md#update) regularly.
+Primrow is in early development. Corrections go only into `main`, so [update your installation](docs/self-hosting.md#update) regularly.
 
 ## What is most important to us
 

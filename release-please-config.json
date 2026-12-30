@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/v17.13.1/schemas/config.json",
+  "release-type": "node",
+  "initial-version": "0.1.0",
+  "bump-minor-pre-major": true,
+  "make-latest": false,
+  "commit-search-depth": 2000,
+  "group-pull-request-title-pattern": "chore: release ${branch}",
+  "plugins": ["node-workspace"],
+  "packages": {
+    ".": { "package-name": "", "include-component-in-tag": false, "make-latest": true },
+    "apps/admin": {},
+    "apps/demo": {},
+    "apps/server": {},
+    "apps/site": {},
+    "examples/hydrogen": {},
+    "extensions": { "release-type": "simple", "component": "extensions" },
+    "packages/core": {},
+    "packages/sdk": {},
+    "packages/search": {},
+    "packages/shopify": {}
+  }
+}
