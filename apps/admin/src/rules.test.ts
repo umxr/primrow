@@ -6,6 +6,7 @@ import {
   describe as describeCondition,
   joinRules,
   pinBeside,
+  plansOf,
   type Rule,
   removeCondition,
   setAction,
@@ -16,7 +17,9 @@ const SUMMER = { collection: "c1", title: "Summer" };
 const own: Rule = { collections: ["c1"], pin: ["a"] };
 const shared: Rule = { name: "Both", collections: ["c1", "c2"], pin: ["b"] };
 const other: Rule = { queries: ["hat"], pin: ["c"] };
-const at = (rules: number[], otherTimes: number[] = []) => ({ rules, otherTimes });
+const at = (rules: number[], otherTimes: number[] = [], otherMarkets: number[] = []) => ({
+  ...{ rules, otherTimes, otherMarkets },
+});
 const tag = (...values: string[]) => ({ filter: "tag", values });
 
 describe("the rules of a list", () => {
@@ -101,6 +104,43 @@ describe("the rules of a list", () => {
 
     it("find the sale also when the clock of the server is different", () => {
       expect(splitRules([sale, own], at([1], [0]), SUMMER, times).own).toBe(sale);
+    });
+  });
+
+  describe("with a rule for one market", () => {
+    const forUs = { ...own, markets: ["us"], pin: ["u"] };
+    const pinned = (rules: Rule[], places: ReturnType<typeof at>, plan = {}) => {
+      const split = splitRules(rules, places, SUMMER, plan);
+      return joinRules({ ...split, own: setAction(split.own, "z", "pin") });
+    };
+    const more = { ...own, pin: ["a", "z"] };
+    const created = { collections: ["c1"], pin: ["z"] };
+
+    it("have it never as the own rule, because the page would change it as the one for all markets", () => {
+      const split = splitRules([forUs, own], at([0, 1]), SUMMER);
+      expect([split.own, split.shared]).toEqual([own, [forUs]]);
+      expect(splitRules([forUs], at([0]), SUMMER).own).toEqual({ collections: ["c1"] });
+      const times = { startsAt: "2027-11-26T09:00:00Z" };
+      expect(
+        plansOf(
+          [
+            { ...forUs, ...times },
+            { ...own, ...times },
+          ],
+          [0, 1],
+        ),
+      ).toEqual([{ ...own, ...times }]);
+    });
+
+    it("keep the rule for all markets behind it, in each market", () => {
+      expect(pinned([forUs, own], at([0, 1]))).toEqual([forUs, more]);
+      expect(pinned([forUs], at([0]))).toEqual([forUs, created]);
+      expect(pinned([forUs, shared], at([1], [], [0]))).toEqual([forUs, created, shared]);
+      expect(pinned([shared, forUs, own], at([0, 2], [], [1]))).toEqual([shared, forUs, more]);
+      // A rule for one market behind the rule for all markets is the decision of a program.
+      expect(pinned([own, forUs], at([0, 1]))).toEqual([more, forUs]);
+      const times = { startsAt: "2027-11-26T09:00:00Z" };
+      expect(pinned([forUs], at([0]), times)).toEqual([forUs, { ...created, ...times }]);
     });
   });
 

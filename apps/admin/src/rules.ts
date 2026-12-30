@@ -13,6 +13,8 @@ export interface Rule extends Times {
   boost?: RuleProducts[];
   bury?: RuleProducts[];
   hide?: RuleProducts[];
+  /** The IDs of the markets whose shoppers get the rule. Absent for all markets. */
+  markets?: string[];
 }
 
 export type Synonym = { words: string[] } | { from: string[]; to: string[] };
@@ -51,9 +53,9 @@ export interface ListRules {
   shared: Rule[];
 }
 
-/** The rule is for one list only, so a page for this list can change it. */
-const isForOne = ({ queries = [], collections = [] }: Rule) =>
-  queries.length + collections.length === 1;
+/** The rule is for one list only and for all markets, so a page for this list can change it. */
+const isForOne = ({ queries = [], collections = [], markets }: Rule) =>
+  queries.length + collections.length === 1 && !markets;
 
 /** The rules for this list and for no other one, which have a start or an end. */
 export const plansOf = (rules: Rule[], places: number[]) =>
@@ -67,18 +69,20 @@ export interface Places {
   /** The rules that operate at the time of the list. */
   rules: number[];
   otherTimes: number[];
+  /** The rules for only other markets. Absent when there are none. */
+  otherMarkets?: number[];
 }
 
 /** The own rule is that of the plan, or without a plan the one for all times. */
 export function splitRules(
   rules: Rule[],
-  { rules: places, otherTimes }: Places,
+  { rules: places, otherTimes, otherMarkets = [] }: Places,
   list: List,
   plan: Times = {},
 ): ListRules {
   const isOwn = (rule: Rule) => isForOne(rule) && isSameTime(rule, plan);
   // The clock of the person can be different from that of the server.
-  const all = [...places, ...otherTimes];
+  const all = [...places, ...otherTimes, ...otherMarkets];
   const ownPlace = all.find((place) => rules[place] && isOwn(rules[place]));
   const others = rules.filter((_, place) => place !== ownPlace);
   const shared = places.flatMap((place) =>
@@ -91,12 +95,12 @@ export function splitRules(
   const first = Math.min(ownPlace ?? others.length, firstShared);
   // But the rule for all times stays behind each sale that is before it, also a sale of a different
   // time or for more lists. Without this, a change of today could take the first places from the next
-  // sale.
-  const sales = all.flatMap((place) => {
+  // sale. For the same reason, a rule for all markets stays behind each rule for some markets.
+  const special = all.flatMap((place) => {
     const rule = rules[place];
-    return rule && isPlan(rule) && !isPlan(plan) ? [others.indexOf(rule)] : [];
+    return rule && (rule.markets || (isPlan(rule) && !isPlan(plan))) ? [others.indexOf(rule)] : [];
   });
-  const behind = sales.filter((place) => place < (ownPlace ?? others.length));
+  const behind = special.filter((place) => place < (ownPlace ?? others.length));
   return {
     own: (ownPlace !== undefined && rules[ownPlace]) || empty,
     others,

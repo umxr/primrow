@@ -25,9 +25,28 @@ curl -X PUT http://localhost:3000/v1/rules/draft \
 - **Pin:** in a search, a pinned product does not need the words of the shopper. It always needs the market and the filters of the shopper. In a collection, it must be a product of the collection.
 - **Price:** a shopper who sorts by price gets the products of the rules, in the order of the price.
 - **Text:** `queries` are full texts. Capital letters, accents, spaces, signs and hyphens make no difference, but a different word does. In English and German, the plural is the same text: "shirt" and "shirts", or "Jacke" and "Jacken". "T-shirt" is equal to "tshirt", and not to "t shirt".
+- **Markets:** a rule operates in all markets, or only [in the markets that you select](#make-a-rule-for-some-markets).
 - **Products:** select them by ID, or by `vendor`, `type`, `tag`, `available`, `option.<name>` or `metafield.<key>` with exact values. The groups of your filters do not operate here.
 - **Products of a collection:** select them with the filter `collection` and the IDs of collections, such as `{ "filter": "collection", "values": ["gid://shopify/Collection/2"] }`. The rule follows the collection when its products change. Do not confuse this with `collections` of the rule, which tells where the rule operates. A collection that does not exist, or is not in the Online Store, has no products and gives no error.
-- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. In all parts together, a rule can select the products of 50 collections. A search text or a collection can be in 5 rules at the same time.
+- **Limits:** a store can have 1,000 rules. A rule can have 50 search texts, 50 collections, 50 pinned products, and 500 other products and values in 50 parts of `hide`, `boost` and `bury`. One part can have many products. In all parts together, a rule can select the products of 50 collections. A rule can have 50 markets. A search text or a collection can be in 5 rules at the same time, for the shoppers of one market.
+
+## Make a rule for some markets
+
+A rule can operate only for the shoppers of some markets:
+
+```json
+{
+  "collections": ["gid://shopify/Collection/1"],
+  "markets": ["gid://shopify/Market/2"],
+  "pin": ["gid://shopify/Product/7"]
+}
+```
+
+- `GET /v1/store` with a secret key gives the IDs of the markets and their countries.
+- Without `markets`, a rule operates in all markets. A shopper gets the rules for all markets and those for their own market. Put the rule for one market first, if its pinned products must be first.
+- A market that does not exist gives no error. After a merchant removes a market in Shopify, its rules do nothing.
+- **The order in your Shopify theme:** Shopify has only one order of a collection for all markets. So Primrow [writes this order](app.md#the-usual-collection-pages-of-your-theme) only from the rules for all markets.
+- Synonyms, redirects and filters operate in all markets.
 
 ## Plan a rule for a sale
 
@@ -158,7 +177,7 @@ The address must start with `https://` and be on the public internet. Thus a mer
 
 These endpoints give a screen what it needs. They accept a secret key, and each person who can open the page of the app. A public key gets status 403, and a page of a different site gets no access.
 
-- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. With `count=store`, you get the filters and the groups of the draft, as a shopper gets them after the publication. `draft` tells the version of the draft, and which of its rules operate in the list. `otherTimes` are the rules of the list that operate only at a different time.
+- `/v1/preview/search` and `/v1/preview/collections/{id}/products` have the parameters of the endpoints for shoppers, and always use the draft. Each product also has `rule` when an action of the draft gives it its place: `pin`, `boost` or `bury`. To see the values that a rule can select, add `count`, for example `count=tag`. These values are exact, without the groups of your filters, because a rule selects exact values. With `count=store`, you get the filters and the groups of the draft, as a shopper gets them after the publication. `draft` tells the version of the draft, and which of its rules operate in the list. `otherTimes` are the rules of the list that operate only at a different time, and `otherMarkets` are those that operate only in a different market.
 - `POST /v1/preview/search` tries rules that nobody saved. It has the same parameters, and the body has `rules`, and also `synonyms`, `redirects` and `filters` if you want them. The answer uses only these rules and not the draft or the published ones. Without `filters`, it uses the filters of the draft. The server does not keep them, so many people can try different rules at the same time. The body can have 200 kB.
 - `/v1/store` gives the default language and the markets. When there is a market for all other countries, it is the first one. `isStopped` tells that the operator of the server [stopped Primrow for this store](self-hosting.md#stop-primrow-for-one-shop).
 - `/v1/collections` finds collections by a part of the title in `q`. It has `page` and `limit`, as a search.

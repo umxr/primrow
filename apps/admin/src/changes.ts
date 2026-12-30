@@ -70,11 +70,12 @@ function describeRule(before: Rule, after: Rule, titleOf: (collection: string) =
   return [...pins, ...others];
 }
 
-/** Two rules can be the same rule when they are for the same texts, collections and times. */
-const listsOf = ({ queries = [], collections = [], startsAt, endsAt }: Rule) =>
+/** Two rules can be the same rule when they are for the same texts, collections, markets and times. */
+const listsOf = ({ queries = [], collections = [], markets = [], startsAt, endsAt }: Rule) =>
   JSON.stringify([
     queries.toSorted(),
     collections.toSorted(),
+    markets.toSorted(),
     startsAt && Date.parse(startsAt),
     endsAt && Date.parse(endsAt),
   ]);
@@ -155,9 +156,15 @@ export function describeChanges(
   after: RuleSet,
   titleOf: (collection: string) => string,
 ): string[] {
-  const nameOf = ({ queries = [], collections = [], ...rule }: Rule) => {
+  const nameOf = ({ queries = [], collections = [], markets = [], ...rule }: Rule) => {
     const lists = [...queries.map((text) => `“${text}”`), ...collections.map(titleOf)].join(", ");
-    return isPlan(rule) ? `${lists} (${describeTimes(rule)})` : lists;
+    const limits = [
+      ...(markets.length > 0
+        ? [`only in ${markets.length} market${markets.length === 1 ? "" : "s"}`]
+        : []),
+      ...(isPlan(rule) ? [describeTimes(rule)] : []),
+    ];
+    return limits.length > 0 ? `${lists} (${limits.join(", ")})` : lists;
   };
   const { places, removed } = findOld(before.rules, after.rules);
   const changed = after.rules.flatMap((rule, place) => {

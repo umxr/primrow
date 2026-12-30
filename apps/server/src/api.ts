@@ -79,12 +79,14 @@ import { REPORT_DESCRIPTION, Report, ReportParameters, toReportAnswer } from "./
 import {
   type ActiveListRules,
   type ActiveRules,
+  type Audience,
   activate,
   dateTime,
   judgeRedirects,
   judgeSynonyms,
   NewEntries,
   newRuleSetShape,
+  type PlacesOfList,
   RULES_DESCRIPTION,
   ruleSetShape,
   Verdict,
@@ -426,6 +428,14 @@ const Preview = SearchResults.extend({
         description: "The rules of this list that operate only at a different time",
         example: [5],
       }),
+      otherMarkets: z
+        .array(z.number().int())
+        .optional()
+        .openapi({
+          description:
+            "The rules of this list that operate only for the shoppers of a different market. Absent when there are none",
+          example: [6],
+        }),
     })
     .openapi({ description: "The draft that gave this list" }),
 }).openapi("Preview");
@@ -969,8 +979,8 @@ export function addApi(
   }
   /** One list of products, for the shoppers and for the preview of the merchant. */
   interface List {
-    rulesOf: (active: ActiveRules, at: number) => ActiveListRules | undefined;
-    placesOf: (active: ActiveRules) => number[];
+    rulesOf: (active: ActiveRules, audience: Audience) => ActiveListRules | undefined;
+    placesOf: (active: ActiveRules, market: string) => PlacesOfList;
     find: (
       query: Required<Pick<ListQuery, "market" | "filters" | "counts" | "groups">> &
         Pick<ListQuery, "rules">,
@@ -989,7 +999,7 @@ export function addApi(
     { countGroups }: { countGroups: boolean },
   ) {
     const { counts: named, groups } = useStoreFilters(names, visit.rules?.filters ?? []);
-    const rules = visit.rules && rulesOf(visit.rules, visit.at);
+    const rules = visit.rules && rulesOf(visit.rules, visit);
     const query = {
       market: visit.market,
       rules,
@@ -1061,9 +1071,14 @@ export function addApi(
         return { ...product, ...(rule && { rule }) };
       });
       const places = rules?.places ?? [];
-      const all = visit.rules ? list.placesOf(visit.rules) : [];
-      const otherTimes = all.filter((place) => !places.includes(place));
-      const draft = { version: visit.rules?.version ?? 0, rules: places, otherTimes };
+      const { own = [], otherMarkets = [] } =
+        (visit.rules && list.placesOf(visit.rules, visit.market)) ?? {};
+      const draft = {
+        version: visit.rules?.version ?? 0,
+        rules: places,
+        otherTimes: own.filter((place) => !places.includes(place)),
+        ...(otherMarkets.length > 0 && { otherMarkets }),
+      };
       return { ...result, products, page, draft };
     });
 
@@ -1071,8 +1086,10 @@ export function addApi(
     { storeId }: Caller,
     { q: text, ...query }: z.infer<typeof SearchOfList>,
   ): List => ({
-    rulesOf: (active, at) => (text ? active.forText(text, query.locale, at) : undefined),
-    placesOf: (active) => (text ? active.placesForText(text, query.locale) : []),
+    rulesOf: (active, audience) =>
+      text ? active.forText(text, query.locale, audience) : undefined,
+    placesOf: (active, market) =>
+      text ? active.placesForText(text, query.locale, market) : { own: [], otherMarkets: [] },
     async find(parts, { rules: active, inTurn }) {
       const redirect = text ? active?.redirectFor(text, query.locale) : undefined;
       const all = { ...query, text, ...parts, synonyms: active?.synonyms };
@@ -1085,8 +1102,8 @@ export function addApi(
     collection: string,
     query: z.infer<typeof PageOfCollection>,
   ): List => ({
-    rulesOf: (active, at) => active.forCollection(collection, at),
-    placesOf: (active) => active.placesForCollection(collection),
+    rulesOf: (active, audience) => active.forCollection(collection, audience),
+    placesOf: (active, market) => active.placesForCollection(collection, market),
     find: (parts, { inTurn }) =>
       engine.listCollection(storeId, { ...query, collection, ...parts }, inTurn),
   });
@@ -1162,7 +1179,7 @@ export function addApi(
     (c) => {
       const { q: text, ...query } = c.req.valid("query");
       return answer(c, c.var.caller, query, async ({ market, rules: active, at, inTurn }) => {
-        const rules = active?.forText(text, query.locale, at);
+        const rules = active?.forText(text, query.locale, { at, market });
         const all = { ...query, market, text, rules, synonyms: active?.synonyms };
         const products = await engine.complete(c.var.caller.storeId, all, inTurn);
         countUse(c, "suggestions", query.rules);

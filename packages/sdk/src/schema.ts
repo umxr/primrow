@@ -3257,6 +3257,13 @@ export interface components {
             /** @description The draft that gave this list */
             draft: {
                 /**
+                 * @description The rules of this list that operate only for the shoppers of a different market. Absent when there are none
+                 * @example [
+                 *       6
+                 *     ]
+                 */
+                otherMarkets?: number[];
+                /**
                  * @description The rules of this list that operate only at a different time
                  * @example [
                  *       5
@@ -3365,6 +3372,13 @@ export interface components {
             endsAt?: string;
             /** @description These products are not in the list */
             hide?: components["schemas"]["RuleProducts"][];
+            /**
+             * @description The rule operates only for the shoppers of these markets. Without it, it operates in all markets. `GET /v1/store` gives the IDs. A market that does not exist has no shoppers, and gives no error
+             * @example [
+             *       "gid://shopify/Market/1"
+             *     ]
+             */
+            markets?: string[];
             /**
              * @description Only for you
              * @example Summer
