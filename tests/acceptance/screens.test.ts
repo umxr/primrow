@@ -216,6 +216,21 @@ describe("a collection", () => {
     expect((await shop.draft()).rules).toEqual([{ collections: [SUMMER], pin: [product(3)] }]);
   });
 
+  it("tells why a collection has more products than its list", async () => {
+    const shop = await newShop();
+    await open(shop);
+    // The draft is in the collection, but not in the list of the shoppers.
+    await button(/^Summer 6$/).click();
+    await page.getByText("5 products. Drag").waitFor(WAIT);
+    await page
+      .getByText("These numbers also have the products that shoppers cannot see, such as drafts.")
+      .waitFor({ timeout: 1000 });
+    // The text tells about the numbers, so it goes away with them.
+    await page.getByLabel("Find a collection").fill("no such title");
+    await page.getByText("No collection has this title.").waitFor(WAIT);
+    expect(await page.getByText("These numbers also have").count()).toBe(0);
+  });
+
   it("gets all actions with the keyboard only", async () => {
     const shop = await newShop();
     await open(shop);

@@ -202,6 +202,8 @@ it("leads a new merchant from the import to the first rule", { timeout: 90_000 }
   const link = step(LIVE).getByRole("link", { name: "search page of your shop" });
   expect(await link.getAttribute("href")).toBe(`https://${shop.domain}/search`);
   expect(await link.getAttribute("target")).toBe("_blank");
+  // A new shop has a visitor password, and the link then opens only the page for it.
+  await step(LIVE).getByText("Does your shop ask for a password?").waitFor({ timeout: 1000 });
   const requests = await visit(connection, "/search");
   // A question before each search makes it slower.
   expect(requests.map(({ method }) => method)).toEqual(["GET"]);
