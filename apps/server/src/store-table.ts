@@ -1,4 +1,4 @@
-import type { PlanUse } from "@primrow/core";
+import type { PlanUse, StoreId } from "@primrow/core";
 import { isPresent, type StoreState } from "./store-states.ts";
 
 const UNITS = [
@@ -38,17 +38,23 @@ function toCells({ id, shop, oldestChange, index, problems }: StoreState): strin
   ];
 }
 
-/** For the terminal of the operator only, because it has the domains of the shops. */
-export function formatStores(stores: readonly StoreState[]): string {
+/**
+ * For the terminal of the operator only, because it has the domains of the shops. A store above its plan
+ * has no problem, because its search operates.
+ */
+export function formatStores(
+  stores: readonly StoreState[],
+  plans: ReadonlyMap<StoreId, PlanUse> = new Map(),
+): string {
   if (stores.length === 0) return "This server has no store";
   const isBad = ({ problems }: StoreState) => Number(problems.some(isPresent));
   const sorted = stores.toSorted((a, b) => isBad(b) - isBad(a) || (a.id < b.id ? -1 : 1));
   // Most servers have no plans.
-  const hasPlans = stores.some(({ plan }) => plan);
+  const hasPlans = plans.size > 0;
   const header = hasPlans ? [...HEADER, "PLAN"] : HEADER;
   const rows = [
     header,
-    ...sorted.map((one) => [...toCells(one), ...(hasPlans ? [formatPlan(one.plan)] : [])]),
+    ...sorted.map((one) => [...toCells(one), ...(hasPlans ? [formatPlan(plans.get(one.id))] : [])]),
   ];
   const widths = header.map((_, column) =>
     Math.max(...rows.map((row) => row[column]?.length ?? 0)),

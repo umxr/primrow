@@ -3649,6 +3649,8 @@ export interface components {
                 maxSearches: number;
                 /** @example Basic */
                 name: string;
+                /** @description The `searches` of the present month in UTC */
+                searches: number;
             };
             /** @description The products of the store now, also the ones that shoppers cannot see */
             products: number;

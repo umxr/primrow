@@ -4,8 +4,6 @@ import {
   findFullStores,
   findLateReports,
   findStoppedStores,
-  type PlanUse,
-  readPlanUses,
   type StoreId,
   type StoreProblem,
 } from "@primrow/core";
@@ -22,8 +20,6 @@ export interface StoreState {
   oldestChange: number | null;
   /** Absent when the search engine does not answer. */
   index?: IndexState;
-  /** Absent for a store without a maximum. A store above its plan has no problem, because it operates. */
-  plan?: PlanUse;
   problems: StoreProblem[];
 }
 
@@ -127,13 +123,12 @@ export async function readStoreStates(
 ): Promise<{ stores: StoreState[]; engineError?: Error }> {
   const catalog: Pick<Catalog, "readIndexDelays"> = createCatalog(database);
   // The indexes come last, because the server can make a store and its index after the first read.
-  const [delays, shops, fullStores, lateReports, stoppedStores, plans] = await Promise.all([
+  const [delays, shops, fullStores, lateReports, stoppedStores] = await Promise.all([
     catalog.readIndexDelays(),
     readShopStates(database),
     findFullStores(database),
     findLateReports(database),
     findStoppedStores(database),
-    readPlanUses(database),
   ]);
   const ids = [...delays.keys()];
   let engineError: Error | undefined;
@@ -145,7 +140,6 @@ export async function readStoreStates(
   const stores = ids.map((id): StoreState => {
     const shop = shops.get(id);
     const index = indexes?.states.get(id);
-    const plan = plans.get(id);
     const delay = delays.get(id) ?? null;
     const isImporting = shop?.import === "running";
     const isBuilding = indexes?.isBuilding ?? false;
@@ -166,7 +160,6 @@ export async function readStoreStates(
       ...(shop && { shop }),
       oldestChange: ages.length > 0 ? Math.max(...ages) : null,
       ...(index && { index }),
-      ...(plan && { plan }),
       problems,
     };
   });

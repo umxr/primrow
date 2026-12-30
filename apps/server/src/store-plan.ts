@@ -9,7 +9,7 @@ import { changeStore, fail } from "./operator.ts";
 /** The largest number of the database. */
 const MAX = 2 ** 31 - 1;
 /** The name is in a sentence of the app and in the table of the operator. */
-const NAME = /^[\p{L}\p{N}](?:[\p{L}\p{N} ._+-]{0,38}[\p{L}\p{N}+])?$/u;
+const NAME = /^[\p{L}\p{N}](?:[\p{L}\p{M}\p{N} ._+-]{0,38}[\p{L}\p{M}\p{N}+])?$/u;
 
 function readNumber(text: string): number {
   const number = /^\d+$/.test(text) ? Number(text) : 0;
@@ -25,7 +25,8 @@ function readPlan(command: string | undefined, values: string[]): Plan | undefin
   if (command !== "set" || values.length !== 3) {
     fail('Use "set" with a store ID, a name, the products and the searches, or "remove"', 2);
   }
-  if (!NAME.test(name)) fail("Use a name of 40 letters, numbers and spaces at most", 2);
+  if (!NAME.test(name))
+    fail("Use a name of 40 characters at most: letters, numbers, spaces, and . _ + -", 2);
   return { name, maxProducts: readNumber(products), maxSearches: readNumber(searches) };
 }
 

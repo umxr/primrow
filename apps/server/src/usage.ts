@@ -22,6 +22,7 @@ export const StoreUsage = z
         name: z.string().openapi({ example: "Basic" }),
         maxProducts: count("The maximum number of products"),
         maxSearches: count("The maximum number of `searches` in one month"),
+        searches: count("The `searches` of the present month in UTC"),
       })
       .optional()
       .openapi({

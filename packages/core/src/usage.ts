@@ -1,6 +1,6 @@
 import { DatabaseError, type Pool } from "pg";
 import type { StoreId } from "./model.ts";
-import { type Plan, readPlan } from "./plans.ts";
+import { type PlanWithSearches, readPlan } from "./plans.ts";
 
 /** What a shopper gets: a page of a search, a page of a collection, or suggestions for a text. */
 export type Use = "searches" | "collections" | "suggestions";
@@ -12,7 +12,7 @@ export interface StoreUsage {
   /** The newest month is first. A month without a use is not in the list. The months are in UTC. */
   months: (Counts & { month: string })[];
   /** Absent for a store without a maximum. */
-  plan?: Plan;
+  plan?: PlanWithSearches;
 }
 
 /** How much each store uses Primrow, for the plans. It counts all shoppers, and keeps only numbers. */
