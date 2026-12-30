@@ -89,7 +89,7 @@ The title of your pull request and the folders that it changes set the next vers
 - **The folders count, and not the name in the brackets.** `feat(admin)` that also changes `packages/core` gives both a new version.
 - **A package that uses a changed package** gets a small new version too. `server` uses `core`, so a correction in `core` also changes the version of `server`.
 - **Change the title of the revert button.** GitHub writes `Revert "feat(sdk): ..."`, which gives no new version.
-- **Do not write HTML, `&lt;` or a type such as `Promise<Result>`** in a title, or in a line of the commit that counts. Backticks do not help. release-please reads these as HTML, and can lose a tag.
+- **Do not write HTML, `&lt;` or a type such as `Promise<Result>`** in a title, or in a line that counts in the text of the commit. Backticks do not help. release-please reads these as HTML, and can lose a tag.
 - **Primrow gets the largest change of all,** also from folders without a version, such as `infra`.
 
 [release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release main`. Each merge to `main` that gives a new version updates it. Do not change a version or a `CHANGELOG.md` by hand.
@@ -97,7 +97,7 @@ The title of your pull request and the folders that it changes set the next vers
 **To make the versions,** the owner does these steps:
 
 1. Wait until the job **Versions** of the last merge is green. If you do not wait, a change can be missing from the versions, and nothing reports it.
-2. Open the pull request, and look at `.release-please-manifest.json` in the changed files. The line `"."` must change, because it is the version of Primrow. If it does not, the new versions of the packages are in no version of Primrow. Then select its version yourself, as told below these steps.
+2. Open the pull request, and look at `.release-please-manifest.json` in the changed files. The line `"."` must change, because it is the version of Primrow. If it does not, the new versions of the packages are in no version of Primrow. Then select its version yourself, as told below these steps, and start again at step 1.
 3. Select **Approve workflows to run**, and merge when all checks pass.
 
 The merge makes the tags. It does not deploy. Do not change the title of this pull request, and do not revert it after its merge.
@@ -107,7 +107,7 @@ The merge makes the tags. It does not deploy. Do not change the title of this pu
 **When the job Versions fails after a release,** no new versions come until you correct it:
 
 1. Wait for the job of the last merge, because it can make the tags itself.
-2. On the last commit of `main`, run `./scripts/check-tags.sh`. It shows the name of each missing tag, and does not make it.
+2. On the last commit of `main`, run `./scripts/check-tags.sh`. It only shows the names of the missing tags. It does not make the tags.
 3. Make each of these tags and its release by hand, on the commit of the merged release pull request.
 4. If this pull request has the label `autorelease: pending`, change it to `autorelease: tagged`. Make this label if it does not exist.
 5. If a pull request `chore: release main` is open, close it, because its versions can be wrong.
