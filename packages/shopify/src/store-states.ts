@@ -82,6 +82,9 @@ interface Row {
 }
 
 /**
+ * Reads the changes of all shops one time, because PostgreSQL can read the full table for each shop in a
+ * lateral join.
+ *
  * The server deletes a store some days after the uninstall of its last app. Without access and without a
  * known uninstall, it keeps the store, and the operator must decide.
  *
@@ -99,21 +102,22 @@ const READ_STATES = `
   join shopify_import import on import.shop = domain
   cross join lateral (
     select coalesce(bool_or(tokens is not null), false) as "hasAccess",
-      coalesce(bool_and(${IS_REMOVED}), true) as "isRemoved",
+      coalesce(bool_and(${IS_REMOVED}), false) as "isRemoved",
       ${DELETION_AT} as "deletionAt"
     from shopify_installation where shop = domain
   ) installation
-  cross join lateral (
-    select
+  left join (
+    select shop,
       extract(epoch from now() - min(unread_since) filter (where is_product))::float as "oldestProduct",
       extract(epoch from now() - min(unread_since) filter (where not is_product))::float
         as "oldestCollection"
     from (
-      select unread_since, item_id like 'gid://shopify/Product/%' as is_product
+      select shop, unread_since, item_id like 'gid://shopify/Product/%' as is_product
       from shopify_change
-      where shop = domain and unread_since <= now()
+      where unread_since <= now()
     ) waiting
-  ) change`;
+    group by shop
+  ) change on change.shop = domain`;
 
 const minutes = (seconds: number) => `${Math.floor(seconds / MINUTE)} minutes`;
 

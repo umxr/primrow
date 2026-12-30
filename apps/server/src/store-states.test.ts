@@ -91,7 +91,8 @@ it("finds no problem in a store whose app is removed, also without an index", as
     `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
      select domain, 'app', gen_random_uuid(), now(), 0, '{"step": "done"}' from shopify_shop`,
   );
-  expect((await read(new Map()))(removed), "no app is known").toBeUndefined();
+  // Only a change by hand makes such a shop. The job does not delete it, so the operator must know it.
+  expect((await read(new Map()))(removed), "no app is known").toEqual(["no_access", undefined]);
   await pool.query(
     `insert into shopify_installation (shop, client_id, scopes, scopes_at, confirmed_at, removed_at)
      select domain, 'app', '{}', now(), now(), case domain when 'b' then now() end from shopify_shop`,
@@ -155,6 +156,41 @@ it("finds changes that the index does not get, and expects more of them during a
   expect((await read(indexes))(importing)).toBeUndefined();
   await wait(61);
   expect((await read(indexes))(importing)).toEqual(["index_late", undefined]);
+});
+
+it("reads the waiting changes one time, and not one time for each store", async () => {
+  // With all changes in one store, PostgreSQL can read the full table for each scan.
+  const STORES = 100;
+  for (let store = 0; store < STORES; store++) await newStore();
+  await pool.query("insert into shopify_shop select id::text, id from store");
+  await pool.query(
+    `insert into shopify_import (shop, client_id, run_id, started_at, attempts, state)
+     select domain, 'app', gen_random_uuid(), now(), 0, '{"step": "done"}' from shopify_shop`,
+  );
+  // One connection, because each one keeps its own numbers for some time.
+  const connection = new Pool({ connectionString: database.url, max: 1 });
+  const readScans = async () => {
+    await connection.query("select pg_stat_force_next_flush()");
+    const { rows } = await connection.query<{ name: string; scans: number }>(
+      `select relname as name, (seq_scan + idx_scan)::int as scans from pg_stat_user_tables
+       where relname in ('product_change', 'shopify_change') order by relname`,
+    );
+    return rows;
+  };
+  try {
+    const before = await readScans();
+    const engine = { readIndexes: async () => new Map(), listDamagedIndexes: async () => [] };
+    expect((await readStoreStates(connection, engine)).stores).toHaveLength(STORES);
+    const after = await readScans();
+    expect(after).toHaveLength(2);
+    for (const [index, { name, scans }] of after.entries()) {
+      const added = scans - (before[index]?.scans ?? 0);
+      expect(added, name).toBeGreaterThan(0);
+      expect(added, name).toBeLessThan(STORES);
+    }
+  } finally {
+    await connection.end();
+  }
 });
 
 it("gives no problem of an index when the engine does not answer", async () => {
