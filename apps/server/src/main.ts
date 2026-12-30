@@ -107,6 +107,10 @@ const app = createApp({
     console.error(`${name} is not available:`, error instanceof Error ? error.message : error),
   adminDir: config.ADMIN_DIR,
   shopify,
+  hasIndex: async (storeId) => {
+    const indexes = await search.readIndexes(storeId);
+    return indexes.get(storeId)?.live !== undefined;
+  },
   api: {
     engine: search,
     keys: {

@@ -58,12 +58,14 @@ interface StoreProps {
   hasSignIn: boolean;
   /** Only in the Shopify admin. */
   askPermission?: AskPermission;
+  /** Changes when an import ends. The page then reads the catalog again. Only in the Shopify admin. */
+  imports?: number;
   /** The part above the views. The role is absent until the server tells it. */
   top?: (parts: { role: Role | undefined; open: (view: ViewName) => void }) => ReactNode;
 }
 
 /** What a person sees of a store, in the Shopify admin and outside of it. */
-export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps) {
+export function Store({ callServer, hasSignIn, askPermission, imports, top }: StoreProps) {
   const [view, setView] = useState(readSelected);
   const [people, setPeople] = useState<Person[]>();
   const [keys, readKeys, changeKeys] = useList<ApiKey>(callServer, "keys");
@@ -133,12 +135,14 @@ export function Store({ callServer, hasSignIn, askPermission, top }: StoreProps)
       {lost && <p role="alert">{lost}</p>}
       {view === "merchandising" && (
         <Merchandising
-          {...{ callServer, canEdit, askPermission }}
+          {...{ callServer, canEdit, askPermission, imports }}
           onLost={onLostIn("merchandising")}
         />
       )}
       {view === "words" && <Words {...{ callServer, canEdit }} onLost={onLostIn("words")} />}
-      {view === "filters" && <Filters {...{ callServer, canEdit }} onLost={onLostIn("filters")} />}
+      {view === "filters" && (
+        <Filters {...{ callServer, canEdit, imports }} onLost={onLostIn("filters")} />
+      )}
       {view === "reports" && (
         <Reports {...{ callServer, canEdit, askPermission }} onLost={onLostIn("reports")} />
       )}

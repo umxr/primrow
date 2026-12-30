@@ -346,22 +346,24 @@ interface FiltersProps {
   canEdit: boolean;
   /** Tells about work that failed after the person opened a different view. */
   onLost: (message: string) => void;
+  /** Changes when an import ends. It is absent when the page cannot know this. */
+  imports: number | undefined;
 }
 
 /** Here a person selects the filters that shoppers get, their order and their groups. */
-export function Filters({ callServer, canEdit, onLost }: FiltersProps) {
+export function Filters({ callServer, canEdit, onLost, imports }: FiltersProps) {
   const { draft, change, setError, ...bar } = useDraft(callServer, onLost);
   const { time } = useOrder(callServer, undefined, bar.isPublished);
   const heading = useRef<HTMLHeadingElement>(null);
   const { data: available, error: errorOfNames } = useAnswer<{
     filters: { name: string }[];
     partial?: true;
-  }>(callServer, "/v1/filters/available");
+  }>(callServer, "/v1/filters/available", imports);
   const filters = draft?.filters ?? [];
   const names = available?.filters.map(({ name }) => name);
   const unused = names?.filter((name) => !filters.some((filter) => filter.name === name)) ?? [];
 
-  const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store");
+  const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store", imports);
   const market = store?.markets[0]?.id;
   const place = store && market ? { locale: store.locale, market } : undefined;
   const { data: preview, error: errorOfPreview } = useAnswer<Preview>(

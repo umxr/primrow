@@ -2,10 +2,12 @@ import { createHmac } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StoreId } from "@primrow/core";
 import { createShopify, ShopifyError } from "@primrow/shopify";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
+import type { HasIndex } from "./shopify.ts";
 
 const up = async () => {};
 const down = async () => {
@@ -147,6 +149,32 @@ describe("with Shopify", () => {
     });
     expect(response.status).toBe(401);
     expect(response.headers.get("x-shopify-retry-invalid-session-request")).toBe("1");
+  });
+
+  type State = "running" | "done" | "failed";
+  it.each<[string, State, State, HasIndex]>([
+    ["the index is ready", "done", "done", async () => true],
+    ["the index is not ready", "done", "running", async () => false],
+    ["the engine refuses", "done", "done", () => Promise.reject(new Error("No connection"))],
+    ["the engine does not answer", "done", "done", () => new Promise<never>(() => {})],
+    ["the import runs", "running", "running", async () => true],
+    ["the import failed", "failed", "failed", async () => false],
+  ])("tells the state of the import when %s", async (_, state, expected, hasIndex) => {
+    const count = { imported: 1, skipped: 0 };
+    const storeId = "00000000-0000-4000-8000-000000000001" as StoreId;
+    const readImport = async () => ({ storeId, state, products: count, collections: count });
+    const app = createApp({
+      ...{ checks: {}, checkTimeoutMs: 20, hasIndex },
+      shopify: { ...shopify, readImport },
+    });
+    const response = await app.request("/shopify/import", {
+      headers: { authorization: `Bearer ${idToken()}` },
+    });
+    expect(response.status).toBe(200);
+    // The ID of the store is not for the page.
+    expect(await response.json()).toEqual({
+      ...{ state: expected, products: count, collections: count },
+    });
   });
 
   it("refuses a webhook that is too large", async () => {

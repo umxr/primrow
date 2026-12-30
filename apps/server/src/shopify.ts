@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { StoreId } from "@primrow/core";
 import {
   IMPORT_FAILURES,
   type Installation,
@@ -37,7 +38,10 @@ const ImportCount = z.object({
 });
 const ImportStatus = z
   .object({
-    state: z.enum(["running", "done", "failed"]),
+    state: z.enum(["running", "done", "failed"]).openapi({
+      description:
+        "`done` when the catalog is complete and the store has a search index. The last products can come into it some seconds later",
+    }),
     reason: z
       .enum(IMPORT_FAILURES)
       .optional()
@@ -104,6 +108,9 @@ const closeStepsRoute = createRoute({
   },
 });
 
+/** Tells if shoppers can search in the store. Rejects when the engine does not answer. */
+export type HasIndex = (storeId: StoreId) => Promise<boolean>;
+
 const idTokenOf = (c: Context) => bearerTokenOf(c) ?? "";
 
 export const shopifyLogin = (shopify: Shopify): PersonLogin => ({
@@ -123,14 +130,17 @@ function refuseIdToken(c: Context, error: unknown) {
   return c.json({ error: error.message }, 401);
 }
 
-/** `log` gets only topics and IDs. */
+interface ShopifyRouteOptions {
+  trustedProxies?: number | undefined;
+  /** Gets only topics and IDs. */
+  log?: ((message: string) => void) | undefined;
+  hasIndex?: HasIndex | undefined;
+}
+
 export function addShopifyRoutes(
   app: OpenAPIHono,
   shopify: Shopify,
-  {
-    trustedProxies,
-    log = () => {},
-  }: { trustedProxies?: number | undefined; log?: ((message: string) => void) | undefined } = {},
+  { trustedProxies, log = () => {}, hasIndex = async () => true }: ShopifyRouteOptions = {},
 ) {
   app.use("/shopify/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
@@ -153,8 +163,12 @@ export function addShopifyRoutes(
 
   app.openapi(importRoute, async (c) => {
     try {
-      const status = await shopify.readImport(shopify.verifyIdToken(idTokenOf(c)));
-      return status ? c.json(status, 200) : c.json({ error: "The store has no import" }, 404);
+      const found = await shopify.readImport(shopify.verifyIdToken(idTokenOf(c)));
+      if (!found) return c.json({ error: "The store has no import" }, 404);
+      const { storeId, ...status } = found;
+      // Without an answer of the engine, the page tells this problem in a different place.
+      const isLate = status.state === "done" && !(await hasIndex(storeId).catch(() => true));
+      return c.json(isLate ? { ...status, state: "running" as const } : status, 200);
     } catch (error) {
       return refuseIdToken(c, error);
     }

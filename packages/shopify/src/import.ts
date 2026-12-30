@@ -29,6 +29,8 @@ export interface ImportCount {
 }
 
 export interface ImportStatus {
+  storeId: StoreId;
+  /** The search index gets the products after "done". */
   state: "running" | "done" | "failed";
   /** Only a failed import has it. */
   reason?: ImportFailure;
@@ -497,17 +499,18 @@ export function createImports(pool: Pool, catalog: Catalog, connectApi: ConnectA
 
   return {
     async readStatus(shop) {
-      const { rows } = await pool.query<{ state: State }>(
-        "select state from shopify_import where shop = $1",
+      const { rows } = await pool.query<{ state: State; storeId: StoreId }>(
+        `select state, store_id as "storeId" from shopify_import join shopify_shop on domain = shop
+         where shop = $1`,
         [shop],
       );
       if (!rows[0]) return undefined;
-      const { state } = rows[0];
+      const { state, storeId } = rows[0];
       const { products, collections } = state;
       if (state.step === "failed") {
-        return { state: "failed", reason: state.reason, products, collections };
+        return { storeId, state: "failed", reason: state.reason, products, collections };
       }
-      return { state: state.step === "done" ? "done" : "running", products, collections };
+      return { storeId, state: state.step === "done" ? "done" : "running", products, collections };
     },
 
     async run({ signal, log }) {
