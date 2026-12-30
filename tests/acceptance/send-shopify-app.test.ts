@@ -34,7 +34,7 @@ function send(version: string, env: Record<string, string> = {}, exitCode = 0) {
   const command = join(folder, "shopify");
   writeFileSync(
     command,
-    `#!/bin/sh\nprintf '%s\\n' "$@" >"${folder}/received"\necho "a text of Shopify" | tee /dev/stderr\nexit ${exitCode}\n`,
+    `#!/bin/sh\nprintf '%s\\n' "$@" >"${folder}/received"\necho "a text of Shopify"\necho "a text of Shopify" >&2\nexit ${exitCode}\n`,
   );
   chmodSync(command, 0o755);
   const { status, stdout, stderr } = spawnSync("scripts/send-shopify-app.sh", [version], {
@@ -83,7 +83,7 @@ it.each([0, 1])("writes no text of Shopify in the public log of GitHub: exit cod
   expect(status).toBe(code);
   expect(text).not.toContain("a text of Shopify");
   expect(text).not.toMatch(/Shop One|example\.org|0123456789abcdef/);
-  if (code) expect(text).toContain("on your computer");
+  if (code) expect(text).toContain("CONTRIBUTING.md");
 });
 
 it.each([
