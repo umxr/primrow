@@ -1,11 +1,11 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { FindCollection } from "./collections.tsx";
 import { DraftBar, type DraftBarProps } from "./draft-bar.tsx";
 import { labelOf, type StoreFacts, useList, type Wanted } from "./list.ts";
 import { ProductList } from "./product-list.tsx";
 import type { List } from "./rules.ts";
 import type { CallServer } from "./server.ts";
-import { type AskPermission, ThemeOrder, useOrder } from "./theme-order.tsx";
+import { type AskPermission, SortedCollections, ThemeOrder, useOrder } from "./theme-order.tsx";
 
 interface ListStateProps {
   callServer: CallServer;
@@ -14,11 +14,19 @@ interface ListStateProps {
   bar: Omit<DraftBarProps, "time">;
   /** The list of a search has none. */
   collectionId: string | undefined;
+  /** Shopify gets or loses our order for this collection. */
+  onSorted: () => void;
 }
 
 /** Tells where the shoppers have the last changes of this list, and when. */
-function ListState({ bar, collectionId, ...others }: ListStateProps) {
+function ListState({ bar, collectionId, onSorted, ...others }: ListStateProps) {
   const theme = useOrder(others.callServer, collectionId, bar.isPublished);
+  const state = theme.order?.state;
+  const last = useRef(state);
+  useEffect(() => {
+    if (last.current !== state) onSorted();
+    last.current = state;
+  }, [state, onSorted]);
   return (
     <>
       <DraftBar {...bar} time={theme.time} />
@@ -57,6 +65,8 @@ function Lists({
     onLost,
   );
   const select = (list: List) => setWanted({ list, market, pages: 1 });
+  const [sorts, setSorts] = useState(0);
+  const onSorted = useCallback(() => setSorts((number) => number + 1), []);
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,6 +127,11 @@ function Lists({
             </label>
           )}
         </div>
+        <SortedCollections
+          {...{ callServer, canEdit }}
+          version={sorts}
+          onSelect={({ id, title }) => select({ collection: id, title })}
+        />
       </section>
       {!shown && (error ? <p role="alert">{error}</p> : wanted && <p>Reading the products…</p>)}
       {shown && (
@@ -128,7 +143,7 @@ function Lists({
           onMore={() => selectMore(shown.wanted, { pages: shown.wanted.pages + 1 })}
         >
           <ListState
-            {...{ callServer, askPermission, onLost }}
+            {...{ callServer, askPermission, onLost, onSorted }}
             bar={{ canEdit, isPublished, canPublish, publish, error }}
             collectionId={
               "collection" in shown.wanted.list ? shown.wanted.list.collection : undefined

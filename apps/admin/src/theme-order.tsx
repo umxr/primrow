@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DELETED_COLLECTION, type NamedCollection, readTitles } from "./collections.tsx";
 import { type CallServer, ServerError } from "./server.ts";
 import { useLost } from "./unsaved.ts";
 
@@ -128,6 +129,75 @@ const FAILURES = {
 };
 
 const END_NEEDS_PERMISSION = "It gives the old order back when it has the permission.";
+
+interface SortedCollectionsProps {
+  callServer: CallServer;
+  canEdit: boolean;
+  onSelect: (collection: NamedCollection) => void;
+  /** After a change of this number, the page reads the collections again. */
+  version: number;
+}
+
+/**
+ * A merchant must give each old order back before they uninstall the app, so this part names the
+ * collections. It also shows 0, because the merchant needs this answer.
+ */
+export function SortedCollections(props: SortedCollectionsProps) {
+  const { callServer, canEdit, onSelect, version } = props;
+  const [sorted, setSorted] = useState<
+    (CollectionOrder & NamedCollection)[] | "none" | "unknown"
+  >();
+  useEffect(() => {
+    let isNewest = true;
+    async function read() {
+      const orders = await readKeptOrders(callServer);
+      if (typeof orders === "string") return orders;
+      const ids = orders.collections.map(({ id }) => id);
+      const titles = await readTitles(callServer, ids);
+      return orders.collections
+        .map((order) => ({ ...order, title: titles.get(order.id) ?? DELETED_COLLECTION }))
+        .sort((a, b) => a.title.localeCompare(b.title));
+    }
+    read()
+      .catch(() => "unknown" as const)
+      .then((answer) => isNewest && setSorted(answer));
+    return () => {
+      isNewest = false;
+    };
+  }, [callServer, version]);
+
+  if (!sorted || sorted === "none") return null;
+  return (
+    <details aria-labelledby="sorted-collections">
+      <summary id="sorted-collections">
+        Collections that Primrow sorts in your theme:{" "}
+        {sorted === "unknown" ? "not known" : sorted.length}
+      </summary>
+      {sorted === "unknown" ? (
+        <p className="detail">The server did not tell them. Load this page again.</p>
+      ) : (
+        <>
+          <p className="detail">
+            {sorted.length === 0
+              ? "Each collection has the order that you selected in Shopify."
+              : canEdit &&
+                "Before you uninstall the app, open each one and click “Give the old order back”. Primrow cannot do it after that."}
+          </p>
+          <ul className="results" aria-label="Collections that Primrow sorts">
+            {sorted.map(({ id, title, state }) => (
+              <li key={id}>
+                <button type="button" onClick={() => onSelect({ id, title })}>
+                  {title}
+                  {state !== "written" && <span className="detail"> {STATES[state]}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </details>
+  );
+}
 
 interface ThemeOrderProps {
   callServer: CallServer;
