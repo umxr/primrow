@@ -80,7 +80,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
    timedatectl
    ```
 
-6. Connect [your Shopify app](../../docs/shopify.md#use-your-own-app). Write its settings into `/opt/primrow/.env`, and start Primrow again:
+6. Connect [your Shopify app](../../docs/shopify.md#use-your-own-app). Write its settings into `/opt/primrow/.env`, and start Primrow again. Use these commands on the server, in the window of **Connect using SSH**. The server asks for no password: if `sudo` asks for one, you are on a different computer.
 
    ```sh
    sudo bash -c 'read -rp "Client ID: " id; read -rsp "Secret: " secret; echo
@@ -91,7 +91,13 @@ You need the same tools and the same profile as [the demo](../README.md#release-
    cd /opt/primrow && sudo docker compose up --detach --wait
    ```
 
-   Use the first command one time only, because it makes a new key each time. The secret does not show while you type it. To correct a value later, use `sudo nano /opt/primrow/.env`. This command shows the key:
+   Use the first command one time only, because it makes a new key each time. The secret does not show while you type it. This command examines the two settings and shows only their lengths. With one app, they are usually 84 and 59:
+
+   ```sh
+   sudo awk -F= '/^(SHOPIFY_APPS|ENCRYPTION_KEY)=/ {print $1, length($0)}' /opt/primrow/.env
+   ```
+
+   Then [look if the server has the app](../../docs/shopify.md#use-your-own-app), as in step 5 there. To correct a value later, use `sudo nano /opt/primrow/.env`. This command shows the key:
 
    ```sh
    sudo grep '^ENCRYPTION_KEY=' /opt/primrow/.env
