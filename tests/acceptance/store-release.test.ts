@@ -89,12 +89,17 @@ describe("the server", () => {
     return request;
   };
   const release = (env: Record<string, string> = {}) =>
-    run(join(clone, "scripts/server.sh"), ["release"], clone, {
-      PATH: `${bin}:${process.env.PATH}`,
-      PRIMROW_COPIES: join(place, "copies"),
-      CLOCK: "1200",
-      ...env,
-    });
+    run(
+      "sh",
+      ["-c", 'if [ -n "$LOG" ]; then exec >"$LOG" 2>&1; fi; exec scripts/server.sh release'],
+      clone,
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        PRIMROW_COPIES: join(place, "copies"),
+        CLOCK: "1200",
+        ...env,
+      },
+    );
 
   let first = "";
   let second = "";
@@ -115,6 +120,12 @@ describe("the server", () => {
       `echo "$*" >>"${calls}"
 case "$*" in
   *"count(*)"*) echo 0 ;;
+  *"compose ps"*)
+    if [ -n "$SIGNAL" ]; then
+      pid=$PPID
+      while ps -o args= -p $pid | grep -q "server.sh release"; do script=$pid; pid=$(ps -o ppid= -p $pid); done
+      kill -TERM $script
+    fi ;;
   *"compose build"*)
     [ -z "$DURING_BUILD" ] || sh -c "$DURING_BUILD" 9>&-
     [ -z "$BAD_BUILD" ] || { echo private-words; exit 1; } ;;
@@ -192,6 +203,13 @@ esac`,
     expect(told[1]).toMatch(new RegExp(`^${request} failed`));
     expect(await release()).toEqual({ status: 0, text: "" });
     expect(builds()).toBe(1);
+  });
+
+  it("has no false error in its log after a bad version", async () => {
+    ask(second);
+    const { text } = await release({ BAD_BUILD: "yes" });
+    expect(text).toContain("Docker cannot build it.");
+    expect(text).not.toContain("AWS does not know the result");
   });
 
   it("tries a failed version again after a new approval", async () => {
@@ -323,15 +341,35 @@ esac`,
     },
   );
 
-  it("does not start when it cannot tell AWS, and tries again", async () => {
-    ask(second);
+  // AWS possibly has the text although its answer was lost, and GitHub then reported the end of the release.
+  it.each([
+    ["the start", "1200", () => second],
+    ["the refusal", "0400", () => second],
+  ])("does not try again when it cannot tell AWS %s", async (_, CLOCK, commit) => {
+    ask(commit());
     refuse = "AmazonSSM.PutParameter";
-    expect((await release()).status).toBe(1);
-    expect(builds()).toBe(0);
+    expect((await release({ CLOCK })).status).toBe(1);
     refuse = "";
-    expect((await release()).status).toBe(0);
-    expect(version()).toBe(second);
+    expect(await release()).toEqual({ status: 0, text: "" });
+    expect(version()).toBe(first);
+    expect(builds()).toBe(0);
   });
+
+  // Bash then sometimes gives the exit code 0.
+  it("does not report a success when a signal stops the update", async () => {
+    const request = ask(second);
+    await release({ SIGNAL: "yes" });
+    expect(told.at(-1)).toMatch(new RegExp(`^${request} failed: The update stopped in the middle`));
+  });
+
+  it.skipIf(!existsSync("/dev/full"))(
+    "tells GitHub the failure when the disk of the log is full",
+    async () => {
+      const request = ask(second);
+      await release({ LOG: "/dev/full" });
+      expect(told.at(-1)).toMatch(new RegExp(`^${request} failed`));
+    },
+  );
 
   it("reports an error when AWS does not answer", async () => {
     refuse = "AmazonSSM.GetParameter";
@@ -410,8 +448,11 @@ esac`,
     expect(status).toBe(0);
   });
 
-  it("does not tell that nothing starts when it never got an answer", async () => {
-    const { status, text } = await release(["error"]);
+  it.each([
+    ["never", ["error"]],
+    ["only at first", ["none", "error"]],
+  ])("does not tell that nothing starts when AWS answered %s", async (_, answers) => {
+    const { status, text } = await release(answers);
     expect({ status, text }).toEqual({
       status: 1,
       text: expect.stringContaining("Look at the server"),
