@@ -181,6 +181,8 @@ docker compose exec postgres psql -U primrow -c "update shopify_installation set
 
 If the ID and the domain are not from the same store, the answer is `UPDATE 0`, and nothing changes. After that, look at the table again. The store must have `app removed`. If it does not, the server got new access at the same moment, so use the command again.
 
+**Did somebody delete rows of `shopify_installation` by hand?** Without such a row, a store has the state `no access`, and both commands answer `UPDATE 0`. The server then keeps the store and its data without an end. When the merchant opens the app and Shopify confirms it, the store operates again as usual.
+
 **To stop a deletion,** use this command before the time in the log. The server then keeps the store until a merchant removes the app again, or until you delete the store with a command above. After an uninstall and after a command above, this does not give the access back to the people and the secret keys. For that, the merchant must open the app, and Shopify must confirm it. This is also necessary when a closed shop opens again.
 
 ```sh

@@ -522,10 +522,11 @@ export function createCatalog(pool: Pool): Catalog {
     },
     async readIndexDelays() {
       const { rows } = await pool.query<{ id: StoreId; seconds: number | null }>(
-        `select id, (
-           select extract(epoch from clock_timestamp() - min(first_marked_at))::float
-           from product_change where store_id = store.id
-         ) as seconds from store`,
+        // One read of the changes. PostgreSQL can read the full table for each store in a subquery.
+        `select id, extract(epoch from clock_timestamp() - oldest)::float as seconds
+         from store left join (
+           select store_id, min(first_marked_at) as oldest from product_change group by store_id
+         ) waiting on store_id = id`,
       );
       return new Map(rows.map(({ id, seconds }) => [id, seconds]));
     },
