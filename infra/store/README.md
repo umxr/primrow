@@ -10,6 +10,7 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | `../modules/store` | The server, its fixed address, its firewall, the copies and the alerts        |
 | `start.sh`         | Starts Primrow, PostgreSQL, OpenSearch and Caddy on the server                |
 | `protect.sh`       | Prepares the updates of Ubuntu, the log, and a rule for the containers        |
+| `release.sh`       | Asks the server for a new version from GitHub Actions                         |
 | `test.sh`          | Tests `start.sh` and the copies. It needs Docker and Node, but no AWS account |
 
 ## What it costs
@@ -118,7 +119,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 
 ## Release a new version
 
-Do this on the server, and not with Terraform:
+[GitHub can do this](#release-a-new-version-from-github) after you gave it the access. Without GitHub, do it on the server, and not with Terraform:
 
 ```sh
 sudo /opt/primrow/scripts/server.sh update
@@ -165,6 +166,66 @@ When one command fails, the next ones do not run. Correct the cause before you c
    ```sh
    sudo /opt/primrow/scripts/server.sh copy
    ```
+
+## Release a new version from GitHub
+
+1. In **Actions**, select **Release the store server**, then **Run workflow**. Write a version, such as `v0.4.0`.
+2. The first job examines the version. Its summary has a link to the changes of each version.
+3. Read them, then approve the second job. It waits until the server has the version, and shows the result.
+
+**GitHub has no access to the server.** It can only write the ID of the approved commit into AWS. The server looks there each minute, and then runs `server.sh update` itself. So the copy, the way back and the lock are the same as for an update by hand. The server does each request one time, and refuses it in these cases:
+
+- The approval is older than 10 minutes, for example because the server was away.
+- The commit is not in the branch `main`, or the server has a newer version. An older version writes wrong data into a newer database.
+- An earlier update did not end.
+- It is between 03:00 and 04:30 (UTC), because Ubuntu can restart the server at 04:00.
+
+While a different command of `server.sh` runs, the request waits. A refused request changes nothing. When you cancel the workflow after the approval, the server still does the request. Correct the cause, and start the workflow again.
+
+**When the second job fails,** it shows one of these texts. All people can read this log, so the cause is only on the server, in `/var/log/primrow.log`.
+
+| Text                                   | What to do                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `The server has the version …`         | Usually, this is the old version with its data. Open `/readyz`, then look for the cause in the log. The log has no cause if a restart or a person stopped the command                                         |
+| `The update stopped in the middle`     | Select `back` or `keep`, as [the guide](../../docs/self-hosting.md#update) tells                                                                                                                              |
+| `The server did not start the request` | The server is away, its disk is full, a different command of `server.sh` ran for more than 10 minutes, or `/etc/cron.d/primrow` has no line `server.sh release`. The server does not start this request later |
+| `The update did not end`               | It can still run, or the server stopped during it. `sudo tail -n 20 /var/log/primrow.log` shows it. Do not start a second one before it ends                                                                  |
+| `AWS did not give the result`          | GitHub cannot read the result, but the server possibly has the new version. Look at `/readyz` and the log                                                                                                     |
+
+An update from GitHub does not change `shopify.app.toml` in your Shopify app, the images of PostgreSQL, or Ubuntu. The monthly steps above stay necessary.
+
+### Give GitHub the access
+
+You also need the demo in the same AWS account, because one step makes all roles for GitHub. First do [all steps of its guide](../README.md#give-github-the-access). They also make the environment `store` and its role, so only the steps 1 to 3 and 5 here are then left. **Do not make the roles before all three environments exist,** because GitHub makes a missing environment without protection.
+
+Do this one time. Each step needs the one before it. A server that you made with this version already has the lines of step 3.
+
+1. Update the server by hand, as above. It then has the command `release`.
+2. Make the two places in AWS. In your clone, get the newest version and give all settings of step 2 of the release again. Then:
+
+   ```sh
+   terragrunt plan && terragrunt apply
+   ```
+
+   The plan must make 2 parameters and change 1 policy, or change nothing if you did this in the guide of the demo. It must not change the server.
+
+3. On the server, write the settings and the regular check:
+
+   ```sh
+   printf 'RELEASES_URL=%s\nRELEASES_NAME=%s\n' https://ssm.eu-west-2.amazonaws.com/ primrow-store | sudo tee -a /opt/primrow/.env
+   echo '* * * * * root /opt/primrow/scripts/server.sh release >>/var/log/primrow.log 2>&1' | sudo tee -a /etc/cron.d/primrow
+   ```
+
+   Then use the command one time. It must show no text:
+
+   ```sh
+   sudo /opt/primrow/scripts/server.sh release
+   ```
+
+4. Does GitHub release your demo from before this version? Then the environment `store` is missing. Make it in the settings of the repository. Permit only the branch `main`, add yourself as a required reviewer, and do not let administrators go around this rule. Then do step 6 of [the guide of the demo](../README.md#give-github-the-access) again in your newest clone. The plan must only add one role and its policy.
+5. Read the output `roles` of `infra/access`, and write the role of `store` into the secret `AWS_ROLE` of the environment `store`.
+
+We did not try this with the real server yet.
 
 ## Send the emails to sign in
 
@@ -326,8 +387,9 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 - Nobody gets the messages about emails that did not arrive, because `mail.example.com` has no mailbox. The SES console shows their number.
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
-- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, and send emails to you. The containers cannot read this start script.
+- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, send emails to you, and read and answer a request for a new version. The containers cannot read this start script.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
 - The server asks its own address each minute, and AWS sends the alert `does-not-answer` when 5 minutes have no answer. No computer outside of AWS London asks. So this alert can miss a fault that only people outside have, for example in the network between them and AWS.
 - All alerts are in the region of the server. When this region has a fault, you possibly get no email.
 - One server is one point of failure. Themes show the products of Shopify when it stops.
+- Each person or program with the GitHub sign-in of the reviewer can approve a release. It can only start a newer version from `main`.

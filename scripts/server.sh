@@ -10,6 +10,7 @@
 #   scripts/server.sh remove-plan <ID>   The store has no maximum again
 #   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
 #   scripts/server.sh answers            Tell AWS that Primrow answers at its address. For cron, each minute
+#   scripts/server.sh release            Update to the version that GitHub Actions wrote into AWS. For cron, each minute
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
 #   scripts/server.sh keep               Keep the present version and the present data
@@ -143,14 +144,15 @@ remove_sent_copies() {
 
 setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
 # Each user of a computer can read the words of a command, so the key does not go there. Not `--retry`,
-# because curl 8.14.1 then reports a failure as a success.
+# because curl 8.14.1 then reports a failure as a success. The answer goes into the file $answer.
 aws() {
   local status
   for _ in 1 2 3; do
     status="$(printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
-      curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' --connect-timeout 20 \
+      curl --fail --silent --show-error --output "${answer:-/dev/null}" --write-out '%{http_code}' --connect-timeout 20 \
         --max-time 3600 --config - --aws-sigv4 aws:amz "$@")" && {
-      if [ "$status" = 200 ]; then return; fi
+      # The trap of a release uses this. See `explain`.
+      if [ "$status" = 200 ]; then return 0; fi
       # For curl, an answer that only gives a different address is a success.
       echo "AWS answered with the status $status" >&2
     }
@@ -244,6 +246,100 @@ watch() {
   mv "$memory.new" "$memory"
   if [ -n "$(setting ALERTS_TOPIC)" ]; then send_news "$memory.outbox"; fi
   signal StoresChecked Count 1
+}
+
+# The two parameters in AWS are the request of GitHub and the result of this server.
+parameter() { # GetParameter or PutParameter, name, more JSON
+  aws --max-time 20 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
+    --data "{\"Name\":\"/$(setting RELEASES_NAME)/$2\"${3:-}}" "$(setting RELEASES_URL)"
+}
+# All people can read this in the log of GitHub, so it has only the texts of this file.
+tell_github() {
+  # A full disk refuses the text for the log, but GitHub must know the result.
+  echo "Release $request: $1" || true
+  parameter PutParameter result ",\"Value\":\"$request $1\",\"Overwrite\":true" ||
+    stop "AWS does not know the result of the release"
+  if [ "$1" != started ]; then ended=yes; fi
+}
+# Prints why this server must not do the request, or nothing.
+refusal() { # commit, time
+  local age clock
+  clock="$(date -u +%H%M)"
+  if [ -e "$state" ]; then
+    echo "An earlier update did not end. A person must select the data on the server."
+  # infra/store/protect.sh lets Ubuntu restart at 04:00, and a slow update needs more than 30 minutes.
+  elif [ "$clock" -ge 0300 ] && [ "$clock" -lt 0430 ]; then
+    echo "Ubuntu can restart the server at 04:00 UTC. Start the release again after 04:30 UTC."
+  elif ! git fetch --quiet origin; then
+    echo "The server cannot get the version from GitHub."
+  elif ! git merge-base --is-ancestor "$1" origin/main; then
+    echo "The version is not in the branch main."
+  # An older version writes wrong data into a newer database.
+  elif ! git merge-base --is-ancestor HEAD "$1"; then
+    echo "The server has a newer version, or one that is not in the branch main."
+  else
+    # The last check, because `git fetch` can be slow. infra/store/release.sh waits 3 minutes longer than
+    # this, so nothing starts after GitHub reported a failure.
+    age=$(($(date +%s) - $2))
+    if [ "$age" -gt 600 ] || [ "$age" -lt -60 ]; then
+      echo "The approval is older than 10 minutes, or the clock of the server is wrong."
+    fi
+  fi
+}
+# GitHub has no access to this server. It writes the commit that the owner approved, and the time, into AWS.
+# This does each request one time, because a bad version stays bad until a person looks at it.
+release() {
+  local memory answer reason
+  if [ -z "$(setting RELEASES_URL)" ]; then return; fi
+  memory="$(git rev-parse --git-path primrow-release)"
+  answer="$(mktemp)"
+  parameter GetParameter request || {
+    rm "$answer"
+    stop "The server cannot ask AWS for a release"
+  }
+  request="$(sed -nE 's/.*"Value": ?"([0-9a-f]{40} [0-9]{10})".*/\1/p' "$answer")"
+  rm "$answer"
+  answer=""
+  if [ -z "$request" ]; then return; fi
+  # A different command can change all that this examines, so it has the lock from here to the end. If that
+  # command still runs, the next minute tries again.
+  if command -v flock >/dev/null; then
+    lock
+    flock --nonblock 9 || return 0
+  fi
+  if [ "$request" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
+  # Before all other work, so that nothing can start this request again. A full disk stops the release here.
+  echo "$request" >"$memory"
+  commit="${request% *}"
+  ended=""
+  # This can stop at each line, so only the trap knows the result.
+  trap 'tell_result "$?"' EXIT
+
+  reason="$(refusal "$commit" "${request#* }")"
+  if [ -n "$reason" ]; then
+    tell_github "failed: $reason"
+    exit 1
+  fi
+  if [ "$(git rev-parse HEAD)" = "$commit" ]; then
+    tell_github "done: The server already has this version."
+    return
+  fi
+  tell_github "started"
+  update "$commit"
+  exit
+}
+# shellcheck disable=SC2329 # The trap uses it.
+tell_result() { # exit code
+  if [ -n "$ended" ]; then return 0; fi
+  explain "$1"
+  # Not the exit code, because Bash sometimes gives 0 after a signal.
+  if [ -e "$state" ]; then
+    tell_github "failed: The update stopped in the middle. A person must select the data on the server."
+  elif [ "$(git rev-parse HEAD)" = "$commit" ]; then
+    tell_github "done: The server has the new version."
+  else
+    tell_github "failed: The server has the version $(git rev-parse HEAD). The cause is in /var/log/primrow.log on the server."
+  fi
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table
@@ -430,10 +526,10 @@ update() {
 
 # After an update that did not end, only a person knows which data is correct.
 # shellcheck disable=SC2329 # The trap uses it.
-explain() {
-  code=$?
-  if [ "$code" -eq 0 ] || [ ! -e "$state" ]; then return; fi
-  cat >&2 <<EOT
+explain() { # exit code
+  # In a trap, `return` without a number gives the code from before the trap, and `set -e` then stops the trap.
+  if [ "$1" -eq 0 ] || [ ! -e "$state" ]; then return 0; fi
+  cat >&2 <<EOT || true
 An update from the version $(head -n 1 "$state") did not end. Correct the cause above, and then select:
   scripts/server.sh back   The old version, and its data from before the update
   scripts/server.sh keep   The present version, and the present data
@@ -442,9 +538,10 @@ EOT
 }
 
 # Two commands at the same time would use the same names. macOS has no flock.
+lock() { exec 9>"$(git rev-parse --git-path primrow-lock)"; }
 one_at_a_time() {
   command -v flock >/dev/null || return 0
-  exec 9>"$(git rev-parse --git-path primrow-lock)"
+  lock
   flock --nonblock 9 && return
   echo "A different scripts/server.sh runs now. This one waits." >&2
   flock --timeout 1800 9 || stop "The different one did not end"
@@ -458,17 +555,22 @@ need_program() { # file, result
   fi
 }
 
+find_state() {
+  copy=""
+  state="$(git rev-parse --git-path primrow-update)"
+}
+
 # Bash reads this block before it starts, because an update replaces this file.
 main() {
   file=""
   case "${1:-} $#" in
-    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "release 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "stop-store 2" | "start-store 2" | "set-plan 5" | "remove-plan 2") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,15p' "$0"; exit 2 ;;
+    *) sed -n '3,16p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
   # These do not wait for a copy or an update.
@@ -496,6 +598,11 @@ main() {
       answers
       exit
       ;;
+    release)
+      find_state
+      release
+      exit
+      ;;
     update)
       # Only infra/demo/start.sh writes this. An update would lose the settings of infra/demo/compose.yaml.
       if grep -qs '^DEMO_STORE_ID=' .env; then
@@ -504,8 +611,7 @@ main() {
       ;;
   esac
   one_at_a_time
-  copy=""
-  state="$(git rev-parse --git-path primrow-update)"
+  find_state
   old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
     copy)
@@ -522,7 +628,7 @@ main() {
       ;;
     back | keep) [ -n "$old" ] || stop "No update is open" ;;
   esac
-  trap explain EXIT
+  trap 'explain "$?"' EXIT
   case "$1" in
     restore) restore "$file" ;;
     update) update "${2:-main}" ;;

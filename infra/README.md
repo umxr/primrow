@@ -14,14 +14,14 @@ All parts are below one domain:
 
 **Do not use it for a real store.** Each release deletes the server and its data, and makes a new one. For a real store on AWS, read [Host a real store on AWS](store/README.md). For a different computer, read [Run Primrow on your own server](../docs/self-hosting.md).
 
-| Part                  | Function                                                                         |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                |
-| `demo/terragrunt.hcl` | The settings of the demo                                                         |
-| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much |
-| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS |
-| `demo/release.sh`     | Releases a new version from GitHub Actions                                       |
-| `access`              | Lets GitHub Actions replace the server of the demo, and nothing else             |
+| Part                  | Function                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `root.hcl`            | The region, the AWS account, and the place of the Terraform state                          |
+| `demo/terragrunt.hcl` | The settings of the demo                                                                   |
+| `modules/server`      | The server, its fixed address, its firewall, and an email when it costs too much           |
+| `demo/start.sh`       | Starts the containers on the server. You can also use it on a server without AWS           |
+| `demo/release.sh`     | Releases a new version from GitHub Actions                                                 |
+| `access`              | Lets GitHub Actions replace the server of the demo, and ask the store server for a version |
 
 ## What it costs
 
@@ -145,9 +145,9 @@ Do this one time, and in this sequence. The tag `server` of each server limits t
    aws lightsail get-instances --region eu-west-2 --query "instances[].[name, tags[?key=='server'] | [0].value]" --output text
    ```
 
-4. In the settings of the repository, make the environments `demo-plan` and `demo`. Permit only the branch `main` for both. For `demo`, add yourself as a required reviewer, and do not let administrators go around this rule.
+4. In the settings of the repository, make the environments `demo-plan`, `demo` and `store`. Permit only the branch `main` for each. For `demo` and `store`, add yourself as a required reviewer, and do not let administrators go around this rule. Make `store` also without [a store server](store/README.md#release-a-new-version-from-github), because the next steps make its role.
 5. Also there, make a rule for the tags `v*` that refuses to change or delete a tag. Do not refuse new tags, because the job **Versions** makes them.
-6. Look up how GitHub names your repository, and make the two roles. Use the settings of the first release.
+6. Look up how GitHub names your repository, and make the three roles. Use the settings of the first release.
 
    ```sh
    export PRIMROW_GITHUB_SUBJECT="$(gh api repos/umxr/primrow/actions/oidc/customization/sub --jq .sub_claim_prefix)"
