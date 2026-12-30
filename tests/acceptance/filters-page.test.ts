@@ -222,6 +222,29 @@ it("shows what shoppers get after the publication", async () => {
   await waitForPreview("Vendor", "Marlow (2)", "Northfell (1)");
 });
 
+it("shows no old values when the preview of a change fails", async () => {
+  const shop = await newShop();
+  await shop.save({ name: COLOR });
+  await open(shop);
+  await waitForPreview("Color", "Navy (1)", "Red (1)", "Sky (1)");
+  await groupsOf("Color").click();
+  await vi.waitFor(async () => expect(await proposed(form(NEW_GROUP))).toHaveLength(3), WAIT);
+  await page.route("**/v1/preview/**", (route) =>
+    route.fulfill({ status: 503, json: { error: "The service is not available now." } }),
+  );
+  await nameField(form(NEW_GROUP)).fill("Blue");
+  await valueField(form(NEW_GROUP)).fill("Navy");
+  await page.keyboard.press("Enter");
+  await told("alert", "not available now");
+  await waitForPreview("Color");
+  // The next change with an answer brings the values back.
+  await page.unroute("**/v1/preview/**");
+  await valueField(group("Blue")).fill("Sky");
+  await page.keyboard.press("Enter");
+  await waitForPreview("Color", "Blue (2)", "Red (1)");
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
 it("puts values into a group, and proposes only the values without a group", async () => {
   const shop = await newShop();
   await shop.save({ name: COLOR });
