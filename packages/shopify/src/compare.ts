@@ -9,7 +9,7 @@ import { describeError } from "./errors.ts";
 import { comparePrices, type PricePosition } from "./fixed-prices.ts";
 import { queueImportAfter } from "./import-queue.ts";
 import { selectMoved } from "./moved-collections.ts";
-import { keepPixel, removePixel } from "./pixel.ts";
+import { inPixelTurn, keepPixel, removePixel } from "./pixel.ts";
 import { ImportError, type Plan, readAll, readPlan } from "./plan.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi } from "./shopify.ts";
@@ -134,7 +134,8 @@ export async function runComparisons(
         log(`The ${part} of store ${storeId} has no new connection: ${describeError(error)}`);
       };
       await connectTheme(graphql, connection).catch(failed("theme"));
-      await keepOnePixel(comparison, publicUrl).catch(failed("pixel"));
+      const keepPixels = () => keepOnePixel(comparison, publicUrl);
+      await inPixelTurn(storeId, keepPixels).catch(failed("pixel"));
     }
     const hasSamePlan = isDeepStrictEqual(present, plan);
     const found = hasSamePlan ? await findChanged(graphql, since) : undefined;

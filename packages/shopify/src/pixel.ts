@@ -1,3 +1,4 @@
+import type { StoreId } from "@primrow/core";
 import { type Graphql, ShopifyError } from "./api.ts";
 import { type ConnectionOptions, readConnection } from "./theme-connection.ts";
 
@@ -64,6 +65,23 @@ async function compare(graphql: Graphql, options: ConnectionOptions) {
   const known = typeof settings === "string" ? JSON.parse(settings) : settings;
   const isOn = known?.url === wanted.url && known.key === wanted.key;
   return { state: isOn ? ("on" as const) : ("waiting" as const), pixel, wanted };
+}
+
+const active = new Map<StoreId, Promise<void>>();
+/**
+ * Works on the pixel of a store only after the work before it ended. Without this, a comparison could
+ * make a new pixel after a stop deleted the old one, and before the app gave its permission back. The
+ * app cannot delete that pixel, so it would count for ever.
+ *
+ * This is not a lock in the database, because a lock needs a connection during the calls to Shopify,
+ * and ten comparisons would take all connections. So it does not see a second server process.
+ */
+export async function inPixelTurn<T>(storeId: StoreId, work: () => Promise<T>): Promise<T> {
+  while (active.has(storeId)) await active.get(storeId);
+  const result = work();
+  const end = () => void active.delete(storeId);
+  active.set(storeId, result.then(end, end));
+  return result;
 }
 
 /** Changes nothing. */
