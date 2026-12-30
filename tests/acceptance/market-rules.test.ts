@@ -179,6 +179,20 @@ it("limits the rules of a list in each market, and not in all markets together",
   expect(await isAccepted(...four, before, later, later)).toBe(false);
 });
 
+it("keeps the market when more than 5 rules are for texts that are equal only in German", async () => {
+  const rule = (text: string, market: string, id: number) => ({
+    ...{ queries: [text], markets: [market], pin: [product(id)] },
+  });
+  await save(
+    rule("shirt", US, 3),
+    ...["shirt", "shirt", "shirt"].map((text) => rule(text, UK, 2)),
+    ...["shirter", "shirter", "shirter"].map((text) => rule(text, UK, 1)),
+  );
+  const inGerman = (market: string) => draftIn(market, "search", { q: "shirt", locale: "de" });
+  expect(await inGerman(UK)).toEqual([2, 1, 3]);
+  expect((await inGerman(US))[0]).toBe(3);
+});
+
 it("refuses markets that cannot be right", async () => {
   const pin = [product(1)];
   const many = Array.from({ length: 51 }, (_, index) => gid("Market", index));
