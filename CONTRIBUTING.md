@@ -141,6 +141,29 @@ The workflow has no npm token, and it cannot approve a version. A version on npm
 5. Wait until the next version has its tag. Then open **Trusted publishing** in the settings on npm, and select GitHub Actions. Write the user `umxr`, the repository `primrow`, the workflow `release-npm.yaml` and the environment `npm`. Leave all other actions off, because npm always permits `npm stage publish`.
 6. Publish that version with the workflow, and approve it, in less than 2 days. After 2 days without a publication, the configuration of step 5 expires. Then delete it and make it again.
 
+## Send a version to a Shopify app
+
+The theme blocks, the pixel and the permissions of Primrow go to each Shopify app separately. The owner does it:
+
+1. Release the server with this version first, because the new blocks can need it.
+2. In **Actions**, select **Send to Shopify**, then **Run workflow**. Write the version of Primrow, such as `v0.3.0`, and select the environment of the app.
+3. When the job is green, open the app in the [Dev Dashboard](https://dev.shopify.com/dashboard), and then **Versions**. Look at the new version, and release it. Before that, merchants do not get it.
+
+The version must be newer than `v0.2.0`, because the older ones do not have the script. The workflow never releases a version. But Shopify has no token that can only send, so a person with the token can also release.
+
+**A new app** needs these steps one time. First do steps 1 to 4 of [Use your own app](docs/shopify.md#use-your-own-app).
+
+1. In the Dev Dashboard, make a [service account](https://shopify.dev/docs/apps/build/cli-for-apps/service-accounts) with the permission **App development** for only this app. Its token expires after 180 days at most.
+2. In the settings of the repository, make an environment, and permit only the branch `main`. Its name must start with `shopify-`. All people can see it, so do not use the name of the merchant.
+3. Give the environment the file of the app and the token. The second command asks for the token:
+
+   ```sh
+   gh secret set SHOPIFY_APP_CONFIG --env shopify-1 < shopify.app.my-shop.toml
+   gh secret set SHOPIFY_SERVICE_ACCOUNT_TOKEN --env shopify-1
+   ```
+
+The workflow brings the new permissions and webhooks itself. Write the first secret again only when you change the name or the address of the app.
+
 ## Structure
 
 | Folder              | Contents                                         |
