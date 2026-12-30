@@ -1,4 +1,4 @@
-# Lets GitHub Actions release the demo. A person applies this one time. See infra/README.md.
+# Lets GitHub Actions release the demo and the store server. A person applies this one time. See infra/README.md.
 include "root" {
   path   = find_in_parent_folders("root.hcl")
   expose = true
@@ -14,6 +14,7 @@ locals {
 
 inputs = {
   name         = local.demo
+  store        = "primrow-store"
   subject      = get_env("PRIMROW_GITHUB_SUBJECT")
   state_bucket = include.root.remote_state.config.bucket
   state_key    = "demo/terraform.tfstate"

@@ -1,0 +1,78 @@
+name: Release the store server
+
+# Only a person starts it. The second job waits for the approval of the owner. See infra/store/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A version of Primrow, such as v0.2.0
+        required: true
+
+permissions: {}
+
+# The server does one update at a time, so a new release waits.
+concurrency:
+  group: release-store
+  cancel-in-progress: false
+
+jobs:
+  examine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - name: Examine the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: '[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a tag of code that is not in main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Show the version
+        id: commit
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+          {
+            echo "## Update of the store server to $VERSION"
+            echo "Commit: $commit"
+            echo
+            echo "[The changes of each version]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$commit/CHANGELOG.md)"
+            echo
+            echo "Primrow stops for some seconds, or for some minutes with a large database. Themes then show the products of Shopify."
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: examine
+    runs-on: ubuntu-24.04
+    # `release.sh` waits for 55 minutes at most.
+    timeout-minutes: 60
+    environment: store
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # The full IDs and not tags, because these actions run with access to AWS.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # This role can only write the request and read the result. See infra/modules/access.
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: eu-west-2
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          mask-aws-account-id: true
+      # The commit that the owner approved. A person can move a tag.
+      - name: Update the server
+        env:
+          COMMIT: ${{ needs.examine.outputs.commit }}
+        run: ./infra/store/release.sh "$COMMIT"

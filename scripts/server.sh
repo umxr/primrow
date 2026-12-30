@@ -10,6 +10,7 @@
 #   scripts/server.sh remove-plan <ID>   The store has no maximum again
 #   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
 #   scripts/server.sh answers            Tell AWS that Primrow answers at its address. For cron, each minute
+#   scripts/server.sh release            Update to the version that GitHub Actions wrote into AWS. For cron, each minute
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
 #   scripts/server.sh keep               Keep the present version and the present data
@@ -143,12 +144,12 @@ remove_sent_copies() {
 
 setting() { if [ -e .env ]; then sed -n "s/^$1=//p" .env | tail -n 1; fi; }
 # Each user of a computer can read the words of a command, so the key does not go there. Not `--retry`,
-# because curl 8.14.1 then reports a failure as a success.
+# because curl 8.14.1 then reports a failure as a success. The answer goes into the file $answer.
 aws() {
   local status
   for _ in 1 2 3; do
     status="$(printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
-      curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' --connect-timeout 20 \
+      curl --fail --silent --show-error --output "${answer:-/dev/null}" --write-out '%{http_code}' --connect-timeout 20 \
         --max-time 3600 --config - --aws-sigv4 aws:amz "$@")" && {
       if [ "$status" = 200 ]; then return; fi
       # For curl, an answer that only gives a different address is a success.
@@ -244,6 +245,86 @@ watch() {
   mv "$memory.new" "$memory"
   if [ -n "$(setting ALERTS_TOPIC)" ]; then send_news "$memory.outbox"; fi
   signal StoresChecked Count 1
+}
+
+# The two parameters in AWS are the request of GitHub and the result of this server.
+parameter() { # GetParameter or PutParameter, name, more JSON
+  aws --max-time 60 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
+    --data "{\"Name\":\"/$(setting RELEASES_NAME)/$2\"${3:-}}" "$(setting RELEASES_URL)"
+}
+# All people can read this in the log of GitHub, so it has only the texts of this file.
+tell_github() {
+  echo "Release $request: $1"
+  parameter PutParameter result ",\"Value\":\"$request $1\",\"Overwrite\":true" ||
+    stop "AWS does not know the result of the release"
+}
+# Prints why this server must not do the request, or nothing.
+refusal() { # commit, time
+  local age clock
+  age=$(($(date +%s) - $2))
+  clock="$(date -u +%H%M)"
+  # infra/store/release.sh waits longer than this, so nothing starts after GitHub reported a failure.
+  if [ "$age" -gt 600 ] || [ "$age" -lt -600 ]; then
+    echo "The approval is older than 10 minutes, or the clock of the server is wrong."
+  elif [ -e "$(git rev-parse --git-path primrow-update)" ]; then
+    echo "An earlier update did not end. A person must select the data on the server."
+  # infra/store/protect.sh lets Ubuntu restart at 04:00.
+  elif [ "$clock" -ge 0330 ] && [ "$clock" -lt 0430 ]; then
+    echo "Ubuntu can restart the server at 04:00 UTC. Start the release again after 04:30 UTC."
+  elif ! git fetch --quiet origin; then
+    echo "The server cannot get the version from GitHub."
+  elif ! git merge-base --is-ancestor "$1" origin/main; then
+    echo "The version is not in the branch main."
+  # An older version writes wrong data into a newer database.
+  elif ! git merge-base --is-ancestor HEAD "$1"; then
+    echo "The server has a newer version, or one that is not in the branch main."
+  fi
+}
+# GitHub has no access to this server. It writes the commit that the owner approved, and the time, into AWS.
+# This does each request one time, because a bad version stays bad until a person looks at it.
+release() {
+  local memory answer commit request reason
+  if [ -z "$(setting RELEASES_URL)" ]; then return; fi
+  memory="$(git rev-parse --git-path primrow-release)"
+  # The last release still runs.
+  if command -v flock >/dev/null; then
+    exec 8>"$memory.lock"
+    flock --nonblock 8 || return 0
+  fi
+  answer="$memory.answer"
+  parameter GetParameter request || stop "The server cannot ask AWS for a release"
+  request="$(sed -nE 's/.*"Value": ?"([0-9a-f]{40} [0-9]{10})".*/\1/p' "$answer")"
+  if [ -z "$request" ] || [ "$request" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
+  commit="${request% *}"
+
+  reason="$(refusal "$commit" "${request#* }")"
+  if [ -n "$reason" ]; then
+    tell_github "failed: $reason"
+  elif [ "$(git rev-parse HEAD)" = "$commit" ]; then
+    tell_github "done: The server already has this version."
+    reason=none
+  else
+    tell_github "started"
+  fi
+  # The next line stops the release when the disk is full, because the request would else start each minute.
+  echo "$request" >"$memory"
+  case "$reason" in
+    "") ;;
+    none) return ;;
+    *) exit 1 ;;
+  esac
+
+  # A separate process, because Bash does not stop at an error inside of `if`.
+  if scripts/server.sh update "$commit"; then
+    tell_github "done: The server has the new version."
+    return
+  fi
+  if [ -e "$(git rev-parse --git-path primrow-update)" ]; then
+    tell_github "failed: The update stopped in the middle. A person must select the data on the server."
+  else
+    tell_github "failed: The server has the version $(git rev-parse HEAD). The cause is in /var/log/primrow.log on the server."
+  fi
+  exit 1
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table
@@ -462,13 +543,13 @@ need_program() { # file, result
 main() {
   file=""
   case "${1:-} $#" in
-    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "release 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "stop-store 2" | "start-store 2" | "set-plan 5" | "remove-plan 2") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,15p' "$0"; exit 2 ;;
+    *) sed -n '3,16p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
   # These do not wait for a copy or an update.
@@ -494,6 +575,10 @@ main() {
       ;;
     answers)
       answers
+      exit
+      ;;
+    release)
+      release
       exit
       ;;
   esac

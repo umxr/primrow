@@ -3,6 +3,11 @@ variable "name" {
   type        = string
 }
 
+variable "store" {
+  description = "The name of the store server in AWS, as in infra/store/terragrunt.hcl."
+  type        = string
+}
+
 variable "subject" {
   description = "How GitHub names the repository in its tokens: repo:owner@id/repository@id. `gh api repos/<owner>/<repository>/actions/oidc/customization/sub` shows it."
   type        = string

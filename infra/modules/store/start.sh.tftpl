@@ -2,6 +2,7 @@
 echo '0 3 * * * root /opt/primrow/scripts/server.sh copy >>/var/log/primrow.log 2>&1' >/etc/cron.d/primrow
 echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' >>/etc/cron.d/primrow
 echo '* * * * * root /opt/primrow/scripts/server.sh answers >>/var/log/primrow.log 2>&1' >>/etc/cron.d/primrow
+echo '* * * * * root /opt/primrow/scripts/server.sh release >>/var/log/primrow.log 2>&1' >>/etc/cron.d/primrow
 
 # Most images of Ubuntu have this program, but not all.
 retry add_packages unattended-upgrades logrotate
@@ -15,6 +16,8 @@ export COPIES_KEY=${copies_key}
 export METRICS_URL=${metrics_url}
 export ALERTS_URL=${alerts_url}
 export ALERTS_TOPIC=${alerts_topic}
+export RELEASES_URL=${releases_url}
+export RELEASES_NAME=${releases_name}
 ./infra/store/start.sh
 
 # The first copy proves that S3 and the alert operate. The log then has an error, or the word "Sent".
