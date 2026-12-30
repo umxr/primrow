@@ -250,6 +250,11 @@ p.note[role="status"]:not(:empty) {
   gap: 0.4rem;
   margin: 0.5rem 0;
 }
+/* A long text does not make this part wider, because the next field is in the same row. */
+.results + .detail {
+  width: 0;
+  min-width: 100%;
+}
 .results li {
   padding: 0;
 }

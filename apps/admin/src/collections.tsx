@@ -90,7 +90,8 @@ export function FindCollection(props: FindCollectionProps) {
       </ul>
       {data && data.collections.length > 0 && (
         <p className="detail">
-          These numbers also have the products that shoppers cannot see, such as drafts.
+          These numbers also have products that shoppers cannot see, such as drafts and hidden
+          products.
         </p>
       )}
       {data && (
