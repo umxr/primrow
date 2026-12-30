@@ -1,6 +1,6 @@
 // The release of the store server from GitHub Actions, with a false AWS and a false Docker. GitHub writes the
 // commit that the owner approved into AWS, and the server gets it from there. It uses no AWS account.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+const hasFlock = spawnSync("flock", ["--version"]).status === 0;
 const path = (file: string) => fileURLToPath(new URL(`../../${file}`, import.meta.url));
 const REQUEST = "/primrow-store/request";
 const RESULT = "/primrow-store/result";
@@ -114,7 +115,9 @@ describe("the server", () => {
       `echo "$*" >>"${calls}"
 case "$*" in
   *"count(*)"*) echo 0 ;;
-  *"compose build"*) [ -z "$BAD_BUILD" ] || { echo private-words; exit 1; } ;;
+  *"compose build"*)
+    [ -z "$DURING_BUILD" ] || sh -c "$DURING_BUILD" 9>&-
+    [ -z "$BAD_BUILD" ] || { echo private-words; exit 1; } ;;
 esac`,
     );
     program(
@@ -229,6 +232,51 @@ esac`,
     await refused();
   });
 
+  it("refuses an approval from the future, because its clock is then wrong", async () => {
+    ask(second, seconds() + 5 * 60);
+    await refused();
+  });
+
+  it("accepts an approval that waited for some minutes", async () => {
+    ask(second, seconds() - 9 * 60);
+    expect((await release()).status).toBe(0);
+    expect(version()).toBe(second);
+  });
+
+  // macOS has no flock. A copy or an update by hand has the lock, and can change what the checks saw.
+  it.skipIf(!hasFlock)(
+    "does nothing while a different command runs, and examines all after it",
+    async () => {
+      const lock = spawn("flock", [join(clone, ".git/primrow-lock"), "cat"], {
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const free = () =>
+        spawnSync("flock", ["--nonblock", join(clone, ".git/primrow-lock"), "true"]).status === 0;
+      while (free()) await new Promise((resolve) => setTimeout(resolve, 20));
+      ask(second);
+      expect(await release()).toEqual({ status: 0, text: "" });
+      expect(told).toEqual([]);
+
+      // The update by hand gets a newer version, and then ends.
+      const third = publish("third");
+      git(clone, "fetch", "--quiet", "origin");
+      git(clone, "checkout", "--quiet", "--detach", third);
+      lock.stdin.end();
+      await new Promise((resolve) => lock.on("exit", resolve));
+      await refused();
+      expect(version()).toBe(third);
+    },
+  );
+
+  it.skipIf(!hasFlock)("keeps the lock during the update", async () => {
+    ask(second);
+    const lock = join(clone, ".git/primrow-lock");
+    await release({
+      DURING_BUILD: `flock --nonblock "${lock}" true && echo free >"${place}/lock" || echo taken >"${place}/lock"`,
+    });
+    expect(readFileSync(join(place, "lock"), "utf8").trim()).toBe("taken");
+  });
+
   // An older version writes wrong data into a newer database.
   it("refuses an older version", async () => {
     git(clone, "fetch", "--quiet", "origin");
@@ -248,12 +296,12 @@ esac`,
     await refused();
   });
 
-  it.each(["0330", "0400", "0429"])("refuses at %s, because Ubuntu can restart", async (CLOCK) => {
+  it.each(["0300", "0400", "0429"])("refuses at %s, because Ubuntu can restart", async (CLOCK) => {
     ask(second);
     await refused({ CLOCK });
   });
 
-  it.each(["0329", "0430", "0000"])("updates at %s", async (CLOCK) => {
+  it.each(["0259", "0430", "0000"])("updates at %s", async (CLOCK) => {
     ask(second);
     expect((await release({ CLOCK })).status).toBe(0);
   });
@@ -312,6 +360,7 @@ describe("GitHub Actions", () => {
     if [ "$(wc -l <"${place}/answers")" -gt 1 ]; then
       tail -n +2 "${place}/answers" >"${place}/rest"; mv "${place}/rest" "${place}/answers"
     fi
+    if [ "$line" = error ]; then echo "AccessDenied" >&2; exit 254; fi
     echo "$line" | sed "s/{}/$(cat "${request}")/" ;;
   *) echo "unknown: $*" >&2; exit 1 ;;
 esac`,
@@ -355,11 +404,27 @@ esac`,
     });
   });
 
+  // The server possibly does the request already.
+  it("continues to wait when AWS does not answer for a moment", async () => {
+    const { status } = await release(["error", "{} started", "error", "{} done"]);
+    expect(status).toBe(0);
+  });
+
+  it("does not tell that nothing starts when it never got an answer", async () => {
+    const { status, text } = await release(["error"]);
+    expect({ status, text }).toEqual({
+      status: 1,
+      text: expect.stringContaining("Look at the server"),
+    });
+    expect(text).not.toContain("did not get");
+  });
+
   it("fails when the server does not see the request", async () => {
     const { status, text } = await release(["none"]);
     expect({ status, text }).toEqual({ status: 1, text: expect.stringContaining("did not get") });
-    // The server refuses a request after 10 minutes, so this answer is true.
-    expect(Number(readFileSync(join(place, "minutes"), "utf8"))).toBeGreaterThan(10);
+    // The server refuses a request after 10 minutes. It then has 3 minutes for a slow AWS and a clock that is
+    // some seconds wrong, so nothing starts after this text.
+    expect(Number(readFileSync(join(place, "minutes"), "utf8"))).toBeGreaterThanOrEqual(13);
   });
 
   it("fails when the update has no end", async () => {
@@ -384,6 +449,14 @@ describe("the workflow", () => {
       workflow().indexOf("\npermissions:"),
     );
     expect(start.match(/^ {2}\w+:/gm)).toEqual(["  workflow_dispatch:"]);
+  });
+
+  it("asks for the examined commit of a version in main", () => {
+    const [examine = "", release = ""] = workflow().split("\n  release:\n");
+    expect(examine).toMatch(/ref: refs\/tags\/\$\{\{ inputs\.version \}\}/);
+    expect(examine).toContain("run: git merge-base --is-ancestor HEAD origin/main");
+    expect(release).toMatch(/COMMIT: \$\{\{ needs\.examine\.outputs\.commit \}\}/);
+    expect(release).toContain('./infra/store/release.sh "$COMMIT"');
   });
 
   it("gets access to AWS only in the environment that waits for the owner", () => {
