@@ -367,11 +367,12 @@ it("tells the time of the theme after a publication from a different view", asyn
   await page.getByRole("combobox", { name: "Rule for Lamp 2" }).selectOption("Pin");
   await page.getByText("Your store has changes that shoppers do not see").waitFor();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
-  // The message does not wait for the state of the theme.
-  await published(IN_THE_LIST);
-  answer();
+  // The page knows the state from before.
   await published(IN_THE_THEME);
   await page.getByRole("button", { name: "Synonyms and redirects" }).click();
+  // This view does not know the state yet, and the message does not wait for it.
+  await published(IN_THE_LIST);
+  answer();
   await published(IN_THE_THEME);
 }, 60_000);
 
