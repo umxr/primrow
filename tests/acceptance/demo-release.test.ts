@@ -8,9 +8,13 @@ import { expect, it } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("../../infra/demo/release.sh", import.meta.url));
 
-const change = (address: string, actions: string[], server?: string) => ({
+const change = (address: string, actions: string[], server?: string, next = server) => ({
   address,
-  change: { actions, before: server && { tags: { server } } },
+  change: {
+    actions,
+    before: server && { tags: { server } },
+    after: next && { tags: { server: next } },
+  },
 });
 const REPLACE = ["delete", "create"];
 const PARTS = [
@@ -33,12 +37,17 @@ function release(command: string, changes: object[], env: Record<string, string>
   writeFileSync(calls, "");
   writeFileSync(
     join(folder, "terragrunt"),
-    `#!/bin/sh\necho "$1" >>"${calls}"\nif [ "$1" = show ]; then cat "${plan}"; else echo "private log"; fi\n`,
+    `#!/bin/sh
+echo "$1" >>"${calls}"
+if [ "$1" = "$FAILS" ]; then echo "$1 failed" >&2; exit 1; fi
+if [ "$1" = show ]; then cat "${plan}"; else echo "private log"; fi
+`,
     { mode: 0o755 },
   );
+  writeFileSync(join(folder, "curl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const { status, stdout, stderr } = spawnSync(SCRIPT, [command], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${folder}:${process.env.PATH}`, ...env },
+    env: { ...process.env, FAILS: "", PATH: `${folder}:${process.env.PATH}`, ...env },
   });
   return { status, stdout: stdout.trim(), stderr, calls: readFileSync(calls, "utf8").split("\n") };
 }
@@ -70,6 +79,10 @@ it.each([
   ["the address", [...RELEASE, change("aws_lightsail_static_ip.server", REPLACE)]],
   ["a server without the tag", [change("aws_lightsail_instance.server", REPLACE), ...PARTS]],
   ["the store", [change("aws_lightsail_instance.server", REPLACE, "primrow-store"), ...PARTS]],
+  [
+    "the tag of the server",
+    [change("aws_lightsail_instance.server", REPLACE, "primrow-demo", "other"), ...PARTS],
+  ],
 ])("stops before the approval when the release changes %s", (_, changes) => {
   const { status, stdout, stderr } = release("plan", changes);
   expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
@@ -81,4 +94,24 @@ it("has nothing to approve when the demo already has the version", () => {
     change("aws_lightsail_instance.server", ["no-op"], "primrow-demo"),
   ]);
   expect({ status, stdout }).toEqual({ status: 0, stdout: "" });
+});
+
+it.each(["plan", "show", "apply"])(
+  "stops and tells the reason when Terragrunt fails in %s",
+  (part) => {
+    const { status, stderr } = release("apply", RELEASE, { APPROVED, FAILS: part });
+    expect(status).toBe(1);
+    expect(stderr).toContain(`${part} failed`);
+  },
+);
+
+it("examines each part of the demo after the release", () => {
+  const { status, stdout } = release("check", [], { PRIMROW_DOMAIN: "example.com" });
+  expect(status).toBe(0);
+  expect(stdout.split("\n")).toEqual([
+    "ok: https://api.example.com/readyz",
+    "ok: https://example.com",
+    "ok: https://example.com/docs/",
+    "ok: https://example.com/demo/search?q=coffee",
+  ]);
 });
