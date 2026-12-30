@@ -57,7 +57,7 @@ pnpm smoke                           # the full system in Docker, after a change
 - Speed is the reason that merchants change to Primrow. 95th percentile limits: 50 ms for a search on the server, 150 ms for the shopper, 10 seconds from a product change to the index. No test measures the second one.
 - We build in public. All people can read the code, commits, pull requests, comments and posts, and a deletion does not remove the copies. Keep out the names and details of merchants, and the content of the Linear project, which is private.
 - Only the owner releases to production, because a release changes the stores of merchants. A merge to `main` must not start a release.
-- The title of a pull request sets the next versions, so select its type with care. Only the owner merges the pull request `chore: release main`. See [Versions](CONTRIBUTING.md#versions).
+- The title of a pull request sets the next versions, so select its type with care, and do not write `<` directly before a word in it. Only the owner merges the pull request `chore: release main`. See [Versions](CONTRIBUTING.md#versions).
 - Write documentation in short sentences with the active voice, because many readers are not native English speakers.
 
 ## If you are not Claude Code

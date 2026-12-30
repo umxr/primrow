@@ -76,7 +76,7 @@ Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the 
 
 Each package has its own version, and Primrow has one version for all of them. `.release-please-manifest.json` contains these versions, and `"."` is the version of Primrow. The tag `v0.2.0` thus tells which version of each package is in Primrow 0.2.0.
 
-The title of your pull request and the folders that it changes set the next versions. A line in the text of its commit that starts with a type, such as `feat:` or `fix(core):`, or with `BREAKING CHANGE:` counts too.
+The title of your pull request and the folders that it changes set the next versions. A paragraph in the text of its commit that starts with a type, such as `feat:` or `fix(core):`, counts too, and so does each line that starts with `BREAKING CHANGE:`.
 
 | Title                                 | Next version below 1.0.0 | Next version from 1.0.0 |
 | ------------------------------------- | ------------------------ | ----------------------- |
@@ -89,6 +89,7 @@ The title of your pull request and the folders that it changes set the next vers
 - **The folders count, and not the name in the brackets.** `feat(admin)` that also changes `packages/core` gives both a new version.
 - **A package that uses a changed package** gets a small new version too. `server` uses `core`, so a correction in `core` also changes the version of `server`.
 - **Change the title of the revert button.** GitHub writes `Revert "feat(sdk): ..."`, which gives no new version.
+- **Do not write `<` directly before a word in a title,** as in `Promise<Result>`, also not between backticks. release-please reads it as HTML, and can lose a tag.
 - **Primrow gets the largest change of all,** also from folders without a version, such as `infra`.
 
 [release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release main`. Each merge to `main` that gives a new version updates it. Do not change a version or a `CHANGELOG.md` by hand.
@@ -99,7 +100,12 @@ Before this merge, wait until the job **Versions** of the last merge is complete
 
 **To select the version of Primrow yourself,** merge a pull request that changes only a file outside of the packages, such as `README.md`. The message of its commit on `main` must end with the line `Release-As: 1.0.0`. Do not use an empty commit, because it gives this version to all packages.
 
-When the job **Versions** fails because a merged release has no tags, no new versions come until you correct it. Make each missing tag and its release on the commit of that merge by hand, and change the label of the pull request from `autorelease: pending` to `autorelease: tagged`.
+**When the job Versions fails because a tag is missing,** no new versions come until you correct it:
+
+1. Wait for the job of the last merge, because it can make the tags itself.
+2. If a tag is still missing, make it and its release by hand, on the commit of the merged release pull request.
+3. If this pull request has the label `autorelease: pending`, change it to `autorelease: tagged`.
+4. Run the job again.
 
 A new package needs a line in `release-please-config.json` and in the manifest. A test fails without them.
 
