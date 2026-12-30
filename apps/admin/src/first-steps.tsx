@@ -172,7 +172,12 @@ export function FirstSteps(props: FirstStepsProps) {
                 <a href={`https://${shop}/search`} target="_blank" rel="noreferrer">
                   search page of your shop
                 </a>{" "}
-                one time. A page in the theme editor or in a preview does not count.
+                one time. A page in the theme editor or in the preview of a different theme does not
+                count.
+              </p>
+              <p className="detail">
+                Does your shop ask for a password? In the Shopify admin, open “Online Store” and
+                click “Preview store”. Then open the search page there.
               </p>
               <p className="detail">
                 Do you have your own storefront and no theme? Primrow cannot complete this step for
