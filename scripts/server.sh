@@ -555,6 +555,11 @@ need_program() { # file, result
   fi
 }
 
+find_state() {
+  copy=""
+  state="$(git rev-parse --git-path primrow-update)"
+}
+
 # Bash reads this block before it starts, because an update replaces this file.
 main() {
   file=""
@@ -568,8 +573,6 @@ main() {
     *) sed -n '3,16p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
-  copy=""
-  state="$(git rev-parse --git-path primrow-update)"
   # These do not wait for a copy or an update.
   case "$1" in
     stores)
@@ -596,6 +599,7 @@ main() {
       exit
       ;;
     release)
+      find_state
       release
       exit
       ;;
@@ -607,6 +611,7 @@ main() {
       ;;
   esac
   one_at_a_time
+  find_state
   old="$(head -n 1 "$state" 2>/dev/null || true)"
   case "$1" in
     copy)
