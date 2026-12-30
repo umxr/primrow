@@ -150,6 +150,11 @@ expect "Primrow knows that Caddy is in front of it" 1 \
 expect "the demo knows that Caddy is in front of it" 1 \
   "$(docker compose exec -T demo printenv TRUSTED_PROXIES)"
 
+# Both servers have this command. On the demo, it would lose the settings of infra/demo/compose.yaml.
+expect "the update command for stores refuses a server of the demo" \
+  "This is a server of the public demo. infra/README.md tells how to release the demo. Nothing changed." \
+  "$( (scripts/server.sh update) 2>&1 || true)"
+
 errors() { docker compose logs caddy | grep -c '"status":502' || true; }
 errors_before="$(errors)"
 docker compose stop --timeout 5 demo
