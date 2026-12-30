@@ -236,6 +236,68 @@ it("leads a new merchant from the import to the first rule", { timeout: 90_000 }
   expect(await list().count()).toBe(0);
 });
 
+/** A shop with an import that does not end before `source.isHeld` is false. */
+async function openDuringImport() {
+  const domain = `steps-${++shops}.myshopify.com`;
+  const source = shopify.addShop(domain, {
+    locales: [{ locale: "en", published: true }],
+    markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
+    definitions: [],
+    products: [{ id: 1, title: "Linen shirt" }],
+    collections: [{ id: 1, title: "Summer", productIds: [1] }],
+  });
+  source.isHeld = true;
+  expect((await server.openApp(domain)).status).toBe(200);
+  // The import reads the markets first, and the collections last.
+  await vi.waitFor(async () => {
+    const answer = await server.asMerchant(domain, "/v1/store");
+    expect(((await answer.json()) as { markets: object[] }).markets).toHaveLength(1);
+  }, WAIT);
+  return { domain, source };
+}
+
+it("shows the collections when the first import ends", { timeout: 60_000 }, async () => {
+  const { domain, source } = await openDuringImport();
+  await openInShopify(page, server, domain);
+  await page.getByText("Primrow imports your catalog").waitFor();
+  await page.getByRole("searchbox", { name: "Find a collection" }).waitFor();
+  expect(await button("Summer").count()).toBe(0);
+  source.isHeld = false;
+  await button("Summer").waitFor(WAIT);
+  await waitForStep(CATALOG, "Complete");
+});
+
+it("shows the collections also when the page was faster than the import of the markets", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  // The first answer that the page gets has no market, as in the first second of an installation.
+  await page.route("**/v1/store", async (route) => {
+    if (!source.isHeld) return route.continue();
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), markets: [] } });
+  });
+  await openInShopify(page, server, domain);
+  await page.getByText("Primrow imports your catalog").waitFor();
+  await page.getByText("Your collections come here after the import").waitFor();
+  // This is no error, and the merchant has no work.
+  expect(await page.getByRole("alert").allTextContents()).toEqual([]);
+  expect(await page.getByText("Load this page again").count()).toBe(0);
+  source.isHeld = false;
+  await button("Summer").waitFor(WAIT);
+});
+
+it("keeps the work of a person when the import ends", { timeout: 60_000 }, async () => {
+  const { domain, source } = await openDuringImport();
+  await openInShopify(page, server, domain);
+  await page.getByText("Primrow imports your catalog").waitFor();
+  const text = page.getByRole("searchbox", { name: "Search text" });
+  await text.fill("linen");
+  source.isHeld = false;
+  await button("Summer").waitFor(WAIT);
+  expect(await text.inputValue()).toBe("linen");
+});
+
 it("completes with the first list of a collection also", { timeout: 60_000 }, async () => {
   const shop = await newShop();
   const connection = await connect(shop);
