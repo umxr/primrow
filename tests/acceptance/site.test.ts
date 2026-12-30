@@ -233,6 +233,9 @@ it("lets a merchant ask for access on a phone, after they know what comes next",
   for (const title of ["What you get", "What it costs", "What happens next"]) {
     expect(await part.getByRole("heading", { name: title }).isVisible()).toBe(true);
   }
+  const cost = part.getByRole("listitem").filter({ hasText: "What it costs" });
+  expect(await cost.textContent()).toContain("From 39 US dollars each month");
+  expect(await cost.textContent()).toContain("21 days");
   const email = part.getByRole("link", { name: "Write an email" });
   const address = new URL((await email.getAttribute("href")) ?? "");
   expect(address.protocol + address.pathname).toBe("mailto:hello@umar.codes");
