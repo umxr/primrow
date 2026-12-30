@@ -2,6 +2,15 @@
 import Fonts from "../Fonts.astro";
 import noScript from "../home/no-script.css?url";
 import "../home/style.css";
+
+const CONTACT = "hello@umar.codes";
+// Email programs need "%20" for a space and "%0D%0A" for a new line, so URLSearchParams is not correct here.
+const QUESTIONS = [
+  "Address of my shop:",
+  "Number of products:",
+  "What I want to change in my search or my collections:",
+].join("\r\n\r\n");
+const askForAccess = `mailto:${CONTACT}?subject=${encodeURIComponent("Access to Primrow")}&body=${encodeURIComponent(QUESTIONS)}`;
 ---
 
 <!doctype html>
@@ -29,6 +38,7 @@ import "../home/style.css";
       <header>
         <a class="name" href="/"><img src="/icon.svg" alt="" width="48" height="48">Primrow</a>
         <nav aria-label="Main">
+          <a href="#access">Ask for access</a>
           <a href="/docs">Documentation</a>
           <a href="https://github.com/umxr/primrow">Code</a>
         </nav>
@@ -118,6 +128,17 @@ import "../home/style.css";
           <li><h3>Look</h3><p>See the list with your draft, for a market or for the date of a sale.</p></li>
           <li><h3>Publish</h3><p>All rules go live together. The history keeps the last 100 versions.</p></li>
         </ol>
+      </section>
+
+      <section class="words" id="access" aria-labelledby="access-title">
+        <h2 id="access-title">Ask for access</h2>
+        <p class="lead">You need no server of your own. We operate Primrow for the first shops, and we invite them one at a time.</p>
+        <ul class="steps plain">
+          <li><h3>What you get</h3><p>Search for your shop, with the rules and the reports in your Shopify admin. We help you add Primrow to your theme.</p></li>
+          <li><h3>What it costs</h3><p>We tell you the price before you start. Primrow on your own server is free.</p></li>
+          <li><h3>What happens next</h3><p>We answer your email with questions about your shop. Then you try Primrow in a copy of your theme, before your shoppers see it.</p></li>
+        </ul>
+        <p class="actions ask"><a class="button" href={askForAccess}>Write an email</a> <span>{CONTACT}</span></p>
       </section>
 
       <section class="plum">

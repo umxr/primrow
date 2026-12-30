@@ -193,8 +193,21 @@ td:not(:last-child) {
   counter-increment: step;
   padding-top: 1rem;
 }
-.steps h3::before {
+.steps:not(.plain) h3::before {
   content: counter(step) ". ";
+}
+.lead {
+  margin-top: 1.25rem;
+}
+.ask {
+  margin-top: 2.5rem;
+}
+.ask .button {
+  background: light-dark(var(--plum), #fff);
+  color: light-dark(#fff, var(--plum));
+}
+.ask .button:hover {
+  background: light-dark(var(--lifted), var(--mauve));
 }
 
 .code {
@@ -369,6 +382,10 @@ h1 {
 }
 
 @media (max-width: 40rem) {
+  /* The three links stay on one line on a phone of 360 px. */
+  nav {
+    column-gap: 0.85rem;
+  }
   /* A screen reader still tells the names of the columns. */
   thead {
     clip-path: inset(50%);
