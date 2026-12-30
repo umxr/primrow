@@ -184,7 +184,9 @@ it("counts an order one time, because only one app keeps a pixel", {
   expect(await state("PUT")).toEqual([200, "on"]);
   expect(shop.source.pixel).toBeDefined();
   shop.source.refusesPixel = false;
-  await compareUntil(shop, () => expect(shop.source.pixel).toBeUndefined());
+  // The comparison gives the permission back after the pixel is gone, and only then it is complete.
+  const old = () => [shop.source.pixel, shop.source.canReadEvents];
+  await compareUntil(shop, () => expect(old()).toEqual([undefined, false]));
   expect(await state()).toEqual([200, "on"]);
 
   // The merchant ends the count, so no pixel stays in the old app.
