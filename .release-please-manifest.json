@@ -1,13 +1,13 @@
 {
-  ".": "0.0.0",
-  "apps/admin": "0.0.0",
-  "apps/demo": "0.0.0",
-  "apps/server": "0.0.0",
-  "apps/site": "0.0.0",
-  "examples/hydrogen": "0.0.0",
-  "extensions": "0.0.0",
-  "packages/core": "0.0.0",
-  "packages/sdk": "0.0.0",
-  "packages/search": "0.0.0",
-  "packages/shopify": "0.0.0"
+  ".": "0.1.0",
+  "apps/admin": "0.1.0",
+  "apps/demo": "0.1.0",
+  "apps/server": "0.1.0",
+  "apps/site": "0.1.0",
+  "examples/hydrogen": "0.1.0",
+  "extensions": "0.1.0",
+  "packages/core": "0.1.0",
+  "packages/sdk": "0.1.0",
+  "packages/search": "0.1.0",
+  "packages/shopify": "0.1.0"
 }

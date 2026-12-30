@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.1.0 (2026-12-30)
+
+
+### Features
+
+* **demo:** let a visitor change a rule and see the result ([#78](https://github.com/umxr/primrow/issues/78)) ([381c620](https://github.com/umxr/primrow/commit/381c620a6ebfd598fcc7b265e7da44fa42053ec3))
+* **examples:** add a storefront with Hydrogen that uses the public SDK ([#75](https://github.com/umxr/primrow/issues/75)) ([352024b](https://github.com/umxr/primrow/commit/352024b664a970ae5779e7c21f426f7c2d7de2ca))
+
+
+### Bug Fixes
+
+* **theme:** show no title for a filter without values ([#98](https://github.com/umxr/primrow/issues/98)) ([114030b](https://github.com/umxr/primrow/commit/114030b4654ee30ac501d4d5552ffd8c64b6c72a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/sdk bumped to 0.1.0
