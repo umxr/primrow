@@ -2,7 +2,7 @@
 -- plan has no maximum.
 create table store_plan (
   store_id uuid primary key references store on delete cascade,
-  name text not null,
+  name text collate "C" not null,
   max_products integer not null check (max_products > 0),
   -- The pages of a search in one month.
   max_searches integer not null check (max_searches > 0)
