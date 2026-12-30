@@ -1,5 +1,6 @@
 // UMA-315: a merchant starts and stops the count of the cart and the orders on the page of the reports.
 import { randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { driver as shopifyDriver } from "../../packages/shopify/src/acceptance-driver.ts";
@@ -162,6 +163,26 @@ it("tells when Shopify refuses, and lets the person try again", async () => {
   expect(await part().getByRole("alert").count()).toBe(0);
   await button(START).click();
   await isState("on");
+}, 60_000);
+
+// A button that moves between the press and the release of the mouse gets no click.
+it("keeps the button in its place when the numbers above it arrive late", async () => {
+  const shop = await newShop();
+  const late = ["**/v1/reports/searches?**", "**/v1/usage"];
+  for (const [index, path] of late.entries()) {
+    await page.route(path, async (route) => {
+      await sleep(1000 * (index + 1));
+      await route.continue();
+    });
+  }
+  const areRead = Promise.all(late.map((path) => page.waitForResponse(path)));
+  await open(shop);
+  await button(START).waitFor();
+  const place = await button(START).boundingBox();
+  await areRead;
+  await page.getByText("There are no searches in these days").waitFor();
+  await page.getByText("Your store has 1 product").waitFor();
+  expect(await button(START).boundingBox()).toEqual(place);
 }, 60_000);
 
 it("keeps the reason of a refusal when the server also cannot read the state", async () => {
