@@ -60,6 +60,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun audit --audit-level high
+      - run: git fetch --depth=1 origin +main:refs/remotes/origin/main
+      - run: bun scripts/check-lockfile.ts
 
   smoke:
     # As the servers of infra/.

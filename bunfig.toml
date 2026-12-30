@@ -1,5 +1,6 @@
 [install]
-# A bad version of a package is usually found on its first day. In seconds.
+# A bad version of a package is usually found on its first day. In seconds. Bun uses it only when it
+# selects a version, so `scripts/check-lockfile.ts` examines bun.lock in CI.
 minimumReleaseAge = 86400
 # `overrides` in package.json: Astro contains svgo, which asks for old versions with known faults.
 # Remove them when `bun audit` passes without them.
