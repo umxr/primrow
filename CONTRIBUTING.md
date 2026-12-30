@@ -139,7 +139,7 @@ The workflow has no npm token, and it cannot approve a version. A version on npm
    If npm then shows only the version `0.0.0-stage`, the real version waits in **Staged Packages** of your account. Approve it there.
 
 3. On npm, open the settings of the package. In **Publishing access**, select **Require two-factor authentication and disallow tokens**.
-4. Change the pages that tell that the package is not on npm yet, such as `docs/api.md` and `examples/hydrogen/README.md`.
+4. Write the installation command into the README of the package, and correct each page that tells that the package is not on npm yet.
 5. Wait until the next version has its tag. Then open **Trusted publishing** in the settings on npm, and select GitHub Actions. Write the user `umxr`, the repository `primrow`, the workflow `release-npm.yaml` and the environment `npm`. Leave all other actions off, because npm always permits `npm stage publish`.
 6. Publish that version with the workflow, and approve it, in less than 2 days. After 2 days without a publication, the configuration of step 5 expires. Then delete it and make it again.
 
