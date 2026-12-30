@@ -18,6 +18,7 @@ const HELP = {
 };
 const NOT_CONNECTED = "shopify/#use-your-own-app";
 const OLD_THEME = "app/#your-theme-is-too-old";
+const TURN_ON = "app/#turn-primrow-on-again";
 
 let database: TestDatabase;
 let shopify: FalseShopify;
@@ -94,10 +95,13 @@ it("tells why the theme editor opens without the block, because Shopify does not
   expect(await addressOf("Help: Your theme is too old")).toBe(
     `https://primrow.com/docs/${OLD_THEME}`,
   );
+  expect(await addressOf("Help: Turn Primrow on again")).toBe(
+    `https://primrow.com/docs/${TURN_ON}`,
+  );
 });
 
 it("links only to parts that the documentation has", async () => {
-  for (const target of [...Object.values(HELP), NOT_CONNECTED, OLD_THEME]) {
+  for (const target of [...Object.values(HELP), NOT_CONNECTED, OLD_THEME, TURN_ON]) {
     const [name, part] = target.split("/");
     const guide = await readFile(new URL(`../../docs/${name}.md`, import.meta.url), "utf8");
     const parts = [...guide.matchAll(/^##+ (.+)$/gm)].map(([, title = ""]) =>
