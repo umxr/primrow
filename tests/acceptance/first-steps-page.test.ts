@@ -177,6 +177,8 @@ async function staysNotLive() {
 
 it("leads a new merchant from the import to the first rule", { timeout: 90_000 }, async () => {
   const shop = await newShop();
+  const reads: string[] = [];
+  page.on("request", (request) => reads.push(new URL(request.url()).pathname));
   await openInShopify(page, server, shop.domain);
   await waitForStep(CATALOG, "Complete");
   await waitForStep(THEME, "Not complete");
@@ -190,6 +192,9 @@ it("leads a new merchant from the import to the first rule", { timeout: 90_000 }
   const connection = await connect(shop);
   await comeBack();
   await waitForStep(THEME, "Complete");
+  // The page and its view read the store one time each. Only an import that ends now is a reason to
+  // read it again.
+  expect(reads.filter((path) => path === "/v1/store")).toHaveLength(2);
   await waitForStep(LIVE, "Not complete");
   // The connection alone does not show a product, so this step names the work.
   await step(LIVE).getByText("Add the products to your theme").waitFor();
@@ -243,7 +248,14 @@ async function openDuringImport() {
     locales: [{ locale: "en", published: true }],
     markets: [{ id: 1, countries: ["GB"], currency: "GBP", rate: 1 }],
     definitions: [],
-    products: [{ id: 1, title: "Linen shirt" }],
+    products: [
+      {
+        id: 1,
+        title: "Linen shirt",
+        option: { name: "Size" },
+        variants: [{ value: "M", price: 40 }],
+      },
+    ],
     collections: [{ id: 1, title: "Summer", productIds: [1] }],
   });
   source.isHeld = true;
@@ -254,6 +266,21 @@ async function openDuringImport() {
     expect(((await answer.json()) as { markets: object[] }).markets).toHaveLength(1);
   }, WAIT);
   return { domain, source };
+}
+
+/**
+ * Until the import continues, the page gets no market, as in the first second of an installation.
+ * Gives the number of these answers.
+ */
+async function hideMarkets(source: { isHeld: boolean }) {
+  let answers = 0;
+  await page.route("**/v1/store", async (route) => {
+    if (!source.isHeld) return route.continue();
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), markets: [] } });
+    answers++;
+  });
+  return () => answers;
 }
 
 it("shows the collections when the first import ends", { timeout: 60_000 }, async () => {
@@ -271,12 +298,7 @@ it("shows the collections also when the page was faster than the import of the m
   timeout: 60_000,
 }, async () => {
   const { domain, source } = await openDuringImport();
-  // The first answer that the page gets has no market, as in the first second of an installation.
-  await page.route("**/v1/store", async (route) => {
-    if (!source.isHeld) return route.continue();
-    const answer = await route.fetch();
-    await route.fulfill({ json: { ...(await answer.json()), markets: [] } });
-  });
+  await hideMarkets(source);
   await openInShopify(page, server, domain);
   await page.getByText("Primrow imports your catalog").waitFor();
   await page.getByText("Your collections come here after the import").waitFor();
@@ -296,6 +318,57 @@ it("keeps the work of a person when the import ends", { timeout: 60_000 }, async
   source.isHeld = false;
   await button("Summer").waitFor(WAIT);
   expect(await text.inputValue()).toBe("linen");
+});
+
+it("keeps the work also when the server does not answer after the import", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  await openInShopify(page, server, domain);
+  const text = page.getByRole("searchbox", { name: "Search text" });
+  await text.fill("linen");
+  const failed = page.waitForResponse((answer) => answer.status() === 503, WAIT);
+  await page.route("**/v1/store", (route) =>
+    route.fulfill({ status: 503, json: { error: "The database does not answer" } }),
+  );
+  source.isHeld = false;
+  await failed;
+  await button("Summer").waitFor(WAIT);
+  expect(await text.inputValue()).toBe("linen");
+});
+
+it("tells that the import is complete only when shoppers can search", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  const readState = async () =>
+    ((await (await server.readImport(domain)).json()) as { state: string }).state;
+  expect(await readState()).toBe("running");
+  source.isHeld = false;
+  await vi.waitFor(async () => expect(await readState()).toBe("done"), { ...WAIT, interval: 20 });
+  expect((await server.asMerchant(domain, "/v1/filters/available")).status).toBe(200);
+});
+
+it("shows the filters of the products when the first import ends", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  const countAnswers = await hideMarkets(source);
+  await openInShopify(page, server, domain);
+  // The page reads the store one time, and each view reads it again.
+  await vi.waitFor(() => expect(countAnswers()).toBe(2), WAIT);
+  await button("Filters").click();
+  await vi.waitFor(() => expect(countAnswers()).toBe(3), WAIT);
+  await page.getByText("Your store has no filters").waitFor();
+  const size = page.getByRole("option", { name: "Size" });
+  expect(await size.count()).toBe(0);
+  source.isHeld = false;
+  await size.waitFor({ ...WAIT, state: "attached" });
+  expect(await page.getByRole("alert").allTextContents()).toEqual([]);
+  // The preview needs a market.
+  await page.getByRole("combobox", { name: "Add a filter" }).selectOption("Size");
+  await button("Add the filter").click();
+  await page.getByRole("list", { name: "Preview of Size" }).getByText("M").waitFor();
 });
 
 it("completes with the first list of a collection also", { timeout: 60_000 }, async () => {
