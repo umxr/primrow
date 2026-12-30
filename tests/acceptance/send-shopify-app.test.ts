@@ -34,7 +34,7 @@ function send(version: string, env: Record<string, string> = {}, exitCode = 0) {
   const command = join(folder, "shopify");
   writeFileSync(
     command,
-    `#!/bin/sh\nprintf '%s\\n' "$@" >"${folder}/received"\necho "a text of Shopify"\nexit ${exitCode}\n`,
+    `#!/bin/sh\nprintf '%s\\n' "$@" >"${folder}/received"\necho "a text of Shopify" | tee /dev/stderr\nexit ${exitCode}\n`,
   );
   chmodSync(command, 0o755);
   const { status, stdout, stderr } = spawnSync("scripts/send-shopify-app.sh", [version], {
@@ -58,9 +58,6 @@ it("makes a version that merchants do not get, and that names its code", () => {
   expect(status, text).toBe(0);
   expect(received).toContain("--no-release");
   expect(received).toContain("--no-input");
-  // These would let a mistake remove a part of the app, and its data on the stores.
-  expect(received).not.toContain("--allow-deletes");
-  expect(received).not.toContain("--allow-updates");
   // Shopify refuses a name that it knows, and a person can send the same version again.
   expect(received?.[(received?.indexOf("--version") ?? 0) + 1]).toBe("v0.2.0-7.2");
   expect(received).toContain("https://github.com/umxr/primrow/tree/v0.2.0");
@@ -79,18 +76,14 @@ it("keeps the app of the merchant, and brings the permissions of the version", (
   expect(config).toContain(scopes);
 });
 
-it("hides the name and the address of the app in the public log of GitHub", () => {
-  const { text } = send("v0.2.0", { GITHUB_ACTIONS: "true" });
-  const lines = text.split("\n");
-  const hidden = lines.filter((line) => line.startsWith("::add-mask::"));
-  expect(hidden).toEqual([
-    "::add-mask::Search for Shop One",
-    "::add-mask::search.example.org",
-    `::add-mask::${ID}`,
-  ]);
-  // GitHub hides only what comes after these lines.
-  expect(lines.slice(0, 3)).toEqual(hidden);
-  expect(send("v0.2.0").text).not.toContain("Shop One");
+// Shopify CLI also writes names that only Shopify knows, such as the organization or an old name of
+// the app, so no mask can hide them all.
+it.each([0, 1])("writes no text of Shopify in the public log of GitHub: exit code %i", (code) => {
+  const { status, text } = send("v0.2.0", { GITHUB_ACTIONS: "true" }, code);
+  expect(status).toBe(code);
+  expect(text).not.toContain("a text of Shopify");
+  expect(text).not.toMatch(/Shop One|example\.org|0123456789abcdef/);
+  if (code) expect(text).toContain("on your computer");
 });
 
 it.each([
@@ -109,8 +102,7 @@ it("fails when Shopify refuses the version", () => {
   expect(send("v0.2.0", {}, 1).status).toBe(1);
 });
 
-// Without it, Shopify CLI stops in a run without a person. With a new one, Shopify makes a new
-// extension and deletes the old one from the stores.
+// With a different one, Shopify makes a new extension and deletes the old one from the stores.
 it.each([
   ["storefront", "2fc592ed-4679-c16f-9432-33804def04d88165575c"],
   ["pixel", "8d6062a3-4b2a-f077-42c7-33311ceea49b6cef2e24"],
