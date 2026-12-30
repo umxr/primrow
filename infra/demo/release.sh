@@ -10,16 +10,16 @@ cd "$(dirname "$0")"
 files="$(mktemp -d)"
 trap 'rm -rf "$files"' EXIT
 
-run() {
-  "$@" >"$files/log" 2>&1 && return
+fail() {
   tail -n 30 "$files/log" >&2
   exit 1
 }
+run() { "$@" >"$files/log" 2>&1 || fail; }
 
 # Terragrunt can change its folder, so the path of the plan is absolute.
 make_plan() {
   run terragrunt plan -input=false "-out=$files/plan" "$@"
-  terragrunt show -json "$files/plan" >"$files/plan.json" 2>"$files/log" || run false
+  terragrunt show -json "$files/plan" >"$files/plan.json" 2>"$files/log" || fail
   changes="$(jq -r '.resource_changes[] | select(.change.actions | . != ["no-op"] and . != ["read"])
     | "\(.change.actions | join("+")) \(.address)"' "$files/plan.json" | LC_ALL=C sort)"
   if [ -z "$changes" ]; then return; fi
@@ -29,11 +29,11 @@ make_plan() {
   usual="delete+create aws_lightsail_instance.server
 delete+create aws_lightsail_instance_public_ports.server
 delete+create aws_lightsail_static_ip_attachment.server"
-  tag="$(jq -r '.resource_changes[] | select(.address == "aws_lightsail_instance.server")
-    | .change.before.tags.server // ""' "$files/plan.json")"
-  if [ "$changes" != "$usual" ] || [ "$tag" != primrow-demo ]; then
+  tags="$(jq -r '.resource_changes[] | select(.address == "aws_lightsail_instance.server")
+    | .change | "\(.before.tags.server // "none"), then \(.after.tags.server // "none")"' "$files/plan.json")"
+  if [ "$changes" != "$usual" ] || [ "$tags" != "primrow-demo, then primrow-demo" ]; then
     printf 'A person must release this version, as infra/README.md tells. GitHub can only replace the server of the demo, but this release has:\n%s\nTag of the server: %s\n' \
-      "$changes" "${tag:-none}" >&2
+      "$changes" "$tags" >&2
     exit 1
   fi
 }

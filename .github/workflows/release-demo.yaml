@@ -42,7 +42,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ inputs.version }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Refuse a tag of code that is not in main
+        run: git merge-base --is-ancestor HEAD origin/main
       - &terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -63,6 +66,8 @@ jobs:
           mask-aws-account-id: true
       - name: Show what changes
         id: plan
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           changes=$(./infra/demo/release.sh plan)
           {
@@ -72,7 +77,9 @@ jobs:
             echo "END_OF_CHANGES"
           } >>"$GITHUB_OUTPUT"
           {
-            echo "## Release of $GITHUB_REPOSITORY $(git describe --tags --exact-match)"
+            echo "## Release of $GITHUB_REPOSITORY $VERSION"
+            echo "Commit: $(git rev-parse HEAD)"
+            echo
             if [ -z "$changes" ]; then echo "The demo already has this version."; else
               echo "The demo is away for some minutes. Its data is new after the release."
               echo '```'

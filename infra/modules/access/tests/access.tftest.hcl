@@ -47,8 +47,43 @@ run "plan_only_reads" {
   }
 
   assert {
+    condition     = !strcontains(aws_iam_role_policy.read["plan"].policy, "GetInstanceAccessDetails")
+    error_message = "This action only reads, but it gives the SSH access to each server."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for role in aws_iam_role_policy.read : [
+        for part in jsondecode(role.policy).Statement :
+        part.Resource == "arn:aws:s3:::primrow-terraform-123456789012/demo/terraform.tfstate" if contains(part.Action, "s3:GetObject")
+      ]
+    ]))
+    error_message = "The bucket also has the state of the store and of this access."
+  }
+
+  assert {
     condition     = keys(aws_iam_role_policy.read) == ["deploy", "plan"] && aws_iam_role_policy.write.role == aws_iam_role.github["deploy"].id
     error_message = "Only the role after the approval can write."
+  }
+}
+
+run "deploy_can_complete_a_release" {
+  assert {
+    condition = toset(flatten([
+      for part in jsondecode(aws_iam_role_policy.write.policy).Statement : part.Action
+      ])) == toset([
+      "lightsail:AttachStaticIp",
+      "lightsail:CloseInstancePublicPorts",
+      "lightsail:CreateInstances",
+      "lightsail:DeleteInstance",
+      "lightsail:DetachStaticIp",
+      "lightsail:PutInstancePublicPorts",
+      "lightsail:TagResource",
+      "s3:DeleteObject",
+      "s3:GetObject",
+      "s3:PutObject",
+    ])
+    error_message = "Without one of these actions, a release stops after the old server is gone."
   }
 }
 

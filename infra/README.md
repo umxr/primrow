@@ -118,22 +118,36 @@ The workflow **Release the demo** does this without a permanent AWS key:
 
 GitHub can only replace the server. When a version also changes the address, the DNS records or the alert, the first job stops, and a person must release this version as above. The log is public, so it shows only the names of the parts.
 
-If the second job stops after it removed the server, start the workflow again. If the first job then refuses the changes, release the version as above.
+**If the second job stops,** the demo can be without a server, and the workflow cannot repair it. A person does this on a computer with full access:
+
+- The step **Replace the server** failed: release the same version as above. If Terraform tells that the state has a lock, make sure that no release runs. Then run `terragrunt force-unlock` with the ID from the message.
+- The step **Wait until the demo operates** failed: look for a problem as above, or make the server again with `terragrunt apply -replace=aws_lightsail_instance.server`. A new run of the workflow only tells that the demo already has this version.
 
 ### Give GitHub the access
 
-Do this one time, after you released a version with the folder `infra/access` as above. Each server then has the tag `server`, which limits the access. **Do you also have a store server in this account?** Run `terragrunt apply` for it first, with all its settings, so that it gets its own tag.
+Do this one time, and in this sequence. The tag `server` of each server limits the access, so the tags come first. GitHub makes a missing environment without protection, so the environments come before the roles.
 
-1. Look up how GitHub names your repository, and make the two roles. Use the settings of the first release.
+1. Release a version that has the folder `infra/access`, as above. The demo then has its tag.
+2. **Do you also have a store server in this account?** Run `terragrunt apply` for it, with all its settings. Without its tag, GitHub could give it the tag of the demo and then delete it.
+3. Look at the tags. The demo must have `primrow-demo`, and no server can have `None`.
+
+   ```sh
+   aws lightsail get-instances --region eu-west-2 --query "instances[].[name, tags[?key=='server'] | [0].value]" --output text
+   ```
+
+4. In the settings of the repository, make the environments `demo-plan` and `demo`. Permit only the branch `main` for both. For `demo`, add yourself as a required reviewer, and do not let administrators go around this rule.
+5. Also there, make a rule for the tags `v*` that refuses to change or delete a tag. Do not refuse new tags, because the job **Versions** makes them.
+6. Look up how GitHub names your repository, and make the two roles. Use the settings of the first release.
 
    ```sh
    export PRIMROW_GITHUB_SUBJECT="$(gh api repos/umxr/primrow/actions/oidc/customization/sub --jq .sub_claim_prefix)"
    cd ../access && terragrunt plan && terragrunt apply
    ```
 
-2. In the settings of the repository, make the environments `demo-plan` and `demo`. Permit only the branch `main` for both. For `demo`, add yourself as a required reviewer, and do not let administrators go around this rule.
-3. Give each environment the secret `AWS_ROLE` with its role from the output `roles`.
-4. Give the repository the variables `PRIMROW_DOMAIN` and `PRIMROW_DNS_ZONE`, and the secrets `PRIMROW_AWS_ACCOUNT` and `PRIMROW_ALERT_EMAIL`.
+7. Give each environment the secret `AWS_ROLE` with its role from the output `roles`.
+8. Give the repository the variables `PRIMROW_DOMAIN` and `PRIMROW_DNS_ZONE`, and the secrets `PRIMROW_AWS_ACCOUNT` and `PRIMROW_ALERT_EMAIL`.
+
+Be ready to repair the demo during the first release from GitHub. No test shows how AWS examines the tag of a new server, and a refusal comes after the old server is gone.
 
 ## Remove it
 
