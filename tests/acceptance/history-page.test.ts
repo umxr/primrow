@@ -154,6 +154,16 @@ it("tells who changed and published each version, and which one shoppers have", 
   expect(await entry(2).getByText("without access").count()).toBe(0);
 });
 
+it("shows the versions also when the list of the API keys does not come", async () => {
+  const shop = await newShop();
+  await shop.publish([{ queries: ["shirt"], pin: products(1) }]);
+  await page.route("**/v1/keys", (route) => route.abort());
+  await open(shop);
+  await waitForVersions(1);
+  // The page does not know if somebody deleted the key.
+  await entry(1).getByText("Published by a key").waitFor();
+});
+
 it("tells what each version changed", async () => {
   const shop = await newShop();
   const shirt = { queries: ["shirt"] };
