@@ -23,7 +23,7 @@ You need a Primrow server with a connected Shopify store. The [documentation of 
 
 `pnpm build` and `pnpm start` run the shop as in production. The build contains the values with `VITE_`, and the server reads the others when it starts. `pnpm start` writes the address of each page in its log, with the text of the search. A shopper can write personal data there, so use a server without this log for a real shop.
 
-The SDK is not on npm yet. To use this folder outside of the repository, run `pnpm --filter @primrow/sdk pack` in the repository. This makes a `.tgz` file in the root folder of the repository. In the `package.json` of your copy, replace `workspace:*` with `file:` and the path of this file.
+To use this folder outside of the repository, get the SDK from npm: in the `package.json` of your copy, remove the line with `workspace:*`, and run `npm install @primrow/sdk`.
 
 ## Add Primrow to your shop
 

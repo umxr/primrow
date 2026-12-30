@@ -4,6 +4,10 @@
 
 Adds the search of [Primrow](https://github.com/umxr/primrow) to a storefront. It operates in browsers and on servers, has no dependencies, and needs less than 1.5 KB compressed.
 
+```sh
+npm install @primrow/sdk
+```
+
 ```ts
 import { createPrimrow } from "@primrow/sdk";
 const primrow = createPrimrow({
