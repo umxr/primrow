@@ -1672,6 +1672,45 @@ describe("the people", () => {
     expect(await message()).toBe(`${guest} has no access now.${EXAMINE}`);
   });
 
+  // A slow database, a lost connection, and the proxy during a restart of the server.
+  it.each([
+    ["503", { status: 503, json: { error: "The service is not available now." } }],
+    ["no answer", undefined],
+    ["the 502 of a proxy", { status: 502, body: "" }],
+  ])("come also when the first answer to each read is %s", async (_, answer) => {
+    const { domain, ask } = await newShop();
+    expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);
+    const failed = new Set<string>();
+    await page.route("**/v1/**", (route) => {
+      const url = route.request().url();
+      if (failed.has(url)) return route.continue();
+      failed.add(url);
+      return answer ? route.fulfill(answer) : route.abort();
+    });
+    await openInShopify(domain, OLIVE);
+    await keyRow("Theme").waitFor();
+    expect([...failed].join()).toMatch(/people.*keys|keys.*people/);
+    expect(await page.getByRole("alert").allTextContents()).toEqual([]);
+  });
+
+  it("send a change only one time, because the server can have it already", async () => {
+    const { domain, find } = await newShop();
+    await openInShopify(domain, OLIVE);
+    let sent = 0;
+    await page.route("**/v1/people/*", async (route) => {
+      sent++;
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("alert", "The server does not answer");
+    // The page reads again after one second.
+    await page.waitForTimeout(1500);
+    expect(sent).toBe(1);
+    expect(await find("Eda")).toMatchObject({ role: "viewer" });
+  });
+
   it("do not hide the API keys when their list does not come", async () => {
     const { domain, ask } = await newShop();
     expect((await ask("POST", "/v1/keys", { type: "public", name: "Theme" })).status).toBe(201);

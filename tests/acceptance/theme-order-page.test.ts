@@ -583,10 +583,11 @@ it("continues to read the state after an answer that failed", async () => {
   await page.clock.install();
   await shop.open();
   await show("off");
-  const failures = [
-    (route: Route) => route.abort(),
-    (route: Route) => route.fulfill({ status: 503, json: { error: "Not available now." } }),
-  ];
+  const abort = (route: Route) => route.abort();
+  const refuse = (route: Route) =>
+    route.fulfill({ status: 503, json: { error: "Not available now." } });
+  // The page asks two times before it tells a failure.
+  const failures = [abort, abort, refuse, refuse];
   await page.route("**/v1/collection-orders", (route) => {
     const fail = failures.shift();
     return fail ? fail(route) : route.continue();
