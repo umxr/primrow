@@ -119,7 +119,8 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
       ),
     ]);
     setVersions(history.versions);
-    if (named) setKeys(named.keys);
+    // The keys of an older read can miss a new one, and its name is then wrong.
+    setKeys(named?.keys);
     return history.versions;
   }, [callServer]);
   useEffect(() => {
