@@ -91,7 +91,10 @@ describe("the server", () => {
   const release = (env: Record<string, string> = {}) =>
     run(
       "sh",
-      ["-c", 'if [ -n "$LIMIT" ]; then trap "" XFSZ; ulimit -f "$LIMIT"; fi; if [ -n "$LOG" ]; then exec >>"$LOG" 2>&1; fi; exec scripts/server.sh release'],
+      [
+        "-c",
+        'if [ -n "$LIMIT" ]; then trap "" XFSZ; ulimit -f "$LIMIT"; fi; if [ -n "$LOG" ]; then exec >>"$LOG" 2>&1; fi; exec scripts/server.sh release',
+      ],
       clone,
       {
         PATH: `${bin}:${process.env.PATH}`,
