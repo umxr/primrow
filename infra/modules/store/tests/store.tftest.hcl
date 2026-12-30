@@ -4,7 +4,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:s3:::copies" }
   }
   mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:us-east-1:123456789012:primrow-store" }
+    defaults = { arn = "arn:aws:sns:eu-west-2:123456789012:primrow-store" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-2" }
   }
 }
 
@@ -58,10 +61,15 @@ run "first_start" {
   }
 
   assert {
+    condition     = can(regex("(?s)\n?echo '[*] \\* \\* \\* \\* root /opt/primrow/scripts/server.sh answers .*>>/etc/cron.d/primrow.*infra/store/start.sh", aws_lightsail_instance.server.user_data))
+    error_message = "The server must ask its own address each minute, also when its first start stops."
+  }
+
+  assert {
     condition = (
       strcontains(aws_lightsail_instance.server.user_data, "COPIES_URL=https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/\n") &&
-      strcontains(aws_lightsail_instance.server.user_data, "METRICS_URL=https://monitoring.us-east-1.amazonaws.com/\n") &&
-      strcontains(aws_lightsail_instance.server.user_data, "ALERTS_URL=https://sns.us-east-1.amazonaws.com/\n") &&
+      strcontains(aws_lightsail_instance.server.user_data, "METRICS_URL=https://monitoring.eu-west-2.amazonaws.com/\n") &&
+      strcontains(aws_lightsail_instance.server.user_data, "ALERTS_URL=https://sns.eu-west-2.amazonaws.com/\n") &&
       strcontains(aws_lightsail_instance.server.user_data, "ALERTS_TOPIC=${aws_sns_topic.alerts.arn}\n")
     )
     error_message = "Each region of AWS has its own addresses."
@@ -83,7 +91,7 @@ run "copies" {
     condition = jsondecode(aws_iam_user_policy.server.policy).Statement == [
       { Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::copies/*" },
       { Effect = "Allow", Action = "cloudwatch:PutMetricData", Resource = "*", Condition = { StringEquals = { "cloudwatch:namespace" = "Primrow" } } },
-      { Effect = "Allow", Action = "sns:Publish", Resource = "arn:aws:sns:us-east-1:123456789012:primrow-store" },
+      { Effect = "Allow", Action = "sns:Publish", Resource = "arn:aws:sns:eu-west-2:123456789012:primrow-store" },
     ]
     error_message = "A person who takes the server can add copies and send you emails, but cannot read or delete a copy."
   }
@@ -115,20 +123,21 @@ run "copies" {
 
 run "alerts" {
   assert {
-    condition = (
-      aws_route53_health_check.server.fqdn == "search.example.com" &&
-      aws_route53_health_check.server.resource_path == "/readyz" &&
-      aws_route53_health_check.server.type == "HTTPS"
-    )
-    error_message = "The check must use the same address as the shoppers."
+    condition = alltrue([
+      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores] :
+      alarm.treat_missing_data == "breaching" && alarm.alarm_actions == toset([aws_sns_topic.alerts.arn])
+    ])
+    error_message = "A server that is silent is a problem."
   }
 
   assert {
     condition = alltrue([
-      for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores] :
-      alarm.treat_missing_data == "breaching" && alarm.alarm_actions == toset([aws_sns_topic.alerts.arn]) && alarm.region == "us-east-1"
+      for part in [
+        aws_sns_topic.alerts, aws_sns_topic_subscription.alerts,
+        aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores,
+      ] : part.region == "eu-west-2"
     ])
-    error_message = "A server that is silent is a problem, and the numbers of Route 53 are only in us-east-1."
+    error_message = "An AWS organization can forbid all other regions. Each part must give the region itself, because the provider keeps an old one."
   }
 
   assert {
@@ -138,11 +147,17 @@ run "alerts" {
 
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.ready.namespace == "AWS/Route53" &&
-      aws_cloudwatch_metric_alarm.ready.metric_name == "HealthCheckStatus" &&
       aws_cloudwatch_metric_alarm.ready.comparison_operator == "LessThanThreshold" &&
       aws_cloudwatch_metric_alarm.ready.threshold == 1 &&
-      aws_cloudwatch_metric_alarm.ready.period * aws_cloudwatch_metric_alarm.ready.evaluation_periods == 300
+      aws_cloudwatch_metric_alarm.ready.datapoints_to_alarm == null &&
+      { for query in aws_cloudwatch_metric_alarm.ready.metric_query : query.id => query.expression if query.return_data == true } == { answers = "FILL(sent, 0)" } &&
+      # The same names as in scripts/server.sh.
+      [
+        for query in aws_cloudwatch_metric_alarm.ready.metric_query : join(" ", [
+          one(query.metric).namespace, one(query.metric).metric_name, one(query.metric).dimensions["Server"],
+          one(query.metric).stat, one(query.metric).period * aws_cloudwatch_metric_alarm.ready.evaluation_periods,
+        ]) if query.id == "sent"
+      ] == ["Primrow Answers search.example.com Maximum 300"]
     )
     error_message = "The owner gets an email when Primrow does not answer for 5 minutes."
   }

@@ -1,6 +1,7 @@
 # This comes first, because a person can start Primrow by hand after an error, and does not know these lines.
 echo '0 3 * * * root /opt/primrow/scripts/server.sh copy >>/var/log/primrow.log 2>&1' >/etc/cron.d/primrow
 echo '*/5 * * * * root /opt/primrow/scripts/server.sh watch >>/var/log/primrow.log 2>&1' >>/etc/cron.d/primrow
+echo '* * * * * root /opt/primrow/scripts/server.sh answers >>/var/log/primrow.log 2>&1' >>/etc/cron.d/primrow
 
 # Most images of Ubuntu have this program, but not all.
 retry add_packages unattended-upgrades logrotate

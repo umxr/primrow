@@ -79,7 +79,7 @@ expect "a start without a domain stops" yes "$refused"
 expect "a start that stops leaves no settings" no "$(yes_if [ -e .env ])"
 
 export PRIMROW_DOMAIN=search.primrow.internal COPIES_URL="$aws/bucket/" COPIES_KEY=AKIATEST:secret-of-copies METRICS_URL="$aws/" \
-  ALERTS_URL="$aws/" ALERTS_TOPIC=arn:aws:sns:us-east-1:123456789012:primrow-store
+  ALERTS_URL="$aws/" ALERTS_TOPIC=arn:aws:sns:eu-west-2:123456789012:primrow-store
 # Docker Hub does not answer for a moment, or for a long time. This `sleep` needs no time.
 mkdir "$place/away"
 printf '#!/bin/sh\ncase "$*" in "compose up"*) echo try >>"%s"; [ ! -e "%s" ] && grep -qx tried "%s" || { echo tried >>"%s"; exit 1; } ;; esac\nexec %s "$@"\n' \
@@ -273,13 +273,27 @@ expect "AWS learns that the server examined the stores" "StoresChecked 1 search.
   "$(received signal MetricData.member.1.MetricName) $(received signal MetricData.member.1.Value) $(received signal MetricData.member.1.Dimensions.member.1.Value)"
 expect "it sends no email" no "$(yes_if [ -e "$place/received/alert.body" ])"
 
+# The address of the test has a different port, and a certificate that only Caddy knows.
+mkdir "$place/curl"
+printf 'insecure\nconnect-to = "search.primrow.internal:443:127.0.0.1:%s"\n' "$(docker compose port caddy 443 | sed 's/.*://')" >"$place/curl/.curlrc"
+answers() { rm -f "$place/received/signal.body"; CURL_HOME="$place/curl" scripts/server.sh answers 2>&1; }
+expect "the server asks its own address, and is silent" "" "$(answers)"
+expect "AWS learns that it answers" "Answers 1 search.primrow.internal" \
+  "$(received signal MetricData.member.1.MetricName) $(received signal MetricData.member.1.Value) $(received signal MetricData.member.1.Dimensions.member.1.Value)"
+docker compose stop --timeout 5 opensearch 2>/dev/null
+expect "without the search engine, the check is an error" no "$(yes_if answers)"
+expect "it then sends no signal, so the owner gets an alert" no "$(yes_if [ -e "$place/received/signal.body" ])"
+docker compose stop --timeout 5 caddy 2>/dev/null
+expect "without Caddy, the check is an error too" no "$(yes_if answers)"
+docker compose up --detach --wait 2>/dev/null
+
 pass_time 5
 touch "$place/received/broken"
 expect "an email that AWS refuses is an error" no "$(yes_if check)"
 expect "the owner then gets an alert, because no signal comes" no "$(yes_if [ -e "$place/received/signal.body" ])"
 rm "$place/received/broken"
 shown="$(check)"
-expect "the next check sends the email again" "arn:aws:sns:us-east-1:123456789012:primrow-store" "$(received alert TopicArn)"
+expect "the next check sends the email again" "arn:aws:sns:eu-west-2:123456789012:primrow-store" "$(received alert TopicArn)"
 expect "the email tells which store has which problem" yes \
   "$(yes_if grep -E "^Store $store has a problem. The import failed \(bulk_access_denied\)" <<<"$(received alert Message)")"
 expect "the request has a signature" yes "$(yes_if grep -q '^AWS4-HMAC-SHA256 Credential=AKIATEST/' "$place/received/alert.head")"

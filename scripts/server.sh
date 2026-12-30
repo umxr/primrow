@@ -9,6 +9,7 @@
 #   scripts/server.sh set-plan <ID> <name> <products> <searches>   Tell a store its maximums. They stop nothing
 #   scripts/server.sh remove-plan <ID>   The store has no maximum again
 #   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
+#   scripts/server.sh answers            Tell AWS that Primrow answers at its address. For cron, each minute
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
 #   scripts/server.sh keep               Keep the present version and the present data
@@ -204,6 +205,13 @@ send_news() {
       stop "The alert is not sent. The next check sends it again."
     mv "$1.rest" "$1"
   done
+}
+
+# This uses the name, the certificate and Caddy, as a shopper does.
+answers() {
+  curl --fail --silent --show-error --output /dev/null --max-time 20 "https://$(setting PRIMROW_DOMAIN)/readyz" ||
+    stop "Primrow does not answer at its address"
+  signal Answers Count 1
 }
 
 # The file $memory has what the checks found, so that the same problem gives one message. It goes forward
@@ -454,13 +462,13 @@ need_program() { # file, result
 main() {
   file=""
   case "${1:-} $#" in
-    "copy 1" | "stores 1" | "watch 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "stop-store 2" | "start-store 2" | "set-plan 5" | "remove-plan 2") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,14p' "$0"; exit 2 ;;
+    *) sed -n '3,15p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
   # These do not wait for a copy or an update.
@@ -482,6 +490,10 @@ main() {
       ;;
     watch)
       watch
+      exit
+      ;;
+    answers)
+      answers
       exit
       ;;
   esac
