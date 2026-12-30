@@ -5,11 +5,12 @@ import { hasAction } from "./rules.ts";
 interface RuleMarketProps {
   view: View;
   markets: Market[];
+  canEdit: boolean;
   onSelect: (isForMarket: boolean) => void;
 }
 
 /** A list has one rule for all markets, and one more rule for each market. */
-export function RuleMarket({ view, markets, onSelect }: RuleMarketProps) {
+export function RuleMarket({ view, markets, canEdit, onSelect }: RuleMarketProps) {
   const { wanted, rules, selectable } = view;
   const id = useId();
   const market = markets.find(({ id }) => id === wanted.market);
@@ -39,8 +40,8 @@ export function RuleMarket({ view, markets, onSelect }: RuleMarketProps) {
       )}
       {isForMarket && !wanted.plan && !hasAction(rules.own) && (
         <p className="note">
-          There is no rule for only this market yet. Pin, boost, bury or hide products below. Then
-          click “Publish”.
+          There is no rule for only this market yet.
+          {canEdit && " Pin, boost, bury or hide products below. Then click “Publish”."}
         </p>
       )}
       {isForMarket && operatesToo(false) && (

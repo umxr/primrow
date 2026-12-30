@@ -188,15 +188,17 @@ export function Plans({ view: { wanted, plans, rules }, canEdit, change, onSelec
       )}
       {plan && !hasAction(rules.own) && (
         <p className="note">
-          This plan has no rule yet, and Primrow saves it only with a rule. Pin, boost, bury or hide
-          products below. Then click “Publish”.
+          This plan has no rule yet
+          {canEdit
+            ? ", and Primrow saves it only with a rule. Pin, boost, bury or hide products below. Then click “Publish”."
+            : "."}
         </p>
       )}
       {canEdit && !plan && <TimesForm title="Plan a sale" action="Add the plan" onSave={select} />}
       {canEdit && plan && (
         <EditPlan
-          // The fields have the times of this plan.
-          key={keyOf(plan)}
+          // The fields and the question belong to this plan. A rule for a market can have the same times.
+          key={JSON.stringify([wanted.isForMarket && wanted.market, keyOf(plan)])}
           plan={plan}
           others={plans.filter((one) => !isSameTime(one, plan))}
           own={rules.own}

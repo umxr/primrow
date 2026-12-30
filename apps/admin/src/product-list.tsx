@@ -173,7 +173,7 @@ export function ProductList(props: ProductListProps) {
       </h2>
       {children}
       <RuleMarket
-        {...{ view, markets: props.markets }}
+        {...{ view, canEdit, markets: props.markets }}
         onSelect={(isForMarket) => onRule({ isForMarket })}
       />
       <Plans {...{ view, canEdit, change }} onSelect={(plan) => onRule({ plan })} />
