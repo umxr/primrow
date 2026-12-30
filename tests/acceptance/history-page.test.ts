@@ -157,11 +157,32 @@ it("tells who changed and published each version, and which one shoppers have", 
 it("shows the versions also when the list of the API keys does not come", async () => {
   const shop = await newShop();
   await shop.publish([{ queries: ["shirt"], pin: products(1) }]);
+  await shop.publish([{ queries: ["shirt"], pin: products(2) }]);
   await page.route("**/v1/keys", (route) => route.abort());
   await open(shop);
-  await waitForVersions(1);
+  await waitForVersions(2, 1);
   // The page does not know if somebody deleted the key.
-  await entry(1).getByText("Published by a key").waitFor();
+  await entry(2).getByText("Published by a key").waitFor();
+
+  // The same for a key that is newer than the last list of the page.
+  await page.unroute("**/v1/keys");
+  await page.reload();
+  await entry(2).getByText("Published by the key “Test”").waitFor();
+  const version = await shop.save([]);
+  const made = await server.asMerchant(shop.domain, "/v1/keys", {
+    method: "POST",
+    body: JSON.stringify({ type: "secret", name: "New" }),
+  });
+  const { key } = (await made.json()) as { key: string };
+  const published = await fetch(`${server.url}/v1/rules/publish`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ version }),
+  });
+  expect(published.status).toBe(200);
+  await page.route("**/v1/keys", (route) => route.abort());
+  await button("Bring version 1 back").click();
+  await entry(3).getByText("Published by a key").waitFor();
 });
 
 it("tells what each version changed", async () => {

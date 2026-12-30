@@ -1741,6 +1741,31 @@ describe("the people", () => {
     expect(await role.inputValue()).toBe("viewer");
   });
 
+  it("show an older list when the newest one does not come", async () => {
+    const { domain } = await newShop();
+    await openInShopify(domain, OLIVE);
+    const isOver = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route("**/v1/people", async (route) => {
+      if (++reads > 1) return route.abort();
+      const response = await route.fetch();
+      await isOver.promise;
+      await route.fulfill({ response });
+    });
+    const role = page.getByLabel("Role of Vic Example");
+    await role.selectOption("editor");
+    await button("Save Vic Example").click();
+    await told("status", "Saved: Vic Example");
+    await button("Filters").click();
+    await button("People and keys").click();
+    expect(await role.inputValue()).toBe("viewer");
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("alert", "The list below is old");
+    isOver.resolve();
+    await vi.waitFor(async () => expect(await role.inputValue()).toBe("editor"), WAIT);
+  });
+
   it("send a change only one time, because the server can have it already", async () => {
     const { domain, find } = await newShop();
     await openInShopify(domain, OLIVE);
