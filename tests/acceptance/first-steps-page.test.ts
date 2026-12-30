@@ -337,6 +337,77 @@ it("keeps the work also when the server does not answer after the import", {
   expect(await text.inputValue()).toBe("linen");
 });
 
+it("keeps the work when the first answer is later than the end of the import", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  let release = () => {};
+  const isReleased = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = 0;
+  let late = 0;
+  await page.route("**/v1/store", async (route) => {
+    if (!source.isHeld) return route.continue();
+    const answer = await route.fetch();
+    held++;
+    await isReleased;
+    await route.fulfill({ json: { ...(await answer.json()), markets: [] } });
+    late++;
+  });
+  await openInShopify(page, server, domain);
+  // The page reads the store one time, and the view reads it again.
+  await vi.waitFor(() => expect(held).toBe(2), WAIT);
+  source.isHeld = false;
+  await button("Summer").waitFor(WAIT);
+  const text = page.getByRole("searchbox", { name: "Search text" });
+  await text.fill("linen");
+  release();
+  await vi.waitFor(() => expect(late).toBe(2), WAIT);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(await text.inputValue()).toBe("linen");
+  expect(await button("Summer").count()).toBe(1);
+});
+
+/** The server gives an old answer before the end of the import, and then an error. */
+const failAfterImport = (source: { isHeld: boolean }, path: string, old: object) =>
+  page.route(path, (route) =>
+    source.isHeld
+      ? route.fulfill({ json: old })
+      : route.fulfill({ status: 503, json: { error: "The database does not answer" } }),
+  );
+const noAnswer = () => page.getByRole("alert").getByText("The database does not answer");
+
+it("keeps the collections when the server does not answer after the import", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  await failAfterImport(source, "**/v1/collections?*", {
+    collections: [{ id: "gid://shopify/Collection/1", title: "Summer", products: 1 }],
+    total: 1,
+    page: 1,
+  });
+  await openInShopify(page, server, domain);
+  await button("Summer").waitFor(WAIT);
+  source.isHeld = false;
+  await noAnswer().waitFor(WAIT);
+  expect(await button("Summer").count()).toBe(1);
+});
+
+it("keeps the selected filter when the server does not answer after the import", {
+  timeout: 60_000,
+}, async () => {
+  const { domain, source } = await openDuringImport();
+  await failAfterImport(source, "**/v1/filters/available", { filters: [{ name: "Size" }] });
+  await openInShopify(page, server, domain);
+  await button("Filters").click();
+  const name = page.getByRole("combobox", { name: "Add a filter" });
+  await name.selectOption("Size", WAIT);
+  source.isHeld = false;
+  await noAnswer().waitFor(WAIT);
+  expect(await name.inputValue({ timeout: 1000 })).toBe("Size");
+});
+
 it("tells that the import is complete only when shoppers can search", {
   timeout: 60_000,
 }, async () => {
