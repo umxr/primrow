@@ -4,17 +4,57 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { type Browser, chromium, type Page, webkit } from "playwright-core";
+import { type Browser, type BrowserContext, chromium, type Page, webkit } from "playwright-core";
+import { onTestFailed } from "vitest";
 import type { PrimrowServer } from "./primrow-server.ts";
 
 /** Safari has the engine WebKit, as each browser on an iPhone. See CONTRIBUTING.md. */
 export const isSafari = process.env.TEST_BROWSER === "webkit";
 
 /** Uses the Chrome of this computer, so that the tests download no browser. */
-export function startBrowser(): Promise<Browser> {
-  if (isSafari) return webkit.launch();
+export async function startBrowser(): Promise<Browser> {
   const path = process.env.CHROME_PATH;
-  return chromium.launch(path ? { executablePath: path } : { channel: "chrome" });
+  const browser = isSafari
+    ? await webkit.launch()
+    : await chromium.launch(path ? { executablePath: path } : { channel: "chrome" });
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const context = await newContext(options);
+    explainFailure(context);
+    return context;
+  };
+  return browser;
+}
+
+/**
+ * Writes the requests and the text of the pages after a test that failed. A wait that ends tells only
+ * what did not come, and not if a request got no answer or an error.
+ */
+function explainFailure(context: BrowserContext) {
+  const start = performance.now();
+  const lines: string[] = [];
+  const note = (text: string) => lines.push(`${Math.round(performance.now() - start)} ms ${text}`);
+  // A query can have a token, and the log of CI is public.
+  const withoutQuery = (url: string) => url.replace(/[?#].*/s, "");
+  const nameOf = (request: { method(): string; url(): string }) =>
+    `${request.method()} ${withoutQuery(request.url())}`;
+  context.on("request", (request) => note(`asks ${nameOf(request)}`));
+  context.on("response", (response) =>
+    note(`gets ${response.status()} ${nameOf(response.request())}`),
+  );
+  context.on("requestfailed", (request) =>
+    note(`fails ${nameOf(request)} ${request.failure()?.errorText}`),
+  );
+  const close = context.close.bind(context);
+  context.close = async (options) => {
+    // The report of the failure comes after this, and the page is gone then.
+    for (const page of context.pages()) {
+      const text = await page.locator("body").innerText({ timeout: 1000 }).catch(String);
+      note(`shows ${withoutQuery(page.url())}\n${text.slice(0, 2000)}`);
+    }
+    await close(options);
+  };
+  onTestFailed(() => console.error(`The last requests and pages:\n${lines.slice(-60).join("\n")}`));
 }
 
 /** Builds the pages in a new folder. */
