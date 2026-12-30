@@ -86,6 +86,9 @@ const HEADS_AFTER = Object.entries({
     "arbeits beistell bistro buchen camping couch eck eichen ess garten glas holz kiefern klapp " +
     "konsolen küchen marmor metall nacht nussbaum schmink schreib steh teak wickel wohnzimmer",
   top: "bikini crop lauf sport tank yoga",
+  tüte:
+    "abfall back bonbon brot brötchen bäcker eis einkaufs frühstücks gebäck gefrier geschenk kraftpapier " +
+    "müll obst papier party plastik popcorn schul spitz stoff süssigkeiten trage überraschungs wunder",
   zelt:
     "camping dach falt familien festival garten iglu kinder kuppel party pavillon spiel strand tipi " +
     "trekking tunnel vor wurf",
@@ -152,7 +155,7 @@ const [PLURAL_S_WORD, LONG_ENDING_WORD] = [new RegExp(PLURAL_S, "u"), new RegExp
  */
 const NOUNS_WITH_ER = normalWords(`
   anhänger banner barbier behälter biber binder blender bohrer bomber bowler boxer brenner bronzer
-  burger camper charger choker collier cooler dämpfer diffuser drucker dünger entsafter fischer
+  burger camper charger choker collier cooler dämpfer diffuser drucker dünger entsafter falter fischer
   fleischer füller garer geländer ginger hafer halfter halter hänger heber heizer highlighter hocker
   holster jogger kammer keller kicker kleber kocher kopierer kühler lader lager laser läufer leber
   leiter lenker leuchter löscher lüfter lüster maler marker meister messer meter mischer mixer
@@ -233,6 +236,10 @@ const IRREGULAR = [
   // "Lose" is also the form of "los", as in "los geht's". "Mittels" is not a "Mittel".
   "lose, loser, losen, loses, losem => lose",
   "mittels => mittels",
+  // Both spellings are correct.
+  ...["lang", "kurz", "halb"].map(
+    (length) => `${length}armelig, ${withEndings(`${length}armelig`)} => ${length}armlig`,
+  ),
   // "Reis", "Eis", "Tablett", "Watt", "seid", "Fall", "Kohl" and "spät" are different words too.
   "reise, reisen => reise",
   // "Küchen" stays equal to "Kuchen", because shoppers also write "ü" as "u".
