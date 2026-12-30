@@ -300,8 +300,9 @@ Do this after you turned Primrow off. Do it also when you uninstalled the app an
 6. Do steps 3 to 5 for each template for collections that had Primrow. The editor must show one list of products.
 7. Open **App embeds** on the left side, turn on the search suggestions of Primrow, and click **Save**. Do you see two lists below the search field of your shop? Then turn off the suggestions of the theme.
 8. Search for a product in your shop. You must see one list of products.
+9. Did you give the old order of a collection back? Then select the collection in **Merchandising**, open [**Order in your Shopify theme**](#the-usual-collection-pages-of-your-theme), and click **Show this order in your theme**. Do this for each of these collections.
 
 After a new installation, Shopify also asks for these permissions again, if you used them before:
 
 - **The count of the orders:** open **Reports**, and click **Count the cart and the orders**. Until then, the reports get no new orders.
-- **The order of a collection in your theme:** select the collection, and open [**Order in your Shopify theme**](#the-usual-collection-pages-of-your-theme). Click **Show this order in your theme**. If you did not give the old order back before the uninstall, click **Give the permission** there.
+- **The order of a collection in your theme:** Shopify asks when you do step 9. If you did not give the old order back before the uninstall, open **Order in your Shopify theme** for this collection, and click **Give the permission**.
