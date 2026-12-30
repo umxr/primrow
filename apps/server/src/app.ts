@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { type ApiDependencies, addApi } from "./api.ts";
 import { refuseInput } from "./http.ts";
 import { createSessionLimit } from "./session-limit.ts";
-import { addEmbeddedPage, addShopifyRoutes, shopifyLogin } from "./shopify.ts";
+import { addEmbeddedPage, addShopifyRoutes, type HasIndex, shopifyLogin } from "./shopify.ts";
 import { addSignInRoutes, type SignInDependencies, sessionLogin } from "./sign-in.ts";
 
 /** Resolves when the dependency is available. Rejects when it is not. */
@@ -18,6 +18,7 @@ export interface AppDependencies {
   /** Folder with the built admin application. */
   adminDir?: string | undefined;
   shopify?: Shopify | undefined;
+  hasIndex?: HasIndex | undefined;
   api?: Pick<
     ApiDependencies,
     | "keys"
@@ -69,7 +70,7 @@ const readyRoute = createRoute({
   },
 });
 
-function withTimeout(check: DependencyCheck, ms: number): Promise<void> {
+function withTimeout<T>(check: () => Promise<T>, ms: number): Promise<T> {
   const { promise, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(() => reject(new Error(`No answer after ${ms} ms`)), ms);
   return Promise.race([check(), promise]).finally(() => clearTimeout(timer));
@@ -95,6 +96,7 @@ export function createApp({
   checkTimeoutMs = 2000,
   adminDir,
   shopify,
+  hasIndex,
   api,
   signIn,
   log,
@@ -144,7 +146,13 @@ export function createApp({
   });
 
   const sessionLimit = createSessionLimit(trustedProxies);
-  if (shopify) addShopifyRoutes(app, shopify, { trustedProxies, log });
+  if (shopify) {
+    addShopifyRoutes(app, shopify, {
+      ...{ trustedProxies, log },
+      // The page of the merchant waits for this answer.
+      hasIndex: hasIndex && ((storeId) => withTimeout(() => hasIndex(storeId), checkTimeoutMs)),
+    });
+  }
   if (signIn) {
     const nameStores: SignInDependencies["nameStores"] = async (ids) =>
       shopify?.nameStores(ids) ?? new Map();

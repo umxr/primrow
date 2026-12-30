@@ -39,15 +39,20 @@ function describeCount({ imported, skipped }: ImportCount) {
   return skipped === 0 ? count : `${count} (${skipped.toLocaleString("en")} skipped)`;
 }
 
-type CatalogStatus = ImportStatus | "loading" | "unreachable";
+export type CatalogStatus = ImportStatus | "loading" | "unreachable";
 
-/** Asks again until the import ends. */
+/**
+ * Asks again until the import ends. `imports` changes when it ends while the page is open, because
+ * all that the page read before is then old.
+ */
 export function useCatalog(callServer: CallServer) {
   const [status, setStatus] = useState<CatalogStatus>("loading");
+  const [imports, setImports] = useState(0);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let isActive = true;
+    let isFirst = true;
     const update = async () => {
       const next = await callServer<ImportStatus>("GET", "/shopify/import").catch(
         () => "unreachable" as const,
@@ -56,6 +61,8 @@ export function useCatalog(callServer: CallServer) {
       setStatus(next);
       const isEnd = next !== "unreachable" && next.state !== "running";
       if (!isEnd) timer = setTimeout(update, IMPORT_POLL_MS);
+      else if (!isFirst) setImports((count) => count + 1);
+      isFirst = false;
     };
     update();
     return () => {
@@ -64,7 +71,7 @@ export function useCatalog(callServer: CallServer) {
     };
   }, [callServer]);
 
-  return status;
+  return { status, imports };
 }
 
 export function CatalogImport({ status }: { status: CatalogStatus }) {

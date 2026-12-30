@@ -41,16 +41,18 @@ interface FindCollectionProps {
    */
   selected?: string | undefined;
   onSelect: (collection: NamedCollection) => void;
+  /** After a change of this number, the list reads the collections again. */
+  version?: number | undefined;
 }
 
 /** A person finds a collection by its title, and never sees its ID. */
 export function FindCollection(props: FindCollectionProps) {
-  const { callServer, label, listLabel, selected, onSelect } = props;
+  const { callServer, label, listLabel, selected, onSelect, version } = props;
   const [text, setText] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const isChoice = "selected" in props;
   const query = new URLSearchParams({ q: text.trim(), limit: "10" });
-  const { data, error } = useAnswer<Found>(callServer, `/v1/collections?${query}`);
+  const { data, error } = useAnswer<Found>(callServer, `/v1/collections?${query}`, version);
   function select(event: MouseEvent, collection: NamedCollection) {
     // The next list can be below the mouse at the second click of a double click.
     if (!isDecision(event)) return;

@@ -35,6 +35,8 @@ interface MerchandisingProps {
   /** Tells about work that failed after the person opened a different view. */
   onLost: (message: string) => void;
   askPermission: AskPermission | undefined;
+  /** Changes when an import ends. It is absent when the page cannot know this. */
+  imports: number | undefined;
 }
 
 /** Here a person gives the products of a collection or of a search their place. */
@@ -43,6 +45,7 @@ function Lists({
   canEdit,
   onLost,
   askPermission,
+  imports,
   store: { locale, markets },
 }: MerchandisingProps & { store: StoreFacts }) {
   const [wanted, setWanted] = useState<Wanted>();
@@ -85,6 +88,7 @@ function Lists({
             callServer={callServer}
             label="Find a collection"
             listLabel="Collections"
+            version={imports}
             selected={list && "collection" in list ? list.collection : undefined}
             onSelect={({ id, title }) => select({ collection: id, title })}
           />
@@ -137,18 +141,24 @@ function Lists({
 }
 
 export function Merchandising({ callServer, ...others }: MerchandisingProps) {
+  const { imports } = others;
   const [store, setStore] = useState<StoreFacts>();
   const [error, setError] = useState<string>();
   useEffect(() => {
     callServer<StoreFacts>("GET", "/v1/store").then(setStore, (error: Error) =>
       setError(error.message),
     );
-  }, [callServer]);
+  }, [callServer, imports]);
 
-  if (error) return <p role="alert">{error}</p>;
-  if (!store) return <p>Reading your store…</p>;
+  // The first answer stays after an error of the second one, because a person can work here already.
+  if (!store) return error ? <p role="alert">{error}</p> : <p>Reading your store…</p>;
   if (store.markets.length === 0) {
-    return <p role="alert">Your store has no market yet. Load this page again after the import.</p>;
+    return (
+      <p>
+        Your collections come here after the import of your catalog.
+        {imports === undefined && " Then load this page again."}
+      </p>
+    );
   }
   return <Lists {...{ callServer, store, ...others }} />;
 }

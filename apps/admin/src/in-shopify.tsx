@@ -1,12 +1,37 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCatalog } from "./catalog.tsx";
 import { FirstSteps } from "./first-steps.tsx";
 import { HelpLink } from "./help.tsx";
 import { type AppBridge, type CallServer, callFromShopify, readSession } from "./server.ts";
 import { Store } from "./store.tsx";
+import type { AskPermission } from "./theme-order.tsx";
 
 interface Connected {
   shop: string;
   needsSteps: boolean;
+}
+
+interface ConnectedStoreProps extends Connected {
+  callServer: CallServer;
+  hasSignIn: boolean;
+  askPermission: AskPermission;
+  changes: Record<string, number>;
+}
+
+function ConnectedStore({ shop, needsSteps, changes, ...others }: ConnectedStoreProps) {
+  const { callServer } = others;
+  const { status, imports } = useCatalog(callServer);
+  return (
+    <>
+      <p>Connected store: {shop}</p>
+      <Store
+        {...{ ...others, imports }}
+        top={({ role, open }) => (
+          <FirstSteps {...{ callServer, shop, role, open, status, changes, needsSteps }} />
+        )}
+      />
+    </>
+  );
 }
 
 /** The page in a frame of the Shopify admin. */
@@ -49,16 +74,5 @@ export function InShopify({ shopify }: { shopify: AppBridge }) {
         </p>
       </>
     );
-  const { shop, needsSteps } = result;
-  return (
-    <>
-      <p>Connected store: {shop}</p>
-      <Store
-        {...{ callServer, hasSignIn, askPermission }}
-        top={({ role, open }) => (
-          <FirstSteps {...{ callServer, shop, role, open, changes, needsSteps }} />
-        )}
-      />
-    </>
-  );
+  return <ConnectedStore {...{ ...result, callServer, hasSignIn, askPermission, changes }} />;
 }

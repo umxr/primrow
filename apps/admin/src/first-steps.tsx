@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { CatalogImport, useCatalog } from "./catalog.tsx";
+import { CatalogImport, type CatalogStatus } from "./catalog.tsx";
 import type { Role } from "./people.tsx";
 import { type CallServer, ServerError } from "./server.ts";
 import type { ViewName } from "./store.tsx";
@@ -73,6 +73,8 @@ interface FirstStepsProps {
   role: Role | undefined;
   /** Opens a view of the store. */
   open: (view: ViewName) => void;
+  /** The state of the import. */
+  status: CatalogStatus;
   /** The number of changes that this page made, for each address. */
   changes: Record<string, number>;
 }
@@ -82,13 +84,12 @@ interface FirstStepsProps {
  * theme stay, because no view has them.
  */
 export function FirstSteps(props: FirstStepsProps) {
-  const { callServer, shop, needsSteps, role, open, changes } = props;
+  const { callServer, shop, needsSteps, role, open, status, changes } = props;
   const [isShown, setIsShown] = useState(needsSteps);
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const place = useRef<HTMLDivElement>(null);
 
-  const status = useCatalog(callServer);
   const theme = useTheme(callServer);
   const versions = useFact<{ versions: object[] }>(
     callServer,
