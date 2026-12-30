@@ -223,8 +223,13 @@ describe("a collection", () => {
     await button(/^Summer 6$/).click();
     await page.getByText("5 products. Drag").waitFor(WAIT);
     await page
-      .getByText("These numbers also have the products that shoppers cannot see, such as drafts.")
+      .getByText(
+        "These numbers also have products that shoppers cannot see, such as drafts and hidden products.",
+      )
       .waitFor({ timeout: 1000 });
+    // The text is long, but the two fields stay in one row.
+    const rowOf = async (label: string) => (await page.getByLabel(label).boundingBox())?.y;
+    expect(await rowOf("Search text")).toBe(await rowOf("Find a collection"));
     // The text tells about the numbers, so it goes away with them.
     await page.getByLabel("Find a collection").fill("no such title");
     await page.getByText("No collection has this title.").waitFor(WAIT);
