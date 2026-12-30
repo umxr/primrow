@@ -432,6 +432,7 @@ describe("a compound word", () => {
     ["Postkarten", "post", "karten"],
     ["Papiertüte", "papier", "tute"],
     ["Geschenktüten", "geschenk", "tuten"],
+    ["Zuckertüte", "zucker", "tute"],
   ])("%s has a first part and a head", (word, first, head) => {
     expect(splitCompound(word, "de")).toEqual({ first, head });
   });

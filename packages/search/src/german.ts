@@ -87,8 +87,10 @@ const HEADS_AFTER = Object.entries({
     "konsolen küchen marmor metall nacht nussbaum schmink schreib steh teak wickel wohnzimmer",
   top: "bikini crop lauf sport tank yoga",
   tüte:
-    "abfall back bonbon brot brötchen bäcker eis einkaufs frühstücks gebäck gefrier geschenk kraftpapier " +
-    "müll obst papier party plastik popcorn schul spitz stoff süssigkeiten trage überraschungs wunder",
+    "abfall advents back blockboden bonbon brot brötchen bäcker cellophan einkaufs eis flaschen " +
+    "frühstücks gebäck geburtstags gefrier geschenk keks klarsicht kraftpapier mitgebsel müll obst " +
+    "papier party plastik pommes popcorn samen schul snack spitz stoff süssigkeiten trage " +
+    "überraschungs weihnachts wunder zellophan zucker",
   zelt:
     "camping dach falt familien festival garten iglu kinder kuppel party pavillon spiel strand tipi " +
     "trekking tunnel vor wurf",
