@@ -121,6 +121,7 @@ it("makes a rule for one market, and shoppers of a different market do not get i
   await who().selectOption("Only GBP: GB");
   await page.getByText("There is no rule for only this market yet").waitFor();
   await page.getByText("also get the rule for all markets").waitFor();
+  await page.getByText("Then it does not get this rule").waitFor();
   // The card shows the rule for this market, and not the one for all markets.
   expect(await ruleOf(BELT).inputValue()).toBe("");
   expect((await shop.draft()).rules).toEqual([usual]);
@@ -200,6 +201,35 @@ it("plans a sale for one market", async () => {
   expect(await who().locator("option:checked").textContent()).toBe("Only GBP: GB");
 });
 
+it("asks again before it removes the plan of a different rule with the same times", async () => {
+  const shop = await newShop();
+  const sales = [
+    { ...forUk, ...SALE },
+    { ...forUk, ...SALE, markets: [US] },
+    { ...usual, ...SALE },
+  ];
+  await shop.save(...sales, usual);
+  await open(shop);
+  await who().selectOption("Only GBP: GB");
+  await when().selectOption(SALE_NAME);
+  await waitForOrder(HAT, BELT, LINEN);
+  await page.getByText("Change the times").click();
+  await field("End").fill("2030-06-01T18:00");
+  await button("Remove the plan").click();
+  await button("Confirm: remove the plan").waitFor();
+
+  // The person did not confirm it for these two.
+  await market().selectOption("USD: US");
+  await button("Remove the plan").waitFor();
+  await button("Remove the plan").click();
+  await button("Confirm: remove the plan").waitFor();
+  await who().selectOption("All markets");
+  await button("Remove the plan").waitFor();
+  await page.getByText("Change the times").click();
+  expect(await field("End").inputValue()).toBe("2030-05-03T18:00");
+  expect((await shop.draft()).rules).toEqual([...sales, usual]);
+});
+
 it("shows a rule for two markets, but does not change it", async () => {
   const shop = await newShop();
   await shop.save({ ...forUk, name: "Two markets", markets: [UK, US] }, usual);
@@ -246,7 +276,7 @@ it("keeps the choice of the market when the person also selects a plan before th
 
 it("shows the rule of a market to a person who only reads", async () => {
   const shop = await newShop();
-  await shop.save(forUk, usual);
+  await shop.save({ ...usual, ...SALE }, forUk, usual);
   expect((await server.openApp(shop.domain, VIEWER)).status).toBe(200);
   const answer = await server.asMerchant(shop.domain, "/v1/people");
   const { people } = (await answer.json()) as { people: { id: string; isYou: boolean }[] };
@@ -261,6 +291,14 @@ it("shows the rule of a market to a person who only reads", async () => {
   await waitForOrder(HAT, BELT, LINEN);
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(320);
+  // This person has no button to publish, and no field to pin a product.
+  await market().selectOption("USD: US");
+  await page.getByText("There is no rule for only this market yet").waitFor();
+  await who().selectOption("All markets");
+  await when().selectOption(SALE_NAME);
+  await who().selectOption("Only USD: US");
+  await page.getByText("This plan has no rule yet").waitFor();
+  expect(await page.getByText("Publish").count()).toBe(0);
 });
 
 it("names the market in the history", async () => {
