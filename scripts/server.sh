@@ -599,6 +599,12 @@ main() {
       release
       exit
       ;;
+    update)
+      # Only infra/demo/start.sh writes this. An update would lose the settings of infra/demo/compose.yaml.
+      if grep -qs '^DEMO_STORE_ID=' .env; then
+        stop "This is a server of the public demo. infra/README.md tells how to release the demo. Nothing changed."
+      fi
+      ;;
   esac
   one_at_a_time
   old="$(head -n 1 "$state" 2>/dev/null || true)"
