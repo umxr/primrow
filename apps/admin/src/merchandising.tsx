@@ -47,7 +47,7 @@ function Lists({
 }: MerchandisingProps & { store: StoreFacts }) {
   const [wanted, setWanted] = useState<Wanted>();
   const [market, setMarket] = useState(markets[0]?.id ?? "");
-  const { view, error, isPublished, canPublish, isBusy, change, publish } = useList(
+  const { view, error, isLost, isPublished, canPublish, isBusy, change, publish } = useList(
     callServer,
     locale,
     wanted,
@@ -66,7 +66,7 @@ function Lists({
   const isOther =
     view?.wanted.market !== wanted?.market ||
     JSON.stringify([view?.wanted.list, view?.wanted.plan]) !== JSON.stringify([list, wanted?.plan]);
-  const shown = error && isOther ? undefined : view;
+  const shown = error && !isLost && isOther ? undefined : view;
   return (
     <>
       <section aria-labelledby="merchandising">

@@ -185,6 +185,8 @@ export function useList(
   /** The own rule with changes that `view` does not have yet. */
   const [changed, setChanged] = useState<Rule>();
   const [error, setError] = useState<string>();
+  /** About a change that the server did not save. It stays until the person makes a change. */
+  const [lost, setLost] = useState<string>();
   const [waiting, setWaiting] = useState(0);
 
   // The work in the queue needs the values of its own time, and not those of a render.
@@ -231,6 +233,7 @@ export function useList(
     newest.current.wanted = wanted;
     if (!wanted) return;
     setError(undefined);
+    setLost(undefined);
     enqueue(load);
   }, [wanted, enqueue, load]);
 
@@ -248,6 +251,7 @@ export function useList(
     newest.current.unsaved = true;
     setChanged(own);
     setError(undefined);
+    setLost(undefined);
     const isDone = askBeforeClose();
     enqueue(async () => {
       // This change contains the one that failed.
@@ -263,13 +267,21 @@ export function useList(
         newest.current = { ...newest.current, own: undefined, unsaved: false };
         setChanged(undefined);
         // Also when only the answer is lost, because the server can have saved the change.
-        await load().catch(() => {});
+        const isRead = await load().then(
+          () => true,
+          () => false,
+        );
         shownFailures.current++;
         const text = isStale(error)
           ? "A different person changed the rules at the same time, so your last changes are not saved. Look at the new rules, then make your changes again."
           : textOfFailedSave(error);
         tellLost(text);
-        throw new Error(text);
+        // Before the next click, because the page shows the new rules already.
+        return flushSync(() => {
+          // Without the read, the page possibly shows a list that the person left.
+          setError(isRead ? undefined : text);
+          setLost(text);
+        });
       } finally {
         isDone();
       }
@@ -314,7 +326,9 @@ export function useList(
     canPublish:
       changed !== undefined ||
       (view !== undefined && !view.draft.published && view.draft.version > 0),
-    error,
+    error: error ?? lost,
+    /** The error is only about a lost change. The page has the list that the person selected, or it comes. */
+    isLost: error === undefined && lost !== undefined,
     isBusy: waiting > 0,
     change,
     publish,

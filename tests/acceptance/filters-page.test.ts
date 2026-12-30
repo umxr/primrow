@@ -350,6 +350,32 @@ it("saves and publishes nothing over the change of a different person", async ()
   expect((await shop.draft()).published).toBe(false);
 });
 
+it("tells about a lost change until the person makes a change, also after a publication", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "tag" });
+  await open(shop);
+  await waitForNames("Tag");
+  await shop.save({ name: "vendor" });
+  await add("Price");
+  const lost = "your last changes are not saved";
+  await told("alert", lost);
+  await waitForNames("Vendor");
+  await button("Publish").click();
+  await told("status", "Published");
+  await told("alert", lost);
+  await add("Price");
+  await waitForNames("Vendor", "Price");
+  expect(await page.getByRole("alert").count()).toBe(0);
+
+  // An alert about a publication goes away with the next one.
+  await shop.save({ name: "tag" });
+  await button("Publish").click();
+  await told("alert", "nothing is published");
+  await button("Publish").click();
+  await told("status", "Published");
+  expect(await page.getByRole("alert").count()).toBe(0);
+});
+
 it("tells on a different view that a change of the filters failed", async () => {
   const shop = await newShop();
   await open(shop);

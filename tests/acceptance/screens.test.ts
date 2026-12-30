@@ -535,6 +535,56 @@ describe("the draft", () => {
     expect(await page.getByRole("alert").count()).toBe(0);
   });
 
+  it("tells about a lost change until the person makes a change, also after a publication", async () => {
+    const shop = await newShop();
+    await openSummer(shop);
+    await waitForOrder(...USUAL);
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await ruleOf(HAT).selectOption("Pin");
+    const lost = "your last changes are not saved";
+    await told("alert", lost);
+    // A click that comes before the person reads the alert.
+    await button("Publish").click();
+    await told("status", "Published");
+    await told("alert", lost);
+    // An alert about a publication goes away with the next one.
+    await shop.save([{ collections: [SUMMER], pin: [product(5)] }]);
+    await ruleOf(HAT).selectOption("Pin");
+    await waitForOrder(COAT, LINEN, COTTON, HAT, BELT);
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    await button("Publish").click();
+    await told("alert", "nothing is published");
+    await button("Publish").click();
+    await told("status", "Published");
+    await told("alert", lost);
+    await ruleOf(HAT).selectOption("Pin");
+    await waitForOrder(BELT, HAT, LINEN, COTTON, COAT);
+    expect(await page.getByRole("alert").count()).toBe(0);
+    // The alert is about this list, so it does not stay on a different one.
+    await shop.save([{ collections: [SUMMER], pin: [product(5)] }]);
+    await ruleOf(LINEN).selectOption("Pin");
+    await told("alert", lost);
+    await button(/^Winter/).click();
+    await waitForOrder(HAT, COAT);
+    expect(await page.getByRole("alert").count()).toBe(0);
+  });
+
+  it("tells about a lost change also when the publication before it failed", async () => {
+    const shop = await newShop();
+    await shop.save([{ collections: [SUMMER], pin: [product(5)] }]);
+    await openSummer(shop);
+    await waitForOrder(COAT, LINEN, COTTON, HAT, BELT);
+    const release = await hold("**/v1/rules/publish");
+    await button("Publish").click();
+    await ruleOf(HAT).selectOption("Pin");
+    await shop.save([{ collections: [SUMMER], pin: [product(4)] }]);
+    release();
+    // The server refuses the publication and then the change.
+    await waitForOrder(BELT, LINEN, COTTON, HAT, COAT);
+    await told("alert", "your last changes are not saved");
+    expect(await page.getByRole("alert").count()).toBe(1);
+  });
+
   it("shows the rules of a different person and the alert before the next click", async () => {
     const shop = await newShop();
     const makeBusy = await prepareBusy(page);
@@ -655,6 +705,7 @@ describe("the draft", () => {
     expect((await shop.draft()).published).toBe(false);
     await button("Publish").click();
     await told("status", "Published");
+    expect(await page.getByRole("alert").count()).toBe(0);
   });
 
   it("does not publish the change of a different person that came with the next list", async () => {
@@ -709,6 +760,27 @@ describe("the draft", () => {
     });
     expect(await page.getByRole("alert").count()).toBe(0);
   });
+
+  it.each([
+    ["market", () => page.getByLabel("Market").selectOption({ index: 1 })],
+    ["collection", () => button(/^Winter/).click()],
+  ])(
+    "does not keep the old list after the selection of a different %s when the save and the read fail",
+    async (_, select) => {
+      await openSummer(await newShop());
+      await waitForOrder(...USUAL);
+      const release = await hold("**/v1/preview/**");
+      await select();
+      // The old list stays until the new one comes, so the person can still change it.
+      await ruleOf(HAT).selectOption("Pin");
+      for (const address of ["**/v1/preview/**", "**/v1/rules/draft"]) {
+        await page.route(address, (route) => route.abort());
+      }
+      release();
+      await told("alert", "Your last changes can be lost");
+      expect(await cards().count()).toBe(0);
+    },
+  );
 
   it("keeps an action that the person does while the list comes again", async () => {
     const shop = await newShop();

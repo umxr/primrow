@@ -256,6 +256,34 @@ it("does not show the usual list under the name of a plan when the list of the p
   await waitForOrder(BELT, LINEN, HAT);
 });
 
+it("keeps the focus on the time when an alert about a lost change is on the page", async () => {
+  const shop = await newShop();
+  await shop.save(sale, usual);
+  await open(shop);
+  await waitForOrder(BELT, LINEN, HAT);
+  const loseChange = async () => {
+    await shop.save(sale, usual);
+    await ruleOf(HAT).selectOption("Pin");
+    await told("alert", "your last changes are not saved");
+  };
+  const selectWithKeyboard = async (name: string) => {
+    await when().focus();
+    await when().selectOption(name);
+    await page.getByRole("alert").waitFor({ state: "detached" });
+    expect(await isFocused(when())).toBe(true);
+  };
+  await loseChange();
+  await selectWithKeyboard(SALE_NAME);
+  await waitForOrder(HAT, BELT, LINEN);
+  await when().selectOption("Always");
+  await waitForOrder(BELT, LINEN, HAT);
+  await loseChange();
+  await button("Publish").click();
+  await told("status", "Published");
+  await selectWithKeyboard(SALE_NAME);
+  await waitForOrder(HAT, BELT, LINEN);
+});
+
 it("lets a viewer look at the plans on a phone, and change nothing", async () => {
   const shop = await newShop();
   await shop.save(sale, usual);

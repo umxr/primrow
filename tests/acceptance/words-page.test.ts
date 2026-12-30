@@ -374,6 +374,22 @@ it("saves and publishes nothing over the change of a different person", async ()
   expect((await shop.draft()).published).toBe(false);
 });
 
+it("tells about a lost change also when the page shows a different alert", async () => {
+  const shop = await newShop();
+  await shop.save({});
+  await open(shop);
+  const release = await hold("**/v1/rules/draft", "PUT");
+  await field("Synonyms", "Texts that mean the same").fill("sofa, couch");
+  await page.keyboard.press("Enter");
+  await field("Synonyms", "Texts that mean the same").fill("hat");
+  await page.keyboard.press("Enter");
+  await told("alert", "Write two texts or more");
+  await shop.save({ synonyms: [{ words: ["cap", "beanie"] }] });
+  release();
+  await told("alert", "your last changes are not saved");
+  expect(await page.getByRole("alert").count()).toBe(1);
+});
+
 it("shows the draft of a different person and the alert before the next click", async () => {
   const shop = await newShop();
   await shop.save({});

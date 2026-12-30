@@ -11,6 +11,8 @@ import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 export function useDraft(callServer: CallServer, onLost: (message: string) => void) {
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState<string>();
+  /** About a change that the server did not save. It stays until the person makes a change. */
+  const [lost, setLost] = useState<string>();
   // The work in the queue needs the newest draft, and not that of a render.
   const newest = useRef<Draft>(undefined);
   const queue = useRef(Promise.resolve(true));
@@ -61,7 +63,10 @@ export function useDraft(callServer: CallServer, onLost: (message: string) => vo
             ? textOfFailedSave(error)
             : withoutPlace((error as Error).message);
         // Before the next click, because the page shows the new draft already.
-        flushSync(() => setError(text));
+        flushSync(() => {
+          setError(isChange ? undefined : text);
+          if (isChange) setLost(text);
+        });
         tellLost(text);
         return false;
       } finally {
@@ -73,6 +78,7 @@ export function useDraft(callServer: CallServer, onLost: (message: string) => vo
 
   function change(edit: (draft: Draft) => Partial<Draft>) {
     setError(undefined);
+    setLost(undefined);
     return enqueue(
       async (before) => {
         const { version, published: _, ...rest } = before;
@@ -104,7 +110,7 @@ export function useDraft(callServer: CallServer, onLost: (message: string) => vo
 
   return {
     draft,
-    error,
+    error: error ?? lost,
     setError,
     change,
     publish,
