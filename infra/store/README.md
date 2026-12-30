@@ -2,7 +2,7 @@
 
 Terraform makes one Lightsail server in London that keeps its data. Each night it saves the database in S3. AWS sends you an email when something is wrong. Read [the guide of the demo](../README.md) first, because the tools, the sign-in and the state of Terraform are the same.
 
-**Nobody has released this yet.** The tests use a false AWS.
+**We released this for the first time on 30 December 2026.** The automatic tests use a false AWS.
 
 | Part               | Function                                                                      |
 | ------------------ | ----------------------------------------------------------------------------- |
@@ -68,7 +68,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 
 4. Open the link in the email from AWS. Without this, you get no alerts.
 
-5. Do not leave out this step. AWS sends an email only when the state of an alert changes, so it does not tell you about a server that never started. After some minutes, open `https://search.example.com/readyz`. Then open the server in the Lightsail console, select **Connect using SSH**, and look for the word `Sent` in the log. It proves that the first copy is in S3.
+5. Do not leave out this step. AWS sends an email only when the state of an alert changes, so it does not tell you about a server that never started. AWS limits the speed of a new server, so wait 15 minutes, and then open `https://search.example.com/readyz`. Then open the server in the Lightsail console, select **Connect using SSH**, and look for the word `Sent` in the log. It proves that the first copy is in S3.
 
    ```sh
    sudo grep Sent /var/log/primrow.log
@@ -99,7 +99,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 
    Keep the `ENCRYPTION_KEY` in your password manager too. It is not in the copies, and without it each merchant must open the app again.
 
-**Did the first start stop?** Look for the error in `/var/log/primrow.log`.
+**Did the first start stop?** Look for the error in `/var/log/primrow.log`. While `sudo cloud-init status` shows `running`, the first start still operates. Then wait, and do not start a second one.
 
 - If the folder `/opt/primrow` has a file `.env`, start Primrow again, and then send the first copy:
 
@@ -142,7 +142,7 @@ When one command fails, the next ones do not run. Correct the cause before you c
 
 **Does the server come from a version with the alerts in `us-east-1`, or without the emails about stores?** Terraform does not change the settings on a server. So do these steps one time:
 
-1. Update the server as above, and use `terragrunt apply`. It shows the new `alerts_topic`. Open the link in the new email from AWS. You get alerts until you complete step 2.
+1. Update the server as above, and use `terragrunt apply`. It shows the new `alerts_topic`. Open the link in the new email from AWS. You get alerts until you complete step 3.
 2. On the server, write the settings and the regular checks. The last line of a setting counts, so an old one can stay:
 
    ```sh
@@ -153,6 +153,12 @@ When one command fails, the next ones do not run. Correct the cause before you c
    ```
 
    Without news, no email shows that the topic is correct. With a wrong topic, the alert `does-not-check-stores` comes after the first news, and the news stays on the server until you correct the topic.
+
+3. Make a copy. Without it, the alert `has-no-new-copy` stays until the next night:
+
+   ```sh
+   sudo /opt/primrow/scripts/server.sh copy
+   ```
 
 ## Send the emails to sign in
 
