@@ -1,9 +1,15 @@
+data "aws_region" "server" {}
+
+# Each part here gives its region, although it is the one of the provider. Without it, the provider keeps the
+# old region of a part that it made in a different one.
 resource "aws_sns_topic" "alerts" {
-  name = var.name
+  region = data.aws_region.server.region
+  name   = var.name
 }
 
 # AWS sends an email with a link, and the owner must open it before the first alert.
 resource "aws_sns_topic_subscription" "alerts" {
+  region    = data.aws_region.server.region
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
   endpoint  = var.alert_email
@@ -13,6 +19,7 @@ resource "aws_sns_topic_subscription" "alerts" {
 # health check would ask from outside, but its numbers are only in us-east-1. An AWS organization can forbid
 # all regions but the one of the server, so everything here is in that region.
 resource "aws_cloudwatch_metric_alarm" "ready" {
+  region              = data.aws_region.server.region
   alarm_name          = "${var.name}-does-not-answer"
   alarm_description   = "Primrow does not answer. Themes show the products of Shopify now. Read infra/store/README.md."
   comparison_operator = "LessThanThreshold"
@@ -44,6 +51,7 @@ resource "aws_cloudwatch_metric_alarm" "ready" {
 
 # scripts/server.sh sends this number after each copy, one time each night. So no number means no copy.
 resource "aws_cloudwatch_metric_alarm" "copy" {
+  region              = data.aws_region.server.region
   alarm_name          = "${var.name}-has-no-new-copy"
   alarm_description   = "The last copy of the database is older than one day, or less than 20% of the disk is free. Read infra/store/README.md."
   comparison_operator = "LessThanThreshold"
@@ -75,6 +83,7 @@ resource "aws_cloudwatch_metric_alarm" "copy" {
 # scripts/server.sh sends this number after each check of the stores, every 5 minutes. The server itself
 # sends the emails about a store, so a check that stopped must have its own alert. One check can be absent, for example during an update.
 resource "aws_cloudwatch_metric_alarm" "stores" {
+  region              = data.aws_region.server.region
   alarm_name          = "${var.name}-does-not-check-stores"
   alarm_description   = "In the last 15 minutes, 2 of 3 checks of the stores did not operate or could not send their email, so a problem of a store can be unknown. Read infra/store/README.md."
   comparison_operator = "LessThanThreshold"

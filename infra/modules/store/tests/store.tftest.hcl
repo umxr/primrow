@@ -4,9 +4,9 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:s3:::copies" }
   }
   mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:eu-west-2:123456789012:primrow-store", region = "eu-west-2" }
+    defaults = { arn = "arn:aws:sns:eu-west-2:123456789012:primrow-store" }
   }
-  mock_resource "aws_cloudwatch_metric_alarm" {
+  mock_data "aws_region" {
     defaults = { region = "eu-west-2" }
   }
 }
@@ -125,9 +125,19 @@ run "alerts" {
   assert {
     condition = alltrue([
       for alarm in [aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores] :
-      alarm.treat_missing_data == "breaching" && alarm.alarm_actions == toset([aws_sns_topic.alerts.arn]) && alarm.region == "eu-west-2"
+      alarm.treat_missing_data == "breaching" && alarm.alarm_actions == toset([aws_sns_topic.alerts.arn])
     ])
-    error_message = "A server that is silent is a problem, and an AWS organization can forbid all other regions."
+    error_message = "A server that is silent is a problem."
+  }
+
+  assert {
+    condition = alltrue([
+      for part in [
+        aws_sns_topic.alerts, aws_sns_topic_subscription.alerts,
+        aws_cloudwatch_metric_alarm.ready, aws_cloudwatch_metric_alarm.copy, aws_cloudwatch_metric_alarm.stores,
+      ] : part.region == "eu-west-2"
+    ])
+    error_message = "An AWS organization can forbid all other regions. Each part must give the region itself, because the provider keeps an old one."
   }
 
   assert {
@@ -139,6 +149,7 @@ run "alerts" {
     condition = (
       aws_cloudwatch_metric_alarm.ready.comparison_operator == "LessThanThreshold" &&
       aws_cloudwatch_metric_alarm.ready.threshold == 1 &&
+      aws_cloudwatch_metric_alarm.ready.datapoints_to_alarm == null &&
       { for query in aws_cloudwatch_metric_alarm.ready.metric_query : query.id => query.expression if query.return_data == true } == { answers = "FILL(sent, 0)" } &&
       # The same names as in scripts/server.sh.
       [

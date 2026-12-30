@@ -71,7 +71,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 5. Do not leave out this step. AWS sends an email only when the state of an alert changes, so it does not tell you about a server that never started. After some minutes, open `https://search.example.com/readyz`. Then open the server in the Lightsail console, select **Connect using SSH**, and look for the word `Sent` in the log. It proves that the first copy is in S3.
 
    ```sh
-   sudo tail -n 5 /var/log/primrow.log
+   sudo grep Sent /var/log/primrow.log
    ```
 
    Look at the clock too. The answer must have the line `System clock synchronized: yes`, because Primrow compares its time with the time in the messages of Shopify.
@@ -192,13 +192,13 @@ We did not try this with a real account yet.
 
 ## When you get an alert
 
-| Alert                    | Cause                                                                            | First step                                                                                                         |
-| ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `news about your stores` | A store has a problem, lost its app, or is good again                            | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops |
-| `does-not-check-stores`  | In 15 minutes, 2 of 3 checks of the stores failed, or their email did not go out | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                       |
-| `does-not-answer`        | Primrow did not answer for 5 minutes                                             | `cd /opt/primrow && sudo docker compose ps`, and then `sudo docker compose logs --tail 50 server`                  |
-| `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free                       | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions |
-| The cost                 | The account costs too much in this month                                         | The page **Billing and Cost Management** in the AWS console                                                        |
+| Alert                    | Cause                                                                                    | First step                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `news about your stores` | A store has a problem, lost its app, or is good again                                    | The email tells it. `sudo /opt/primrow/scripts/server.sh stores` shows all stores, with the domains of their shops                           |
+| `does-not-check-stores`  | In 15 minutes, 2 of 3 checks of the stores failed, or their email did not go out         | `sudo tail -n 20 /var/log/primrow.log`. If you also get `does-not-answer`, do that one first                                                 |
+| `does-not-answer`        | Primrow did not answer at its address for 5 minutes, or its signal did not arrive at AWS | `sudo tail -n 20 /var/log/primrow.log`, and then `cd /opt/primrow && sudo docker compose ps` and `sudo docker compose logs --tail 50 server` |
+| `has-no-new-copy`        | No copy for 26 hours, or less than 20% of the disk is free                               | `sudo tail -n 20 /var/log/primrow.log` and `df -h /`. `sudo docker image prune` removes the images of old versions                           |
+| The cost                 | The account costs too much in this month                                                 | The page **Billing and Cost Management** in the AWS console                                                                                  |
 
 **Do shoppers see wrong products?** No alert tells this. Use [When a shop has a fault](../../docs/self-hosting.md#when-a-shop-has-a-fault). This command stops Primrow for all shops:
 
