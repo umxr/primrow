@@ -105,7 +105,7 @@ expect "Primrow is ready at its address" 200 "$(status /readyz)"
 expect "the admin portal loads" 200 "$(status /)"
 expect "a browser then uses only HTTPS" max-age=31536000 "$(ask / '%header{strict-transport-security}')"
 expect "a new image of PostgreSQL has the same Debian" postgres:18-trixie "$(docker compose config --images postgres)"
-# A new server of AWS has little computing power. OpenSearch then needed 3 minutes, and Primrow did not start.
+# A new server of AWS has little computing power. OpenSearch was too slow there, and Primrow did not start.
 expect "each service has 10 minutes for its start" "10m0s 10m0s 10m0s" "$(docker compose config --format json |
   node -e 'const { services } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     console.log(["server", "postgres", "opensearch"].map((name) => services[name].healthcheck.start_period).join(" "))')"

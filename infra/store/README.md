@@ -2,7 +2,7 @@
 
 Terraform makes one Lightsail server in London that keeps its data. Each night it saves the database in S3. AWS sends you an email when something is wrong. Read [the guide of the demo](../README.md) first, because the tools, the sign-in and the state of Terraform are the same.
 
-**We released this for the first time on 30 December 2026.** Most tests use a false AWS.
+**We released this for the first time on 30 December 2026.** The automatic tests use a false AWS.
 
 | Part               | Function                                                                      |
 | ------------------ | ----------------------------------------------------------------------------- |
@@ -99,7 +99,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 
    Keep the `ENCRYPTION_KEY` in your password manager too. It is not in the copies, and without it each merchant must open the app again.
 
-**Did the first start stop?** Look for the error in `/var/log/primrow.log`.
+**Did the first start stop?** Look for the error in `/var/log/primrow.log`. While `sudo cloud-init status` shows `running`, the first start still operates. Then wait, and do not start a second one.
 
 - If the folder `/opt/primrow` has a file `.env`, start Primrow again, and then send the first copy:
 

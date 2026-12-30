@@ -86,8 +86,9 @@ services:
         ]
       interval: 10s
       timeout: 5s
-      # After this time, Docker calls a slow start a fault and does not start the server. A new server of AWS
-      # has only 20% of its processor for some minutes. In a test with 25%, 90 seconds were not sufficient.
+      # After this time, Docker calls a slow start a fault and does not start the server. A small server of AWS
+      # has only 20% of its processor when it has no reserve, and our first one started with 0%. OpenSearch
+      # then needs some minutes.
       start_period: 600s
       start_interval: 1s
 
