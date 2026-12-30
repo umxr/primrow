@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.2](https://github.com/umxr/primrow/compare/example-hydrogen-v0.1.1...example-hydrogen-v0.1.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **sdk:** tell how to install the SDK from npm ([#249](https://github.com/umxr/primrow/issues/249)) ([e53df0e](https://github.com/umxr/primrow/commit/e53df0e3df49b9799e6b222bf9ce10b26b255db5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/sdk bumped to 0.1.1
+
 ## [0.1.1](https://github.com/umxr/primrow/compare/example-hydrogen-v0.1.0...example-hydrogen-v0.1.1) (2026-12-30)
 
 
