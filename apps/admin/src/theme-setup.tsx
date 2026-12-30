@@ -133,6 +133,11 @@ export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
         them before you click “Save” there. Add the products only one time to each page, because
         each click on the link adds one more block.
       </p>
+      <p>
+        Did this theme have Primrow before? Then do not add the products again. After an uninstall,
+        the section with “Products and filters” can still be in the theme, but hidden.{" "}
+        <HelpLink about="Turn Primrow on again" part="app/#turn-primrow-on-again" />
+      </p>
       <ul>
         <li>
           <EditorLink href={links.search}>Add the products to the search page</EditorLink>. Then

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2](https://github.com/umxr/primrow/compare/admin-v0.1.1...admin-v0.1.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **admin:** name the collections that Primrow sorts before a merchant leaves ([#242](https://github.com/umxr/primrow/issues/242)) ([8e74425](https://github.com/umxr/primrow/commit/8e74425687bd0c7065dbd19d80c8fd3790877f20))
+* **admin:** read the catalog again when the search index has the last products ([#243](https://github.com/umxr/primrow/issues/243)) ([6eacfc8](https://github.com/umxr/primrow/commit/6eacfc86351df3d392675cfed75e38649458d226))
+* **admin:** tell a merchant who comes back to show the hidden blocks again ([#250](https://github.com/umxr/primrow/issues/250)) ([b86c74a](https://github.com/umxr/primrow/commit/b86c74a8aedd23a71f81ca15524b188a70eaec7c))
+
 ## [0.1.1](https://github.com/umxr/primrow/compare/admin-v0.1.0...admin-v0.1.1) (2026-12-30)
 
 

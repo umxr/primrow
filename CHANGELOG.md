@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/umxr/primrow/compare/v0.2.0...v0.3.0) (2026-12-30)
+
+
+### Features
+
+* **infra:** open a terminal on the store server from your own computer ([#251](https://github.com/umxr/primrow/issues/251)) ([ed57912](https://github.com/umxr/primrow/commit/ed57912e5eb5f7c6b940ea14b2505f9d1a0fd5cd))
+* **infra:** update the store server from GitHub after an approval ([#247](https://github.com/umxr/primrow/issues/247)) ([cae7581](https://github.com/umxr/primrow/commit/cae7581ba1c732c146f97c2524b4033893d83f9f))
+
+
+### Bug Fixes
+
+* **admin:** name the collections that Primrow sorts before a merchant leaves ([#242](https://github.com/umxr/primrow/issues/242)) ([8e74425](https://github.com/umxr/primrow/commit/8e74425687bd0c7065dbd19d80c8fd3790877f20))
+* **admin:** read the catalog again when the search index has the last products ([#243](https://github.com/umxr/primrow/issues/243)) ([6eacfc8](https://github.com/umxr/primrow/commit/6eacfc86351df3d392675cfed75e38649458d226))
+* **admin:** tell a merchant who comes back to show the hidden blocks again ([#250](https://github.com/umxr/primrow/issues/250)) ([b86c74a](https://github.com/umxr/primrow/commit/b86c74a8aedd23a71f81ca15524b188a70eaec7c))
+* **infra:** refuse the update command for stores on a server of the demo ([#248](https://github.com/umxr/primrow/issues/248)) ([22348ab](https://github.com/umxr/primrow/commit/22348abddb24b6b4f732d516e8545cf81dfbfe13))
+* **sdk:** tell how to install the SDK from npm ([#249](https://github.com/umxr/primrow/issues/249)) ([e53df0e](https://github.com/umxr/primrow/commit/e53df0e3df49b9799e6b222bf9ce10b26b255db5))
+
 ## [0.2.0](https://github.com/umxr/primrow/compare/v0.1.0...v0.2.0) (2026-12-30)
 
 

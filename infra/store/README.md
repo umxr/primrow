@@ -20,6 +20,7 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | Server with 4 GB of memory, 80 GB of disk and 4 TB of traffic | 24                            |
 | Copies in S3                                                  | Less than 1                   |
 | [Emails to sign in](https://aws.amazon.com/ses/pricing/)      | 0.10 to 0.16 for 1,000 emails |
+| [Your own terminal](#use-your-own-terminal), if you use it    | 0.05 each time you open it    |
 
 The alerts cost nothing. [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) gives 10 metrics, 10 alarms and 1,000,000 requests each month without a cost, and [SNS](https://aws.amazon.com/sns/faqs/) gives 1,000 emails. This server uses 3 metrics, 3 alarms and approximately 52,000 requests, with 1 store and with 50 stores.
 
@@ -207,7 +208,7 @@ Do this one time. Each step needs the one before it. A server that you made with
    terragrunt plan && terragrunt apply
    ```
 
-   The plan must make 2 parameters and change 1 policy, or change nothing if you did this in the guide of the demo. It must not change the server.
+   The plan must make 2 parameters and change 1 policy, or change nothing if you did this in the guide of the demo. It can also make the role and the policy for [your own terminal](#use-your-own-terminal). It must not change the server.
 
 3. On the server, write the settings and the regular check:
 
@@ -288,6 +289,81 @@ The server examines the stores every 5 minutes. It sends the email about a store
 When AWS refuses an email, the server keeps the news and sends it again with each check. Until then, it sends no signal, so you get `does-not-check-stores`. An email can then come two times, but no news gets lost.
 
 An update stops the server while it copies and changes the database. In our test with little data, this needs 2 seconds. One check that fails gives no alert. When the stop is longer than 5 minutes, because the database is large, `does-not-answer` and `does-not-check-stores` can come. Both end after the update.
+
+## Use your own terminal
+
+The firewall refuses SSH from your computer. **Connect using SSH** in the Lightsail console always operates, and you need nothing more. To use the terminal of your computer, connect the server to AWS Systems Manager. The server then opens the connection to AWS, so no port opens to the internet.
+
+**Each person with full access to your AWS account can then control the server from their computer.** AWS CloudTrail records who opens a terminal, but not the commands. Do this one time for each server:
+
+1. Do the release steps 1 and 2 again, and run `terragrunt plan && terragrunt apply`. This makes the role `primrow-store-session`. Stop if the plan changes the server or its ports.
+
+2. On your computer, make an activation. The answer is an ID and then a code. The code is a secret. It operates for one server and for 24 hours.
+
+   ```sh
+   aws ssm create-activation --region eu-west-2 --iam-role primrow-store-session \
+     --default-instance-name primrow-store --query '[ActivationId, ActivationCode]' --output text
+   ```
+
+3. On the server, in the window of **Connect using SSH**, install the agent of AWS and give it the two values. The code does not show while you type it.
+
+   ```sh
+   sudo snap install amazon-ssm-agent --classic
+   ```
+
+   ```sh
+   sudo bash -c 'read -rp "Activation ID: " id; read -rsp "Code: " code; echo
+     systemctl stop snap.amazon-ssm-agent.amazon-ssm-agent &&
+     /snap/amazon-ssm-agent/current/amazon-ssm-agent -register -code "$code" -id "$id" -region eu-west-2 &&
+     systemctl start snap.amazon-ssm-agent.amazon-ssm-agent'
+   ```
+
+   The answer must have the words `Successfully registered`, and the ID of the server, which starts with `mi-`.
+
+4. On your computer, install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), and open a terminal with the ID of the server:
+
+   ```sh
+   export AWS_PROFILE=your-profile
+   aws ssm start-session --region eu-west-2 --target mi-0123456789abcdef0
+   ```
+
+You are then the user `ssm-user`, and all commands of this guide with `sudo` operate. AWS closes the terminal after 20 minutes in which you type nothing, also while a command runs. So use **Connect using SSH** for a long command.
+
+This command shows the ID again, and if the server is `Online`:
+
+```sh
+aws ssm describe-instance-information --region eu-west-2 \
+  --query 'InstanceInformationList[].[Name, InstanceId, PingStatus]' --output text
+```
+
+**Did you lose your computer?** First stop its AWS key or its sign-in, because a person who has it can open a new terminal at any time. Then do the next steps on a different computer.
+
+**To stop this access,** do these steps. After you lost the server, only step 2 is necessary.
+
+1. Close the terminals that are open, because the next steps do not close them. The first command shows the ID of each terminal and the ID of its server. Use the second one for each terminal of this server.
+
+   ```sh
+   export AWS_PROFILE=your-profile
+   aws ssm describe-sessions --region eu-west-2 --state Active --query 'Sessions[].[SessionId, Target]' --output text
+   ```
+
+   ```sh
+   aws ssm terminate-session --region eu-west-2 --session-id the-id
+   ```
+
+2. Remove the server from Systems Manager:
+
+   ```sh
+   aws ssm deregister-managed-instance --region eu-west-2 --instance-id mi-0123456789abcdef0
+   ```
+
+3. On the server, in the window of **Connect using SSH**, remove the agent:
+
+   ```sh
+   sudo snap remove amazon-ssm-agent
+   ```
+
+We did not try this with a real account yet.
 
 ## Space for the events
 

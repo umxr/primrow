@@ -128,6 +128,10 @@ it("opens the theme editor with each block", async () => {
     expect(await link.getAttribute("target"), name).toBe("_blank");
   }
   await part().getByText("each click on the link adds one more block").waitFor();
+
+  // After an uninstall and a new installation, the hidden section is still in the theme.
+  await part().getByText("Primrow before? Then do not add the products again").waitFor();
+  await part().getByRole("link", { name: "Help: Turn Primrow on again" }).waitFor();
 });
 
 it("tells what the merchant must do when the server cannot connect the theme", async () => {

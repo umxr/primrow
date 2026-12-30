@@ -26,7 +26,7 @@ Open **Primrow in your Shopify theme**. Each link opens the theme editor for the
 4. Do the same with **Add the products to the collection pages**. The name of the product list is **Product grid** in Dawn, and **Collection** in Horizon.
 5. Click **Turn on the search suggestions**, and save. In the themes Dawn and Horizon, they take the place of the suggestions of the theme. Do you see two lists below the search field in a different theme? Then turn off the suggestions of the theme.
 
-Click each link for the products only one time, because each click adds one more block.
+Click each link for the products only one time, because each click adds one more block. Did this theme have Primrow before? Then [turn Primrow on again](#turn-primrow-on-again).
 
 Does the app show **not connected yet**? This is usual after the installation. The connection comes approximately 5 minutes after the import, and the blocks show the products of Shopify until then. If a different problem occurs, the message tells what to do.
 
@@ -288,4 +288,21 @@ Do this when shoppers see wrong products, and before you uninstall the app. It t
 
 **Do not only uninstall the app.** You hid the product list of the theme when you added Primrow. Without step 3, shoppers then see a page without products.
 
-To turn Primrow on again, show the section with **Products and filters** and the suggestions, hide the product list of the theme, and save.
+### Turn Primrow on again
+
+Do this after you turned Primrow off. Do it also when you uninstalled the app and installed it again, because the old section can still be in your theme. Do not use the links for the products in the app, because each click adds one more block.
+
+1. Did you install the app again? Open it, and wait until **Primrow in your Shopify theme** shows **connected**.
+2. In the Shopify admin, open **Online Store** > **Themes**, and click **Edit theme**.
+3. Select the search page, and find the section that contains **Products and filters** on the left side. Is there no such section? Then [add Primrow to your theme](#add-primrow-to-your-theme) as the first time.
+4. Look at the eye of this section. A crossed eye tells that the section is hidden: click it to show the section. Do the same with **Products and filters** in the section. Do not click an eye that is not crossed, because this hides the part.
+5. Hide the product list of the theme on this page, if it is not hidden. Click **Save**.
+6. Do steps 3 to 5 for each template for collections that had Primrow. The editor must show one list of products.
+7. Open **App embeds** on the left side, turn on the search suggestions of Primrow, and click **Save**. Do you see two lists below the search field of your shop? Then turn off the suggestions of the theme.
+8. Search for a product in your shop. You must see one list of products.
+9. Did you give the old order of a collection back? Then select the collection in **Merchandising**, open [**Order in your Shopify theme**](#the-usual-collection-pages-of-your-theme), and click **Show this order in your theme**. Do this for each of these collections.
+
+After a new installation, Shopify also asks for these permissions again, if you used them before:
+
+- **The count of the orders:** open **Reports**, and click **Count the cart and the orders**. Until then, the reports get no new orders.
+- **The order of a collection in your theme:** Shopify asks when you do step 9. If you did not give the old order back before the uninstall, open **Order in your Shopify theme** for this collection, and click **Give the permission**.

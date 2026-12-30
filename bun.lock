@@ -16,7 +16,7 @@
     },
     "apps/admin": {
       "name": "@primrow/admin",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "dependencies": {
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -30,7 +30,7 @@
     },
     "apps/demo": {
       "name": "@primrow/demo",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "dependencies": {
         "@hono/node-server": "^2.1.13",
         "@primrow/core": "workspace:*",
@@ -86,7 +86,7 @@
     },
     "examples/hydrogen": {
       "name": "@primrow/example-hydrogen",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "dependencies": {
         "@primrow/sdk": "workspace:*",
         "@react-router/node": "8.5.5",
@@ -118,7 +118,7 @@
     },
     "packages/sdk": {
       "name": "@primrow/sdk",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "devDependencies": {
         "openapi-typescript": "^7.13.0",
         "typescript": "^5.9.3",
