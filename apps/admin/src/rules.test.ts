@@ -139,8 +139,23 @@ describe("the rules of a list", () => {
       expect(pinned([shared, forUs, own], at([0, 2], [], [1]))).toEqual([shared, forUs, more]);
       // A rule for one market behind the rule for all markets is the decision of a program.
       expect(pinned([own, forUs], at([0, 1]))).toEqual([more, forUs]);
+    });
+
+    it("put a new sale before it and before the usual rule", () => {
       const times = { startsAt: "2027-11-26T09:00:00Z" };
-      expect(pinned([forUs], at([0]), times)).toEqual([forUs, { ...created, ...times }]);
+      const sale = { ...created, ...times };
+      expect(pinned([forUs, own], at([0, 1]), times)).toEqual([sale, forUs, own]);
+      expect(pinned([forUs, own], at([1], [], [0]), times)).toEqual([sale, forUs, own]);
+      expect(pinned([own, forUs], at([0], [], [1]), times)).toEqual([sale, own, forUs]);
+      // But a sale in one market keeps the first places.
+      const forBoth = { ...forUs, ...times };
+      expect(pinned([forBoth, own], at([1], [], [0]), times)).toEqual([forBoth, sale, own]);
+      // A change of a rule that exists does not move it before a rule that the person does not see.
+      const known = { ...own, ...times };
+      expect(pinned([forUs, known], at([1], [], [0]), times)).toEqual([
+        forUs,
+        { ...known, pin: ["a", "z"] },
+      ]);
     });
   });
 

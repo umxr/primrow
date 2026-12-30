@@ -64,6 +64,9 @@ export const plansOf = (rules: Rule[], places: number[]) =>
     .flatMap((place) => rules[place] ?? [])
     .filter((rule) => isForOne(rule) && isPlan(rule));
 
+/** A sale is more special than a usual rule, and one market is more special than all markets. */
+const rankOf = (rule: Rule) => (isPlan(rule) ? 2 : 0) + (rule.markets ? 1 : 0);
+
 /** The rules of a list as places in the draft. Only the server knows which texts are equal. */
 export interface Places {
   /** The rules that operate at the time of the list. */
@@ -90,22 +93,27 @@ export function splitRules(
   );
   const lists = "text" in list ? { queries: [list.text] } : { collections: [list.collection] };
   const empty: Rule = { ...lists, ...plan };
-  // The first rule wins, and a person who pins a product wants to see it first.
-  const firstShared = shared[0] ? others.indexOf(shared[0]) : others.length;
-  const first = Math.min(ownPlace ?? others.length, firstShared);
-  // But the rule for all times stays behind each sale that is before it, also a sale of a different
-  // time or for more lists. Without this, a change of today could take the first places from the next
-  // sale. For the same reason, a rule for all markets stays behind each rule for some markets.
-  const special = all.flatMap((place) => {
+  const ranked = all.flatMap((place) => {
     const rule = rules[place];
-    return rule && (rule.markets || (isPlan(rule) && !isPlan(plan))) ? [others.indexOf(rule)] : [];
+    return rule && place !== ownPlace ? [{ rank: rankOf(rule), place: others.indexOf(rule) }] : [];
   });
-  const behind = special.filter((place) => place < (ownPlace ?? others.length));
+  const rank = rankOf(plan);
+  // The first rule wins, and a person who pins a product wants to see it first.
+  const before = [
+    ...(shared[0] ? [others.indexOf(shared[0])] : []),
+    // A new rule also goes before the more usual rules that this person does not see now.
+    ...ranked.flatMap((one) => (ownPlace === undefined && one.rank < rank ? [one.place] : [])),
+  ];
+  const last = ownPlace ?? others.length;
+  // But it stays behind each more special rule that is before it, such as a sale of a different time or
+  // a rule for only one market. Without this, a change of today could take the first places from the
+  // next sale.
+  const behind = ranked.filter((one) => one.rank > rank && one.place < last);
   return {
     own: (ownPlace !== undefined && rules[ownPlace]) || empty,
     others,
     shared,
-    place: Math.max(first, ...behind.map((place) => place + 1)),
+    place: Math.max(Math.min(last, ...before), ...behind.map(({ place }) => place + 1)),
   };
 }
 

@@ -61,7 +61,7 @@ A rule for a search operates only for this text. The rule for "shirt" does not c
 
 **To undo a rule,** select **No rule** below the product. For a hidden product, click **Show** in **Hidden products**. For a rule for many products, click **Remove**. For a rule of a sale, first select its plan in **Time of the rule**. Then click **Publish**.
 
-**Market.** You see this field when your store has more than one market. It selects the prices and the products of the preview. A rule always operates in all markets.
+**Market.** You see this field when your store has more than one market. It selects the prices and the products of the preview. A rule that you make on this page operates in all markets. A program can also make [a rule for some markets](rules.md#make-a-rule-for-some-markets).
 
 ### The usual collection pages of your theme
 
