@@ -69,9 +69,11 @@ run "plan_only_reads" {
 
 run "deploy_can_complete_a_release" {
   assert {
-    condition = toset(flatten([
+    # An action that needs two resources is here two times.
+    condition = sort(flatten([
       for part in jsondecode(aws_iam_role_policy.write.policy).Statement : part.Action
-      ])) == toset([
+      ])) == tolist([
+      "lightsail:AttachStaticIp",
       "lightsail:AttachStaticIp",
       "lightsail:CloseInstancePublicPorts",
       "lightsail:CreateInstances",
@@ -81,6 +83,7 @@ run "deploy_can_complete_a_release" {
       "lightsail:TagResource",
       "s3:DeleteObject",
       "s3:GetObject",
+      "s3:PutObject",
       "s3:PutObject",
     ])
     error_message = "Without one of these actions, a release stops after the old server is gone."

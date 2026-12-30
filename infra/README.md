@@ -118,10 +118,18 @@ The workflow **Release the demo** does this without a permanent AWS key:
 
 GitHub can only replace the server. When a version also changes the address, the DNS records or the alert, the first job stops, and a person must release this version as above. The log is public, so it shows only the names of the parts.
 
-**If the second job stops,** the demo can be without a server, and the workflow cannot repair it. A person does this on a computer with full access:
+**If the second job stops,** the demo can be without a server, and the workflow cannot repair it. A person does this on a computer with full access. First select the version that you released, because Terraform releases the commit of your clone:
 
-- The step **Replace the server** failed: release the same version as above. If Terraform tells that the state has a lock, make sure that no release runs. Then run `terragrunt force-unlock` with the ID from the message.
+```sh
+git fetch --tags && git checkout v0.2.0
+```
+
+Then give all settings again, as above, but do not run `git pull`.
+
+- The step **Replace the server** failed: run `terragrunt plan && terragrunt apply`. If Terraform tells that the state has a lock, make sure that no release runs. Then run `terragrunt force-unlock` with the ID from the message.
 - The step **Wait until the demo operates** failed: look for a problem as above, or make the server again with `terragrunt apply -replace=aws_lightsail_instance.server`. A new run of the workflow only tells that the demo already has this version.
+
+After the repair, run `git switch main`.
 
 ### Give GitHub the access
 
