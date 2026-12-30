@@ -44,7 +44,8 @@ const IS_UNINSTALLED = "(tokens is null and coalesce(removed_at >= confirmed_at,
 
 /**
  * SQL: this app does not keep the store. After an uninstall, an opening without an answer of Shopify
- * keeps it, because the merchant possibly came back. It is never null.
+ * keeps it, because the merchant possibly came back. It is null only for a shop without an app row in a
+ * left join. Such a shop then gets no time for a deletion, so do not replace this null.
  */
 export const IS_REMOVED = `(${IS_UNCONFIRMED} or ${IS_UNINSTALLED} and opened_at is null)`;
 

@@ -1292,7 +1292,7 @@ it("names a store without an app row in the log, and does not delete it", async 
   await server.openApp(idToken(publicApp));
   const [storeId] = await storesOfShop();
   await pool.query("delete from shopify_installation where shop = $1", [shop]);
-  expect(await deleteAfter(40)).toContain(`Store ${storeId} has no access to Shopify`);
+  expect(await deleteRemoved()).toContain(`Store ${storeId} has no access to Shopify`);
   expect(await storesOfShop()).toEqual([storeId]);
 });
 
