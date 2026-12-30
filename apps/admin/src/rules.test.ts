@@ -150,7 +150,7 @@ describe("the rules of a list", () => {
       // But a sale in one market keeps the first places.
       const forBoth = { ...forUs, ...times };
       expect(pinned([forBoth, own], at([1], [], [0]), times)).toEqual([forBoth, sale, own]);
-      // A change of a rule that exists does not move it before a rule that the person does not see.
+      // A change of this sale does not move it before a rule that the person does not see.
       const known = { ...own, ...times };
       expect(pinned([forUs, known], at([1], [], [0]), times)).toEqual([
         forUs,
