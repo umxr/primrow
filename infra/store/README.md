@@ -206,7 +206,7 @@ Do this one time. Each step needs the one before it. A server that you made with
    terragrunt plan && terragrunt apply
    ```
 
-   The plan must make 2 parameters and change 1 policy. It must not change the server.
+   The plan must make 2 parameters and change 1 policy, or change nothing if you did this in the guide of the demo. It must not change the server.
 
 3. On the server, write the settings and the regular check:
 

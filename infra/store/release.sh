@@ -17,7 +17,7 @@ request="$1 $begin"
 aws ssm put-parameter --name /primrow-store/request --value "$request" --overwrite >/dev/null
 echo "The server gets the request in approximately one minute."
 
-last="" known=""
+last=""
 while true; do
   # AWS can be away for a moment, and the server possibly does the request already.
   if result="$(aws ssm get-parameter --name /primrow-store/result --query Parameter.Value --output text)"; then
@@ -26,6 +26,8 @@ while true; do
     if [[ "$result" == "$request "* ]]; then result="${result#"$request "}"; else result=""; fi
     if [ "$result" != "$last" ]; then echo "$result"; fi
     last="$result"
+  else
+    known=""
   fi
   waited=$(($(date +%s) - begin))
   case "$last" in

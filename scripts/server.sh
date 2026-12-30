@@ -151,7 +151,8 @@ aws() {
     status="$(printf 'user = "%s"\n' "$(setting COPIES_KEY)" |
       curl --fail --silent --show-error --output "${answer:-/dev/null}" --write-out '%{http_code}' --connect-timeout 20 \
         --max-time 3600 --config - --aws-sigv4 aws:amz "$@")" && {
-      if [ "$status" = 200 ]; then return; fi
+      # The trap of a release uses this. See `explain`.
+      if [ "$status" = 200 ]; then return 0; fi
       # For curl, an answer that only gives a different address is a success.
       echo "AWS answered with the status $status" >&2
     }
@@ -254,7 +255,8 @@ parameter() { # GetParameter or PutParameter, name, more JSON
 }
 # All people can read this in the log of GitHub, so it has only the texts of this file.
 tell_github() {
-  echo "Release $request: $1"
+  # A full disk refuses the text for the log, but GitHub must know the result.
+  echo "Release $request: $1" || true
   parameter PutParameter result ",\"Value\":\"$request $1\",\"Overwrite\":true" ||
     stop "AWS does not know the result of the release"
 }
@@ -286,7 +288,7 @@ refusal() { # commit, time
 # GitHub has no access to this server. It writes the commit that the owner approved, and the time, into AWS.
 # This does each request one time, because a bad version stays bad until a person looks at it.
 release() {
-  local memory answer commit reason
+  local memory answer reason
   if [ -z "$(setting RELEASES_URL)" ]; then return; fi
   memory="$(git rev-parse --git-path primrow-release)"
   answer="$(mktemp)"
@@ -305,37 +307,33 @@ release() {
     flock --nonblock 9 || return 0
   fi
   if [ "$request" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
+  # Before all other work, so that nothing can start this request again. A full disk stops the release here.
+  echo "$request" >"$memory"
   commit="${request% *}"
 
   reason="$(refusal "$commit" "${request#* }")"
   if [ -n "$reason" ]; then
     tell_github "failed: $reason"
-  elif [ "$(git rev-parse HEAD)" = "$commit" ]; then
-    tell_github "done: The server already has this version."
-    reason=none
-  else
-    tell_github "started"
+    exit 1
   fi
-  # The next line stops the release when the disk is full, because the request would else start each minute.
-  echo "$request" >"$memory"
-  case "$reason" in
-    "") ;;
-    none) return ;;
-    *) exit 1 ;;
-  esac
+  if [ "$(git rev-parse HEAD)" = "$commit" ]; then
+    tell_github "done: The server already has this version."
+    return
+  fi
+  tell_github "started"
 
   # `update` can stop at each line, so only the trap knows the result.
-  # shellcheck disable=SC2154 # The trap itself sets it.
-  trap 'code=$?; explain "$code"; tell_result "$code"' EXIT
+  trap 'explain "$?"; tell_result' EXIT
   update "$commit"
   exit
 }
 # shellcheck disable=SC2329 # The trap uses it.
-tell_result() { # exit code
-  if [ "$1" -eq 0 ]; then
-    tell_github "done: The server has the new version."
-  elif [ -e "$state" ]; then
+tell_result() {
+  # Not the exit code, because Bash sometimes gives 0 after a signal.
+  if [ -e "$state" ]; then
     tell_github "failed: The update stopped in the middle. A person must select the data on the server."
+  elif [ "$(git rev-parse HEAD)" = "$commit" ]; then
+    tell_github "done: The server has the new version."
   else
     tell_github "failed: The server has the version $(git rev-parse HEAD). The cause is in /var/log/primrow.log on the server."
   fi
@@ -528,7 +526,7 @@ update() {
 explain() { # exit code
   # In a trap, `return` without a number gives the code from before the trap, and `set -e` then stops the trap.
   if [ "$1" -eq 0 ] || [ ! -e "$state" ]; then return 0; fi
-  cat >&2 <<EOT
+  cat >&2 <<EOT || true
 An update from the version $(head -n 1 "$state") did not end. Correct the cause above, and then select:
   scripts/server.sh back   The old version, and its data from before the update
   scripts/server.sh keep   The present version, and the present data
