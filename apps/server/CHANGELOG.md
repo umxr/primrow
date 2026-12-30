@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1](https://github.com/umxr/primrow/compare/server-v0.1.0...server-v0.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **admin:** show the catalog when the first import ends ([#237](https://github.com/umxr/primrow/issues/237)) ([42b8b72](https://github.com/umxr/primrow/commit/42b8b72c69b20d7e1d5f73f0a2226f59d2687bc6))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/shopify bumped to 0.1.1
+
 ## 0.1.0 (2026-12-30)
 
 

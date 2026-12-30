@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1](https://github.com/umxr/primrow/compare/admin-v0.1.0...admin-v0.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **admin:** explain the numbers of a collection and the password of a new shop ([#240](https://github.com/umxr/primrow/issues/240)) ([a580d4f](https://github.com/umxr/primrow/commit/a580d4fe080304e8a3ce3639dcab617aab808503))
+* **admin:** keep the button for the orders in its place while the numbers arrive ([#236](https://github.com/umxr/primrow/issues/236)) ([626d564](https://github.com/umxr/primrow/commit/626d564faed2c2ebfb23b5f787bcbd1487455977))
+* **admin:** show the catalog when the first import ends ([#237](https://github.com/umxr/primrow/issues/237)) ([42b8b72](https://github.com/umxr/primrow/commit/42b8b72c69b20d7e1d5f73f0a2226f59d2687bc6))
+
 ## 0.1.0 (2026-12-30)
 
 
