@@ -97,7 +97,7 @@ The title of your pull request and the folders that it changes set the next vers
 **To make the versions,** the owner does these steps:
 
 1. Wait until the job **Versions** of the last merge is green. If you do not wait, a change can be missing from the versions, and nothing reports it.
-2. Open the pull request, and look at `.release-please-manifest.json` in the changed files. The line `"."` must change, because it is the version of Primrow. If it does not, the new versions of the packages are in no version of Primrow. Then select its version yourself, as the next paragraph tells.
+2. Open the pull request, and look at `.release-please-manifest.json` in the changed files. The line `"."` must change, because it is the version of Primrow. If it does not, the new versions of the packages are in no version of Primrow. Then select its version yourself, as told below these steps.
 3. Select **Approve workflows to run**, and merge when all checks pass.
 
 The merge makes the tags. It does not deploy. Do not change the title of this pull request, and do not revert it after its merge.
