@@ -10,11 +10,11 @@ The folder `extensions/storefront` has two blocks for a Shopify theme. One shows
 2. Deploy the app, as in [Use your own app](shopify.md#use-your-own-app). This also deploys the blocks.
 3. Open the app in the Shopify admin. The list **First steps** shows what is complete. Open **Primrow in your Shopify theme**. Click **Add the products to the search page**. The theme editor opens with the block **Products and filters**. Hide the product list of the theme there, and save. Do the same with the link for the collection pages.
 4. Click **Turn on the search suggestions**, and save in the theme editor. The search field of the theme then shows products while the shopper writes. In Dawn and Horizon, they take the place of the suggestions of the theme, but only while Primrow has some. In a different theme, turn off the suggestions of the theme if you see two lists.
-5. Open the search page of your shop one time. The step **Show Primrow to your shoppers** is then complete. Does your shop have a visitor password? In the Shopify admin, open **Online Store** and click **Preview store**. This opens the shop without the password, and it is sufficient for this step.
+5. Open the search page of your shop one time. The step **Show Primrow to your shoppers** is then complete. Does your shop have a visitor password? In the Shopify admin, open **Online Store** and click **Preview store**. This opens the shop without the password. Then open the search page there.
 
 The links open the theme that your shoppers see. Each click on a link for the products adds one more block. To try the blocks in a different theme, open its theme editor. The block is in **Add section** > **Apps**, and the suggestions are in **App embeds**.
 
-**The title of the browser tab can show a different number of results.** The theme writes this title with the number of the search of Shopify, and Primrow cannot change it.
+**The title of the browser tab can show a different number of results.** The theme writes this title with the number of the search of Shopify, and Primrow does not change it.
 
 We tested the blocks with the Shopify themes Dawn and Horizon. A theme from before 2021 usually has no place for the products: [see what operates then](app.md#your-theme-is-too-old).
 

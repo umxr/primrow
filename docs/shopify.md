@@ -47,13 +47,19 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
    ```
 
 4. In the Dev Dashboard, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Shopify can ask you to verify your account first, for example with a passkey. Without this access, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
-5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`. Start the server again, because it reads its settings only at the start. Then examine the result from your computer:
+5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`, and set `ENCRYPTION_KEY` if it is absent. For our AWS server, [its guide](https://github.com/umxr/primrow/tree/main/infra/store#release-it) has the commands. For a different server, use this command on the server, in the folder of Primrow. `docker compose restart` is not sufficient, because it keeps the old settings.
+
+   ```sh
+   docker compose up --detach --wait
+   ```
+
+   Then examine the result from your computer:
 
    ```sh
    curl --silent --output /dev/null --write-out '%{http_code}\n' --request POST https://search.example.com/shopify/webhooks
    ```
 
-   The answer `401` is correct, because this message has no signature of Shopify. The answer `404` shows that the server has no app: look at `SHOPIFY_APPS`, and start the server again.
+   The answer `401` is correct: the server has an app, and refuses a message without the signature of Shopify. It does not show that the client ID and the secret are correct, or which app the server has. The answer `404` shows that the server has no app: look at `SHOPIFY_APPS`, and use the command above again.
 6. Is the store not in your Shopify organization? Then do the steps in [Give the app to a store of a different company](#give-the-app-to-a-store-of-a-different-company) now. If it is in your organization, open the app in the Dev Dashboard and click **Install app**.
 7. Open the app in the Shopify admin. The page shows the domain of the connected store and the list **First steps**: the catalog, the theme, the shoppers, the first rule, and the optional count of the orders. The list does not come back after the necessary steps are complete. A person can close it before that, and it then stays closed for this person. Do this if you have your own storefront and no theme, because the server cannot see that step.
 
@@ -79,7 +85,7 @@ Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then 
 
 2. **Permit only this address.** Since November 2026, Shopify does not install a new custom app in the store of a different company without [an IP allowlist](https://shopify.dev/docs/apps/build/dev-dashboard/ip-allowlist). In the Dev Dashboard, open **Settings** of your organization, and then **Network policies**. The card **IP allowlist** in the settings of the app also goes there. Create a policy, select **Allow some external requests**, add a rule with the address, and add the app under **Assigned apps**. Set **Enforcement** to **Enforced**, and save. A new policy is **Not enforced** at first, and then it protects nothing. Shopify needs up to 30 minutes for the change. An app has one policy, but one policy can have many apps. So use one policy for all your apps on this server. From 1 January 2027, one older app without a policy stops the installation of all your apps in stores of other companies. [The same rule](https://shopify.dev/docs/apps/build/security/storefront/declare-network-access) applies to an app that does not tell its server. So also give the policy to your older apps, and update and deploy them.
 3. **Select the distribution.** On the **Home** page of the app, find the card **Distribution**, and click **Select distribution method**. Select custom distribution. You cannot change this later for this app.
-4. **Make the link.** The page for the link opens in the Partner Dashboard. Write the `myshopify.com` domain of the store, and compare it with the domain that the owner of the store gave you. **You cannot change the store later,** so a wrong domain needs a new app. Is the store not in a Plus organization? Then clear the box **Allow multi-store install for one Plus organization**, which is on at first. Click **Generate link**, and send the link to the owner of the store.
+4. **Make the link.** The page for the link opens in the Partner Dashboard. To open it later, click **Manage custom install link** in the card **Distribution**. Write the `myshopify.com` domain of the store, and compare it with the domain that the owner of the store gave you. **You cannot change the store later,** so a wrong domain needs a new app. Is the store not in a Plus organization? Then clear the box **Allow multi-store install for one Plus organization**, which is on at first. Click **Generate link**, and send the link to the owner of the store.
 5. The owner opens the link and installs the app. Then the app shows the import and the list **First steps**.
 
 We tested the installation from such a link on 30 December 2026, with a development store in the organization of the app. The products were in Primrow approximately 1 minute later. We did not test it with a store of a different company yet.

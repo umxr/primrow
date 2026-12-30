@@ -51,7 +51,7 @@ curl "http://localhost:3000/v1/search?key=pk_...&country=GB&locale=en&q=linen%20
 - [Filters](filters.md) select products in a search and in a collection.
 - `/v1/autocomplete` gives the best products while a shopper writes. It needs `q`, `locale`, and `country` or `market`. `limit` is 20 at most, and 5 without it. The answer has only `products`.
 - `/v1/collections/{id}/products` lists a collection. It has the same parameters, but no `q`, and `sort` is `collection` (the order of the merchant), `price_asc` or `price_desc`. Encode the ID, for example `gid%3A%2F%2Fshopify%2FCollection%2F1`.
-- `live=true` tells that all shoppers can see the page, so it is not in an editor or a preview. The blocks for a Shopify theme send it, and the app then shows the merchant that Primrow is live. Your own storefront does not need it.
+- `live=true` tells that all shoppers can see the page, so it is not in an editor or in the preview of a different theme. The blocks for a Shopify theme send it, and the app then shows the merchant that Primrow is live. Your own storefront does not need it.
 - After the merchant [removes the last app](shopify.md#when-a-store-leaves), each secret key gets status 403, also for a search. A public key operates until the deletion of the store.
 - Send a secret key only in the header `Authorization: Bearer sk_...`. The server refuses it in an address, because addresses go to logs.
 - Each shopper address can do 100 requests each second with a public key, and 200 at once after a quiet time. This needs [the setting for your proxy](self-hosting.md#tell-the-server-about-your-proxy). Without it, and with a secret key, the limit is for the key. Each server process has its own limit.
