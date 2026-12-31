@@ -9,6 +9,9 @@ mock_provider "aws" {
   mock_data "aws_region" {
     defaults = { region = "eu-west-2" }
   }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
 }
 
 variables {
@@ -78,6 +81,11 @@ run "first_start" {
   }
 
   assert {
+    condition     = can(regex("(?s)\n?echo '[*] \\* \\* \\* \\* root /opt/primrow/scripts/server.sh app .*>>/etc/cron.d/primrow.*infra/store/start.sh", aws_lightsail_instance.server.user_data))
+    error_message = "The server must look for the app of a merchant each minute."
+  }
+
+  assert {
     condition = (
       strcontains(aws_lightsail_instance.server.user_data, "COPIES_URL=https://s3.${aws_s3_bucket.copies.region}.amazonaws.com/${aws_s3_bucket.copies.bucket}/\n") &&
       strcontains(aws_lightsail_instance.server.user_data, "METRICS_URL=https://monitoring.eu-west-2.amazonaws.com/\n") &&
@@ -96,6 +104,11 @@ run "first_start" {
     condition     = output.dns_record == { "search.example.com" = aws_lightsail_static_ip.server.ip_address }
     error_message = "The owner needs the DNS record."
   }
+
+  assert {
+    condition     = output.dns_zone == var.dns_zone
+    error_message = "infra/store/make.sh compares the zone, so that a second start does not remove the records."
+  }
 }
 
 run "copies" {
@@ -106,6 +119,7 @@ run "copies" {
       { Effect = "Allow", Action = "sns:Publish", Resource = "arn:aws:sns:eu-west-2:123456789012:primrow-store" },
       { Effect = "Allow", Action = "ssm:GetParameter", Resource = aws_ssm_parameter.release["request"].arn },
       { Effect = "Allow", Action = "ssm:PutParameter", Resource = aws_ssm_parameter.release["result"].arn },
+      { Effect = "Allow", Action = ["ssm:GetParametersByPath", "ssm:DeleteParameter"], Resource = ["arn:aws:ssm:eu-west-2:123456789012:parameter/primrow-store/app", "arn:aws:ssm:eu-west-2:123456789012:parameter/primrow-store/app/*"] },
     ]
     error_message = "A person who takes the server can add copies, send you emails and tell a false result of a release, but cannot read or delete a copy."
   }

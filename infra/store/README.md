@@ -8,6 +8,8 @@ Terraform makes one Lightsail server in London that keeps its data. Each night i
 | ------------------ | ----------------------------------------------------------------------------- |
 | `terragrunt.hcl`   | The settings                                                                  |
 | `../modules/store` | The server, its fixed address, its firewall, the copies and the alerts        |
+| `make.sh`          | Makes the server from your computer, and waits until it operates              |
+| `add-app.sh`       | Gives the Shopify app of a merchant to the server, from your computer         |
 | `start.sh`         | Starts Primrow, PostgreSQL, OpenSearch and Caddy on the server                |
 | `protect.sh`       | Prepares the updates of Ubuntu, the log, and a rule for the containers        |
 | `release.sh`       | Asks the server for a new version from GitHub Actions                         |
@@ -28,7 +30,7 @@ You get an email when the full AWS account costs more than 50 dollars in a month
 
 ## Release it
 
-You need the same tools and the same profile as [the demo](../README.md#release-it), but you do not need the demo.
+You need the same tools and the same profile as [the demo](../README.md#release-it), and Node 24. You do not need the demo.
 
 1. Get the newest version. The server runs the commit of your clone, so the commit must be on GitHub.
 
@@ -43,71 +45,73 @@ You need the same tools and the same profile as [the demo](../README.md#release-
    cd ~/primrow-release/infra/store && git switch main && git pull
    ```
 
-2. Give your settings. The domain must not be one that the demo uses.
+2. Make the server. The first address is the one of Primrow, and the demo must not use it. The second one gets the alerts.
 
    ```sh
    export AWS_PROFILE=your-profile
-   export PRIMROW_AWS_ACCOUNT=123456789012
-   export PRIMROW_STORE_DOMAIN=search.example.com
-   export PRIMROW_ALERT_EMAIL=you@example.com
-   export PRIMROW_DNS_ZONE=example.com
-   export PRIMROW_MAIL_DOMAIN=
+   ./make.sh search.example.com you@example.com
    ```
 
-   `PRIMROW_DNS_ZONE` is the Route 53 zone of your domain in this account. If you have none, write `export PRIMROW_DNS_ZONE=`, and make the record that the output `dns_record` shows. `PRIMROW_MAIL_DOMAIN` is only for [the emails to sign in](#send-the-emails-to-sign-in). When you use them, always write their domain here, because an empty value removes them.
+   The command shows the plan of Terraform, and changes nothing before you answer `yes`. Then it waits until Primrow answers at its address and the first copy of the data is in S3. This usually needs 15 minutes, because AWS limits the speed of a new server. If the command stops, use it again: it continues, and makes no second server.
+   - It uses the Route 53 zone `example.com`. Write a different zone as a third value. With `""` it uses none. Then make the DNS record yourself when the command shows it, because the server needs it for its certificate.
+   - Did you not release the demo in this account? Then first make the place for the state of Terraform. This needs the settings of [Use Terraform yourself](#use-terraform-yourself).
 
-3. Make the place for the state. Leave this out if you released the demo in this account before.
+     ```sh
+     terragrunt backend bootstrap
+     ```
 
-   ```sh
-   terragrunt backend bootstrap
-   ```
+3. Open the link in the email from AWS. Without this, you get no alerts.
 
-   Read the plan, then make the server.
+4. At the end, the command asks for the Shopify app of your first merchant. Press Return if you do not have it yet.
 
-   ```sh
-   terragrunt plan && terragrunt apply
-   ```
+We did not try `make.sh` and `add-app.sh` with a real account yet.
 
-4. Open the link in the email from AWS. Without this, you get no alerts.
+### Add the app of a merchant
 
-5. Do not leave out this step. AWS sends an email only when the state of an alert changes, so it does not tell you about a server that never started. AWS limits the speed of a new server, so wait 15 minutes, and then open `https://search.example.com/readyz`. Then open the server in the Lightsail console, select **Connect using SSH**, and look for the word `Sent` in the log. It proves that the first copy is in S3.
+One server has the apps of many merchants. For each one, [make a Shopify app](../../docs/shopify.md#use-your-own-app), and then use this command on your computer. The address is the one of Primrow:
 
-   ```sh
-   sudo grep Sent /var/log/primrow.log
-   ```
+```sh
+./add-app.sh search.example.com
+```
 
-   Look at the clock too. The answer must have the line `System clock synchronized: yes`, because Primrow compares its time with the time in the messages of Shopify.
+It asks for the client ID and the secret, and waits until Primrow uses the app. Primrow stops for some seconds. Use the same command when an app gets a new secret. When Primrow does not start with the new app, the server takes its old settings again. The command cannot examine the secret. If it is wrong, the app does not open in the store, and you use the command again.
 
-   ```sh
-   timedatectl
-   ```
+The app goes to the server as an encrypted parameter in AWS. The server looks there each minute, and deletes it after the start. Until then, each person who can read the secrets of your AWS account can read it. If the command cannot delete it after a failure, it shows how you do this.
 
-6. Connect [your Shopify app](../../docs/shopify.md#use-your-own-app). Write its settings into `/opt/primrow/.env`, and start Primrow again. Use these commands on the server, in the window of **Connect using SSH**. The server asks for no password: if `sudo` asks for one, you are on a different computer.
+The first app also makes the `ENCRYPTION_KEY`. **Keep this key in your password manager.** It is not in the copies, and without it each merchant must open the app again after you lose the server. Open the server in the Lightsail console, select **Connect using SSH**, and use this command. The server asks for no password: if `sudo` asks for one, you are on a different computer.
 
-   ```sh
-   sudo bash -c 'read -rp "Client ID: " id; read -rsp "Secret: " secret; echo
-     printf "SHOPIFY_APPS=%s:%s\nENCRYPTION_KEY=%s\n" "$id" "$secret" "$(openssl rand -base64 32)" >>/opt/primrow/.env'
-   ```
+```sh
+sudo grep '^ENCRYPTION_KEY=' /opt/primrow/.env
+```
 
-   ```sh
-   cd /opt/primrow && sudo docker compose up --detach --wait
-   ```
+### Change a setting on the server
 
-   Use the first command one time only, because it makes a new key each time. The secret does not show while you type it. This command examines the two settings and shows only their lengths. With one app, they are usually 84 and 59:
+The settings are in `/opt/primrow/.env`. Change them with `sudo nano /opt/primrow/.env`, and then start Primrow again:
 
-   ```sh
-   sudo awk -F= '/^(SHOPIFY_APPS|ENCRYPTION_KEY)=/ {print $1, length($0)}' /opt/primrow/.env
-   ```
+```sh
+cd /opt/primrow && sudo docker compose up --detach --wait
+```
 
-   Then [look if the server has the app](../../docs/shopify.md#use-your-own-app), as in step 5 there. To correct a value later, use `sudo nano /opt/primrow/.env`. This command shows the key:
+To remove an app, delete its part of `SHOPIFY_APPS`. But [first look if its store still has data](../../docs/shopify.md#when-a-store-leaves).
 
-   ```sh
-   sudo grep '^ENCRYPTION_KEY=' /opt/primrow/.env
-   ```
+### Use Terraform yourself
 
-   Keep the `ENCRYPTION_KEY` in your password manager too. It is not in the copies, and without it each merchant must open the app again.
+`make.sh` gives these settings to Terraform. Other parts of this guide use `terragrunt` directly, and then you give them yourself. **Give all of them each time,** because an empty value removes a part.
 
-**Did the first start stop?** Look for the error in `/var/log/primrow.log`. While `sudo cloud-init status` shows `running`, the first start still operates. Then wait, and do not start a second one.
+```sh
+export AWS_PROFILE=your-profile
+export PRIMROW_AWS_ACCOUNT=123456789012
+export PRIMROW_STORE_DOMAIN=search.example.com
+export PRIMROW_ALERT_EMAIL=you@example.com
+export PRIMROW_DNS_ZONE=example.com
+export PRIMROW_MAIL_DOMAIN=
+```
+
+`PRIMROW_DNS_ZONE` is the Route 53 zone of your domain in this account. If you have none, write `export PRIMROW_DNS_ZONE=`. `PRIMROW_MAIL_DOMAIN` is only for [the emails to sign in](#send-the-emails-to-sign-in). When you use them, always write their domain here, also before `make.sh`.
+
+### When the first start stops
+
+Open the server in the Lightsail console, select **Connect using SSH**, and look for the error in `/var/log/primrow.log`. While `sudo cloud-init status` shows `running`, the first start still operates. Then wait, and do not start a second one.
 
 - If the folder `/opt/primrow` has a file `.env`, start Primrow again, and then send the first copy:
 
@@ -116,7 +120,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
     sudo /opt/primrow/scripts/server.sh copy
   ```
 
-- If not, the server has no data yet. Delete it in the Lightsail console, and run `terragrunt apply` again.
+- If not, the server has no data yet. Delete it in the Lightsail console, and use `make.sh` again.
 
 ## Release a new version
 
@@ -126,9 +130,9 @@ You need the same tools and the same profile as [the demo](../README.md#release-
 sudo /opt/primrow/scripts/server.sh update
 ```
 
-[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give all settings of step 2 again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. Then also delete `SMTP_URL`, `EMAIL_FROM`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from `/opt/primrow/.env`, and start Primrow again as in step 6. If not, Primrow offers a sign-in that sends no email. The sign-in with Google also needs the first two, and Primrow does not start when only they are absent. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
+[The guide](../../docs/self-hosting.md#update) tells what it does and how it goes back. `terragrunt apply` changes only the parts around the server, and refuses a change that deletes the server or the copies. Give [all settings](#use-terraform-yourself) again before you use it. With an empty `PRIMROW_DNS_ZONE`, Terraform removes all DNS records that it made, and the search stops. With an empty `PRIMROW_MAIL_DOMAIN`, it removes the mail service. Then also delete `SMTP_URL`, `EMAIL_FROM`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from `/opt/primrow/.env`, and [start Primrow again](#change-a-setting-on-the-server). If not, Primrow offers a sign-in that sends no email. The sign-in with Google also needs the first two, and Primrow does not start when only they are absent. With a different mail domain, no email goes out until AWS finds the new records and `EMAIL_FROM` has the new name.
 
-**Do not change `PRIMROW_STORE_DOMAIN` alone.** Terraform changes the DNS record, but not the settings on the server, so the search stops. Write the new domain as `PRIMROW_DOMAIN` and in `PUBLIC_URL` into `/opt/primrow/.env`, and start Primrow again as in step 6. The themes of the merchants and your Shopify app also have the old address.
+**Do not change `PRIMROW_STORE_DOMAIN` alone.** Terraform changes the DNS record, but not the settings on the server, so the search stops. Write the new domain as `PRIMROW_DOMAIN` and in `PUBLIC_URL` into `/opt/primrow/.env`, and [start Primrow again](#change-a-setting-on-the-server). The themes of the merchants and your Shopify app also have the old address.
 
 **Keep the server up to date.** Ubuntu installs its security updates each day. It restarts the server at 04:00 (UTC) when an update needs it, and shoppers then get the products of Shopify for some minutes. The other parts need you, so do this each month, but not near 04:00:
 
@@ -181,7 +185,7 @@ When one command fails, the next ones do not run. Correct the cause before you c
 - An earlier update did not end.
 - It is between 03:00 and 04:30 (UTC), because Ubuntu can restart the server at 04:00.
 
-While a different command of `server.sh` runs, the request waits. A refused request changes nothing. When you cancel the workflow after the approval, the server still does the request. Correct the cause, and start the workflow again.
+While a different command of `server.sh` runs, the request waits. When a new app stopped Primrow, and it also does not start with its old settings, the server tries it each minute, and no request starts. Then update by hand on the server. A refused request changes nothing. When you cancel the workflow after the approval, the server still does the request. Correct the cause, and start the workflow again.
 
 **When the second job fails,** it shows one of these texts. All people can read this log, so the cause is only on the server, in `/var/log/primrow.log`.
 
@@ -202,7 +206,7 @@ You also need the demo in the same AWS account, because one step makes all roles
 Do this one time. Each step needs the one before it. A server that you made with this version already has the lines of step 3.
 
 1. Update the server by hand, as above. It then has the command `release`.
-2. Make the two places in AWS. In your clone, get the newest version and give all settings of step 2 of the release again. Then:
+2. Make the two places in AWS. In your clone, get the newest version and give [all settings](#use-terraform-yourself) again. Then:
 
    ```sh
    terragrunt plan && terragrunt apply
@@ -234,7 +238,7 @@ People who work outside of the Shopify admin [sign in with a link in an email](.
 
 1. Select a name that only Primrow uses, such as `mail.example.com`. Your other emails then do not change, because the rule against false senders (`_dmarc`) is only for this name.
 
-2. Do the release steps 1 and 2 again, with `export PRIMROW_MAIL_DOMAIN=mail.example.com`. Then run `terragrunt plan && terragrunt apply`. This makes the keys, the DNS records, and a user that can only send emails from this name. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself. If the zone already has a `_dmarc` record for this name, `terragrunt apply` stops. Delete that record first, or select a different name.
+2. Get the newest version in your clone, and give [all settings](#use-terraform-yourself) again, with `export PRIMROW_MAIL_DOMAIN=mail.example.com`. Then run `terragrunt plan && terragrunt apply`. This makes the keys, the DNS records, and a user that can only send emails from this name. Without a `PRIMROW_DNS_ZONE`, make the records of `terragrunt output mail_records` yourself. If the zone already has a `_dmarc` record for this name, `terragrunt apply` stops. Delete that record first, or select a different name.
 
 3. Wait some minutes, and look if AWS found the records:
 
@@ -253,7 +257,7 @@ People who work outside of the Shopify admin [sign in with a link in an email](.
    terragrunt output -raw smtp_url
    ```
 
-6. On the server, write it into `/opt/primrow/.env` together with the sender, and start Primrow again, as in the release step 6. The sender must have the same name after the "@":
+6. On the server, write it into `/opt/primrow/.env` together with the sender, and [start Primrow again](#change-a-setting-on-the-server). The sender must have the same name after the "@":
 
    ```sh
    SMTP_URL=smtps://...
@@ -296,7 +300,7 @@ The firewall refuses SSH from your computer. **Connect using SSH** in the Lights
 
 **Each person with full access to your AWS account can then control the server from their computer.** AWS CloudTrail records who opens a terminal, but not the commands. Do this one time for each server:
 
-1. Do the release steps 1 and 2 again, and run `terragrunt plan && terragrunt apply`. This makes the role `primrow-store-session`. Stop if the plan changes the server or its ports.
+1. Get the newest version in your clone, give [all settings](#use-terraform-yourself) again, and run `terragrunt plan && terragrunt apply`. This makes the role `primrow-store-session`. Stop if the plan changes the server or its ports.
 
 2. On your computer, make an activation. The answer is an ID and then a code. The code is a secret. It operates for one server and for 24 hours.
 
@@ -374,7 +378,7 @@ The disk has only 80 GB, so this server has two smaller limits than the usual on
 
 One address can send only 5% of the number for a day at once, thus 1,000 events, and the same part again during the next 24 hours. When many shoppers of one store share an address, for example in an office, the reports miss the events above it. No alert tells this.
 
-For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and start Primrow again as in the release step 6. The new number is for all stores of the server.
+For a store with more visits, change `MAX_EVENTS_PER_DAY` in `/opt/primrow/.env`, and [start Primrow again](#change-a-setting-on-the-server). The new number is for all stores of the server.
 
 The numbers of the reports need more space, and the two limits above do not include it. Each different text of a day and a market makes one line, and most searches repeat a text. A store that reaches its maximum on each day, always with a different text, needs up to 0.5 GB in 25 months for usual texts, and 6 GB for the longest possible ones. The copies need approximately the same again.
 
@@ -429,7 +433,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
    cd ~/primrow-release/infra/store && git switch main && git pull
    ```
 
-3. Give all settings of step 2 of the release again, and run `terragrunt apply`. Wait until the log of the new server has the word `Sent`.
+3. [Make the server](#release-it) with `make.sh` and the same address. Press Return when it asks for an app.
 
 4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server, and also `MAX_EVENTS_PER_DAY` and `MAX_KEPT_EVENTS` if you changed them. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
 
@@ -463,7 +467,7 @@ Terraform refuses to delete the server and the copies. First delete `prevent_des
 
 - Nobody gets the messages about emails that did not arrive, because `mail.example.com` has no mailbox. The SES console shows their number.
 - One copy can have 5 GB at most, because S3 accepts no larger file in one request.
-- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, send emails to you, and read and answer a request for a new version. The containers cannot read this start script.
+- The key of the server is in the state of Terraform and in the start script of the server. It can only add copies, send numbers, send emails to you, read and answer a request for a new version, and take the app of a merchant that you just sent. The containers cannot read this start script.
 - The password of the mail service is in the state of Terraform and in `.env` on the server. A person who takes it can send emails from your domain.
 - The server asks its own address each minute, and AWS sends the alert `does-not-answer` when 5 minutes have no answer. No computer outside of AWS London asks. So this alert can miss a fault that only people outside have, for example in the network between them and AWS.
 - All alerts are in the region of the server. When this region has a fault, you possibly get no email.

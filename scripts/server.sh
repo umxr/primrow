@@ -11,6 +11,7 @@
 #   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
 #   scripts/server.sh answers            Tell AWS that Primrow answers at its address. For cron, each minute
 #   scripts/server.sh release            Update to the version that GitHub Actions wrote into AWS. For cron, each minute
+#   scripts/server.sh app                Take the app that infra/store/add-app.sh sent. For cron, each minute
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
 #   scripts/server.sh keep               Keep the present version and the present data
@@ -342,6 +343,116 @@ tell_result() { # exit code
   fi
 }
 
+# The owner sends the app of a merchant as an encrypted parameter, and this deletes it. So the secret is only
+# for some minutes in AWS, and the owner needs no terminal on this server. Nothing here can show the secret.
+app_message() { # GetParametersByPath or DeleteParameter, the JSON
+  aws --max-time 20 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
+    --data "$2" "$(setting RELEASES_URL)"
+}
+# Each message has its own name, so a new one of the owner never takes the place of one that this server read.
+# Writes the name and the text of each message into $messages, the oldest first. The text is empty if it is not
+# an app. The answer does not go into a file, because a stop of the server would leave the secret there. After
+# half of an answer, `aws` asks again, and the half has no "}".
+read_messages() {
+  messages="$(answer=/dev/fd/3 app_message GetParametersByPath \
+    "{\"Path\":\"/$(setting RELEASES_NAME)/app\",\"WithDecryption\":true}" 3>&1 1>&2 |
+    tr '{' '\n' | sed -nE '/"Name": ?"[^"]+".*\}/{
+      s/.*"Name": ?"([^"]+)".*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1 \2/;t good
+      s/.*"Name": ?"([^"]+)".*/\1 /;:good
+      p;}' | sort)" ||
+    stop "The server cannot ask AWS for a new app"
+}
+# The folder $work is empty when no change is open. `old` has the settings from before, and `start` is there from
+# the change until Primrow started. If the server stops in the middle, the next minute continues here. After a
+# power cut, the disk can have a later step without an earlier one, so each `sync` waits for the disk.
+end_change() {
+  if [ -e "$work/start" ]; then
+    if [ -s "$work/old" ]; then
+      # This needs no space on the disk.
+      mv "$work/old" .env
+      echo "Primrow gets its old settings again"
+    fi
+    start --no-build server </dev/null || stop "Primrow does not start with its old settings. The next minute tries it again. The cause is above."
+  fi
+  rm -f "$work"/*
+}
+take_app() {
+  local work messages memory name app
+  if [ -z "$(setting RELEASES_URL)" ]; then return; fi
+  work="$(git rev-parse --git-path primrow-app)"
+  (umask 077 && mkdir -p "$work")
+  if [ -z "$(ls "$work")" ]; then
+    # The first start of a new server possibly still runs, and a second one would disturb it.
+    if [ "$(docker compose ps --format '{{.Health}}' server)" != healthy ]; then return; fi
+    read_messages
+    if [ -z "$messages" ]; then return; fi
+  fi
+  if command -v flock >/dev/null; then
+    lock
+    flock --nonblock 9 || return 0
+  fi
+  if [ -e "$state" ]; then return; fi
+  if [ -n "$(ls "$work")" ]; then
+    end_change
+    echo "The start with a new app stopped in the middle. Primrow operates again. If add-app.sh reports an error, use it again."
+    return
+  fi
+  # A different command possibly took a message before this one got the lock.
+  read_messages
+  # This tries each message one time, because a bad app stays bad.
+  memory="$(git rev-parse --git-path primrow-apps)"
+  while read -r name app; do
+    if [ -z "$name" ]; then continue; fi
+    if ! grep -qxF "$name" "$memory" 2>/dev/null; then
+      add_app
+    # AWS did not delete it at first.
+    elif [ -z "$app" ] || [[ ",$(setting SHOPIFY_APPS)," != *",$app,"* ]]; then
+      continue
+    fi
+    if ! app_message DeleteParameter "{\"Name\":\"$name\"}"; then
+      read_messages
+      # The owner possibly took it back during the start.
+      if grep -qF "$name " <<<"$messages "; then stop "Primrow has the app ${app%%:*}, but AWS did not delete the message"; fi
+    fi
+    echo "Primrow has the app ${app%%:*}"
+  done <<<"$messages"
+}
+add_app() {
+  local id="${app%%:*}" rest part apps="" is_known="" key
+  if [ -z "$app" ]; then
+    echo "$name" >>"$memory"
+    stop "The message from the owner is not an app. Nothing changed."
+  fi
+  rest="$(setting SHOPIFY_APPS),"
+  while [ -n "$rest" ]; do
+    part="${rest%%,*}" rest="${rest#*,}"
+    if [ "${part%%:*}" = "$id" ]; then part="$app" is_known=yes; fi
+    if [ -n "$part" ]; then apps="$apps,$part"; fi
+  done
+  if [ -z "$is_known" ]; then apps="$apps,$app"; fi
+  key="$(setting ENCRYPTION_KEY)"
+  key="${key:-$(openssl rand -base64 32)}"
+  # All that needs space on the disk comes before the change.
+  (umask 077 &&
+    { grep -vE '^(SHOPIFY_APPS|ENCRYPTION_KEY)=' .env &&
+      printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "${apps#,}" "$key"; } >"$work/new" &&
+    cp .env "$work/old" && sync "$work/new" "$work/old" && : >"$work/start" && echo "$name" >>"$memory") || {
+    rm -f "$work"/*
+    stop "The disk cannot keep the app. Nothing changed."
+  }
+  mv "$work/new" .env
+  if ! start --no-build server </dev/null; then
+    echo "Primrow does not start with the app $id. The cause is above." >&2
+    end_change
+    exit 1
+  fi
+  # Without the old settings, a stop between these two only starts Primrow again.
+  rm "$work/old"
+  rm "$work/start"
+  # Before AWS deletes the message, because the person then reads a success.
+  sync "$work"
+}
+
 # An older version would start with a newer database, and write wrong data without an error. The table
 # migration has the names of the files that changed the database $1. This prints each name that the image
 # of the server does not know. The files of the clone can be newer than the image.
@@ -564,13 +675,13 @@ find_state() {
 main() {
   file=""
   case "${1:-} $#" in
-    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "release 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "release 1" | "app 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "stop-store 2" | "start-store 2" | "set-plan 5" | "remove-plan 2") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,16p' "$0"; exit 2 ;;
+    *) sed -n '3,17p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
   # These do not wait for a copy or an update.
@@ -601,6 +712,11 @@ main() {
     release)
       find_state
       release
+      exit
+      ;;
+    app)
+      find_state
+      take_app
       exit
       ;;
     update)

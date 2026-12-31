@@ -10,3 +10,10 @@ resource "aws_ssm_parameter" "release" {
     ignore_changes = [value]
   }
 }
+
+# infra/store/add-app.sh writes the Shopify app of a merchant below this path, and scripts/server.sh takes and
+# deletes it. AWS compares the right to read with the path, and the right to delete with the full name.
+locals {
+  app_path     = "arn:aws:ssm:${data.aws_region.server.region}:${data.aws_caller_identity.session.account_id}:parameter/${var.name}/app"
+  app_messages = [local.app_path, "${local.app_path}/*"]
+}

@@ -47,7 +47,7 @@ Shopify opens the app from the internet, so your server needs an HTTPS address. 
    ```
 
 4. In the Dev Dashboard, open your app, and go to **Settings** > **Access requests**. Next to **Bulk queries**, click **Enable bulk queries**. Shopify can ask you to verify your account first, for example with a passkey. Without this access, Shopify refuses the import. Shopify removes this access when the app makes no bulk query for 31 days.
-5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`, and set `ENCRYPTION_KEY` if it is absent. For our AWS server, [its guide](https://github.com/umxr/primrow/tree/main/infra/store#release-it) has the commands. For a different server, use this command on the server, in the folder of Primrow. `docker compose restart` is not sufficient, because it keeps the old settings.
+5. Copy the client ID and the secret from the Dev Dashboard to `SHOPIFY_APPS`, and set `ENCRYPTION_KEY` if it is absent. For our AWS server, [one command on your computer](https://github.com/umxr/primrow/tree/main/infra/store#add-the-app-of-a-merchant) does this step and examines the result. For a different server, use this command on the server, in the folder of Primrow. `docker compose restart` is not sufficient, because it keeps the old settings.
 
    ```sh
    docker compose up --detach --wait
@@ -77,7 +77,7 @@ You can operate Primrow for other companies without the App Store. Shopify calls
 
 Do steps 1 to 5 of [Use your own app](#use-your-own-app) for each company. Then continue here:
 
-1. **Find the address that Shopify sees.** Use this command on the server, in the folder of Primrow. On [our AWS server](https://github.com/umxr/primrow/tree/main/infra/store), this is `/opt/primrow`, and the command needs `sudo`. Use it two times, and also after a restart of the server. The address must stay the same.
+1. **Find the address that Shopify sees.** On [our AWS server](https://github.com/umxr/primrow/tree/main/infra/store#add-the-app-of-a-merchant), `add-app.sh` shows this address, so leave this step out. On a different server, use this command in the folder of Primrow. Use it two times, and also after a restart of the server. The address must stay the same.
 
    ```sh
    docker compose exec server node -e 'fetch("https://checkip.amazonaws.com").then((answer) => answer.text()).then(console.log)'
