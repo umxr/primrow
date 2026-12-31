@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/umxr/primrow/compare/site-v0.2.1...site-v0.3.0) (2026-12-31)
+
+
+### Features
+
+* **site:** add a privacy page and the terms ([#267](https://github.com/umxr/primrow/issues/267)) ([7aea786](https://github.com/umxr/primrow/commit/7aea786e1004628afa6e6220d547aed2b4690129))
+
 ## [0.2.1](https://github.com/umxr/primrow/compare/site-v0.2.0...site-v0.2.1) (2026-12-31)
 
 

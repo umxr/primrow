@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/umxr/primrow/compare/v0.4.1...v0.5.0) (2026-12-31)
+
+
+### Features
+
+* **infra:** make the store server with one command ([#264](https://github.com/umxr/primrow/issues/264)) ([e7abc2c](https://github.com/umxr/primrow/commit/e7abc2c2c88d7370d1a2b5b03e73323d82c47e4b))
+* **site:** add a privacy page and the terms ([#267](https://github.com/umxr/primrow/issues/267)) ([7aea786](https://github.com/umxr/primrow/commit/7aea786e1004628afa6e6220d547aed2b4690129))
+
 ## [0.4.1](https://github.com/umxr/primrow/compare/v0.4.0...v0.4.1) (2026-12-31)
 
 
