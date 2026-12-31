@@ -37,10 +37,10 @@ When pstack and this file disagree, this file wins:
 ## Checks
 
 ```sh
-pnpm test <a part of the file name>  # the related tests, for example: pnpm test screens
-pnpm format                          # corrects the format and the lint faults that it can
-pnpm check                           # lint, types, all tests and the build
-pnpm smoke                           # the full system in Docker, after a change to Docker, configuration or startup
+bun run test <a part of the file name>  # the related tests, for example: bun run test screens
+bun run format                          # corrects the format and the lint faults that it can
+bun run check                           # lint, types, all tests and the build
+bun run smoke                           # the full system in Docker, after a change to Docker, configuration or startup
 ```
 
 - **Before a push,** run the related tests yourself. The `pre-push` hook runs only lint and types, because no tool finds all tests that a change can break. GitHub runs everything on each pull request.

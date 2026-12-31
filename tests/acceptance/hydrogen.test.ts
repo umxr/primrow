@@ -133,7 +133,7 @@ beforeAll(async () => {
     PUBLIC_STORE_DOMAIN: DOMAIN,
     FAKE_SHOPIFY_URL: storefrontApi.url,
   };
-  // Not with pnpm, because it first tries to install the packages of the copy.
+  // Not with the package manager, because the copy is not a part of its workspaces.
   const program = join(folder, "node_modules/.bin/react-router");
   await promisify(execFile)(program, ["build"], { cwd: folder, env });
   const fake = fileURLToPath(new URL("./shopify-fake.ts", import.meta.url));

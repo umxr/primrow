@@ -3,4 +3,4 @@ roles = [ "frontend", "backend" ]
 webhooks_path = "/shopify/webhooks"
 
 [commands]
-dev = "pnpm dev:shopify"
+dev = "bun run dev:shopify"

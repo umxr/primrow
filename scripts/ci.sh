@@ -9,7 +9,7 @@ trap 'rm -rf "$logs"' EXIT
 start=$SECONDS
 ./scripts/check.sh >"$logs/check" 2>&1 &
 check=$!
-pnpm audit --audit-level high >"$logs/security" 2>&1 &
+(bun audit --audit-level high && bun scripts/check-lockfile.ts) >"$logs/security" 2>&1 &
 security=$!
 ./scripts/smoke.sh >"$logs/smoke" 2>&1 &
 smoke=$!

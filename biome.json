@@ -4,7 +4,6 @@
   "files": {
     "includes": [
       "**",
-      "!pnpm-lock.yaml",
       "!**/CHANGELOG.md",
       "!assets",
       "!.claude/skills/pstack",

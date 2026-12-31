@@ -1,7 +1,7 @@
 FROM node:24-slim AS base
-RUN npm install --global pnpm@11.29.1
+RUN npm install --global bun@1.4.5
 WORKDIR /app
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY package.json bun.lock ./
 COPY apps/server/package.json apps/server/
 COPY apps/admin/package.json apps/admin/
 COPY packages/core/package.json packages/core/
@@ -9,15 +9,20 @@ COPY packages/search/package.json packages/search/
 COPY packages/shopify/package.json packages/shopify/
 
 FROM base AS admin
-RUN pnpm install --frozen-lockfile --filter @primrow/admin
+RUN bun install --frozen-lockfile --filter @primrow/admin
 COPY tsconfig.base.json ./
 COPY assets/icon.svg assets/logo.svg assets/
 COPY apps/admin apps/admin
-RUN pnpm --filter @primrow/admin build
+RUN bun run --filter @primrow/admin build
 
-FROM base
+FROM base AS packages
+RUN bun install --frozen-lockfile --production --filter @primrow/server
+
+# Bun only installs the packages, so the server does not contain it.
+FROM node:24-slim
+WORKDIR /app
 ENV NODE_ENV=production
-RUN pnpm install --frozen-lockfile --prod --filter @primrow/server...
+COPY --from=packages /app ./
 COPY packages/core packages/core
 COPY packages/search packages/search
 COPY packages/shopify packages/shopify

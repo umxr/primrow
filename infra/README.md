@@ -172,7 +172,7 @@ terraform -chdir=infra/modules/server init
 terraform -chdir=infra/modules/server test
 terraform -chdir=infra/modules/access init
 terraform -chdir=infra/modules/access test
-pnpm test demo-release
+bun run test demo-release
 infra/demo/test.sh
 ```
 

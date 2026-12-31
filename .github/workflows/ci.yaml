@@ -29,11 +29,10 @@ jobs:
       TEST_PART: ${{ matrix.part }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
       # The tests remove containers all the time. Linux then deletes the IPv6 address of the container's
       # part of the network, and Chrome sometimes ends the requests that wait for a connection
       # (ERR_NETWORK_CHANGED). This line gives new parts no IPv6 address.
@@ -50,12 +49,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       # The mirror of Ubuntu is sometimes too slow for the 140 MB of packages. apt gets only the packages
       # that are not in this folder. GitHub never changes a saved cache, so each week makes a new one.
       - run: |
@@ -67,18 +65,20 @@ jobs:
           path: /tmp/webkit-packages/*.deb
           key: webkit-packages-${{ env.WEEK }}
           restore-keys: webkit-packages-
-      - run: pnpm exec playwright-core install --with-deps webkit
+      - run: bun run playwright-core install --with-deps webkit
       # Removes the packages that Ubuntu no longer supplies. If not, each new cache is larger than the last one.
       - run: sudo apt-get autoclean
-      - run: pnpm test:safari
+      - run: bun run test:safari
 
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - run: pnpm audit --audit-level high
+      - uses: oven-sh/setup-bun@v2
+      - run: bun audit --audit-level high
+      - run: git fetch --depth=1 origin +main:refs/remotes/origin/main
+      - run: bun scripts/check-lockfile.ts
 
   smoke:
     # As the servers of infra/.
@@ -112,10 +112,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm speed
+      - run: bun install --frozen-lockfile
+      - run: bun run speed

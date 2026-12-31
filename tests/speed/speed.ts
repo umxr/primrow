@@ -1,4 +1,4 @@
-// UMA-306: `pnpm speed` fails when a type of request is too slow in a store with 250,000 products.
+// UMA-306: `bun run speed` fails when a type of request is too slow in a store with 250,000 products.
 import { setTimeout as sleep } from "node:timers/promises";
 import { connectDatabase } from "../../apps/server/src/database.ts";
 import { createCatalog, createKeys, migrate, type Product } from "../../packages/core/src/index.ts";

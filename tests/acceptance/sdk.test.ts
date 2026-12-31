@@ -47,7 +47,7 @@ let code: string;
 
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), "primrow-sdk-"));
-  execFileSync("pnpm", ["build", "--outDir", folder], { cwd: PACKAGE });
+  execFileSync("bun", ["run", "build", "--outDir", folder], { cwd: PACKAGE });
   code = await readFile(join(folder, "index.js"), "utf8");
   sdk = await import(pathToFileURL(join(folder, "index.js")).href);
 

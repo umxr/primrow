@@ -47,7 +47,9 @@
 
       "Bash(npm publish *)",
       "Bash(pnpm publish *)",
+      "Bash(bun publish *)",
       "Bash(pnpm * publish *)",
+      "Bash(bun * publish *)",
       "Bash(docker push *)",
       "Bash(vercel *--prod*)",
       "Bash(vercel promote *)",

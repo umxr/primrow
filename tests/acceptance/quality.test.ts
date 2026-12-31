@@ -11,7 +11,7 @@ import { installShop, type Shop } from "./shop.ts";
 import { type FalseShopify, startFalseShopify } from "./shopify-server.ts";
 import type { TestProduct } from "./shopify-store.ts";
 
-/** The score of `main`. This command writes it again: SCORES=write pnpm test quality */
+/** The score of `main`. This command writes it again: SCORES=write bun run test quality */
 const STORES = [
   { locale: "en", file: "quality-scores.json", rows: PRODUCTS, searches: SEARCHES },
   {
@@ -146,6 +146,6 @@ describe.each(STORES)("the store in $locale", ({ locale, file, rows, searches })
     const message = [`The mean score was ${before.mean} and is ${mean}.`, ...changes].join("\n");
     expect(mean, message).toBeGreaterThanOrEqual(before.mean);
     // Without the new score, a later change can make the results worse again.
-    expect(changes, `${message}\nWrite the scores: SCORES=write pnpm test quality`).toEqual([]);
+    expect(changes, `${message}\nWrite the scores: SCORES=write bun run test quality`).toEqual([]);
   });
 });

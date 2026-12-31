@@ -9,14 +9,14 @@ node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo
 if [ "$(node_major)" -lt 24 ] && [ -d /opt/node24/bin ]; then export PATH="/opt/node24/bin:$PATH"; fi
 if [ "$(node_major)" -lt 24 ]; then echo "FAILED: Node 24 or later is necessary"; exit 1; fi
 
-if ! pnpm install --frozen-lockfile --prefer-offline; then echo "FAILED: install"; exit 1; fi
+if ! bun install --frozen-lockfile; then echo "FAILED: install"; exit 1; fi
 
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 checks=(lint typecheck test build)
 pids=()
 for check in "${checks[@]}"; do
-  pnpm "$check" >"$logs/$check" 2>&1 &
+  bun run "$check" >"$logs/$check" 2>&1 &
   pids+=($!)
 done
 

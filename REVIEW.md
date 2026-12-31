@@ -14,6 +14,6 @@ How to report:
 - If a bug is part of a pattern, list each location.
 - When a pull request changes a file in `tests/acceptance/`, `.claude/`, `.github/` or `scripts/`, say if it makes a check weaker.
 - When a pull request changes a database migration, say if the old server version can continue to operate during the release.
-- Skip `pnpm-lock.yaml` and problems that `scripts/check.sh` finds.
+- Skip `bun.lock` and problems that `scripts/check.sh` finds.
 - Style and names are a Nit. Report five Nits at most.
 - In a second review of the same pull request, report only problems in the new changes.

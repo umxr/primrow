@@ -19,11 +19,11 @@ stop_server() {
 case "${1:-}" in
   up)
     ./scripts/start-docker.sh
-    pnpm install --frozen-lockfile --prefer-offline >/dev/null
+    bun install --frozen-lockfile >/dev/null
     mkdir -p "$state"
     stop_server
     compose up --detach --wait --wait-timeout 180 postgres opensearch
-    pnpm build >/dev/null
+    bun run build >/dev/null
     PORT="$port" ADMIN_DIR=apps/admin/dist \
       DATABASE_URL="postgres://primrow:primrow@127.0.0.1:$DEV_POSTGRES_PORT/primrow" \
       OPENSEARCH_URL="http://127.0.0.1:$DEV_OPENSEARCH_PORT" \

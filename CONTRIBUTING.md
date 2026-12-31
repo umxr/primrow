@@ -21,7 +21,7 @@ To run Primrow on your computer, see [Develop](#develop). These are the rules fo
 1. **The test comes first.** The files in `tests/acceptance` tell what "done" means. Commit the test before the code. Change an old test only when the test is wrong, and tell the reason.
 2. **One pull request has one subject.** Its title has the form `feat(server): find products by their synonyms`.
 3. **The description tells the reason,** what changed, what you decided against, and how you tested it. Also write what you did not test.
-4. **All checks must pass.** `pnpm check` runs most of them on your computer, and GitHub runs all of them.
+4. **All checks must pass.** `bun run check` runs most of them on your computer, and GitHub runs all of them.
 5. **A person or an agent who did not write the code** examines each change before the merge.
 
 Some rules of the code are not usual:
@@ -35,40 +35,42 @@ Some rules of the code are not usual:
 
 ## Develop
 
-You need Node.js 24, pnpm, Docker and Google Chrome. The tests of the pages use Chrome. Set `CHROME_PATH` if it is not in its usual place.
+You need Node.js 24, [Bun](https://bun.com) 1.4.5 or later, Docker and Google Chrome. The tests of the pages use Chrome. Set `CHROME_PATH` if it is not in its usual place.
 
 ```sh
-pnpm install
+bun install
 cp .env.example .env
-pnpm dev:services   # PostgreSQL and OpenSearch
-pnpm dev            # server on port 3000, admin on port 5173
+bun run dev:services   # PostgreSQL and OpenSearch
+bun run dev            # server on port 3000, admin on port 5173
 ```
 
-| Command         | Function                                       |
-| --------------- | ---------------------------------------------- |
-| `pnpm check`    | Install, lint, type checks, tests and build    |
-| `pnpm smoke`    | Start the full system in Docker and examine it |
-| `pnpm speed`    | Search in 250,000 products. Fails above 50 ms  |
-| `pnpm ci:local` | All CI jobs but `speed` and `safari`           |
-| `pnpm format`   | Correct the format of all files                |
+To stop `bun run dev`, press Ctrl-C. A signal to only its process ID stops Bun, but not the two servers. A script or an agent must thus start each server in its folder, with `bun run dev`.
+
+| Command            | Function                                       |
+| ------------------ | ---------------------------------------------- |
+| `bun run check`    | Install, lint, type checks, tests and build    |
+| `bun run smoke`    | Start the full system in Docker and examine it |
+| `bun run speed`    | Search in 250,000 products. Fails above 50 ms  |
+| `bun run ci:local` | All CI jobs but `speed` and `safari`           |
+| `bun run format`   | Correct the format of all files                |
 
 GitHub also runs the tests of the shopper pages in WebKit, the engine of Safari and of each browser on an iPhone. To run them on your computer, download WebKit one time:
 
 ```sh
-pnpm exec playwright-core install webkit
-pnpm test:safari
+bun run playwright-core install webkit
+bun run test:safari
 ```
 
 GitHub runs all of CI on each pull request. Before each push, a hook runs only lint and the type checks. Two of the tests are about the search itself:
 
 - **Speed:** the 95th percentile of each type of request must be 50 ms or less on the server.
-- **Quality:** `apps/demo/products.ts` has an invented store, and `tests/acceptance/quality-store.ts` has the products that a person expects from each search. The test fails when the mean score decreases. When a change makes the results better, write the new scores with `SCORES=write pnpm test quality`.
+- **Quality:** `apps/demo/products.ts` has an invented store, and `tests/acceptance/quality-store.ts` has the products that a person expects from each search. The test fails when the mean score decreases. When a change makes the results better, write the new scores with `SCORES=write bun run test quality`.
 
-To fill a database with that store, set `DATABASE_URL` and run `pnpm --filter @primrow/demo seed`. The command writes the ID of the store and two keys. Keep them, because the secret key does not show again. To bring the store back to its first state, run the command again with these three values in the environment.
+To fill a database with that store, set `DATABASE_URL` and run `bun run --filter @primrow/demo seed`. The command writes the ID of the store and two keys. Keep them, because the secret key does not show again. To bring the store back to its first state, run the command again with these three values in the environment.
 
-`apps/demo` also has pages where a visitor changes a rule and sees the result. Only that visitor sees the rule, and no server saves it. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `pnpm --filter @primrow/demo build` and `pnpm --filter @primrow/demo start`. To put them on a public address, see [the guide](apps/demo/README.md).
+`apps/demo` also has pages where a visitor changes a rule and sees the result. Only that visitor sees the rule, and no server saves it. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `bun run --filter @primrow/demo build` and `bun run --filter @primrow/demo start`. To put them on a public address, see [the guide](apps/demo/README.md).
 
-`apps/site` makes the home page and the documentation with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). To see them while you write, run `pnpm --filter @primrow/site develop`. The search needs a build: run `pnpm --filter @primrow/site build`, and then `pnpm --filter @primrow/site exec astro preview`. The texts are in `docs/`. They stay plain Markdown without settings, because people also read them on GitHub. Add a new page to the menu in `apps/site/astro.config.ts`.
+`apps/site` makes the home page and the documentation with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). To see them while you write, run `bun run --filter @primrow/site develop`. The search needs a build: run `bun run --filter @primrow/site build`, and then `bun run astro preview` in `apps/site`. The texts are in `docs/`. They stay plain Markdown without settings, because people also read them on GitHub. Add a new page to the menu in `apps/site/astro.config.ts`.
 
 Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the repository also contains a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `.claude/`.
 
@@ -92,7 +94,7 @@ The title of your pull request and the folders that it changes set the next vers
 - **Do not write HTML, `&lt;` or a type such as `Promise<Result>`** in a title, or in a line that counts in the text of the commit. Backticks do not help. release-please reads these as HTML, and can lose a tag.
 - **Primrow gets the largest change of all,** also from folders without a version, such as `infra`.
 
-[release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release main`. Each merge to `main` that gives a new version updates it. Do not change a version or a `CHANGELOG.md` by hand.
+[release-please](https://github.com/googleapis/release-please) writes the next versions into one pull request with the title `chore: release main`. Each merge to `main` that gives a new version updates it. Do not change a version or a `CHANGELOG.md` by hand. `bun.lock` also contains the versions of our own packages, and release-please does not change them. After a release, `bun install` thus changes `bun.lock`: commit this with your next change.
 
 **To make the versions,** the owner does these steps:
 
@@ -132,7 +134,7 @@ The workflow has no npm token, and it cannot approve a version. A version on npm
    ```sh
    folder="$(mktemp -d)" &&
    git clone --branch sdk-v0.1.0 https://github.com/umxr/primrow "$folder/primrow" && cd "$folder/primrow" &&
-   pnpm install && pnpm --filter @primrow/sdk pack --pack-destination "$folder" &&
+   bun install && ./scripts/pack-npm.sh sdk-v0.1.0 "$folder" &&
    npm login && npm publish "$folder/primrow-sdk-0.1.0.tgz" --access public
    ```
 
@@ -193,7 +195,7 @@ The workflow brings the new permissions and webhooks itself. Write the first sec
 
 The server applies the database migrations when it starts. To change the tables, add a `.sql` file to the `migrations` folder of the package. Do not change a file that is already on `main`, because the server applies each file only one time.
 
-After a change of the API, run `pnpm --filter @primrow/sdk types`. It writes the types of the SDK from `/openapi.json`, and a test fails when they are old.
+After a change of the API, run `bun run --filter @primrow/sdk types`. It writes the types of the SDK from `/openapi.json`, and a test fails when they are old.
 
 ## Licence
 
