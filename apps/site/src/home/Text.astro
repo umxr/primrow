@@ -1,0 +1,30 @@
+---
+import Fonts from "../Fonts.astro";
+import Footer from "./Footer.astro";
+import Header from "./Header.astro";
+import "./style.css";
+
+const { title, description, changed } = Astro.props.frontmatter;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title} | Primrow</title>
+    <meta name="description" content={description}>
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)}>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <Fonts />
+  </head>
+  <body>
+    <Header />
+    <main class="text">
+      <h1>{title}</h1>
+      <p>Last change: {changed}</p>
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

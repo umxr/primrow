@@ -381,6 +381,27 @@ h1 {
   stroke-width: 34;
 }
 
+.text {
+  padding: clamp(2.5rem, 6vw, 5rem) var(--edge);
+}
+.text h1 {
+  font-size: clamp(2.5rem, 6vw, 4rem);
+}
+.text h2 {
+  font-size: 1.6rem;
+  margin-top: 2.75rem;
+}
+.text :is(p, ul, ol) {
+  margin-top: 1rem;
+  max-width: 42rem;
+}
+.text ul {
+  display: grid;
+  gap: 0.5rem;
+  list-style: disc;
+  padding-inline-start: 1.25rem;
+}
+
 @media (max-width: 40rem) {
   /* The three links stay on one line on a phone of 360 px. */
   nav {

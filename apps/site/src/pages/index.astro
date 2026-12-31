@@ -1,5 +1,7 @@
 ---
 import Fonts from "../Fonts.astro";
+import Footer from "../home/Footer.astro";
+import Header from "../home/Header.astro";
 import noScript from "../home/no-script.css?url";
 import "../home/style.css";
 
@@ -34,16 +36,7 @@ const askForAccess = `mailto:${CONTACT}?subject=${encodeURIComponent("Access to 
     <noscript><link rel="stylesheet" href={noScript}></noscript>
   </head>
   <body>
-    <div class="plum">
-      <header>
-        <a class="name" href="/"><img src="/icon.svg" alt="" width="48" height="48">Primrow</a>
-        <nav aria-label="Main">
-          <a href="#access">Ask for access</a>
-          <a href="/docs">Documentation</a>
-          <a href="https://github.com/umxr/primrow">Code</a>
-        </nav>
-      </header>
-    </div>
+    <Header />
     <main>
       <section class="plum hero">
         <h1>You decide the first row</h1>
@@ -155,12 +148,6 @@ docker compose up --build</code></pre>
         </div>
       </section>
     </main>
-    <footer class="plum">
-      <div>
-        <a href="/demo">Demo</a> <a href="/docs">Documentation</a>
-        <a href="https://github.com/umxr/primrow">Code</a>
-        <a href="https://github.com/umxr/primrow/blob/main/LICENSE">Licence: AGPL-3.0</a>
-      </div>
-    </footer>
+    <Footer />
   </body>
 </html>
