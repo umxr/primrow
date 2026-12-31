@@ -29,7 +29,19 @@ services:
     environment: { NODE_EXTRA_CA_CERTS: /caddy/caddy/pki/authorities/local/root.crt }
     user: root
     volumes: ["caddy:/caddy:ro"]
+  # Here, Caddy is also in front of the server for stores, which is a different computer in reality.
+  caddy:
+    command: caddy run --config /etc/caddy/test.Caddyfile --adapter caddyfile
+    environment: { SSL_CERT_FILE: /data/caddy/pki/authorities/local/root.crt }
+    volumes: ["./infra/demo/test.Caddyfile:/etc/caddy/test.Caddyfile:ro"]
+    networks: { default: { aliases: [app.primrow.internal] } }
 YAML
+cat >infra/demo/test.Caddyfile <<'CADDY'
+import /etc/caddy/Caddyfile
+app.primrow.internal {
+	reverse_proxy server:3000
+}
+CADDY
 export COMPOSE_FILE=compose.yaml:infra/demo/compose.yaml:infra/demo/compose.test.yaml
 
 (unset PRIMROW_DOMAIN && infra/demo/start.sh) 2>/dev/null && refused=no || refused=yes
@@ -68,8 +80,8 @@ expect "the domain has the home page" yes \
   "$([[ "$(get primrow.internal /)" == *'You decide the first row'* ]] && echo yes || echo no)"
 has() { [[ "$(get primrow.internal "$1")" == *"$2"* ]] && echo yes || echo no; }
 header() { get primrow.internal "$1" -o /dev/null -w "%header{$2}"; }
-for page in / /index.html; do
-  expect "the home page at $page loads no file of a different company" \
+for page in / /index.html /status/; do
+  expect "the page $page loads no file of a different company" \
     "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" \
     "$(header "$page" content-security-policy)"
 done
@@ -84,10 +96,10 @@ expect "a browser asks for a new home page after a release" no-cache "$(header /
 for page in /demo /docs/rules/; do
   expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"
 done
-# Each file and each link of the page, its fonts, and the picture of a shared link. Not the addresses of
+# Each file and each link of the two pages, their fonts, and the picture of a shared link. Not the addresses of
 # other sites.
 addresses() {
-  page="$(get primrow.internal /)"
+  page="$(get primrow.internal /)$(get primrow.internal /status/)"
   grep -oE '(href|src)="[^":#]+["#]|content="https://primrow.com/[^"]+"' <<<"$page"
   for style in $(grep -oE '/_astro/[^"]+\.css' <<<"$page"); do
     get primrow.internal "$style" | grep -oE 'url\("?/[^")]+[")]' | sed 's|url("*|"|'
@@ -96,7 +108,7 @@ addresses() {
 for link in $(addresses | sed -E 's|.$||; s|.*"(https://primrow.com)?/?|/|' | sort -u); do
   case "$link" in
     /docs) ;; # The next checks examine it.
-    *) expect "the home page finds $link" 200 "$(status primrow.internal "$link")" ;;
+    *) expect "the pages find $link" 200 "$(status primrow.internal "$link")" ;;
   esac
 done
 expect "an old link still finds its page" "301 https://primrow.internal/demo/search?q=red%20mug" \
@@ -124,6 +136,13 @@ expect "Safari, which asks with the known version, also gets the page for an unk
 expect "the short address of the documentation operates" "308 https://primrow.internal/docs/" \
   "$(goes_to primrow.internal /docs)"
 expect "Primrow is ready" 200 "$(status api.primrow.internal /readyz)"
+expect "the status page has a short address" "308 https://primrow.internal/status/" "$(goes_to primrow.internal /status)"
+expect "the status page knows that the server for stores operates" \
+  '{"ready":true,"dependencies":{"database":"up","search":"up"}} 200' \
+  "$(get primrow.internal '/status/now?a=b' -w ' %{http_code}')"
+expect "the status page knows the time of the answer" yes \
+  "$([[ "$(header /status/now x-answer-ms)" =~ ^[0-9.]+$ ]] && echo yes || echo no)"
+expect "a browser keeps no old status" no-store "$(header /status/now cache-control)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
 expect "a browser searches in Primrow" 200 \
   "$(status api.primrow.internal "/v1/search?q=coffee&locale=en&country=GB&key=$key")"
@@ -154,6 +173,14 @@ expect "the demo knows that Caddy is in front of it" 1 \
 expect "the update command for stores refuses a server of the demo" \
   "This is a server of the public demo. infra/README.md tells how to release the demo. Nothing changed." \
   "$( (scripts/server.sh update) 2>&1 || true)"
+
+docker compose stop --timeout 5 opensearch
+expect "the status page knows that the search stopped" \
+  '{"ready":false,"dependencies":{"database":"up","search":"down"}} 503' \
+  "$(get primrow.internal /status/now -w ' %{http_code}')"
+docker compose stop --timeout 5 server
+expect "the status page knows that the server for stores stopped" 502 "$(status primrow.internal /status/now)"
+expect "the status page also opens then" 200 "$(status primrow.internal /status/)"
 
 errors() { docker compose logs caddy | grep -c '"status":502' || true; }
 errors_before="$(errors)"
