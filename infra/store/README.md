@@ -185,7 +185,7 @@ When one command fails, the next ones do not run. Correct the cause before you c
 - An earlier update did not end.
 - It is between 03:00 and 04:30 (UTC), because Ubuntu can restart the server at 04:00.
 
-While a different command of `server.sh` runs, the request waits. A refused request changes nothing. When you cancel the workflow after the approval, the server still does the request. Correct the cause, and start the workflow again.
+While a different command of `server.sh` runs, the request waits. When a new app stopped Primrow, and it also does not start with its old settings, the server tries it each minute, and no request starts. Then update by hand on the server. A refused request changes nothing. When you cancel the workflow after the approval, the server still does the request. Correct the cause, and start the workflow again.
 
 **When the second job fails,** it shows one of these texts. All people can read this log, so the cause is only on the server, in `/var/log/primrow.log`.
 
