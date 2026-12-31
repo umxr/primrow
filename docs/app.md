@@ -270,7 +270,7 @@ The list shows who made each key. It shows nothing for a key that Primrow made i
 
 **Do you need help?** It depends on the server:
 
-- **We operate Primrow for you.** Write to [hello@umar.codes](mailto:hello@umar.codes). Give the address of your shop, the time, and the message that you saw. Do not send passwords, keys, or data about your customers.
+- **We operate Primrow for you.** [The status page](https://primrow.com/status/) tells if Primrow operates now. If it does, write to [hello@umar.codes](mailto:hello@umar.codes). Give the address of your shop, the time, and the message that you saw. Do not send passwords, keys, or data about your customers.
 - **You or your developer operate the server.** Read [Run Primrow on your own server](self-hosting.md), or [open an issue on GitHub](https://github.com/umxr/primrow/issues). All people can read an issue, so do not write secrets or details of your shop there. Did you find a security fault? [Send a private report](https://github.com/umxr/primrow/security/advisories/new).
 
 ## Turn Primrow off in your theme

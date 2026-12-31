@@ -27,6 +27,29 @@
 		reverse_proxy demo:3001
 	}
 
+	# The page /status asks here if the server for stores operates. It gets no data of the visitor.
+	handle /status/now {
+		# Caddy removes the body only when it changes the method, so a GET must first be something different.
+		method POST
+		rewrite * /readyz?
+		reverse_proxy https://app.{$PRIMROW_DOMAIN} {
+			method GET
+			header_up -*
+			header_up Host {upstream_hostport}
+			# An answer must not set a cookie or run a script on this domain.
+			header_down -*
+			header_down Content-Type application/json
+			header_down Cache-Control no-store
+			header_down X-Answer-Ms {http.reverse_proxy.upstream.latency_ms}
+			transport http {
+				# Together less than the 20 seconds that the page waits.
+				dial_timeout 4s
+				tls_timeout 4s
+				response_header_timeout 10s
+			}
+		}
+	}
+
 	# The addresses of the documentation had this end before, and people shared them.
 	@old {
 		path_regexp page ^/docs/([a-z-]+)\.html$
@@ -37,8 +60,8 @@
 	handle {
 		root /srv/site
 		encode
-		# The documentation has scripts inside its HTML, so these rules are only for the home page.
-		@home path / /index.html
+		# The documentation has scripts inside its HTML, so these rules are only for the pages without it.
+		@home path / /index.html /status/ /status/index.html
 		header @home Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 		header Cache-Control no-cache
 		# In this order, because Caddy sorts the directives in a different way. With handle_errors, the log

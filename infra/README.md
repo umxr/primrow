@@ -96,6 +96,8 @@ aws configure set credential_process "aws configure export-credentials --profile
 
 The server needs some minutes for the installation. Then open `https://api.example.com/readyz`, `https://example.com` and `https://example.com/demo`.
 
+`https://example.com/status` tells if [the server for stores](store/README.md) operates. It asks `https://app.example.com/readyz`, so it shows a stop when you have no server with this address.
+
 ## Look for a problem
 
 Open the server in the Lightsail console, and select **Connect using SSH**. No other computer can use SSH.
