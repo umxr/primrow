@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/umxr/primrow/compare/site-v0.1.0...site-v0.2.0) (2026-12-31)
+
+
+### Features
+
+* **site:** add a page that tells if the server for stores operates ([#260](https://github.com/umxr/primrow/issues/260)) ([eb246b5](https://github.com/umxr/primrow/commit/eb246b5fd7a83a884fbd8e9a7e2cce32f3d59aeb))
+
 ## 0.1.0 (2026-12-30)
 
 
