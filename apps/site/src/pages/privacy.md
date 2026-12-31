@@ -22,19 +22,19 @@ When you permit the analytics of a shop, Primrow records:
 - which products you put in the cart and buy, with their number, price and currency
 - the language, the market and the time.
 
-These records have a random number for your visit. The number ends after 30 minutes without an action. We do not record your name, your contact details, your browser or the number of your order. We delete the records after 90 days at most. We keep totals for 25 months, without the visits.
+These records have a random number for your visit. The number ends after 30 minutes without an action. We do not record your name, your contact details, your browser or the number of your order. We delete the records after 90 days at most. We keep totals for 25 months, without the visits. The totals contain the search texts, but texts that few people wrote go after approximately 90 days.
 
-When you do not permit the analytics, the search still operates, and we do not record it.
+When you do not permit the analytics, the search still operates, and we do not record what you search. We only count how many pages we gave to the shop.
 
 We do not record a search text with "@", or a text that finds nothing and has many digits, such as a telephone number. This filter cannot find each personal text, so please do not write personal data into a search.
 
-Your browser keeps the random number and your last searches, only with your permission. It also keeps a list of the last redirects until you close the tab. This list stops a circle of redirects, and your browser does not send it to us.
+With your permission, your browser keeps the random number and your last searches. Also without your permission, it keeps the searches that led you to a different page, until you close the tab. This list stops a circle of redirects, and your browser does not send it to us.
 
 ## People who use the app
 
-We keep your name, your email address, your role, and the changes that you make. We need them to give you access, and to show your colleagues who changed something. When you sign in with an email, we also keep your session for 14 days. If you use Google to sign in, we get only your email address from Google.
+We keep your name, your email address, your user number in Shopify, your role, and the changes that you make. We need them to give you access, and to show your colleagues who changed something. When you sign in outside of Shopify, we also keep your session for 14 days, and your browser keeps a cookie for it. If you use Google to sign in, we get only your email address from Google.
 
-We delete all of this with the data of the shop. An owner of the shop can remove a person whom they invited at any time.
+We delete all of this with the data of the shop. An owner of the shop can remove an invited person who did not open the app in Shopify yet. All others can write to us.
 
 ## Visitors of this website
 
@@ -44,7 +44,7 @@ When you write to us, we keep your email to answer you and to know what we agree
 
 ## Your internet address
 
-Our server uses your internet address for a short time to limit the number of requests. It does not save the address.
+Our server uses your internet address to limit the number of requests. It keeps the address only in its memory, usually for some seconds. When we count your visit to a shop, this can be approximately one day. It never saves the address on a disk.
 
 ## Who gets the data
 
@@ -57,7 +57,7 @@ We give data to an authority only when the law tells us to do so.
 
 ## How long the data stays
 
-When a shop removes the app, we usually delete its data after 7 days, and after 14 days at most if Shopify does not confirm the removal. We make a copy of the database each night, so that we can repair a failure. Deleted data stays in these copies for up to 60 days.
+When Shopify tells us that a shop removed the app, we usually delete its data after 7 days, and sometimes after 14. If Shopify does not tell us, we delete the data when we learn that the shop left. A shop can also ask us. We make a copy of the database each night, so that we can repair a failure. Deleted data stays in these copies for approximately 60 days.
 
 ## Why we are permitted to use the data
 
