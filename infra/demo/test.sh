@@ -39,6 +39,9 @@ YAML
 cat >infra/demo/test.Caddyfile <<'CADDY'
 import /etc/caddy/Caddyfile
 app.primrow.internal {
+	log {
+		output file /tmp/stores.log
+	}
 	reverse_proxy server:3000
 }
 CADDY
@@ -93,7 +96,7 @@ for page in / /demo /docs/rules/; do
   expect "a browser does not guess the type of $page" nosniff "$(header "$page" x-content-type-options)"
 done
 expect "a browser asks for a new home page after a release" no-cache "$(header / cache-control)"
-for page in /demo /docs/rules/; do
+for page in /demo /docs/rules/ /status/unknown; do
   expect "the rules of the home page do not change $page" "" "$(header "$page" content-security-policy)"
 done
 # Each file and each link of the two pages, their fonts, and the picture of a shared link. Not the addresses of
@@ -142,6 +145,11 @@ expect "the status page knows that the server for stores operates" \
   "$(get primrow.internal '/status/now?a=b' -w ' %{http_code}')"
 expect "the status page knows the time of the answer" yes \
   "$([[ "$(header /status/now x-answer-ms)" =~ ^[0-9.]+$ ]] && echo yes || echo no)"
+get primrow.internal '/status/now?private=1' -X GET -d private -H 'Cookie: private=1' -H 'X-Private: 1' -o /dev/null
+# The method, the address, the names of the headers, and the size of the body.
+expect "the server for stores gets no data of the visitor" 'GET /readyz Accept-Encoding,User-Agent 0' \
+  "$(docker compose exec -T caddy tail -n 1 /tmp/stores.log |
+    jq -r '"\(.request.method) \(.request.uri) \(.request.headers | keys | join(",")) \(.bytes_read)"')"
 expect "a browser keeps no old status" no-store "$(header /status/now cache-control)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
 expect "a browser searches in Primrow" 200 \

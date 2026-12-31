@@ -18,8 +18,9 @@ const TEXTS = {
 
 /** Caddy asks the server for stores. See infra/demo/Caddyfile. */
 async function check() {
-  const signal = AbortSignal.timeout(20_000);
-  const answer = await fetch("/status/now", { cache: "no-store", signal }).catch(() => undefined);
+  const wait = new AbortController();
+  setTimeout(() => wait.abort(), 20_000);
+  const answer = await fetch("/status/now", { signal: wait.signal }).catch(() => undefined);
   const body = await answer?.json().catch(() => undefined);
   if (!body?.dependencies) return answer?.status >= 500 ? "stopped" : "unknown";
   if (body.dependencies.search !== "up") return "search";
