@@ -21,6 +21,24 @@
       "Bash(git push * --force *)",
       "Bash(git push * main)",
       "Bash(git push *:main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main *)",
+      "Bash(git * --no-verify*)",
+
+      "Bash(git -C * checkout -- *)",
+      "Bash(git -C * checkout .)",
+      "Bash(git -C * restore *)",
+      "Bash(git -C * clean *)",
+      "Bash(git -C * stash drop*)",
+      "Bash(git -C * stash clear*)",
+      "Bash(git -C * branch -D *)",
+      "Bash(git -C * push -f *)",
+      "Bash(git -C * push *--force)",
+      "Bash(git -C * push *--force *)",
+      "Bash(git -C * push * main)",
+      "Bash(git -C * push * main *)",
+      "Bash(git -C * push *:main)",
+      "Bash(git -C * push *:main *)",
 
       "Bash(gh api *merge*)",
       "Bash(gh repo delete *)",
@@ -48,6 +66,16 @@
       "Bash(docker volume prune *)",
       "Bash(docker system prune *)",
 
+      "Bash(terragrunt *apply*)",
+      "Bash(terragrunt *destroy*)",
+      "Bash(terragrunt *bootstrap*)",
+      "Bash(terraform *apply*)",
+      "Bash(terraform *destroy*)",
+
+      "Bash(pkill *)",
+      "Bash(killall *)",
+
+      "Edit(/.claude/skills/pstack/**)",
       "Edit(/.claude/hooks/**)",
       "Edit(/.claude/settings*.json)",
       "Edit(/scripts/check.sh)"
