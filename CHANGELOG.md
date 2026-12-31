@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/umxr/primrow/compare/v0.3.0...v0.4.0) (2026-12-31)
+
+
+### Features
+
+* **site:** add a page that tells if the server for stores operates ([#260](https://github.com/umxr/primrow/issues/260)) ([eb246b5](https://github.com/umxr/primrow/commit/eb246b5fd7a83a884fbd8e9a7e2cce32f3d59aeb))
+
+
+### Bug Fixes
+
+* **admin:** keep each part of the page correct after a short failure ([#258](https://github.com/umxr/primrow/issues/258)) ([d3a0185](https://github.com/umxr/primrow/commit/d3a018587377b55e326393729d7c4170175fb261))
+* **admin:** read one more time after a short failure of the server ([#256](https://github.com/umxr/primrow/issues/256)) ([f9134dd](https://github.com/umxr/primrow/commit/f9134ddcef4af3e5d8408bec365ba424be806a44))
+
 ## [0.3.0](https://github.com/umxr/primrow/compare/v0.2.0...v0.3.0) (2026-12-30)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3](https://github.com/umxr/primrow/compare/admin-v0.1.2...admin-v0.1.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **admin:** keep each part of the page correct after a short failure ([#258](https://github.com/umxr/primrow/issues/258)) ([d3a0185](https://github.com/umxr/primrow/commit/d3a018587377b55e326393729d7c4170175fb261))
+* **admin:** read one more time after a short failure of the server ([#256](https://github.com/umxr/primrow/issues/256)) ([f9134dd](https://github.com/umxr/primrow/commit/f9134ddcef4af3e5d8408bec365ba424be806a44))
+
 ## [0.1.2](https://github.com/umxr/primrow/compare/admin-v0.1.1...admin-v0.1.2) (2026-12-30)
 
 
