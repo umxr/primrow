@@ -33,6 +33,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # The tests remove containers all the time. Linux then deletes the IPv6 address of the container's
+      # part of the network, and Chrome sometimes ends the requests that wait for a connection
+      # (ERR_NETWORK_CHANGED). This line gives new parts no IPv6 address.
+      - run: sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
       - run: ./scripts/check.sh
       - name: Show the requests and pages of the browser tests that failed
         if: failure()
@@ -50,7 +54,20 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
+      # The mirror of Ubuntu is sometimes too slow for the 140 MB of packages. apt gets only the packages
+      # that are not in this folder. GitHub never changes a saved cache, so each week makes a new one.
+      - run: |
+          mkdir -p /tmp/webkit-packages/partial
+          echo 'Dir::Cache::Archives "/tmp/webkit-packages";' | sudo tee /etc/apt/apt.conf.d/99webkit-packages
+          echo "WEEK=$(date +%G-%V)" >>"$GITHUB_ENV"
+      - uses: actions/cache@v6
+        with:
+          path: /tmp/webkit-packages/*.deb
+          key: webkit-packages-${{ env.WEEK }}
+          restore-keys: webkit-packages-
       - run: bun run playwright-core install --with-deps webkit
+      # Removes the packages that Ubuntu no longer supplies. If not, each new cache is larger than the last one.
+      - run: sudo apt-get autoclean
       - run: bun run test:safari
 
   security:
