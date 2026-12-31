@@ -351,21 +351,23 @@ app_message() { # GetParametersByPath or DeleteParameter, the JSON
 }
 # Each message has its own name, so a new one of the owner never takes the place of one that this server read.
 # Writes the name and the text of each message into $messages, the oldest first. The text is empty if it is not
-# an app. The answer does not go into a file, because a stop of the server would leave the secret there.
+# an app. The answer does not go into a file, because a stop of the server would leave the secret there. After
+# half of an answer, `aws` asks again, and the half has no "}".
 read_messages() {
   messages="$(answer=/dev/fd/3 app_message GetParametersByPath \
     "{\"Path\":\"/$(setting RELEASES_NAME)/app\",\"WithDecryption\":true}" 3>&1 1>&2 |
-    tr '{' '\n' | sed -nE '/"Name": ?"[^"]+"/{
+    tr '{' '\n' | sed -nE '/"Name": ?"[^"]+".*\}/{
       s/.*"Name": ?"([^"]+)".*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1 \2/;t good
       s/.*"Name": ?"([^"]+)".*/\1 /;:good
       p;}' | sort)" ||
     stop "The server cannot ask AWS for a new app"
 }
 # The folder $work is empty when no change is open. `old` has the settings from before, and `start` is there from
-# the change until Primrow started. If the server stops in the middle, the next minute continues here.
+# the change until Primrow started. If the server stops in the middle, the next minute continues here. After a
+# power cut, the disk can have a later step without an earlier one, so each `sync` waits for the disk.
 end_change() {
   if [ -e "$work/start" ]; then
-    if [ -e "$work/old" ]; then
+    if [ -s "$work/old" ]; then
       # This needs no space on the disk.
       mv "$work/old" .env
       echo "Primrow gets its old settings again"
@@ -434,7 +436,7 @@ add_app() {
   (umask 077 &&
     { grep -vE '^(SHOPIFY_APPS|ENCRYPTION_KEY)=' .env &&
       printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "${apps#,}" "$key"; } >"$work/new" &&
-    cp .env "$work/old" && : >"$work/start" && echo "$name" >>"$memory") || {
+    cp .env "$work/old" && sync "$work/new" "$work/old" && : >"$work/start" && echo "$name" >>"$memory") || {
     rm -f "$work"/*
     stop "The disk cannot keep the app. Nothing changed."
   }
@@ -447,6 +449,8 @@ add_app() {
   # Without the old settings, a stop between these two only starts Primrow again.
   rm "$work/old"
   rm "$work/start"
+  # Before AWS deletes the message, because the person then reads a success.
+  sync "$work"
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table
