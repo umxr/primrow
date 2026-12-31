@@ -10,3 +10,8 @@ resource "aws_ssm_parameter" "release" {
     ignore_changes = [value]
   }
 }
+
+# infra/store/add-app.sh writes the Shopify app of a merchant here, and scripts/server.sh takes and deletes it.
+locals {
+  app_message = "arn:aws:ssm:${data.aws_region.server.region}:${data.aws_caller_identity.session.account_id}:parameter/${var.name}/app"
+}

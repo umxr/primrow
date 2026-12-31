@@ -11,6 +11,7 @@
 #   scripts/server.sh watch              Tell each new problem of a store one time. For cron, every 5 minutes
 #   scripts/server.sh answers            Tell AWS that Primrow answers at its address. For cron, each minute
 #   scripts/server.sh release            Update to the version that GitHub Actions wrote into AWS. For cron, each minute
+#   scripts/server.sh app                Take the app that infra/store/add-app.sh sent. For cron, each minute
 # Only after an update that did not end:
 #   scripts/server.sh back               Bring back the old version and its data from before the update
 #   scripts/server.sh keep               Keep the present version and the present data
@@ -342,6 +343,70 @@ tell_result() { # exit code
   fi
 }
 
+# The owner sends the app of a merchant as one encrypted parameter, and this deletes it. So the secret is only
+# for some minutes in AWS, and the owner needs no terminal on this server. Nothing here can show the secret.
+app_message() { # GetParameters or DeleteParameter, the JSON
+  aws --max-time 20 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
+    --data "$2" "$(setting RELEASES_URL)"
+}
+take_app() {
+  local answer memory message app id rest part apps="" is_known="" known_key key
+  if [ -z "$(setting RELEASES_URL)" ]; then return; fi
+  # The first start of a new server possibly still runs, and a second one would disturb it.
+  if [ "$(docker compose ps --format '{{.Health}}' server)" != healthy ]; then return; fi
+  answer="$(mktemp)"
+  # shellcheck disable=SC2064 # The function ends before the trap.
+  trap "rm -f '$answer'" EXIT
+  app_message GetParameters "{\"Names\":[\"/$(setting RELEASES_NAME)/app\"],\"WithDecryption\":true}" ||
+    stop "The server cannot ask AWS for a new app"
+  if ! grep -q '"Value"' "$answer"; then return; fi
+  if command -v flock >/dev/null; then
+    lock
+    flock --nonblock 9 || return 0
+  fi
+  if [ -e "$state" ]; then return; fi
+  # The answer also has the time of the message, so the owner can send the same app again after a failure.
+  memory="$(git rev-parse --git-path primrow-app)"
+  message="$(openssl dgst -sha256 -r "$answer" | cut -d' ' -f1)"
+  if [ "$message" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
+  app="$(sed -nE 's/.*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1/p' "$answer")"
+  answer=""
+  if [ -z "$app" ]; then
+    echo "$message" >"$memory"
+    stop "The message from the owner is not an app. Nothing changed."
+  fi
+
+  id="${app%%:*}"
+  rest="$(setting SHOPIFY_APPS),"
+  while [ -n "$rest" ]; do
+    part="${rest%%,*}" rest="${rest#*,}"
+    if [ "${part%%:*}" = "$id" ]; then part="$app" is_known=yes; fi
+    if [ -n "$part" ]; then apps="$apps,$part"; fi
+  done
+  if [ -z "$is_known" ]; then apps="$apps,$app"; fi
+  apps="${apps#,}"
+  known_key="$(setting ENCRYPTION_KEY)"
+  key="${known_key:-$(openssl rand -base64 32)}"
+  # Without this, a message that AWS did not delete would start Primrow again each minute.
+  if [ "$apps" != "$(setting SHOPIFY_APPS)" ] || [ -z "$known_key" ]; then
+    (umask 077 && cp .env .env.old &&
+      { grep -vE '^(SHOPIFY_APPS|ENCRYPTION_KEY)=' .env &&
+        printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "$apps" "$key"; } >.env.new) ||
+      stop "The disk cannot keep the app. Nothing changed."
+    mv .env.new .env
+    if ! start --no-build server; then
+      mv .env.old .env
+      echo "$message" >"$memory"
+      start --no-build server || true
+      stop "Primrow does not start with the app $id, so it has its old settings again. The cause is above."
+    fi
+    rm .env.old
+  fi
+  app_message DeleteParameter "{\"Name\":\"/$(setting RELEASES_NAME)/app\"}" ||
+    stop "Primrow has the app $id, but AWS did not delete the message"
+  echo "Primrow has the app $id"
+}
+
 # An older version would start with a newer database, and write wrong data without an error. The table
 # migration has the names of the files that changed the database $1. This prints each name that the image
 # of the server does not know. The files of the clone can be newer than the image.
@@ -564,13 +629,13 @@ find_state() {
 main() {
   file=""
   case "${1:-} $#" in
-    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "release 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
+    "copy 1" | "stores 1" | "watch 1" | "answers 1" | "release 1" | "app 1" | "update 1" | "update 2" | "back 1" | "keep 1") ;;
     "stop-store 2" | "start-store 2" | "set-plan 5" | "remove-plan 2") ;;
     "restore 2")
       [ -f "$2" ] && [ -r "$2" ] || stop "The file $2 does not exist, or you cannot read it"
       file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
       ;;
-    *) sed -n '3,16p' "$0"; exit 2 ;;
+    *) sed -n '3,17p' "$0"; exit 2 ;;
   esac
   cd "$(dirname "$0")/.."
   # These do not wait for a copy or an update.
@@ -601,6 +666,11 @@ main() {
     release)
       find_state
       release
+      exit
+      ;;
+    app)
+      find_state
+      take_app
       exit
       ;;
     update)

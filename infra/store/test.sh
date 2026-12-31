@@ -33,13 +33,23 @@ git init --quiet
 # its signed checksum, as S3 does.
 cat >"$place/receiver.mjs" <<'JS'
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 const folder = process.argv[2];
 const server = createServer(async (request, response) => {
   const body = Buffer.concat(await request.toArray());
   const checksum = createHash("sha256").update(body).digest("hex");
-  const { authorization = "", "x-amz-content-sha256": signed } = request.headers;
+  const { authorization = "", "x-amz-content-sha256": signed, "x-amz-target": target = "" } = request.headers;
+  // The app of a merchant, which the owner sent.
+  const app = `${folder}/app`;
+  if (target.endsWith(".GetParameters")) {
+    const Parameters = existsSync(app) ? [{ Type: "SecureString", Value: readFileSync(app, "utf8") }] : [];
+    return response.end(JSON.stringify({ InvalidParameters: [], Parameters }));
+  }
+  if (target.endsWith(".DeleteParameter")) {
+    rmSync(app);
+    return response.end("{}");
+  }
   const isCopy = request.method === "PUT";
   const name = isCopy ? "copy" : body.includes("Action=Publish") ? "alert" : "signal";
   // SNS accepts 256 KB.
@@ -94,10 +104,10 @@ PATH="$place/away:$PATH" infra/store/start.sh
 expect "the first start tries again" 2 "$(grep -c '^try$' "$place/tries")"
 # The next commands of a person know only the file.
 unset PRIMROW_DOMAIN COPIES_URL COPIES_KEY METRICS_URL ALERTS_URL ALERTS_TOPIC
-# The second argument tells curl what to write.
+# The second argument tells curl what to write. More arguments go to curl.
 ask() {
   port="$(docker compose port caddy 443)" port="${port##*:}"
-  curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w "$2" "https://search.primrow.internal:$port$1"
+  curl -sk --max-time 10 --resolve "search.primrow.internal:$port:127.0.0.1" -o /dev/null -w "$2" "${@:3}" "https://search.primrow.internal:$port$1"
 }
 status() { ask "$1" '%{http_code}'; }
 for _ in $(seq 30); do [ "$(status /readyz)" = 200 ] && break; sleep 1; done
@@ -378,6 +388,21 @@ cp infra/store/Caddyfile "$place/good"
 printf 'other.example.com {\n\tno_such_setting\n}\n' >>infra/store/Caddyfile
 expect "a Caddyfile with an error stops the build" no "$(yes_if docker compose build caddy)"
 mv "$place/good" infra/store/Caddyfile
+
+# infra/store/add-app.sh sends the app of a merchant through AWS.
+webhooks() { ask /shopify/webhooks '%{http_code}' --request POST; }
+expect "without an app, Primrow has no address for Shopify" 404 "$(webhooks)"
+printf 'RELEASES_URL=%s/\nRELEASES_NAME=primrow-store\n' "$aws" >>.env
+expect "no app waits, and the server is silent" "" "$(scripts/server.sh app 2>&1)"
+printf %s client-1:secret-of-app >"$place/received/app"
+shown="$(scripts/server.sh app 2>&1)"
+expect "Primrow starts with the app, and refuses a message without the signature of Shopify" 401 "$(webhooks)"
+expect "AWS does not keep the secret" no "$(yes_if [ -e "$place/received/app" ])"
+expect "the log does not have it" no "$(yes_if grep -q secret-of-app <<<"$shown")"
+expect "only the owner can read the settings then" 600 "$(stat -c %a .env 2>/dev/null || stat -f %Lp .env)"
+printf %s client-2:other-secret >"$place/received/app"
+scripts/server.sh app >/dev/null 2>&1
+expect "a second merchant takes nothing away from the first one" client-1:secret-of-app,client-2:other-secret "$(in_server SHOPIFY_APPS)"
 
 before="$(cat .env)"
 PRIMROW_DOMAIN=other.internal infra/store/start.sh >/dev/null 2>&1
