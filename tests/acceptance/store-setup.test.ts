@@ -58,7 +58,6 @@ describe("the server", () => {
   const calls = join(place, "docker-calls");
   const words = join(place, "curl-words");
   const envFile = join(folder, ".env");
-  const answerFile = join(place, "answer-of-aws");
   // Each message has its own name. The server must delete only the ones that it took.
   const messages = new Map<string, string>();
   let names = 0;
@@ -112,6 +111,10 @@ describe("the server", () => {
       .split("\n")
       .findLast((line) => line.startsWith(`${name}=`))
       ?.slice(name.length + 1);
+  const filesWithSecrets = () =>
+    readdirSync(folder, { recursive: true, encoding: "utf8" }).filter(
+      (file) => statSync(join(folder, file)).isFile() && SECRETS.test(read(join(folder, file))),
+    );
   const starts = () => read(calls).split("compose up").length - 1;
 
   beforeAll(async () => {
@@ -131,12 +134,15 @@ describe("the server", () => {
 case "$*" in
   *"compose ps"*"{{.Health}}"*server) echo "$HEALTH" ;;
   *"compose up"*)
+    cat >/dev/null
+    if [ -n "$NO_DOCKER" ]; then exit 1; fi
     if [ -n "$DURING" ]; then "${curl}" --silent "$(sed -n s/^RELEASES_URL=//p .env)during"; fi
     if [ -n "$POWER_CUT" ]; then kill -KILL "$PPID"; fi
     if [ -n "$BAD_APP" ] && grep -q "$BAD_APP" .env; then exit 1; fi ;;
 esac`,
     );
-    program("server-bin", "mktemp", `: >"${answerFile}"; echo "${answerFile}"`);
+    // After a stop of the computer, nobody deletes a temporary file with a secret.
+    program("server-bin", "mktemp", "exit 1");
     program("server-bin", "sleep", "");
     program("server-bin", "curl", `echo "$*" >>"${words}"\nexec "${curl}" "$@"`);
   });
@@ -188,7 +194,7 @@ esac`,
     // Other people can read the log and the words of a command.
     expect(text).not.toMatch(SECRETS);
     expect(read(words)).toContain("GetParametersByPath");
-    expect(existsSync(answerFile)).toBe(false);
+    expect(filesWithSecrets()).toEqual([".env"]);
     expect(read(words) + read(calls)).not.toMatch(SECRETS);
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
   });
@@ -275,6 +281,35 @@ esac`,
     expect(starts()).toBe(0);
   });
 
+  it("takes the app later when the disk was full for the safety copy", async () => {
+    program("half-disk", "cp", `for file do :; done; echo PRIMROW_DOMAIN=half >"$file"; exit 1`);
+    send(APP);
+    const PATH = ["half-disk", "server-bin"].map((name) => join(place, name)).join(":");
+    expect((await take({ PATH: `${PATH}:${process.env.PATH}` })).status).toBe(1);
+    expect(read(envFile)).toBe(settings);
+    expect(filesWithSecrets()).toEqual([]);
+    expect((await take()).status).toBe(0);
+    expect(setting("SHOPIFY_APPS")).toBe(APP);
+    expect(starts()).toBe(1);
+  });
+
+  it("does not use half of a safety copy after a stop", async () => {
+    program(
+      "cut-copy",
+      "cp",
+      `for file do :; done
+echo PRIMROW_DOMAIN=half >"$file"
+kill -KILL $(ps -o ppid= -p "$PPID") "$PPID"`,
+    );
+    send(APP);
+    const PATH = ["cut-copy", "server-bin"].map((name) => join(place, name)).join(":");
+    expect((await take({ PATH: `${PATH}:${process.env.PATH}` })).status).toBeNull();
+    await take({ HEALTH: "" });
+    expect(read(envFile)).toBe(settings);
+    expect((await take()).status).toBe(0);
+    expect(setting("SHOPIFY_APPS")).toBe(APP);
+  });
+
   it("changes nothing after an update that did not end", async () => {
     writeFileSync(join(folder, ".git/primrow-update"), "commit\n");
     send(APP);
@@ -299,8 +334,7 @@ esac`,
     // Primrow does not have the app, so the person who waits for it must not read a success.
     expect(await take()).toEqual({ status: 0, text: "" });
     expect(messages.has(name)).toBe(true);
-    // No file keeps the secrets after that.
-    expect(readdirSync(folder).filter((file) => file.startsWith(".env"))).toEqual([".env"]);
+    expect(filesWithSecrets()).toEqual([".env"]);
     // The person sends the app again.
     send(APP);
     expect((await take()).status).toBe(0);
@@ -314,6 +348,62 @@ esac`,
     expect((await take({ HEALTH: "" })).status).toBe(0);
     expect(starts()).toBe(3);
     expect(read(envFile)).toBe(settings);
+  });
+
+  // Docker restarts at the same time, for example.
+  it("tries the old settings again each minute until Primrow starts", async () => {
+    const before = `${settings}SHOPIFY_APPS=${OTHER}\nENCRYPTION_KEY=key\n`;
+    writeFileSync(envFile, before);
+    send(APP);
+    expect((await take({ NO_DOCKER: "yes" })).status).toBe(1);
+    expect(read(envFile)).toBe(before);
+    for (const minute of [1, 2]) {
+      const { status, text } = await take({ NO_DOCKER: "yes", HEALTH: "" });
+      expect({ minute, status, text }).toEqual({
+        minute,
+        status: 1,
+        text: expect.stringContaining("next minute"),
+      });
+    }
+    expect((await take({ HEALTH: "" })).status).toBe(0);
+    expect(starts()).toBe(5);
+    expect(read(envFile)).toBe(before);
+    expect(await take()).toEqual({ status: 0, text: "" });
+    expect(starts()).toBe(5);
+  });
+
+  it("does not use a safety copy that a person made", async () => {
+    writeFileSync(join(folder, ".env.old"), "PRIMROW_DOMAIN=old.example.com\n");
+    expect(await take()).toEqual({ status: 0, text: "" });
+    send(APP);
+    expect((await take()).status).toBe(0);
+    expect(read(envFile)).toContain(settings);
+    expect(read(join(folder, ".env.old"))).toBe("PRIMROW_DOMAIN=old.example.com\n");
+  });
+
+  it("deletes the files of an attempt that stopped before the change", async () => {
+    mkdirSync(join(folder, ".git/primrow-app"));
+    writeFileSync(join(folder, ".git/primrow-app/new"), `SHOPIFY_APPS=${APP}\n`);
+    expect((await take()).status).toBe(0);
+    expect(filesWithSecrets()).toEqual([]);
+    expect(read(envFile)).toBe(settings);
+    expect(starts()).toBe(0);
+  });
+
+  it("uses the newest secret when two messages for one app wait", async () => {
+    messages.set(`${PLACE}/1798700060-01`, APP);
+    messages.set(`${PLACE}/1798700000-ff`, `${"a1".repeat(16)}:shpss_${"e5".repeat(16)}`);
+    expect((await take()).status).toBe(0);
+    expect(setting("SHOPIFY_APPS")).toBe(APP);
+  });
+
+  it("does not use a message that a different command took before", async () => {
+    program("late", "flock", `curl --silent "$(sed -n s/^RELEASES_URL=//p .env)during" >/dev/null`);
+    send(APP);
+    during = () => messages.clear();
+    const PATH = ["late", "server-bin"].map((name) => join(place, name)).join(":");
+    expect(await take({ PATH: `${PATH}:${process.env.PATH}` })).toEqual({ status: 0, text: "" });
+    expect(starts()).toBe(0);
   });
 
   // The first secret was wrong. The person stopped the command, and sent the correct one.
@@ -510,6 +600,11 @@ printf %s "$code"
     expect(applies()).toBe(1);
   });
 
+  it("does not say that it makes a server that exists", async () => {
+    writeFileSync(state, '{"dns_record":{"value":{"app.example.com":"192.0.2.7"}}}');
+    expect((await make()).text).not.toContain("makes the server");
+  });
+
   // Each of these would stop a server that has merchants.
   it.each([
     ["a different address", '{"dns_record":{"value":{"old.example.com":"192.0.2.7"}}}'],
@@ -625,7 +720,7 @@ printf %s "$code"
       await add();
       expect(read(last)).toBe(APP);
       expect(read(calls)).toMatch(
-        /ssm put-parameter .*--name \/primrow-store\/app\/[0-9a-f]{16} --type SecureString .*--value file:\/\/\/dev\/stdin/,
+        /ssm put-parameter .*--name \/primrow-store\/app\/\d{10}-[0-9a-f]{16} --type SecureString .*--value file:\/\/\/dev\/stdin/,
       );
     });
 
