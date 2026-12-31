@@ -22,13 +22,13 @@ When you permit the analytics of a shop, Primrow records:
 - which products you put in the cart and buy, with their number, price and currency
 - the language, the market and the time.
 
-These records have a random number for your visit. The number ends after 30 minutes without an action. We do not record your name, your contact details, your browser or the number of your order. We delete the records after 90 days at most. We keep totals for 25 months, without the visits. The totals contain the search texts, but texts that few people wrote go after approximately 90 days.
+These records have a random number for your visit. The number ends after 30 minutes without an action. We do not record your name, your contact details, your browser or the number of your order. We delete the records after 90 days at most. We keep totals for 25 months, without the visits. The totals contain the search texts, but a text with fewer than 5 uses goes after approximately 90 days.
 
 When you do not permit the analytics, the search still operates, and we do not record what you search. We only count how many pages we gave to the shop.
 
 We do not record a search text with "@", or a text that finds nothing and has many digits, such as a telephone number. This filter cannot find each personal text, so please do not write personal data into a search.
 
-With your permission, your browser keeps the random number and your last searches. Also without your permission, it keeps the searches that led you to a different page, until you close the tab. This list stops a circle of redirects, and your browser does not send it to us.
+With your permission, your browser keeps the random number and your last searches. Also without your permission, it keeps the searches that led you to a different search, until you close the tab. This list stops a circle of redirects, and your browser does not send it to us.
 
 ## People who use the app
 
@@ -44,7 +44,7 @@ When you write to us, we keep your email to answer you and to know what we agree
 
 ## Your internet address
 
-Our server uses your internet address to limit the number of requests. It keeps the address only in its memory, usually for some seconds. When we count your visit to a shop, this can be approximately one day. It never saves the address on a disk.
+Our server uses your internet address to limit the number of requests. It keeps the address only in its memory, usually for some seconds or minutes. When we count your visit to a shop, this can be approximately one day. It never saves the address on a disk.
 
 ## Who gets the data
 
