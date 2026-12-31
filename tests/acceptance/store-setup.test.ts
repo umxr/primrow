@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -57,29 +58,46 @@ describe("the server", () => {
   const calls = join(place, "docker-calls");
   const words = join(place, "curl-words");
   const envFile = join(folder, ".env");
-  let message: string | undefined;
+  const answerFile = join(place, "answer-of-aws");
+  // Each message has its own name. The server must delete only the ones that it took.
+  const messages = new Map<string, string>();
+  let names = 0;
+  const send = (app: string) => {
+    names += 1;
+    const name = `${PLACE}/${names.toString(16).padStart(16, "0")}`;
+    messages.set(name, app);
+    return name;
+  };
+  let during = () => {};
   let refuse = "";
   let targets: string[] = [];
   let settings = "";
 
   const aws = createServer(async (request, response) => {
+    if (request.url === "/during") {
+      during();
+      return response.end();
+    }
     const body = JSON.parse(Buffer.concat(await request.toArray()).toString());
     const target = String(request.headers["x-amz-target"]).replace("AmazonSSM.", "");
     targets.push(target);
     if (target === refuse) return response.writeHead(400).end("{}");
-    if (target === "GetParameters" && body.WithDecryption === true) {
-      const known = body.Names[0] === PLACE && message !== undefined;
+    if (target === "GetParametersByPath" && body.WithDecryption === true && body.Path === PLACE) {
       return response.end(
         JSON.stringify({
-          InvalidParameters: known ? [] : body.Names,
-          Parameters: known ? [{ Name: PLACE, Type: "SecureString", Value: message }] : [],
+          Parameters: [...messages].map(([Name, Value]) => ({
+            ARN: `arn:aws:ssm:eu-west-2:123456789012:parameter${Name}`,
+            DataType: "text",
+            LastModifiedDate: 1798700000.123,
+            Name,
+            Type: "SecureString",
+            Value,
+            Version: 1,
+          })),
         }),
       );
     }
-    if (target === "DeleteParameter" && body.Name === PLACE) {
-      message = undefined;
-      return response.end("{}");
-    }
+    if (target === "DeleteParameter" && messages.delete(body.Name)) return response.end("{}");
     response.writeHead(400).end("{}");
   });
 
@@ -105,17 +123,21 @@ describe("the server", () => {
       "RELEASES_NAME=primrow-store",
       "",
     ].join("\n");
+    const curl = execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim();
     program(
       "server-bin",
       "docker",
       `echo "$*" >>"${calls}"
 case "$*" in
   *"compose ps"*"{{.Health}}"*server) echo "$HEALTH" ;;
-  *"compose up"*) if [ -n "$BAD_APP" ] && grep -q "$BAD_APP" .env; then exit 1; fi ;;
+  *"compose up"*)
+    if [ -n "$DURING" ]; then "${curl}" --silent "$(sed -n s/^RELEASES_URL=//p .env)during"; fi
+    if [ -n "$POWER_CUT" ]; then kill -KILL "$PPID"; fi
+    if [ -n "$BAD_APP" ] && grep -q "$BAD_APP" .env; then exit 1; fi ;;
 esac`,
     );
+    program("server-bin", "mktemp", `: >"${answerFile}"; echo "${answerFile}"`);
     program("server-bin", "sleep", "");
-    const curl = execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim();
     program("server-bin", "curl", `echo "$*" >>"${words}"\nexec "${curl}" "$@"`);
   });
   afterAll(() => aws.close());
@@ -127,7 +149,8 @@ esac`,
     git(folder, "init", "--quiet");
     writeFileSync(envFile, settings, { mode: 0o600 });
     for (const file of [calls, words]) writeFileSync(file, "");
-    message = undefined;
+    messages.clear();
+    during = () => {};
     refuse = "";
     targets = [];
   });
@@ -146,34 +169,35 @@ esac`,
 
   // The first start of a new server still runs, and two starts at the same time disturb each other.
   it.each(["", "starting", "unhealthy"])("waits while Primrow is %j", async (HEALTH) => {
-    message = APP;
+    send(APP);
     expect(await take({ HEALTH })).toEqual({ status: 0, text: "" });
-    expect(message).toBe(APP);
+    expect(messages.size).toBe(1);
     expect(read(envFile)).toBe(settings);
   });
 
   it("takes the first app, makes the key, starts again and deletes the message", async () => {
-    message = APP;
+    send(APP);
     const { status, text } = await take();
     expect(status).toBe(0);
     expect(setting("SHOPIFY_APPS")).toBe(APP);
     expect(Buffer.from(setting("ENCRYPTION_KEY") ?? "", "base64")).toHaveLength(32);
     expect(read(envFile)).toContain(settings);
     expect(starts()).toBe(1);
-    expect(message).toBeUndefined();
+    expect(messages.size).toBe(0);
     expect(text).toContain("a1a1");
     // Other people can read the log and the words of a command.
     expect(text).not.toMatch(SECRETS);
-    expect(read(words)).toContain("GetParameters");
+    expect(read(words)).toContain("GetParametersByPath");
+    expect(existsSync(answerFile)).toBe(false);
     expect(read(words) + read(calls)).not.toMatch(SECRETS);
     expect(statSync(envFile).mode & 0o777).toBe(0o600);
   });
 
   it("keeps the key and the other apps for the next merchant", async () => {
-    message = APP;
+    send(APP);
     await take();
     const key = setting("ENCRYPTION_KEY");
-    message = OTHER;
+    send(OTHER);
     expect((await take()).status).toBe(0);
     expect(setting("SHOPIFY_APPS")).toBe(`${APP},${OTHER}`);
     expect(setting("ENCRYPTION_KEY")).toBe(key);
@@ -182,7 +206,7 @@ esac`,
   it("replaces only the secret of an app that it knows", async () => {
     writeFileSync(envFile, `${settings}SHOPIFY_APPS=${APP},${OTHER}\nENCRYPTION_KEY=key\n`);
     const next = `${"a1".repeat(16)}:shpss_${"e5".repeat(16)}`;
-    message = next;
+    send(next);
     expect((await take()).status).toBe(0);
     expect(setting("SHOPIFY_APPS")?.split(",").sort()).toEqual([next, OTHER].sort());
   });
@@ -193,20 +217,20 @@ esac`,
       envFile,
       `${settings}SHOPIFY_APPS=\nENCRYPTION_KEY=old\nSHOPIFY_APPS=${OTHER}\nENCRYPTION_KEY=new`,
     );
-    message = APP;
+    send(APP);
     await take();
     expect(setting("SHOPIFY_APPS")).toBe(`${OTHER},${APP}`);
     expect(setting("ENCRYPTION_KEY")).toBe("new");
   });
 
   it("does not start again when AWS did not delete the message at first", async () => {
-    message = APP;
+    send(APP);
     refuse = "DeleteParameter";
     expect((await take()).status).toBe(1);
     const before = read(envFile);
     refuse = "";
     expect((await take()).status).toBe(0);
-    expect(message).toBeUndefined();
+    expect(messages.size).toBe(0);
     expect(read(envFile)).toBe(before);
     expect(starts()).toBe(1);
   });
@@ -214,14 +238,14 @@ esac`,
   it("goes back when Primrow does not start with the app, and tries it one time", async () => {
     const before = `${settings}SHOPIFY_APPS=${OTHER}\nENCRYPTION_KEY=key\n`;
     writeFileSync(envFile, before);
-    message = APP;
+    send(APP);
     const { status, text } = await take({ BAD_APP: "a1a1" });
     expect(status).toBe(1);
     expect(text).not.toMatch(SECRETS);
     expect(read(envFile)).toBe(before);
     expect(starts()).toBe(2);
     // The owner sees that the message is still there, so it must not go away.
-    expect(message).toBe(APP);
+    expect(messages.size).toBe(1);
     expect(await take({ BAD_APP: "a1a1" })).toEqual({ status: 0, text: "" });
     expect(starts()).toBe(2);
   });
@@ -229,7 +253,7 @@ esac`,
   it.each(["none", "a:b\nPUBLIC_URL=https://example.org", "a:$(reboot)", `${APP},${OTHER}`, "a1"])(
     "refuses the text %j, which is not one app",
     async (text) => {
-      message = text;
+      send(text);
       expect((await take()).status).toBe(1);
       expect(read(envFile)).toBe(settings);
       expect(starts()).toBe(0);
@@ -244,7 +268,7 @@ esac`,
       "grep",
       `case "$*" in *SHOPIFY_APPS*) echo PRIMROW_DOMAIN=half; exit 2 ;; esac\nexec "${grep}" "$@"`,
     );
-    message = APP;
+    send(APP);
     const PATH = ["full-disk", "server-bin"].map((name) => join(place, name)).join(":");
     expect((await take({ PATH: `${PATH}:${process.env.PATH}` })).status).toBe(1);
     expect(read(envFile)).toBe(settings);
@@ -253,14 +277,91 @@ esac`,
 
   it("changes nothing after an update that did not end", async () => {
     writeFileSync(join(folder, ".git/primrow-update"), "commit\n");
-    message = APP;
+    send(APP);
     expect((await take()).status).toBe(0);
     expect(read(envFile)).toBe(settings);
-    expect(message).toBe(APP);
+    expect(messages.size).toBe(1);
+  });
+
+  // The restart of Ubuntu, for example. Docker Compose removed the old container, and made no new one.
+  it("brings Primrow back after a stop in the middle of the start", async () => {
+    const before = `${settings}SHOPIFY_APPS=${OTHER}\nENCRYPTION_KEY=key\n`;
+    writeFileSync(envFile, before);
+    const name = send(APP);
+    expect((await take({ POWER_CUT: "yes" })).status).toBeNull();
+    expect(starts()).toBe(1);
+    // No container is healthy then.
+    const { status, text } = await take({ HEALTH: "" });
+    expect(status).toBe(0);
+    expect(text).toContain("old settings");
+    expect(starts()).toBe(2);
+    expect(read(envFile)).toBe(before);
+    // Primrow does not have the app, so the person who waits for it must not read a success.
+    expect(await take()).toEqual({ status: 0, text: "" });
+    expect(messages.has(name)).toBe(true);
+    // No file keeps the secrets after that.
+    expect(readdirSync(folder).filter((file) => file.startsWith(".env"))).toEqual([".env"]);
+    // The person sends the app again.
+    send(APP);
+    expect((await take()).status).toBe(0);
+    expect(setting("SHOPIFY_APPS")).toBe(`${OTHER},${APP}`);
+  });
+
+  it("brings Primrow back when the way back also stops", async () => {
+    send(APP);
+    await take({ POWER_CUT: "yes" });
+    await take({ POWER_CUT: "yes", HEALTH: "" });
+    expect((await take({ HEALTH: "" })).status).toBe(0);
+    expect(starts()).toBe(3);
+    expect(read(envFile)).toBe(settings);
+  });
+
+  // The first secret was wrong. The person stopped the command, and sent the correct one.
+  it("does not lose a message that comes during the start", async () => {
+    const wrong = `${"a1".repeat(16)}:shpss_${"e5".repeat(16)}`;
+    const first = send(wrong);
+    during = () => {
+      messages.delete(first);
+      send(APP);
+      during = () => {};
+    };
+    expect((await take({ DURING: "yes" })).status).toBe(0);
+    expect(messages.size).toBe(1);
+    expect((await take()).status).toBe(0);
+    expect(setting("SHOPIFY_APPS")).toBe(APP);
+    expect(messages.size).toBe(0);
+  });
+
+  it("takes the apps of two people at the same time", async () => {
+    send(APP);
+    send(OTHER);
+    expect((await take()).status).toBe(0);
+    expect(setting("SHOPIFY_APPS")).toBe(`${APP},${OTHER}`);
+    expect(messages.size).toBe(0);
+  });
+
+  it("takes a good app also when a bad one waits", async () => {
+    send(APP);
+    send(OTHER);
+    await take({ BAD_APP: "a1a1" });
+    await take({ BAD_APP: "a1a1" });
+    await take({ BAD_APP: "a1a1" });
+    expect(setting("SHOPIFY_APPS")).toBe(OTHER);
+    expect([...messages.values()]).toEqual([APP]);
+    expect(starts()).toBe(3);
+  });
+
+  it("waits while a different command changes the server", async () => {
+    program("busy", "flock", "exit 1");
+    send(APP);
+    const PATH = ["busy", "server-bin"].map((name) => join(place, name)).join(":");
+    expect(await take({ PATH: `${PATH}:${process.env.PATH}` })).toEqual({ status: 0, text: "" });
+    expect(starts()).toBe(0);
+    expect(messages.size).toBe(1);
   });
 
   it("reports an error when AWS does not answer", async () => {
-    refuse = "GetParameters";
+    refuse = "GetParametersByPath";
     expect((await take()).status).toBe(1);
   });
 });
@@ -282,11 +383,17 @@ describe("the computer of the owner", () => {
       `echo "aws $*" >>"${calls}"
 case "$*" in
   *get-caller-identity*) [ -z "$NO_SIGN_IN" ] || exit 255; echo 123456789012 ;;
-  *put-parameter*) tee "${sent}" >"${last}" ;;
+  *put-parameter*) if [ -n "$NO_PUT" ]; then exit 254; fi; tee "${sent}" >"${last}" ;;
   *get-parameters*) if [ -e "${sent}" ] && [ -n "$DEAF" ]; then echo 1; else rm -f "${sent}"; echo 0; fi ;;
-  *delete-parameter*) rm -f "${sent}" ;;
+  *delete-parameter*)
+    if [ -n "$OFFLINE" ]; then echo "Could not connect" >&2; exit 255; fi
+    if [ ! -e "${sent}" ]; then echo "An error occurred (ParameterNotFound)" >&2; exit 254; fi
+    rm -f "${sent}" ;;
+  *get-instance*primrow-store-server*) echo 2026-12-30T15:23:37.123000+01:00 ;;
   *get-static-ip*) echo 192.0.2.7 ;;
-  *list-objects-v2*) [ -n "$NO_COPY" ] && echo None || echo 2099-01-01-000000.dump ;;
+  # The bucket also keeps the copies of an earlier server.
+  *list-objects-v2*"--start-after 2026-12-30-142337 "*) [ -n "$NO_COPY" ] && echo None || echo 2026-12-31-030000.dump ;;
+  *list-objects-v2*) echo 2026-12-01-030000.dump ;;
   *) echo "unknown: $*" >&2; exit 1 ;;
 esac`,
     );
@@ -410,6 +517,10 @@ printf %s "$code"
       "the mail service",
       '{"dns_record":{"value":{"app.example.com":"192.0.2.7"}},"mail_records":{"value":{"_dmarc.mail.example.com TXT":"v"}}}',
     ],
+    [
+      "the DNS records",
+      '{"dns_record":{"value":{"app.example.com":"192.0.2.7"}},"dns_zone":{"value":"app.example.com"}}',
+    ],
   ])("does not take %s away from a server", async (_, json) => {
     writeFileSync(state, json);
     expect((await make()).status).toBe(1);
@@ -420,6 +531,34 @@ printf %s "$code"
     writeFileSync(state, '{"mail_records":{"value":{"_dmarc.mail.example.com TXT":"v"}}}');
     expect((await make("yes\n\n", { PRIMROW_MAIL_DOMAIN: "mail.example.com" })).status).toBe(0);
     expect(read(calls)).toMatch(/terragrunt apply .* mail=mail\.example\.com/);
+  });
+
+  it("does not replace the domain of the emails", async () => {
+    writeFileSync(state, '{"mail_records":{"value":{"_dmarc.mail.example.com TXT":"v"}}}');
+    const { status, text } = await make("yes\n\n", { PRIMROW_MAIL_DOMAIN: "post.example.com" });
+    expect({ status, text }).toEqual({
+      status: 1,
+      text: expect.stringContaining("mail.example.com"),
+    });
+    expect(applies()).toBe(0);
+  });
+
+  it("shows the DNS record that a person must make without a Route 53 zone", async () => {
+    const { status, text } = await make("yes\n\n", {}, [
+      "app.example.com",
+      "owner@example.com",
+      "",
+    ]);
+    expect(status).toBe(0);
+    expect(text).toMatch(/DNS record.*app\.example\.com A 192\.0\.2\.7/);
+    expect(text).not.toContain("do not have to do anything");
+  });
+
+  it("refuses a file that changes the plan and that Git does not know", async () => {
+    mkdirSync(join(clone, "infra/modules/store"), { recursive: true });
+    writeFileSync(join(clone, "infra/modules/store/size_override.tf"), "");
+    expect((await make()).status).toBe(1);
+    expect(applies()).toBe(0);
   });
 
   it("refuses files that are not on GitHub", async () => {
@@ -461,6 +600,10 @@ printf %s "$code"
   it("tells it when no copy of the data arrives", async () => {
     const { status, text } = await make("yes\n\n", { NO_COPY: "yes" });
     expect({ status, text }).toEqual({ status: 1, text: expect.stringContaining("copy") });
+    // The second start must not hide it.
+    writeFileSync(state, '{"dns_record":{"value":{"app.example.com":"192.0.2.7"}}}');
+    const second = await make("\n", { NO_COPY: "yes" });
+    expect(second).toEqual({ status: 1, text: expect.stringContaining("copy") });
   });
 
   describe("for the app of a merchant", () => {
@@ -482,8 +625,23 @@ printf %s "$code"
       await add();
       expect(read(last)).toBe(APP);
       expect(read(calls)).toMatch(
-        /ssm put-parameter .*--name \/primrow-store\/app --type SecureString .*--value file:\/\/\/dev\/stdin/,
+        /ssm put-parameter .*--name \/primrow-store\/app\/[0-9a-f]{16} --type SecureString .*--value file:\/\/\/dev\/stdin/,
       );
+    });
+
+    it("gives each message its own name", async () => {
+      await add();
+      await add();
+      const sentNames = read(calls).match(/put-parameter .*?--name \S+/g);
+      expect(new Set(sentNames).size).toBe(2);
+    });
+
+    it("shows how to delete the secret when it possibly stays in AWS", async () => {
+      const { status, text } = await add(undefined, { DEAF: "yes", OFFLINE: "yes" });
+      expect(status).toBe(1);
+      const [, name] = read(calls).match(/put-parameter .*?--name (\S+)/) ?? [];
+      expect(text).toContain(`aws ssm delete-parameter --region eu-west-2 --name ${name}`);
+      expect(text).not.toMatch(SECRETS);
     });
 
     it("takes the secret back when the server does not take it", async () => {
@@ -493,6 +651,13 @@ printf %s "$code"
         text: expect.stringContaining("/var/log/primrow.log"),
       });
       expect(existsSync(sent)).toBe(false);
+      expect(text).not.toContain("delete-parameter");
+    });
+
+    it("does not speak of a secret in AWS when AWS refused it", async () => {
+      const { status, text } = await add(undefined, { NO_PUT: "yes" });
+      expect(status).not.toBe(0);
+      expect(text).not.toContain("delete-parameter");
     });
 
     it("tells it when the server then has no app", async () => {
