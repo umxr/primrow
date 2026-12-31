@@ -68,6 +68,9 @@ describe("the server", () => {
     return name;
   };
   let during = () => {};
+  // Each second answer ends in the middle of the first secret.
+  let isUnstable = false;
+  let isCut = false;
   let refuse = "";
   let targets: string[] = [];
   let settings = "";
@@ -82,18 +85,22 @@ describe("the server", () => {
     targets.push(target);
     if (target === refuse) return response.writeHead(400).end("{}");
     if (target === "GetParametersByPath" && body.WithDecryption === true && body.Path === PLACE) {
-      return response.end(
-        JSON.stringify({
-          Parameters: [...messages].map(([Name, Value]) => ({
-            ARN: `arn:aws:ssm:eu-west-2:123456789012:parameter${Name}`,
-            DataType: "text",
-            LastModifiedDate: 1798700000.123,
-            Name,
-            Type: "SecureString",
-            Value,
-            Version: 1,
-          })),
-        }),
+      const answer = JSON.stringify({
+        Parameters: [...messages].map(([Name, Value]) => ({
+          ARN: `arn:aws:ssm:eu-west-2:123456789012:parameter${Name}`,
+          DataType: "text",
+          LastModifiedDate: 1798700000.123,
+          Name,
+          Type: "SecureString",
+          Value,
+          Version: 1,
+        })),
+      });
+      isCut = isUnstable && !isCut;
+      if (!isCut) return response.end(answer);
+      response.writeHead(200, { "content-length": answer.length });
+      return response.write(answer.slice(0, answer.indexOf("shpss_") + 9), () =>
+        response.socket?.end(),
       );
     }
     if (target === "DeleteParameter" && messages.delete(body.Name)) return response.end("{}");
@@ -141,6 +148,11 @@ case "$*" in
     if [ -n "$BAD_APP" ] && grep -q "$BAD_APP" .env; then exit 1; fi ;;
 esac`,
     );
+    program(
+      "server-bin",
+      "sync",
+      `echo "sync $* ($(ls .git/primrow-app | xargs))" >>"${words}"; [ -z "$BAD_DISK" ]`,
+    );
     // After a stop of the computer, nobody deletes a temporary file with a secret.
     program("server-bin", "mktemp", "exit 1");
     program("server-bin", "sleep", "");
@@ -157,6 +169,8 @@ esac`,
     for (const file of [calls, words]) writeFileSync(file, "");
     messages.clear();
     during = () => {};
+    isUnstable = false;
+    isCut = false;
     refuse = "";
     targets = [];
   });
@@ -291,6 +305,47 @@ esac`,
     expect((await take()).status).toBe(0);
     expect(setting("SHOPIFY_APPS")).toBe(APP);
     expect(starts()).toBe(1);
+  });
+
+  // Without this, a power cut can leave the name of the safety copy, but not its content. It can also bring
+  // the mark of an open change back, after the person read a success.
+  it("writes each step to the disk before the next one", async () => {
+    send(APP);
+    expect((await take()).status).toBe(0);
+    const steps = read(words).match(/sync .*|DeleteParameter/g) ?? [];
+    expect(steps).toEqual([
+      expect.stringMatching(/primrow-app\/new .*primrow-app\/old \(new old\)$/),
+      expect.stringMatching(/primrow-app \(\)$/),
+      "DeleteParameter",
+    ]);
+  });
+
+  it("changes nothing when the disk does not accept the safety copy", async () => {
+    send(APP);
+    expect((await take({ BAD_DISK: "yes" })).status).toBe(1);
+    expect(read(envFile)).toBe(settings);
+    expect(starts()).toBe(0);
+    expect(messages.size).toBe(1);
+  });
+
+  it("does not use an empty safety copy", async () => {
+    mkdirSync(join(folder, ".git/primrow-app"));
+    for (const name of ["old", "start"]) {
+      writeFileSync(join(folder, ".git/primrow-app", name), "");
+    }
+    expect((await take({ HEALTH: "" })).status).toBe(0);
+    expect(read(envFile)).toBe(settings);
+    expect(starts()).toBe(1);
+  });
+
+  it("does not refuse an app when the answer of AWS is cut", async () => {
+    send(APP);
+    isUnstable = true;
+    const { status, text } = await take();
+    expect(status).toBe(0);
+    expect(text).not.toMatch(SECRETS);
+    expect(setting("SHOPIFY_APPS")).toBe(APP);
+    expect(messages.size).toBe(0);
   });
 
   it("does not use half of a safety copy after a stop", async () => {
