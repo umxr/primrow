@@ -62,8 +62,8 @@ resource "aws_iam_user_policy" "server" {
       { Effect = "Allow", Action = "sns:Publish", Resource = aws_sns_topic.alerts.arn },
       { Effect = "Allow", Action = "ssm:GetParameter", Resource = aws_ssm_parameter.release["request"].arn },
       { Effect = "Allow", Action = "ssm:PutParameter", Resource = aws_ssm_parameter.release["result"].arn },
-      # The app of a merchant. Terraform does not make this parameter, because its state would keep the secret.
-      { Effect = "Allow", Action = ["ssm:GetParameters", "ssm:DeleteParameter"], Resource = local.app_message },
+      # The app of a merchant. Terraform does not make these parameters, because its state would keep the secret.
+      { Effect = "Allow", Action = ["ssm:GetParametersByPath", "ssm:DeleteParameter"], Resource = local.app_messages },
     ]
   })
 }

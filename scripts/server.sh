@@ -343,40 +343,80 @@ tell_result() { # exit code
   fi
 }
 
-# The owner sends the app of a merchant as one encrypted parameter, and this deletes it. So the secret is only
+# The owner sends the app of a merchant as an encrypted parameter, and this deletes it. So the secret is only
 # for some minutes in AWS, and the owner needs no terminal on this server. Nothing here can show the secret.
-app_message() { # GetParameters or DeleteParameter, the JSON
+app_message() { # GetParametersByPath or DeleteParameter, the JSON
   aws --max-time 20 --header "X-Amz-Target: AmazonSSM.$1" --header "Content-Type: application/x-amz-json-1.1" \
     --data "$2" "$(setting RELEASES_URL)"
 }
+# Each message has its own name, so a new one of the owner never takes the place of one that this server read.
+# Writes the name and the text of each message into $messages. The text is empty if it is not an app.
+read_messages() {
+  app_message GetParametersByPath "{\"Path\":\"/$(setting RELEASES_NAME)/app\",\"WithDecryption\":true}" ||
+    stop "The server cannot ask AWS for a new app"
+  messages="$(tr '{' '\n' <"$answer" | sed -nE '/"Name": ?"[^"]+"/{
+    s/.*"Name": ?"([^"]+)".*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1 \2/;t good
+    s/.*"Name": ?"([^"]+)".*/\1 /;:good
+    p;}')"
+}
+# From the change of the settings to the end of the start, .env.old has the settings from before. If it is there
+# later, the start stopped in the middle, and possibly no container of Primrow is there.
+old_settings() {
+  local result=0
+  rm -f .env.new
+  # A second name for the same file, because the disk can be full.
+  { ln .env.old .env.new && mv .env.new .env; } || return 1
+  start --no-build server </dev/null || result=1
+  rm -f .env.old .env.new
+  return "$result"
+}
 take_app() {
-  local answer memory message app id rest part apps="" is_known="" known_key key
+  local answer messages memory name app
   if [ -z "$(setting RELEASES_URL)" ]; then return; fi
-  # The first start of a new server possibly still runs, and a second one would disturb it.
-  if [ "$(docker compose ps --format '{{.Health}}' server)" != healthy ]; then return; fi
   answer="$(mktemp)"
   # shellcheck disable=SC2064 # The function ends before the trap.
   trap "rm -f '$answer'" EXIT
-  app_message GetParameters "{\"Names\":[\"/$(setting RELEASES_NAME)/app\"],\"WithDecryption\":true}" ||
-    stop "The server cannot ask AWS for a new app"
-  if ! grep -q '"Value"' "$answer"; then return; fi
+  if [ ! -e .env.old ]; then
+    # The first start of a new server possibly still runs, and a second one would disturb it.
+    if [ "$(docker compose ps --format '{{.Health}}' server)" != healthy ]; then return; fi
+    read_messages
+    if [ -z "$messages" ]; then return; fi
+  fi
   if command -v flock >/dev/null; then
     lock
     flock --nonblock 9 || return 0
   fi
   if [ -e "$state" ]; then return; fi
-  # The answer also has the time of the message, so the owner can send the same app again after a failure.
-  memory="$(git rev-parse --git-path primrow-app)"
-  message="$(openssl dgst -sha256 -r "$answer" | cut -d' ' -f1)"
-  if [ "$message" = "$(cat "$memory" 2>/dev/null)" ]; then return; fi
-  app="$(sed -nE 's/.*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1/p' "$answer")"
-  answer=""
+  if [ -e .env.old ]; then
+    old_settings || stop "The start with a new app stopped in the middle. Primrow has its old settings again, but it does not start. The cause is above."
+    echo "The start with a new app stopped in the middle, so Primrow has its old settings again. Send the app again."
+    return
+  fi
+  # A different command possibly took a message before this one got the lock.
+  read_messages
+  # This tries each message one time, because a bad app stays bad.
+  memory="$(git rev-parse --git-path primrow-apps)"
+  while read -r name app; do
+    if ! grep -qxF "$name" "$memory" 2>/dev/null; then
+      add_app
+    # AWS did not delete it at first.
+    elif [ -z "$app" ] || [[ ",$(setting SHOPIFY_APPS)," != *",$app,"* ]]; then
+      continue
+    fi
+    if ! app_message DeleteParameter "{\"Name\":\"$name\"}"; then
+      read_messages
+      # The owner possibly took it back during the start.
+      if grep -qF "$name " <<<"$messages "; then stop "Primrow has the app ${app%%:*}, but AWS did not delete the message"; fi
+    fi
+    echo "Primrow has the app ${app%%:*}"
+  done <<<"$messages"
+}
+add_app() {
+  local id="${app%%:*}" rest part apps="" is_known="" key
   if [ -z "$app" ]; then
-    echo "$message" >"$memory"
+    echo "$name" >>"$memory"
     stop "The message from the owner is not an app. Nothing changed."
   fi
-
-  id="${app%%:*}"
   rest="$(setting SHOPIFY_APPS),"
   while [ -n "$rest" ]; do
     part="${rest%%,*}" rest="${rest#*,}"
@@ -384,27 +424,20 @@ take_app() {
     if [ -n "$part" ]; then apps="$apps,$part"; fi
   done
   if [ -z "$is_known" ]; then apps="$apps,$app"; fi
-  apps="${apps#,}"
-  known_key="$(setting ENCRYPTION_KEY)"
-  key="${known_key:-$(openssl rand -base64 32)}"
-  # Without this, a message that AWS did not delete would start Primrow again each minute.
-  if [ "$apps" != "$(setting SHOPIFY_APPS)" ] || [ -z "$known_key" ]; then
-    (umask 077 && cp .env .env.old &&
-      { grep -vE '^(SHOPIFY_APPS|ENCRYPTION_KEY)=' .env &&
-        printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "$apps" "$key"; } >.env.new) ||
-      stop "The disk cannot keep the app. Nothing changed."
-    mv .env.new .env
-    if ! start --no-build server; then
-      mv .env.old .env
-      echo "$message" >"$memory"
-      start --no-build server || true
-      stop "Primrow does not start with the app $id, so it has its old settings again. The cause is above."
-    fi
-    rm .env.old
+  key="$(setting ENCRYPTION_KEY)"
+  key="${key:-$(openssl rand -base64 32)}"
+  # All that needs space on the disk comes before the change.
+  (umask 077 &&
+    { grep -vE '^(SHOPIFY_APPS|ENCRYPTION_KEY)=' .env &&
+      printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "${apps#,}" "$key"; } >.env.new &&
+    echo "$name" >>"$memory" && cp .env .env.part && mv .env.part .env.old) ||
+    stop "The disk cannot keep the app. Nothing changed."
+  mv .env.new .env
+  if ! start --no-build server </dev/null; then
+    old_settings || true
+    stop "Primrow does not start with the app $id, so it has its old settings again. The cause is above."
   fi
-  app_message DeleteParameter "{\"Name\":\"/$(setting RELEASES_NAME)/app\"}" ||
-    stop "Primrow has the app $id, but AWS did not delete the message"
-  echo "Primrow has the app $id"
+  rm .env.old
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table

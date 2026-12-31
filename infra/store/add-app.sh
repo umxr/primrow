@@ -16,8 +16,9 @@ domain="${1:-}"
 }
 [ -n "${AWS_PROFILE:-}" ] || stop "Select your account with export AWS_PROFILE=your-profile, and sign in with aws login"
 
-# infra/modules/store and scripts/server.sh have the same name.
-message=/primrow-store/app
+# infra/modules/store and scripts/server.sh have the same path. Each message has its own name, so that nobody
+# deletes the message of a different person, or a newer one.
+message="/primrow-store/app/$(openssl rand -hex 8)"
 ssm() { aws ssm "$1" --region eu-west-2 "${@:2}"; }
 ip="$(aws lightsail get-static-ip --region eu-west-2 --static-ip-name primrow-store --query staticIp.ipAddress --output text)" ||
   stop "AWS has no server for stores, or you are not signed in. infra/store/make.sh makes the server."
@@ -37,14 +38,19 @@ echo
 [[ "$secret" =~ ^[A-Za-z0-9_-]{20,}$ ]] || stop "This is not the secret of an app. Nothing changed."
 
 # A server that does not take the message must not leave the secret in AWS.
-trap 'ssm delete-parameter --name "$message" >/dev/null 2>&1 || true' EXIT
+take_back() {
+  local error
+  error="$(ssm delete-parameter --name "$message" 2>&1)" || [[ "$error" == *ParameterNotFound* ]] ||
+    echo "The secret is possibly still in AWS. Delete it: aws ssm delete-parameter --region eu-west-2 --name $message" >&2
+}
+trap take_back EXIT
 # Each user of a computer can read the words of a command, so the secret does not go there.
 printf '%s' "$id:$secret" |
-  ssm put-parameter --name "$message" --type SecureString --overwrite --value file:///dev/stdin >/dev/null
+  ssm put-parameter --name "$message" --type SecureString --value file:///dev/stdin >/dev/null
 echo "The server takes the app in some minutes."
 for try in $(seq 61); do
   if [ "$(ssm get-parameters --names "$message" --query 'length(Parameters)' --output text)" = 0 ]; then break; fi
-  [ "$try" -le 60 ] || stop "The server did not take the app. Look at /var/log/primrow.log on the server."
+  [ "$try" -le 60 ] || stop "The server did not take the app in 10 minutes. Look at /var/log/primrow.log on the server."
   sleep 10
 done
 trap - EXIT

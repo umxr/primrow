@@ -30,7 +30,7 @@ You get an email when the full AWS account costs more than 50 dollars in a month
 
 ## Release it
 
-You need the same tools and the same profile as [the demo](../README.md#release-it), but you do not need the demo.
+You need the same tools and the same profile as [the demo](../README.md#release-it), and Node 24. You do not need the demo.
 
 1. Get the newest version. The server runs the commit of your clone, so the commit must be on GitHub.
 
@@ -53,7 +53,7 @@ You need the same tools and the same profile as [the demo](../README.md#release-
    ```
 
    The command shows the plan of Terraform, and changes nothing before you answer `yes`. Then it waits until Primrow answers at its address and the first copy of the data is in S3. This usually needs 15 minutes, because AWS limits the speed of a new server. If the command stops, use it again: it continues, and makes no second server.
-   - It uses the Route 53 zone `example.com`. Write a different zone as a third value. With `""` it uses none, and you make the record yourself: the output `dns_record` shows it.
+   - It uses the Route 53 zone `example.com`. Write a different zone as a third value. With `""` it uses none. Then make the DNS record yourself when the command shows it, because the server needs it for its certificate.
    - Did you not release the demo in this account? Then first make the place for the state of Terraform. This needs the settings of [Use Terraform yourself](#use-terraform-yourself).
 
      ```sh
@@ -74,9 +74,9 @@ One server has the apps of many merchants. For each one, [make a Shopify app](..
 ./add-app.sh search.example.com
 ```
 
-It asks for the client ID and the secret, and waits until Primrow uses the app. Primrow stops for some seconds. Use the same command when an app gets a new secret. When Primrow does not start with the new app, the server takes its old settings again.
+It asks for the client ID and the secret, and waits until Primrow uses the app. Primrow stops for some seconds. Use the same command when an app gets a new secret. When Primrow does not start with the new app, the server takes its old settings again. The command cannot examine the secret. If it is wrong, the app does not open in the store, and you use the command again.
 
-The app goes to the server as an encrypted parameter in AWS. The server looks there each minute, and deletes it after the start. Until then, each person who can read the secrets of your AWS account can read it.
+The app goes to the server as an encrypted parameter in AWS. The server looks there each minute, and deletes it after the start. Until then, each person who can read the secrets of your AWS account can read it. If the command cannot delete it after a failure, it shows how you do this.
 
 The first app also makes the `ENCRYPTION_KEY`. **Keep this key in your password manager.** It is not in the copies, and without it each merchant must open the app again after you lose the server. Open the server in the Lightsail console, select **Connect using SSH**, and use this command. The server asks for no password: if `sudo` asks for one, you are on a different computer.
 

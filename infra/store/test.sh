@@ -42,9 +42,11 @@ const server = createServer(async (request, response) => {
   const { authorization = "", "x-amz-content-sha256": signed, "x-amz-target": target = "" } = request.headers;
   // The app of a merchant, which the owner sent.
   const app = `${folder}/app`;
-  if (target.endsWith(".GetParameters")) {
-    const Parameters = existsSync(app) ? [{ Type: "SecureString", Value: readFileSync(app, "utf8") }] : [];
-    return response.end(JSON.stringify({ InvalidParameters: [], Parameters }));
+  if (target.endsWith(".GetParametersByPath")) {
+    const Value = existsSync(app) ? readFileSync(app, "utf8") : "";
+    const Name = `/primrow-store/app/${createHash("sha256").update(Value).digest("hex").slice(0, 16)}`;
+    const Parameters = Value ? [{ DataType: "text", Name, Type: "SecureString", Value, Version: 1 }] : [];
+    return response.end(JSON.stringify({ Parameters }));
   }
   if (target.endsWith(".DeleteParameter")) {
     rmSync(app);
@@ -403,6 +405,23 @@ expect "only the owner can read the settings then" 600 "$(stat -c %a .env 2>/dev
 printf %s client-2:other-secret >"$place/received/app"
 scripts/server.sh app >/dev/null 2>&1
 expect "a second merchant takes nothing away from the first one" client-1:secret-of-app,client-2:other-secret "$(in_server SHOPIFY_APPS)"
+
+# The computer stops after Docker Compose removed the old container.
+printf %s client-3:third-secret >"$place/received/app"
+set -m
+scripts/server.sh app >/dev/null 2>&1 &
+start=$!
+set +m
+old_container="$(docker compose ps --quiet server)"
+for _ in $(seq 600); do [ "$(docker compose ps --quiet server)" = "$old_container" ] || break; sleep 0.05; done
+kill -KILL -- "-$start"
+wait "$start" 2>/dev/null || true
+expect "the start stopped in the middle" yes "$(yes_if [ -e .env.old ])"
+rm "$place/received/app"
+scripts/server.sh app >/dev/null 2>&1
+expect "the next minute brings Primrow back" 401 "$(webhooks)"
+expect "it has the apps from before" client-1:secret-of-app,client-2:other-secret "$(in_server SHOPIFY_APPS)"
+expect "no file keeps the other secret" no "$(yes_if grep -rqs third-secret .env .env.old .env.new)"
 
 before="$(cat .env)"
 PRIMROW_DOMAIN=other.internal infra/store/start.sh >/dev/null 2>&1

@@ -21,9 +21,12 @@ if [ -z "${AWS_PROFILE:-}" ] || ! account="$(aws sts get-caller-identity --query
   stop "Select your account with export AWS_PROFILE=your-profile, and sign in with aws login"
 fi
 
+command -v node >/dev/null || stop "Install Node 24 first"
+
 # The server gets this commit from GitHub. A changed file here can also be without the protection of the data.
 git fetch --quiet origin
-if ! git diff --quiet HEAD || ! git merge-base --is-ancestor HEAD origin/main; then
+new="$(git ls-files --others --exclude-standard :/infra | grep -E '\.(tf|tofu|tfvars|hcl)(\.json)?$' | grep -v '\.terraform\.lock\.hcl$' || true)"
+if [ -n "$new" ] || ! git diff --quiet HEAD || ! git merge-base --is-ancestor HEAD origin/main; then
   stop "This clone has changes that are not in the branch main on GitHub. Use a clean clone."
 fi
 
@@ -31,41 +34,52 @@ export PRIMROW_AWS_ACCOUNT="$account" PRIMROW_STORE_DOMAIN="$domain" PRIMROW_ALE
 export PRIMROW_DNS_ZONE="${3-${domain#*.}}" PRIMROW_MAIL_DOMAIN="${PRIMROW_MAIL_DOMAIN:-}"
 
 known="$(terragrunt output -json)" || stop "The state of Terraform is not known. The cause is above."
-# The address that the last start made, and if the server has a mail service.
-read -r address mail < <(node -e '
-  const { dns_record, mail_records } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-  console.log(Object.keys(dns_record?.value ?? {})[0] ?? "none", Object.keys(mail_records?.value ?? {}).length > 0);' <<<"$known")
+# The address, the zone and the domain of the emails that the last start used.
+read -r address zone mail < <(node -e '
+  const { dns_record, dns_zone, mail_records } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  const mail = Object.keys(mail_records?.value ?? {}).map((name) => /^_dmarc\.(\S+)/.exec(name)?.[1]).find(Boolean);
+  console.log(Object.keys(dns_record?.value ?? {})[0] ?? "none", dns_zone?.value || "none", mail ?? "none");' <<<"$known")
 [ "$address" = none ] || [ "$address" = "$domain" ] ||
   stop "Your server has the address $address. A new address stops the search in the themes, so this command does not change it."
-[ "$mail" = false ] || [ -n "$PRIMROW_MAIL_DOMAIN" ] ||
-  stop "Your server sends emails. Without PRIMROW_MAIL_DOMAIN, Terraform would remove this service."
+[ "$zone" = none ] || [ "$zone" = "$PRIMROW_DNS_ZONE" ] ||
+  stop "Your server has its DNS records in the zone $zone, and Terraform would remove them. Write $zone as the third value."
+[ "$mail" = none ] || [ "$mail" = "$PRIMROW_MAIL_DOMAIN" ] ||
+  stop "Your server sends its emails from $mail, and Terraform would remove this service. First use: export PRIMROW_MAIL_DOMAIN=$mail"
 
+lightsail() { aws lightsail "$1" --region eu-west-2 --output text "${@:2}"; }
+address_of_server() { lightsail get-static-ip --static-ip-name primrow-store --query staticIp.ipAddress; }
 ip=""
 # Not through DNS, because a computer can remember for some minutes that a new name does not exist.
 answers() {
-  ip="$(aws lightsail get-static-ip --region eu-west-2 --static-ip-name primrow-store --query staticIp.ipAddress --output text 2>/dev/null)" &&
+  ip="$(address_of_server 2>/dev/null)" &&
     [ "$(curl --silent --output /dev/null --max-time 20 --write-out '%{http_code}' --resolve "$domain:443:$ip" "https://$domain/readyz")" = 200 ]
 }
 
 if [ "$address" = none ] || ! answers; then
-  begin="$(date -u +%F-%H%M%S)"
   terragrunt apply
-  echo "AWS makes the server. The first start usually needs 15 minutes. You do not have to do anything."
+  if [ -z "$PRIMROW_DNS_ZONE" ]; then
+    echo "Make this DNS record now, because the server needs it for its certificate: $domain A $(address_of_server)"
+  fi
+  echo "AWS makes the server. The first start usually needs 15 minutes, and this command waits for it."
   for try in $(seq 161); do
     if answers; then break; fi
     [ "$try" -le 160 ] ||
       stop "Primrow does not answer after 40 minutes. In the Lightsail console, open the server, select Connect using SSH, and look for the error in /var/log/primrow.log"
     sleep 15
   done
-  # The first copy of the data proves that the nightly copies operate.
-  copies="$(terragrunt output -raw copies)"
-  for try in $(seq 21); do
-    copy="$(aws s3api list-objects-v2 --region eu-west-2 --bucket "$copies" --start-after "$begin" --query 'Contents[0].Key' --output text)"
-    if [ "$copy" != None ]; then break; fi
-    [ "$try" -le 20 ] || stop "Primrow operates, but no copy of its data arrived in S3. Look at /var/log/primrow.log on the server."
-    sleep 15
-  done
 fi
+
+# A copy of this server proves that the nightly copies operate. The bucket can also have the copies of an
+# earlier server. Their names are the time in UTC.
+begin="$(lightsail get-instance --instance-name primrow-store-server --query instance.createdAt)"
+begin="$(node -p 'new Date(process.argv[1]).toISOString().slice(0, 19).replace("T", "-").replaceAll(":", "")' "$begin")"
+copies="$(terragrunt output -raw copies)"
+for try in $(seq 21); do
+  copy="$(aws s3api list-objects-v2 --region eu-west-2 --bucket "$copies" --start-after "$begin" --query 'Contents[0].Key' --output text)"
+  if [ "$copy" != None ]; then break; fi
+  [ "$try" -le 20 ] || stop "Primrow operates, but no copy of its data arrived in S3. Look at /var/log/primrow.log on the server."
+  sleep 15
+done
 
 cat <<EOT
 Primrow operates at https://$domain, and its address for the network policy in Shopify is $ip

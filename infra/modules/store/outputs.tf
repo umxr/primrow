@@ -3,6 +3,11 @@ output "dns_record" {
   value       = { (var.domain) = aws_lightsail_static_ip.server.ip_address }
 }
 
+output "dns_zone" {
+  description = "The Route 53 zone that has the DNS records. infra/store/make.sh compares it, because a different one removes them."
+  value       = var.dns_zone
+}
+
 output "copies" {
   description = "The bucket with the copies of the database."
   value       = aws_s3_bucket.copies.bucket
