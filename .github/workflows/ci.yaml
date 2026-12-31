@@ -34,6 +34,9 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      # The tests remove containers all the time. Linux then deletes the IPv6 address of the container's
+      # part of the network, and Chrome sometimes ends all open requests (ERR_NETWORK_CHANGED).
+      - run: sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
       - run: ./scripts/check.sh
       - name: Show the requests and pages of the browser tests that failed
         if: failure()
