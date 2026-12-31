@@ -381,25 +381,6 @@ h1 {
   stroke-width: 34;
 }
 
-/* The page /status: the state is the largest text, and not the name of the page. */
-.now h1 {
-  color: var(--mauve);
-  font-size: 1.5rem;
-  letter-spacing: -0.015em;
-}
-.now h2 {
-  font-size: clamp(2.4rem, 7vw, 5rem);
-  margin-block: 1rem;
-  text-wrap: balance;
-}
-.now .time {
-  color: var(--mauve);
-  margin-top: 1.5rem;
-}
-.steps h2 {
-  font-size: 1.5rem;
-}
-
 @media (max-width: 40rem) {
   /* The three links stay on one line on a phone of 360 px. */
   nav {

@@ -42,7 +42,7 @@ export async function startSite() {
     throw error;
   }
 
-  // The real rules, because a browser refuses a script inside the HTML of these pages.
+  // The real rules, because a browser refuses a script inside the HTML of the home page.
   const caddyfile = await readFile(join(ROOT, "infra/demo/Caddyfile"), "utf8");
   const [, rules] = /header @home Content-Security-Policy "([^"]+)"/.exec(caddyfile) ?? [];
   if (!rules) throw new Error("The Caddyfile has no Content-Security-Policy for the home page");
@@ -53,7 +53,7 @@ export async function startSite() {
     const name = pathname.slice(1) + (pathname.endsWith("/") ? "index.html" : "");
     const file = await readFile(new URL(name, folder)).catch(() => undefined);
     const type = file ? (TYPES[extname(name)] ?? "application/octet-stream") : TYPES[".html"];
-    if (["/", "/status/"].includes(pathname)) answer.setHeader("content-security-policy", rules);
+    if (pathname === "/") answer.setHeader("content-security-policy", rules);
     answer.writeHead(file ? 200 : 404, { "content-type": type });
     answer.end(file ?? (await readFile(new URL("404.html", folder))));
   });
