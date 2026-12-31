@@ -36,10 +36,15 @@
 			method GET
 			header_up -*
 			header_up Host {upstream_hostport}
+			# An answer must not set a cookie or run a script on this domain.
+			header_down -*
+			header_down Content-Type application/json
 			header_down Cache-Control no-store
 			header_down X-Answer-Ms {http.reverse_proxy.upstream.latency_ms}
 			transport http {
-				dial_timeout 5s
+				# Together less than the 20 seconds that the page waits.
+				dial_timeout 4s
+				tls_timeout 4s
 				response_header_timeout 10s
 			}
 		}

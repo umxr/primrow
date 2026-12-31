@@ -150,6 +150,8 @@ get primrow.internal '/status/now?private=1' -X GET -d private -H 'Cookie: priva
 expect "the server for stores gets no data of the visitor" 'GET /readyz Accept-Encoding,User-Agent 0' \
   "$(docker compose exec -T caddy tail -n 1 /tmp/stores.log |
     jq -r '"\(.request.method) \(.request.uri) \(.request.headers | keys | join(",")) \(.bytes_read)"')"
+expect "the server for stores sets no rules for this domain" ' application/json' \
+  "$(header /status/now referrer-policy) $(header /status/now content-type)"
 expect "a browser keeps no old status" no-store "$(header /status/now cache-control)"
 key="$(sed -n 's/^VITE_PRIMROW_KEY=//p' .env)"
 expect "a browser searches in Primrow" 200 \
