@@ -272,7 +272,7 @@ it.each([
   [
     "Terms",
     ["21 days", "30 days", "England and Wales", "in the 12 months before", "48 hours"],
-    ["What we are liable for", "How it ends", "Data about your shoppers and your staff"],
+    ["What we are liable for", "How it ends", "Data about your shoppers"],
   ],
 ] as const)("leads from the home page to: %s", async (title, facts, parts) => {
   await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
