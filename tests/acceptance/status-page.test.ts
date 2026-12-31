@@ -80,11 +80,39 @@ it("shows a stop and its end while the page stays open", async () => {
   expect(await page.getByRole("status").textContent()).not.toContain("products of Shopify");
 });
 
+it("tells a screen reader only the changes", async () => {
+  await open();
+  await shows("Primrow operates");
+  const changes = await page.getByRole("status").evaluateHandle((one) => {
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(one.textContent ?? ""));
+    observer.observe(one, { childList: true, characterData: true, subtree: true });
+    return seen;
+  });
+  const next = page.waitForResponse("**/status/now");
+  await page.clock.runFor(30_000);
+  await next;
+  now = (route) => route.fulfill({ status: 502 });
+  await page.clock.runFor(30_000);
+  await shows("Primrow does not answer");
+  expect(await changes.jsonValue()).toEqual([expect.stringContaining("does not answer")]);
+});
+
+it("does not wait for an answer without an end", async () => {
+  await open();
+  await shows("Primrow operates");
+  now = () => new Promise(() => {});
+  await page.clock.runFor(30_000);
+  await page.clock.runFor(20_000);
+  await shows("This page cannot check Primrow now");
+});
+
 it.each([
   ["the search engine", answer("up", "down"), "The search does not operate"],
   ["both parts", answer("down", "down"), "The search does not operate"],
   ["the database", answer("down", "up"), "Merchants cannot save"],
-  ["nothing, but the answer is late", answer("up", "up", 1500), "Primrow is slow"],
+  ["nothing, but the answer is late", answer("up", "up", 1100), "Primrow is slow"],
+  ["nothing, and the answer is not late", answer("up", "up", 900), "Primrow operates"],
   ["the proxy of the server", (one: Route) => one.fulfill({ status: 503 }), "does not answer"],
 ] as const)("tells what stopped: %s", async (_, given, text) => {
   now = given;
