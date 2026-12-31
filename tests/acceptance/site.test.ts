@@ -262,6 +262,41 @@ it("lets a merchant ask for access on a phone, after they know what comes next",
   expect(await part.getByText("hello@umar.codes").isVisible()).toBe(true);
 });
 
+// UMA-379: a merchant and a shopper can read what Primrow does with data, and who pays for a failure.
+it.each([
+  [
+    "Privacy",
+    ["90 days", "25 months", "60 days", "random number", "hello@umar.codes", "London"],
+    ["Shoppers", "People who use the app", "Your rights"],
+  ],
+  [
+    "Terms",
+    ["21 days", "30 days", "England and Wales", "in the 12 months before", "48 hours"],
+    ["What we are liable for", "How it ends", "Data about your shoppers and your staff"],
+  ],
+] as const)("leads from the home page to: %s", async (title, facts, parts) => {
+  await open({ viewport: { width: 360, height: 740 }, hasTouch: true });
+  await page.getByRole("contentinfo").getByRole("link", { name: title, exact: true }).tap();
+  await page.getByRole("heading", { level: 1, name: title, exact: true }).waitFor();
+  expect(await page.title()).toContain(title);
+  const main = page.getByRole("main");
+  const text = (await main.textContent())?.replace(/\s+/g, " ");
+  for (const fact of facts) expect(text).toContain(fact);
+  for (const part of parts) {
+    expect(await main.getByRole("heading", { name: part, exact: true }).isVisible()).toBe(true);
+  }
+  // A text with a gap for a lawyer or an owner must not go to the public.
+  expect(text).not.toMatch(/\[|\bTODO\b/);
+  const { scroll, client } = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+  }));
+  expect(scroll).toBeLessThanOrEqual(client);
+  // The menu operates from here too.
+  await page.getByRole("navigation").getByRole("link", { name: "Ask for access" }).tap();
+  await page.getByRole("region", { name: "Ask for access" }).waitFor();
+});
+
 it("gives a shared link a title, a text and a large picture", async () => {
   const tag = (name: string) =>
     page.locator(`meta[property="${name}"], meta[name="${name}"]`).getAttribute("content");
