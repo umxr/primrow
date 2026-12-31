@@ -1,0 +1,43 @@
+---
+import Fonts from "../Fonts.astro";
+import "../home/style.css";
+
+const CONTACT = "hello@umar.codes";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Status of Primrow</title>
+    <meta name="description" content="See if the search of Primrow operates now.">
+    <link rel="canonical" href="https://primrow.com/status/">
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <Fonts />
+    <script src="../home/status.js"></script>
+  </head>
+  <body>
+    <div class="plum">
+      <header>
+        <a class="name" href="/"><img src="/icon.svg" alt="" width="48" height="48">Primrow</a>
+        <nav aria-label="Main"><a href="/docs">Documentation</a></nav>
+      </header>
+    </div>
+    <main>
+      <section class="plum now">
+        <h1>Status of Primrow</h1>
+        <div role="status"><h2></h2><p></p></div>
+        <p class="time"></p>
+        <noscript><p>This page needs JavaScript. Without it, open <a href="https://app.primrow.com/readyz">the answer of the server</a>.</p></noscript>
+      </section>
+      <section>
+        <ul class="steps plain">
+          <li><h2>What this page checks</h2><p>It asks the server that we operate for shops, when you open the page and each 30 seconds after that. The page is on a different server, so it also opens when that one stops. A problem between the two servers looks like a stop here.</p></li>
+          <li><h2>When Primrow stops</h2><p>The server checks itself each minute, and we get an email after 5 minutes without an answer. Your theme shows the products of Shopify until Primrow operates again. Does it take longer than 15 minutes? Then write to us.</p></li>
+          <li><h2>Only your shop has a problem?</h2><p>Read <a href="/docs/app/#if-something-is-wrong">what to do</a>, or write to <a href={`mailto:${CONTACT}`}>{CONTACT}</a>. Do you use Primrow on your own server? This page does not check it.</p></li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
