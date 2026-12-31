@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/umxr/primrow/compare/v0.4.0...v0.4.1) (2026-12-31)
+
+
+### Reverts
+
+* **site:** take the status page out until a server for stores runs ([#262](https://github.com/umxr/primrow/issues/262)) ([9a23fb6](https://github.com/umxr/primrow/commit/9a23fb6793835f1416f4824c1b9d4de286d733ff))
+
 ## [0.4.0](https://github.com/umxr/primrow/compare/v0.3.0...v0.4.0) (2026-12-31)
 
 
