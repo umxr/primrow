@@ -49,8 +49,11 @@ export function textOfFailedSave(error: unknown): string {
     : `${text.replace(/\.$/, "")}. Your last changes can be lost. Look at the page, and make them again if they are not there.`;
 }
 
-/** A slow database, or a proxy that does not reach the server, for example during a restart. */
-const isUnavailable = (status: number) => [502, 503, 504].includes(status);
+/**
+ * A slow database, or a proxy that does not reach the server, for example during a restart. Some
+ * addresses give 500 for a slow database. Only 501 stays the same: the server has no such function.
+ */
+const isUnavailable = (status: number) => status >= 500 && status !== 501;
 const READ_AGAIN_MS = 1000;
 
 /**

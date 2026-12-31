@@ -113,10 +113,14 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
   const load = useCallback(async () => {
     const [history, named] = await Promise.all([
       callServer<{ versions: Version[] }>("GET", VERSIONS),
-      callServer<{ keys: { id: string; name: string }[] }>("GET", "/v1/keys"),
+      // Only for the names, so the history also comes without them.
+      callServer<{ keys: { id: string; name: string }[] }>("GET", "/v1/keys").catch(
+        () => undefined,
+      ),
     ]);
     setVersions(history.versions);
-    setKeys(named.keys);
+    // The keys of an older read can miss a new one, and its name is then wrong.
+    setKeys(named?.keys);
     return history.versions;
   }, [callServer]);
   useEffect(() => {

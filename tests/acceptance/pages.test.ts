@@ -620,6 +620,21 @@ describe("the sign-in page", () => {
     expect(await button("I saved the key").count()).toBe(0);
   });
 
+  it("opens also when the first answer about the session is a failure", async () => {
+    const { address, change } = await newShop();
+    await change("Eda", { signIn: true });
+    await signIn(address("eda"));
+    await row("Eda Example").waitFor();
+    // The server gives this answer when the database is slow.
+    await page.route(
+      "**/auth/session",
+      (route) => route.fulfill({ status: 500, json: { error: "The server has a problem." } }),
+      { times: 1 },
+    );
+    await page.reload();
+    await row("Eda Example").waitFor();
+  });
+
   it("goes back to the sign-in after an owner stops the access", async () => {
     const { address, change } = await newShop();
     await change("Eda", { signIn: true });
@@ -1675,6 +1690,7 @@ describe("the people", () => {
   // A slow database, a lost connection, and the proxy during a restart of the server.
   it.each([
     ["503", { status: 503, json: { error: "The service is not available now." } }],
+    ["500", { status: 500, json: { error: "The server has a problem." } }],
     ["no answer", undefined],
     ["the 502 of a proxy", { status: 502, body: "" }],
   ])("come also when the first answer to each read is %s", async (_, answer) => {
@@ -1691,6 +1707,63 @@ describe("the people", () => {
     await keyRow("Theme").waitFor();
     expect([...failed].join()).toMatch(/people.*keys|keys.*people/);
     expect(await page.getByRole("alert").allTextContents()).toEqual([]);
+  });
+
+  it("keep the newest list when an older one comes after it", async () => {
+    const { domain } = await newShop();
+    await openInShopify(domain, OLIVE);
+    const isSaved = Promise.withResolvers<void>();
+    const oldList = Promise.withResolvers<void>();
+    await page.route(
+      "**/v1/people",
+      async (route) => {
+        const response = await route.fetch();
+        await isSaved.promise;
+        await route.fulfill({ response });
+        oldList.resolve();
+      },
+      { times: 1 },
+    );
+    await page.getByLabel("Role of Vic Example").selectOption("editor");
+    await button("Save Vic Example").click();
+    await told("status", "Saved: Vic Example");
+    // The buttons wait for the list, but not after the person was in a different view.
+    await button("Filters").click();
+    await button("People and keys").click();
+    const role = page.getByLabel("Role of Eda Example");
+    await role.selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("status", "Saved: Eda Example");
+    await row("Vic Example").getByRole("combobox").and(page.locator(":enabled")).waitFor();
+    isSaved.resolve();
+    await oldList.promise;
+    await page.waitForTimeout(300);
+    expect(await role.inputValue()).toBe("viewer");
+  });
+
+  it("show an older list when the newest one does not come", async () => {
+    const { domain } = await newShop();
+    await openInShopify(domain, OLIVE);
+    const isOver = Promise.withResolvers<void>();
+    let reads = 0;
+    await page.route("**/v1/people", async (route) => {
+      if (++reads > 1) return route.abort();
+      const response = await route.fetch();
+      await isOver.promise;
+      await route.fulfill({ response });
+    });
+    const role = page.getByLabel("Role of Vic Example");
+    await role.selectOption("editor");
+    await button("Save Vic Example").click();
+    await told("status", "Saved: Vic Example");
+    await button("Filters").click();
+    await button("People and keys").click();
+    expect(await role.inputValue()).toBe("viewer");
+    await page.getByLabel("Role of Eda Example").selectOption("viewer");
+    await button("Save Eda Example").click();
+    await told("alert", "The list below is old");
+    isOver.resolve();
+    await vi.waitFor(async () => expect(await role.inputValue()).toBe("editor"), WAIT);
   });
 
   it("send a change only one time, because the server can have it already", async () => {
