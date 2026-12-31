@@ -103,7 +103,10 @@ it("does not wait for an answer without an end", async () => {
   await shows("Primrow operates");
   now = () => new Promise(() => {});
   await page.clock.runFor(30_000);
-  await page.clock.runFor(20_000);
+  // Caddy can need 18 seconds to tell that the server does not answer.
+  await page.clock.runFor(18_000);
+  await shows("Primrow operates");
+  await page.clock.runFor(2000);
   await shows("This page cannot check Primrow now");
 });
 
