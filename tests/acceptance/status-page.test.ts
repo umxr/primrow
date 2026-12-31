@@ -114,7 +114,13 @@ it("tells a merchant what to do when only their shop has a problem", async () =>
 it("says that it needs JavaScript when there is none", async () => {
   await start({ javaScriptEnabled: false });
   await open();
-  expect(await page.getByText("needs JavaScript").isVisible()).toBe(true);
+  // Not `getByText`, because Playwright does not look for a text inside this element.
+  const text = page.locator("noscript p");
+  expect([await text.isVisible(), await text.textContent()]).toEqual([
+    true,
+    expect.stringContaining("needs JavaScript"),
+  ]);
+  expect(await page.getByRole("status").textContent()).toBe("");
 });
 
 it("fits a phone", async () => {
