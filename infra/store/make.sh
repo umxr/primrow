@@ -60,7 +60,7 @@ if [ "$address" = none ] || ! answers; then
   if [ -z "$PRIMROW_DNS_ZONE" ]; then
     echo "Make this DNS record now, because the server needs it for its certificate: $domain A $(address_of_server)"
   fi
-  echo "AWS makes the server. The first start usually needs 15 minutes, and this command waits for it."
+  echo "This command waits until Primrow answers. The first start of a new server usually needs 15 minutes."
   for try in $(seq 161); do
     if answers; then break; fi
     [ "$try" -le 160 ] ||

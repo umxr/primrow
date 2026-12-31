@@ -416,12 +416,12 @@ old_container="$(docker compose ps --quiet server)"
 for _ in $(seq 600); do [ "$(docker compose ps --quiet server)" = "$old_container" ] || break; sleep 0.05; done
 kill -KILL -- "-$start"
 wait "$start" 2>/dev/null || true
-expect "the start stopped in the middle" yes "$(yes_if [ -e .env.old ])"
+expect "the start stopped in the middle" yes "$(yes_if [ -e .git/primrow-app/start ])"
 rm "$place/received/app"
 scripts/server.sh app >/dev/null 2>&1
 expect "the next minute brings Primrow back" 401 "$(webhooks)"
 expect "it has the apps from before" client-1:secret-of-app,client-2:other-secret "$(in_server SHOPIFY_APPS)"
-expect "no file keeps the other secret" no "$(yes_if grep -rqs third-secret .env .env.old .env.new)"
+expect "no file keeps the other secret" no "$(yes_if grep -rq third-secret .env .git)"
 
 before="$(cat .env)"
 PRIMROW_DOMAIN=other.internal infra/store/start.sh >/dev/null 2>&1

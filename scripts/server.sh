@@ -350,33 +350,36 @@ app_message() { # GetParametersByPath or DeleteParameter, the JSON
     --data "$2" "$(setting RELEASES_URL)"
 }
 # Each message has its own name, so a new one of the owner never takes the place of one that this server read.
-# Writes the name and the text of each message into $messages. The text is empty if it is not an app.
+# Writes the name and the text of each message into $messages, the oldest first. The text is empty if it is not
+# an app. The answer does not go into a file, because a stop of the server would leave the secret there.
 read_messages() {
-  app_message GetParametersByPath "{\"Path\":\"/$(setting RELEASES_NAME)/app\",\"WithDecryption\":true}" ||
+  messages="$(answer=/dev/fd/3 app_message GetParametersByPath \
+    "{\"Path\":\"/$(setting RELEASES_NAME)/app\",\"WithDecryption\":true}" 3>&1 1>&2 |
+    tr '{' '\n' | sed -nE '/"Name": ?"[^"]+"/{
+      s/.*"Name": ?"([^"]+)".*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1 \2/;t good
+      s/.*"Name": ?"([^"]+)".*/\1 /;:good
+      p;}' | sort)" ||
     stop "The server cannot ask AWS for a new app"
-  messages="$(tr '{' '\n' <"$answer" | sed -nE '/"Name": ?"[^"]+"/{
-    s/.*"Name": ?"([^"]+)".*"Value": ?"([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)".*/\1 \2/;t good
-    s/.*"Name": ?"([^"]+)".*/\1 /;:good
-    p;}')"
 }
-# From the change of the settings to the end of the start, .env.old has the settings from before. If it is there
-# later, the start stopped in the middle, and possibly no container of Primrow is there.
-old_settings() {
-  local result=0
-  rm -f .env.new
-  # A second name for the same file, because the disk can be full.
-  { ln .env.old .env.new && mv .env.new .env; } || return 1
-  start --no-build server </dev/null || result=1
-  rm -f .env.old .env.new
-  return "$result"
+# The folder $work is empty when no change is open. `old` has the settings from before, and `start` is there from
+# the change until Primrow started. If the server stops in the middle, the next minute continues here.
+end_change() {
+  if [ -e "$work/start" ]; then
+    if [ -e "$work/old" ]; then
+      # This needs no space on the disk.
+      mv "$work/old" .env
+      echo "Primrow gets its old settings again"
+    fi
+    start --no-build server </dev/null || stop "Primrow does not start with its old settings. The next minute tries it again. The cause is above."
+  fi
+  rm -f "$work"/*
 }
 take_app() {
-  local answer messages memory name app
+  local work messages memory name app
   if [ -z "$(setting RELEASES_URL)" ]; then return; fi
-  answer="$(mktemp)"
-  # shellcheck disable=SC2064 # The function ends before the trap.
-  trap "rm -f '$answer'" EXIT
-  if [ ! -e .env.old ]; then
+  work="$(git rev-parse --git-path primrow-app)"
+  (umask 077 && mkdir -p "$work")
+  if [ -z "$(ls "$work")" ]; then
     # The first start of a new server possibly still runs, and a second one would disturb it.
     if [ "$(docker compose ps --format '{{.Health}}' server)" != healthy ]; then return; fi
     read_messages
@@ -387,9 +390,9 @@ take_app() {
     flock --nonblock 9 || return 0
   fi
   if [ -e "$state" ]; then return; fi
-  if [ -e .env.old ]; then
-    old_settings || stop "The start with a new app stopped in the middle. Primrow has its old settings again, but it does not start. The cause is above."
-    echo "The start with a new app stopped in the middle, so Primrow has its old settings again. Send the app again."
+  if [ -n "$(ls "$work")" ]; then
+    end_change
+    echo "The start with a new app stopped in the middle. Primrow operates again. If add-app.sh reports an error, use it again."
     return
   fi
   # A different command possibly took a message before this one got the lock.
@@ -397,6 +400,7 @@ take_app() {
   # This tries each message one time, because a bad app stays bad.
   memory="$(git rev-parse --git-path primrow-apps)"
   while read -r name app; do
+    if [ -z "$name" ]; then continue; fi
     if ! grep -qxF "$name" "$memory" 2>/dev/null; then
       add_app
     # AWS did not delete it at first.
@@ -429,15 +433,20 @@ add_app() {
   # All that needs space on the disk comes before the change.
   (umask 077 &&
     { grep -vE '^(SHOPIFY_APPS|ENCRYPTION_KEY)=' .env &&
-      printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "${apps#,}" "$key"; } >.env.new &&
-    echo "$name" >>"$memory" && cp .env .env.part && mv .env.part .env.old) ||
+      printf 'SHOPIFY_APPS=%s\nENCRYPTION_KEY=%s\n' "${apps#,}" "$key"; } >"$work/new" &&
+    cp .env "$work/old" && : >"$work/start" && echo "$name" >>"$memory") || {
+    rm -f "$work"/*
     stop "The disk cannot keep the app. Nothing changed."
-  mv .env.new .env
+  }
+  mv "$work/new" .env
   if ! start --no-build server </dev/null; then
-    old_settings || true
-    stop "Primrow does not start with the app $id, so it has its old settings again. The cause is above."
+    echo "Primrow does not start with the app $id. The cause is above." >&2
+    end_change
+    exit 1
   fi
-  rm .env.old
+  # Without the old settings, a stop between these two only starts Primrow again.
+  rm "$work/old"
+  rm "$work/start"
 }
 
 # An older version would start with a newer database, and write wrong data without an error. The table

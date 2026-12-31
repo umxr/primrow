@@ -17,8 +17,8 @@ domain="${1:-}"
 [ -n "${AWS_PROFILE:-}" ] || stop "Select your account with export AWS_PROFILE=your-profile, and sign in with aws login"
 
 # infra/modules/store and scripts/server.sh have the same path. Each message has its own name, so that nobody
-# deletes the message of a different person, or a newer one.
-message="/primrow-store/app/$(openssl rand -hex 8)"
+# deletes the message of a different person, or a newer one. With the time, the newest one counts.
+message="/primrow-store/app/$(date +%s)-$(openssl rand -hex 8)"
 ssm() { aws ssm "$1" --region eu-west-2 "${@:2}"; }
 ip="$(aws lightsail get-static-ip --region eu-west-2 --static-ip-name primrow-store --query staticIp.ipAddress --output text)" ||
   stop "AWS has no server for stores, or you are not signed in. infra/store/make.sh makes the server."
