@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { createCatalog, migrate } from "@primrow/core";
 import { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
-import type { Graphql } from "./api.ts";
+import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
 import { createBilling } from "./billing.ts";
 import { migrations } from "./index.ts";
 
@@ -21,6 +21,18 @@ afterAll(async () => {
   await pool?.end();
   await database?.stop();
 });
+beforeEach(() => {
+  asked = [];
+  answers = [];
+  askShop.mockReset().mockResolvedValue(ids);
+  vi.stubGlobal("fetch", () => {
+    return new Promise<Response>((resolve) => {
+      answers.push((activeSubscription, status = 200) =>
+        resolve(Response.json({ data: { activeSubscription } }, { status })),
+      );
+    });
+  });
+});
 afterEach(async () => {
   vi.unstubAllGlobals();
   await pool.query("delete from store");
@@ -30,14 +42,37 @@ const ids = {
   shop: { id: "gid://shopify/Shop/1" },
   currentAppInstallation: { app: { id: "gid://shopify/App/1", handle: "paid-app" } },
 };
-const askShop = vi.fn(async () => ids);
-const makeBilling = () =>
+const askShop = vi.fn();
+/** The shops in the order of the questions to Shopify. */
+let asked: string[];
+/** The questions to the Partner API. Each one waits until the test answers. */
+let answers: ((subscription: object | null, status?: number) => void)[];
+const answer = async (number: number) => {
+  await vi.waitFor(() => expect(answers.length).toBeGreaterThan(number), 10_000);
+  return answers[number] as (typeof answers)[number];
+};
+
+const plans = new Map(
+  ["Old", "New"].map((name) => [name, { name, maxProducts: 1, maxSearches: 1 }]),
+);
+/** As each server has its own. */
+const makeBilling = (database = pool) =>
   createBilling(
-    pool,
-    () => askShop as unknown as Graphql,
-    { clientId, partner: { id: "1", token: "hidden" }, plans: new Map() },
+    database,
+    ({ shop }) => {
+      asked.push(shop);
+      return askShop as unknown as Graphql;
+    },
+    { clientId, partner: { id: "1", token: "hidden" }, plans },
     () => {},
   );
+const active = (handle: string) => ({
+  cancelAtEndOfCycle: false,
+  trialEndsAt: null,
+  currentBillingCycle: { endTime: new Date(Date.now() + 86_400_000).toISOString() },
+  items: [{ handle }],
+  pendingUpdate: null,
+});
 
 async function addShop() {
   const shop = `${randomUUID()}.myshopify.com`;
@@ -52,10 +87,16 @@ async function addShop() {
   return { shop, storeId };
 }
 
+const addRead = (shop: string, minutes: number) =>
+  pool.query(
+    `insert into shopify_billing (shop, client_id, next_read_at)
+     values ($1, $2, now() + $3 * interval '1 minute')`,
+    [shop, clientId, minutes],
+  );
+
 it("does not read a plan that a different server takes at the same moment", async () => {
   const { shop } = await addShop();
-  await pool.query("insert into shopify_billing (shop, next_read_at) values ($1, now())", [shop]);
-  askShop.mockClear();
+  await addRead(shop, 0);
   const different = await pool.connect();
   const stop = new AbortController();
   let work: Promise<void> | undefined;
@@ -75,7 +116,7 @@ it("does not read a plan that a different server takes at the same moment", asyn
     }, 10_000);
     await different.query("commit");
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    expect(askShop).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
   } finally {
     different.release(true);
     stop.abort();
@@ -83,35 +124,121 @@ it("does not read a plan that a different server takes at the same moment", asyn
   }
 });
 
-it("keeps the newer answer when an older one comes later", async () => {
+it("keeps the newer answer when an older one of a different server comes later", async () => {
   const { shop, storeId } = await addShop();
-  const answers: ((subscription: object | null) => void)[] = [];
-  vi.stubGlobal(
-    "fetch",
-    () =>
-      new Promise<Response>((resolve) => {
-        answers.push((activeSubscription) =>
-          resolve(Response.json({ data: { activeSubscription } })),
-        );
-      }),
-  );
   const billing = makeBilling();
-  const first = billing.open({ clientId, shop });
-  await vi.waitFor(() => expect(answers.length).toBe(1), 10_000);
+  const first = makeBilling().open({ clientId, shop });
+  const old = await answer(0);
   const second = billing.open({ clientId, shop });
-  await vi.waitFor(() => expect(answers.length).toBe(2), 10_000);
-
-  const renewsAt = new Date(Date.now() + 86_400_000).toISOString();
-  answers[1]?.({
-    cancelAtEndOfCycle: false,
-    trialEndsAt: null,
-    currentBillingCycle: { endTime: renewsAt },
-    items: [{ handle: "new" }],
-    pendingUpdate: null,
-  });
+  (await answer(1))(active("New"));
   await second;
-  expect(await billing.read(storeId)).toMatchObject({ state: "active", renewsAt });
-  answers[0]?.(null);
+  expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
+  old(null);
   await first;
-  expect(await billing.read(storeId)).toMatchObject({ state: "active", renewsAt });
+  expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
+});
+
+it("shows the new plan when the read ends during the question of the page", async () => {
+  const { shop, storeId } = await addShop();
+  const own = new Pool({ connectionString: database.url });
+  onTestFinished(() => own.end());
+  const billing = makeBilling(own);
+  const first = billing.open({ clientId, shop });
+  (await answer(0))(active("Old"));
+  await first;
+  await billing.open({ clientId, shop });
+  const giveNew = await answer(1);
+
+  const query = own.query.bind(own) as (...question: unknown[]) => Promise<unknown>;
+  let end = () => {};
+  const isSaved = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  vi.spyOn(own, "query").mockImplementationOnce(async (...question: unknown[]) => {
+    const rows = await query(...question);
+    await isSaved;
+    return rows;
+  });
+  const page = billing.read(storeId);
+  giveNew(active("New"));
+  await vi.waitFor(async () => {
+    const { rows } = await pool.query("select name from store_plan where store_id = $1", [storeId]);
+    expect(rows).toEqual([{ name: "New" }]);
+  }, 10_000);
+  // The work after the save ends too.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  end();
+  expect(await page).toMatchObject({ plan: "New" });
+});
+
+it("saves no answer for an app that is not installed", async () => {
+  const { shop, storeId } = await addShop();
+  const opening = makeBilling().open({ clientId, shop });
+  const give = await answer(0);
+  await pool.query(
+    "update shopify_installation set tokens = null, access_expires_at = null where shop = $1",
+    [shop],
+  );
+  give(active("New"));
+  await opening;
+  const { rows } = await pool.query("select from store_plan where store_id = $1", [storeId]);
+  expect(rows).toEqual([]);
+});
+
+it("reads the plan of a person who opens the app before the plans in the background", async () => {
+  const early = [];
+  for (let count = 0; count < 4; count++) early.push(await addShop());
+  const due = await addShop();
+  const late = await addShop();
+  await addRead(late.shop, 60);
+  askShop.mockRejectedValue(new ShopifyError("fault", 503));
+  const billing = makeBilling();
+  const openings = early.map(({ shop }) => billing.open({ clientId, shop }));
+  await vi.waitFor(() => expect(asked.length).toBeGreaterThan(0), 10_000);
+  await addRead(due.shop, 0);
+  const stop = new AbortController();
+  const work = billing.run({ signal: stop.signal, log: () => {} });
+  await vi.waitFor(async () => {
+    const { rows } = await pool.query(
+      "select next_read_at > now() as claimed from shopify_billing where shop = $1",
+      [due.shop],
+    );
+    expect(rows).toEqual([{ claimed: true }]);
+  }, 10_000);
+  openings.push(billing.open({ clientId, shop: late.shop }));
+  await vi.waitFor(() => expect(asked).toContain(due.shop), 10_000);
+  expect(asked.slice(-2)).toEqual([late.shop, due.shop]);
+  stop.abort();
+  await Promise.all([work, ...openings]);
+});
+
+it.each([
+  ["Shopify refuses the shop", new ShopifyError("refused", 402), 360],
+  ["the app has no access", new NoAccessError("no access"), 360],
+  ["Shopify has a fault", new ShopifyError("fault", 503), 5],
+])("waits long enough when %s, but not for an opening", async (_, error, minutes) => {
+  const { shop } = await addShop();
+  askShop.mockRejectedValue(error);
+  const billing = makeBilling();
+  await billing.open({ clientId, shop });
+  const { rows } = await pool.query(
+    `select round(extract(epoch from next_read_at - now()) / 60)::int as minutes
+     from shopify_billing where shop = $1`,
+    [shop],
+  );
+  expect(rows).toEqual([{ minutes }]);
+  await billing.open({ clientId, shop });
+  expect(asked.length).toBe(2);
+});
+
+it("does not wait long when only the Partner API refuses", async () => {
+  const { shop } = await addShop();
+  const opening = makeBilling().open({ clientId, shop });
+  (await answer(0))(null, 403);
+  await opening;
+  const { rows } = await pool.query(
+    "select next_read_at < now() + interval '6 minutes' as soon from shopify_billing where shop = $1",
+    [shop],
+  );
+  expect(rows).toEqual([{ soon: true }]);
 });
