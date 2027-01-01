@@ -7,11 +7,11 @@ import { type ApiKey, ApiKeys } from "./keys.tsx";
 import type { StoreFacts } from "./list.ts";
 import { Merchandising } from "./merchandising.tsx";
 import { type Message, People, type Person, type Role } from "./people.tsx";
-import { PlanNote } from "./plan.tsx";
+import { PlanNote, useUsage } from "./plan.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import { useList } from "./server-list.ts";
-import type { AskPermission } from "./theme-order.tsx";
+import { type AskPermission, IsStopped } from "./theme-order.tsx";
 import { type Webhook, Webhooks } from "./webhooks.tsx";
 import { Words } from "./words.tsx";
 
@@ -71,6 +71,8 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   const [keys, readKeys, changeKeys] = useList<ApiKey>(callServer, "keys");
   const [webhooks, readWebhooks, changeWebhooks] = useList<Webhook>(callServer, "webhooks");
   const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store");
+  const plan = useUsage(callServer);
+  const isWithoutPlan = plan.billing?.state === "none" && plan.billing.isStopped;
   const [error, setError] = useState<string>();
   /** Not in the view, because the owner can open a different view before all is done. */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -111,7 +113,7 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   const onLostIn = (view: ViewName) => (message: string) =>
     setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
   return (
-    <>
+    <IsStopped value={store?.isStopped || isWithoutPlan}>
       {store?.isStopped && (
         <p role="alert">
           Primrow is stopped for your store, so shoppers get no products from Primrow now. A Shopify
@@ -137,7 +139,7 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
         </HelpLink>
       </nav>
       {/* Below the buttons, because it comes late and must not move them. */}
-      <PlanNote {...{ callServer, canEdit }} />
+      <PlanNote {...{ ...plan, canEdit }} />
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
       {view === "merchandising" && (
@@ -173,6 +175,6 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
           )}
         </>
       )}
-    </>
+    </IsStopped>
   );
 }

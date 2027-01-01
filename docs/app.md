@@ -10,7 +10,7 @@ A new store shows the list **First steps** above the views. A check mark shows t
 
 1. **The catalog.** Primrow imports your products and collections. You can close the page.
 2. **Primrow in your Shopify theme.** See [Add Primrow to your theme](#add-primrow-to-your-theme).
-3. **Show Primrow to your shoppers.** After you save the theme, open the search page of your shop one time. Did you install Primrow from the Shopify App Store? Then first [select a plan](#your-plan). Without a plan, the theme shows the products of Shopify, and this is correct.
+3. **Show Primrow to your shoppers.** After you save the theme, open the search page of your shop one time. Did you install Primrow from the Shopify App Store? Then first click **Select a plan** in this step. [Your plan](#your-plan) tells more. Without a plan, the theme shows the products of Shopify, and this is correct.
 4. **Publish your first rule.** Click **Select a collection or a search**, and continue with [Merchandising](#merchandising).
 5. **Count the orders.** This step is optional. See [Reports](#reports).
 

@@ -1,4 +1,12 @@
-import { type MouseEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { type Author, nameOfAuthor } from "./authors.ts";
 import { describeChanges, type RuleSet } from "./changes.ts";
 import { DELETED_COLLECTION, readTitles } from "./collections.tsx";
@@ -7,7 +15,7 @@ import { labelOf, type StoreFacts } from "./list.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
-import { type KeptOrders, readKeptOrders, timeOfChange } from "./theme-order.tsx";
+import { IsStopped, type KeptOrders, readKeptOrders, useTimeOfChange } from "./theme-order.tsx";
 import { timeOf } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
@@ -129,6 +137,8 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
       .catch((error: Error) => setError(error.message));
   }, [load]);
 
+  const time = useTimeOfChange(selected?.orders);
+  const isStopped = useContext(IsStopped);
   const nameOf = (author: Author) => nameOfAuthor(author, people, keys);
 
   /** The button with the focus goes away with its version. */
@@ -209,7 +219,9 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
               <div className="bar">
                 <h3>Version {version}</h3>
                 <time dateTime={publishedAt}>{timeOf(publishedAt)}</time>
-                {place === 0 && <span className="tag">Shoppers have this version</span>}
+                {place === 0 && !isStopped && (
+                  <span className="tag">Shoppers have this version</span>
+                )}
                 {canEdit && place > 0 && (
                   <div className="buttons">
                     <button
@@ -232,7 +244,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
                 <p role="status" className="note">
                   {isRestoring
                     ? `Bringing version ${version} back…`
-                    : `Shoppers then get version ${version} ${timeOfChange(selected.orders)}`}
+                    : `Shoppers then get version ${version} ${time}`}
                   {!isRestoring &&
                     !selected.draft.published &&
                     " The changes that nobody published go away."}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { DELETED_COLLECTION, type NamedCollection, readTitles } from "./collections.tsx";
 import { type CallServer, ServerError } from "./server.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
@@ -21,8 +21,13 @@ const isOn = ({ state }: CollectionOrder) => state !== "ending";
 /** A server without a connection to Shopify has none. Without an answer, the page does not know them. */
 export type KeptOrders = CollectionOrders | "none" | "unknown";
 
+/** The shoppers get no products from Primrow now. A note above the views tells the reason. */
+export const IsStopped = createContext(false);
+export const useTimeOfChange = (orders: KeptOrders | undefined) =>
+  useContext(IsStopped) ? "when Primrow is on for your store." : timeOfChange(orders);
+
 /** When shoppers get a change of the rules. Primrow writes the order for a theme to Shopify later. */
-export function timeOfChange(orders: KeptOrders | undefined): string {
+function timeOfChange(orders: KeptOrders | undefined): string {
   const { permitted = true, collections = [] } = typeof orders === "object" ? orders : {};
   // The server knows a failure only after it tried to write, but it knows the permission before.
   const hasProblem = ({ failure }: CollectionOrder) => !permitted || failure !== undefined;
@@ -127,7 +132,7 @@ export function useOrder(
     return () => clearTimeout(timer);
   }, [isDone, answers, read, pause]);
 
-  const time = timeOfChange(orders ?? (error ? "unknown" : undefined));
+  const time = useTimeOfChange(orders ?? (error ? "unknown" : undefined));
   return { orders, order, time, error, read };
 }
 

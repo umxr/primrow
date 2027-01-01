@@ -38,7 +38,7 @@ export function useUsage(callServer: CallServer) {
 const numberOf = (value: number) => value.toLocaleString("en-GB");
 
 /** The frame of the app cannot show the page of Shopify, so it replaces the full window. */
-const PlansLink = ({ url, children }: { url: string; children: string }) => (
+export const PlansLink = ({ url, children }: { url: string; children: string }) => (
   <a href={url} target="_top">
     {children}
   </a>
@@ -78,14 +78,12 @@ function describeNear({ products, plan }: StoreUsage) {
   return `Your store uses ${numbers.join(" and ")} in its plan ${name}.${isAbove ? " This is above the maximum." : ""} Your search does not stop.`;
 }
 
-interface PlanProps {
-  callServer: CallServer;
+interface PlanProps extends ReturnType<typeof useUsage> {
   canEdit: boolean;
 }
 
 /** Tells the most important fact about the plan. Reports shows an error of the server. */
-export function PlanNote({ callServer, canEdit }: PlanProps) {
-  const { usage, billing } = useUsage(callServer);
+export function PlanNote({ usage, billing, canEdit }: PlanProps) {
   const link = (text: string) =>
     canEdit &&
     billing &&

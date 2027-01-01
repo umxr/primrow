@@ -9,7 +9,8 @@ import type { AskPermission } from "./theme-order.tsx";
 interface Connected {
   shop: string;
   needsSteps: boolean;
-  needsPlan: boolean;
+  /** Only while the shoppers get no products because the store has no plan. */
+  plansUrl?: string;
 }
 
 interface ConnectedStoreProps extends Connected {
@@ -19,7 +20,7 @@ interface ConnectedStoreProps extends Connected {
   changes: Record<string, number>;
 }
 
-function ConnectedStore({ shop, needsSteps, needsPlan, changes, ...others }: ConnectedStoreProps) {
+function ConnectedStore({ shop, needsSteps, plansUrl, changes, ...others }: ConnectedStoreProps) {
   const { callServer } = others;
   const { status, imports } = useCatalog(callServer);
   return (
@@ -29,7 +30,7 @@ function ConnectedStore({ shop, needsSteps, needsPlan, changes, ...others }: Con
         {...{ ...others, imports }}
         top={({ role, open }) => (
           <FirstSteps
-            {...{ callServer, shop, role, open, status, changes, needsSteps, needsPlan }}
+            {...{ callServer, shop, role, open, status, changes, needsSteps, plansUrl }}
           />
         )}
       />
