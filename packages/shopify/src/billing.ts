@@ -259,6 +259,11 @@ export function createBilling(
   let wasOpening = false;
 
   function startNext() {
+    if (stopping.signal.aborted) {
+      // The background waits for the end of its read, also when the read does not start.
+      for (const { end } of waiting.values()) end();
+      waiting.clear();
+    }
     if (isPausing) return;
     const ready = [...waiting.values()].filter(({ storeId }) => !running.has(storeId));
     // The openings come first, but after each of them, a background read gets its turn.

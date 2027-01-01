@@ -217,7 +217,7 @@ it("lets the openings and the background take turns", async () => {
   const stop = startBackground(billing);
   await vi.waitFor(() => expect(asked.length).toBe(early.length + due.length), 15_000);
   const [first = 0, second = 0] = due.map((shop) => asked.indexOf(shop)).sort((a, b) => a - b);
-  // A background read does not wait for all openings, and each opening waits for one of them at most.
+  // A background read does not wait for all openings, and after each opening comes one of them at most.
   expect(first).toBeLessThan(early.length);
   expect(second - first).toBeGreaterThan(1);
   await Promise.all([stop(), ...openings]);
@@ -237,10 +237,28 @@ it("continues with the next store, and stops, while a store gets no new token", 
 
 it("lets a person wait 4 seconds at most", async () => {
   const { shop } = await addShop();
-  const late = new Promise((resolve) => setTimeout(resolve, 4700, "late"));
   const opening = makeBilling().open({ clientId, shop });
   await answer(0);
+  // The wait starts before the question, so a slow computer makes this time only longer.
+  const late = new Promise((resolve) => setTimeout(resolve, 4700, "late"));
   expect(await Promise.race([opening, late])).toBeUndefined();
+});
+
+it("starts no waiting read after the stop, and does not wait for it", async () => {
+  const { shop } = await addShop();
+  askShop.mockReturnValue(new Promise(() => {}));
+  const billing = makeBilling();
+  const opening = billing.open({ clientId, shop });
+  await vi.waitFor(() => expect(asked.length).toBe(1), 10_000);
+  await pool.query("update shopify_billing set next_read_at = now() where shop = $1", [shop]);
+  const stop = startBackground(billing);
+  // The background took the store again, and waits for the end of the first read.
+  await vi.waitFor(async () => expect(await minutesToRead(shop)).toBe(5), 4000);
+  const late = new Promise((resolve) => setTimeout(resolve, 1000, "late"));
+  expect(await Promise.race([stop(), late])).toBeUndefined();
+  await opening;
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(asked.length).toBe(1);
 });
 
 it.each([
