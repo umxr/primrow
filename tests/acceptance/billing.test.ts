@@ -275,6 +275,34 @@ describe("the plan of a merchant", () => {
   });
 });
 
+describe("a plan with a different shape", () => {
+  const sms = { handle: "sms_sent" };
+
+  it("finds the plan between the other items", async () => {
+    const shop = await shopWith({
+      ...active("large"),
+      items: [sms, { handle: null }, { handle: "large" }],
+      pendingUpdate: { items: [{ handle: "large" }, sms] },
+    });
+    const expected = { state: "active", plan: "Large", renewsAt: expect.any(String) };
+    expect(await shop.billing()).toEqual({ ...expected, url: shop.url });
+    expect(await shop.maximums()).toEqual(LARGE);
+  });
+
+  it("is a trial while Shopify tells the end of one", async () => {
+    const endsAt = inDays(5);
+    const shop = await shopWith({ ...active("large"), trialEndsAt: endsAt });
+    const expected = { state: "trial", plan: "Large", endsAt, url: shop.url };
+    expect(await shop.billing()).toEqual(expected);
+  });
+
+  it("is active without a date when it has no trial and no cycle", async () => {
+    const shop = await shopWith({ ...active("tiny"), currentBillingCycle: null });
+    expect(await shop.billing()).toEqual({ state: "active", plan: "Tiny", url: shop.url });
+    expect(await shop.maximums()).toEqual(TINY);
+  });
+});
+
 describe("without a correct answer of Shopify", () => {
   const json = (status: number, body: string) => (response: ServerResponse) =>
     response.writeHead(status, { "content-type": "application/json" }).end(body);
@@ -291,6 +319,22 @@ describe("without a correct answer of Shopify", () => {
     ["no field", data({})],
     ["an empty plan", data({ activeSubscription: {} })],
     ["a plan without items", data({ activeSubscription: { ...active("tiny"), items: null } })],
+    ["no items", data({ activeSubscription: { ...active("tiny"), items: [] } })],
+    [
+      "a number as the handle",
+      data({
+        activeSubscription: { ...active("tiny"), items: [{ handle: "tiny" }, { handle: 5 }] },
+      }),
+    ],
+    ["an item without a handle", data({ activeSubscription: { ...active("tiny"), items: [{}] } })],
+    [
+      "no items in the next plan",
+      data({ activeSubscription: { ...active("tiny"), pendingUpdate: { items: [] } } }),
+    ],
+    [
+      "a cancelled plan without an end",
+      data({ activeSubscription: { ...cancelled(active("tiny")), currentBillingCycle: null } }),
+    ],
     ["a wrong time", data({ activeSubscription: active("tiny", "soon") })],
     ["a wrong end", data({ activeSubscription: { ...active("tiny"), cancelAtEndOfCycle: "no" } })],
     [
@@ -353,7 +397,7 @@ describe("without a correct answer of Shopify", () => {
     });
     await new Promise<void>((resolve) => thief.listen(0, "127.0.0.1", resolve));
     const location = `http://127.0.0.1:${(thief.address() as AddressInfo).port}/`;
-    partners.fault = (response) => response.writeHead(307, { location }).end();
+    partners.fault = (response) => response.writeHead(303, { location }).end();
     const shop = newShop();
     await shop.open();
     expect(await shop.billing()).toMatchObject({ state: "unknown" });
@@ -388,6 +432,35 @@ describe("in the background", () => {
     } finally {
       await second.crash();
     }
+  });
+
+  it("limits the reads when one shop opens the app many times", async () => {
+    const busy = await shopWith(active("large"));
+    await busy.billing();
+    const other = newShop();
+    other.select(active("tiny"));
+    const start = partners.requests.length;
+    const before = busy.questions().length;
+    await Promise.all(Array.from({ length: 30 }, () => busy.open()));
+    await other.open();
+    expect(await other.billing()).toMatchObject({ state: "active", plan: "Tiny" });
+    await busy.billing();
+    // The openings that come while a read waits share it.
+    expect(busy.questions().length - before).toBeLessThan(10);
+    const times = partners.requests.slice(start).map(({ at }) => at);
+    const most = times.map((from) => times.filter((at) => at >= from && at < from + 1000).length);
+    expect(Math.max(...most)).toBeLessThanOrEqual(2);
+  });
+
+  it("stops immediately, also while an opening waits for a plan", async () => {
+    const shop = await shopWith(active("large"));
+    await shop.billing();
+    partners.fault = () => {};
+    await shop.open();
+    const start = performance.now();
+    expect(await server.stop()).toBe(0);
+    expect(performance.now() - start).toBeLessThan(2500);
+    await server.start();
   });
 
   it("reads the plan again at the end of a trial", async () => {
@@ -448,11 +521,74 @@ describe("a store with a custom app", () => {
       expect(await shop.maximums(app)).toEqual(LARGE);
     }
 
+    const questions = shop.questions().length;
+    await shop.open(CUSTOM);
+    await sleep(1500);
+    expect(shop.questions().length, "the custom app has no plan").toBe(questions);
+
+    // Nobody pays for the maximums of Shopify after the uninstall.
     expect((await server.uninstall(shop.domain)).status).toBe(200);
     expect(await shop.billing(CUSTOM)).toEqual({ state: "off" });
+    expect(await shop.maximums(CUSTOM)).toBeUndefined();
     await agree(shop);
     await shop.open(CUSTOM);
     expect(await shop.maximums(CUSTOM)).toEqual(MAXIMUMS);
+  });
+
+  it("keeps the plan of the operator when the paid app goes before its first answer", async () => {
+    const shop = newShop();
+    await shop.open(CUSTOM);
+    await agree(shop);
+    partners.fault = (response) => response.destroy();
+    await shop.open();
+    expect((await server.uninstall(shop.domain)).status).toBe(200);
+    expect(await shop.maximums(CUSTOM)).toEqual(MAXIMUMS);
+  });
+
+  it("ignores an answer that comes after the uninstall of the paid app", async () => {
+    const shop = newShop();
+    await shop.open(CUSTOM);
+    shop.select(active("large"));
+    await shop.open();
+    await shop.billing();
+    let held: ServerResponse | undefined;
+    partners.fault = (response) => {
+      held = response;
+    };
+    await shop.open();
+    await vi.waitUntil(() => held, WAIT);
+    expect((await server.uninstall(shop.domain)).status).toBe(200);
+    await agree(shop);
+    held?.writeHead(200, { "content-type": "application/json" });
+    held?.end('{"data":{"activeSubscription":null}}');
+    await sleep(1000);
+    expect(await shop.maximums(CUSTOM)).toEqual(MAXIMUMS);
+
+    // The new installation does not know the plan of the earlier one.
+    partners.fault = (response) => response.destroy();
+    await shop.open();
+    expect(await shop.billing()).toEqual({ state: "unknown", url: shop.url });
+  });
+
+  it("does not show the plan of one app for a different one", async () => {
+    const shop = newShop();
+    await shop.open(CUSTOM);
+    shop.select(active("large"));
+    await shop.open();
+    expect(await shop.billing()).toMatchObject({ state: "active", plan: "Large" });
+    const different = await makeServer({ ...billingSettings(), SHOPIFY_PAID_APP: CUSTOM.id });
+    partners.fault = (response) => response.destroy();
+    await different.start();
+    try {
+      expect((await different.of(CUSTOM).openApp(shop.domain)).status).toBe(200);
+      const answer = await different.of(CUSTOM).asMerchant(shop.domain, "/v1/billing");
+      expect(await answer.json()).toEqual({
+        state: "unknown",
+        url: shop.url.replace(PAID.id, CUSTOM.id),
+      });
+    } finally {
+      await different.crash();
+    }
   });
 });
 
@@ -508,13 +644,14 @@ describe("the page", () => {
   let context: BrowserContext;
   let page: Page;
   let errors: string[];
-  beforeEach(async () => {
-    context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  async function openPage(timezoneId: string) {
+    context = await browser.newContext({ viewport: { width: 1280, height: 900 }, timezoneId });
     page = await context.newPage();
     page.setDefaultTimeout(5000);
     errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-  });
+  }
+  beforeEach(() => openPage("Europe/London"));
   afterEach(async () => {
     await context.close();
     expect(errors).toEqual([]);
@@ -522,7 +659,6 @@ describe("the page", () => {
 
   const note = () => page.getByRole("note", { name: "Your plan" });
   const inReports = () => page.getByRole("group", { name: "Your plan" });
-  const dayOf = (time: string) => new Date(time).toLocaleDateString("en-GB", { dateStyle: "long" });
   async function openReports({ domain }: BillingShop, user = OWNER) {
     await openInShopify(page, server, domain, user);
     await page.getByRole("button", { name: "Reports", exact: true }).click();
@@ -546,35 +682,54 @@ describe("the page", () => {
     await expectLink(note(), "Select a plan", shop.url);
     await expectLink(inReports(), "Select a plan", shop.url);
 
-    const endsAt = inDays(14);
-    shop.select(trial("large", endsAt));
+    shop.select(trial("large", "2040-01-11T00:00:00Z"));
     await page.reload();
-    const facts = inReports().filter({ hasText: `last day of your trial is ${dayOf(endsAt)}` });
+    const facts = inReports().filter({ hasText: "Your trial ends on 11 Jan 2040, 00:00." });
     await facts.getByText("Your plan is Large, for 500 products and 9,000 searches").waitFor();
     await expectLink(inReports(), "Change the plan", shop.url);
     expect(await note().count()).toBe(0);
   });
 
   it("tells that a smaller plan comes, and that a plan ends", async () => {
-    const renewsAt = inDays(8);
+    // London has summer time then.
+    const renewsAt = "2040-07-11T00:00:00Z";
     const shop = await shopWith({
       ...active("large", renewsAt),
       pendingUpdate: { items: [{ handle: "tiny" }] },
     });
     await openReports(shop);
-    await inReports()
-      .getByText(`Your plan changes to Tiny on ${dayOf(renewsAt)}.`)
-      .waitFor();
+    await inReports().getByText("Your plan changes to Tiny on 11 Jul 2040, 01:00.").waitFor();
     expect(await note().count()).toBe(0);
 
     shop.select(cancelled(active("large", renewsAt)));
     await page.reload();
-    const text = `Your plan Large is cancelled. Its last day is ${dayOf(renewsAt)}.`;
+    const text = "Your plan Large is cancelled. It ends on 11 Jul 2040, 01:00.";
     await note().getByText(text).waitFor();
     await expectLink(note(), "Select a plan", shop.url);
-    await inReports()
-      .getByText(`Its last day is ${dayOf(renewsAt)}.`)
-      .waitFor();
+    await inReports().getByText(text).waitFor();
+  });
+
+  it.each([
+    ["America/New_York", "10 Jan 2040, 19:00"],
+    ["Asia/Tokyo", "11 Jan 2040, 09:00"],
+  ])("tells the end in the time of the person in %s", async (timezoneId, time) => {
+    await context.close();
+    await openPage(timezoneId);
+    const shop = await shopWith(trial("large", "2040-01-11T00:00:00Z"));
+    await openReports(shop);
+    await inReports().getByText(`Your trial ends on ${time}.`).waitFor();
+  });
+
+  it("does not send a merchant to the operator when it cannot read the plan", async () => {
+    const shop = await shopWith(active("tiny"));
+    await database.run(
+      `insert into store_usage values
+         ('${await shop.id()}', date_trunc('month', now() at time zone 'UTC')::date, 9, 0, 0)`,
+    );
+    await context.route("**/v1/billing", (route) => route.fulfill({ status: 500, json: {} }));
+    await openReports(shop);
+    await note().filter({ hasText: "9 of the 10 searches" }).waitFor();
+    expect(await note().textContent()).not.toContain("operates this Primrow server");
   });
 
   it("links to the plans near a maximum, and shows one note at most", async () => {
