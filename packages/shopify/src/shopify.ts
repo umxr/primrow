@@ -20,7 +20,13 @@ import {
   requestGraphql,
   ShopifyError,
 } from "./api.ts";
-import { type Billing, createBilling, forgetPlan, type PaidApp } from "./billing.ts";
+import {
+  type Billing,
+  type BillingState,
+  createBilling,
+  forgetPlan,
+  type PaidApp,
+} from "./billing.ts";
 import { markChange, runChanges } from "./changes.ts";
 import { type CollectionOrders, createCollectionOrders } from "./collection-order.ts";
 import { runComparisons } from "./compare.ts";
@@ -108,10 +114,10 @@ export interface Shopify extends CollectionOrders {
   needsSteps(idToken: string): Promise<boolean>;
   closeSteps(idToken: string): Promise<void>;
   /**
-   * Gives the page of Shopify with the plans when the shoppers get no products because the store has no
-   * plan. Asks only the database.
+   * Gives what Shopify told about the plan when the shoppers get no products because of it. Asks only the
+   * database.
    */
-  findPlansUrl(idToken: string): Promise<string | undefined>;
+  findStopWithoutPlan(idToken: string): Promise<BillingState | undefined>;
   /**
    * Gives the client IDs of our apps that have an installation on the shop of this webhook, also an old
    * one. A stranger can write the headers too, so this does not tell if the webhook is correct.
@@ -831,7 +837,7 @@ export function createShopify({
         [shop, userId],
       );
     },
-    async findPlansUrl(idToken) {
+    async findStopWithoutPlan(idToken) {
       if (!billing) return undefined;
       const { shop } = verifyIdToken(idToken, apps);
       const { rows } = await pool.query<{ storeId: StoreId }>(
@@ -840,7 +846,7 @@ export function createShopify({
       );
       if (!rows[0]) return undefined;
       const state = await billing.readNow(rows[0].storeId);
-      return state.state === "none" && state.isStopped ? state.url : undefined;
+      return "isStopped" in state && state.isStopped ? state : undefined;
     },
     async findWebhookApps(headers) {
       const shop = claimedShopOf(headers);

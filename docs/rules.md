@@ -136,7 +136,7 @@ A program can do the same check. Send new entries to `POST /v1/rules/draft/check
 
 Shoppers do not see a draft. Do these steps to give it to them:
 
-1. Search with `/v1/preview/search` or `/v1/preview/collections/{id}/products` and your secret key to examine the draft.
+1. Search with `/v1/preview/search` or `/v1/preview/collections/{id}/products` and your secret key to examine the draft. While [the store is stopped](self-hosting.md#stop-primrow-for-one-shop), these addresses give a key status 503. Then look at the draft in the app.
 2. Send `{ "version": 3 }` to `POST /v1/rules/publish`, with the `version` that the answer to the draft gave you. The change is visible in less than 10 seconds and needs no new index.
 
 - When a different person changed the draft after you, the status is 409. To get this protection also for a save, send the version that you changed as `basedOn`.

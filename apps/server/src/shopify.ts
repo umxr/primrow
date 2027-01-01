@@ -13,6 +13,7 @@ import {
 } from "@primrow/shopify";
 import type { Context } from "hono";
 import type { PersonLogin } from "./api.ts";
+import { BillingAnswer } from "./billing.ts";
 import { createBodyReader, readBody } from "./body-reader.ts";
 import { clientOfRequest, siteOf } from "./client-address.ts";
 import { bearerTokenOf, content, Failure } from "./http.ts";
@@ -28,9 +29,9 @@ const Session = z
       description:
         "False when the necessary first steps are complete, or when this person closed the list",
     }),
-    plansUrl: z.string().optional().openapi({
+    stop: BillingAnswer.optional().openapi({
       description:
-        "The page of Shopify where the merchant selects a plan. Only present while shoppers get no products from Primrow because the store has no plan",
+        "What Shopify told last about the plan. Only present while shoppers get no products from Primrow because of the plan",
     }),
   })
   .openapi("ShopifySession");
@@ -159,11 +160,11 @@ export function addShopifyRoutes(
   app.openapi(sessionRoute, async (c) => {
     try {
       const { shop } = await shopify.openApp(idTokenOf(c));
-      const [needsSteps, plansUrl] = await Promise.all([
+      const [needsSteps, stop] = await Promise.all([
         shopify.needsSteps(idTokenOf(c)),
-        shopify.findPlansUrl(idTokenOf(c)),
+        shopify.findStopWithoutPlan(idTokenOf(c)),
       ]);
-      return c.json({ shop, needsSteps, ...(plansUrl && { plansUrl }) }, 200);
+      return c.json({ shop, needsSteps, ...(stop && { stop }) }, 200);
     } catch (error) {
       return refuseIdToken(c, error);
     }

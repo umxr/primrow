@@ -7,7 +7,7 @@ import { type ApiKey, ApiKeys } from "./keys.tsx";
 import type { StoreFacts } from "./list.ts";
 import { Merchandising } from "./merchandising.tsx";
 import { type Message, People, type Person, type Role } from "./people.tsx";
-import { PlanNote, useUsage } from "./plan.tsx";
+import { type Billing, isStoppedByPlan, PlanNote, useUsage } from "./plan.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import { useList } from "./server-list.ts";
@@ -60,8 +60,12 @@ interface StoreProps {
   askPermission?: AskPermission;
   /** Changes when an import ends. The page then reads the catalog again. Only in the Shopify admin. */
   imports?: number;
-  /** The part above the views. The role is absent until the server tells it. */
-  top?: (parts: { role: Role | undefined; open: (view: ViewName) => void }) => ReactNode;
+  /** The part above the views. The role and the plan are absent until the server tells them. */
+  top?: (parts: {
+    role: Role | undefined;
+    billing: Billing | undefined;
+    open: (view: ViewName) => void;
+  }) => ReactNode;
 }
 
 /** What a person sees of a store, in the Shopify admin and outside of it. */
@@ -72,7 +76,6 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   const [webhooks, readWebhooks, changeWebhooks] = useList<Webhook>(callServer, "webhooks");
   const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store");
   const plan = useUsage(callServer);
-  const isWithoutPlan = plan.billing?.state === "none" && plan.billing.isStopped;
   const [error, setError] = useState<string>();
   /** Not in the view, because the owner can open a different view before all is done. */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -112,8 +115,9 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   }
   const onLostIn = (view: ViewName) => (message: string) =>
     setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
+  const stoppedByPlan = isStoppedByPlan(plan.billing) ? "plan" : undefined;
   return (
-    <StoppedBy value={store?.isStopped ? "operator" : isWithoutPlan ? "plan" : undefined}>
+    <StoppedBy value={store?.isStopped ? "operator" : stoppedByPlan}>
       {store?.isStopped && (
         <p role="alert">
           Primrow is stopped for your store, so shoppers get no products from Primrow now. A Shopify
@@ -122,7 +126,7 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
           Primrow again.
         </p>
       )}
-      {top?.({ role, open })}
+      {top?.({ role, billing: plan.billing, open })}
       <nav aria-label="Primrow" ref={nav}>
         {(Object.keys(VIEWS) as ViewName[]).map((name) => (
           <button

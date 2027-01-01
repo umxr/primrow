@@ -63,7 +63,7 @@ curl -X PUT http://localhost:3000/v1/rules/draft \
 
 **A save replaces the rules, the synonyms and the redirects.** This example removes them from the draft. To change only the filters, read the draft with `GET /v1/rules/draft`, change `filters`, and send all parts back. Send its `version` as `basedOn`, and do not send `version` and `published`.
 
-Shoppers get the filters after you [publish the draft](rules.md#publish-the-draft). Before that, use `/v1/preview/search?count=store` to see them.
+Shoppers get the filters after you [publish the draft](rules.md#publish-the-draft). Before that, use `/v1/preview/search?count=store` to see them. This gives a key status 503 while the store is stopped.
 
 - `count=store` then gives these filters in this order. You can change the filters without a change of the storefront.
 - The groups operate in each search and collection. `filter.option.Color=Blue` finds products with Navy, Sky or Blue. The counts have Blue and not its values, and a product with Navy and Sky counts one time.

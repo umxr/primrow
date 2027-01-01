@@ -1255,7 +1255,7 @@ export interface paths {
         };
         /**
          * List the products of a collection with the draft of the rules
-         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these. While the store is stopped, a secret key gets status 503, as for a search. A person who signed in still gets the products. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         get: {
             parameters: {
@@ -1390,7 +1390,7 @@ export interface paths {
         };
         /**
          * Search with the draft of the rules
-         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers get after the draft is published, and why. With "count=store", the values are those of a shopper, with the groups. Without "store", a filter that `count` names has its exact values, because a rule needs these. While the store is stopped, a secret key gets status 503, as for a search. A person who signed in still gets the products. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         get: {
             parameters: {
@@ -1510,7 +1510,7 @@ export interface paths {
         put?: never;
         /**
          * Search with rules that nobody saved
-         * @description Shows what the shoppers would get with only the rules of this request. Without `filters`, the answer uses the filters of the draft. The server does not keep the rules, and the draft stays. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
+         * @description Shows what the shoppers would get with only the rules of this request. Without `filters`, the answer uses the filters of the draft. The server does not keep the rules, and the draft stays. While the store is stopped, a secret key gets status 503, as for a search. A person who signed in still gets the products. Repeat a filter to accept more than one value. A product must match all different filters, and one variant must match all filters for options, price and availability. The values are in the default language of the store. You can use 10 filters and 50 values.
          */
         post: {
             parameters: {
@@ -3100,6 +3100,11 @@ export interface components {
             /** @enum {string} */
             state: "off";
         } | {
+            /**
+             * @description Only present while shoppers get no products. The store had no plan before the app lost its access, for example through an uninstall. Now the app has access again, and the stop stays until the platform tells a plan
+             * @enum {boolean}
+             */
+            isStopped?: true;
             /** @enum {string} */
             state: "unknown";
             /** @description The page of the shop platform where the merchant selects or changes the plan */

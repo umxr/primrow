@@ -316,7 +316,7 @@ Write these four settings into `.env`, and start Primrow again as in step 3. Set
 
 #### A store without a plan in Shopify
 
-This is only for a store with the paid app. Without a plan, its shoppers get no products from Primrow, so the theme shows the products of Shopify. The merchant can do all work in the app, such as the import, the rules, the filters and the previews. A note above all views has the link to the plans.
+This is only for a store with the paid app. Without a plan, its shoppers get no products from Primrow, so the theme shows the products of Shopify. The merchant can do all work in the app, such as the import, the rules, the filters and the previews. A secret key gets no previews during the stop. A note above all views has the link to the plans.
 
 | Store                                                                 | When its search stops                                               |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -324,13 +324,15 @@ This is only for a store with the paid app. Without a plan, its shoppers get no 
 | A store that had a plan                                               | 14 days after Shopify tells that it has no plan                     |
 | A store that also has a different app of yours at the first answer    | 14 days after this answer, because its shoppers use Primrow already |
 | A store that installs the app again, has no plan and no different app | Immediately, also when it had a plan before                         |
+| A store that had this app before you wrote the settings               | At the first answer, when it has no plan and no different app       |
 
+- **Do stores already use the app when you write the settings, or change `SHOPIFY_PAID_APP` to it?** The server asks Shopify about these stores after the start. A store that has no different app then gets no 14 days, so its merchant must select a plan before that.
 - **Only a correct answer of Shopify stops a search.** At the end of the 14 days, Primrow asks again. When Shopify gives an error or no answer, the search continues, and Primrow asks again after 5 minutes. A search that is stopped also stays stopped during an error.
 - **A new plan starts the search again** some seconds after the merchant comes back to the app. Sometimes Shopify tells the plan later. So Primrow asks one more time 5 minutes after the opening, and then each 6 hours.
 - **The effect** is the same as [your stop of one shop](#stop-primrow-for-one-shop), also for the orders that Primrow writes to a theme. But the two stops are separate: `start-store` does not replace a plan, and a plan does not end your stop.
-- **It is not a problem of the store,** so the regular check sends no message. The column `PLAN` in the table of `stores` shows it.
-- **The stop stays after an uninstall** of the paid app. After a new installation, it stays until Shopify tells a plan.
-- **Does the store continue with a different app of yours?** Then the stop ends when the merchant removes the paid app. If the different app gets its access after that, the stop ends after approximately one minute at most. While the store has both apps and no plan, the stop stays.
+- **It is not a problem of the store,** so the regular check sends no message. The column `PLAN` in the table of `stores` shows it. But it does not show a stop that stays after an uninstall, until Shopify answers about the new installation.
+- **The stop stays after an uninstall** of the paid app. After a new installation, it stays until Shopify tells a plan. While Shopify gives no answer, the app tells the merchant that Primrow is stopped and waits for this answer.
+- **Does the store continue with a different app of yours?** Then the stop ends when the merchant removes the paid app. If the different app gets its access after that, the stop ends after approximately one minute at most. Until then, the different app does not tell about the stop. While the store has both apps and no plan, the stop stays.
 - **Did you start the server without the four settings, or with a different `SHOPIFY_PAID_APP`?** Without them, each stop without a plan ends. When only one server runs, this takes some seconds. When an older server with the old settings still runs, it can stop a search again. The stop then ends approximately one minute at most after the end of the older server. With a different app in the setting, this is so for each store that still has one of your other apps.
 
 **Does the shop use its own storefront, without the blocks of a theme?** It needs its own products for the time without a plan.
@@ -402,7 +404,7 @@ scripts/server.sh stop-store ID-OF-THE-STORE
 ```
 
 - After 10 seconds at most, the theme shows the products of Shopify, without the filters and the search suggestions of Primrow. All other shops continue.
-- The app opens, so the merchant can correct the rules. It tells that Primrow is stopped, but not the reason. The merchant sees this only when they open the app, so send them a message.
+- The app opens, so the merchant can correct the rules and see the previews. The app tells that Primrow is stopped, but not the reason. A secret key gets status 503 for a preview, as for a search. The merchant sees the stop only when they open the app, so send them a message.
 - An order that Primrow wrote to the theme stays as it is. Primrow starts no new order until the start, but it completes one that it writes at the moment of the stop. If the server also stops during this write, for example for an update, a part of the new order can stay until the start. The merchant can end the order in the app.
 - The stop stays after an update and after a restart of the server. The command `stores` shows it, and [the regular check](#see-which-store-has-a-problem) sends one message after 5 minutes, so that nobody forgets it. After you [go back to older data](#6-save-your-data), look at the table again, because a copy from before the stop does not know it. An older version of Primrow without this command ignores the stop.
 

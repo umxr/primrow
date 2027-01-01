@@ -1,10 +1,9 @@
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CatalogImport, type CatalogStatus } from "./catalog.tsx";
 import type { Role } from "./people.tsx";
-import { PlansLink } from "./plan.tsx";
+import { type Billing, PlanStep } from "./plan.tsx";
 import { type CallServer, ServerError } from "./server.ts";
 import type { ViewName } from "./store.tsx";
-import { StoppedBy } from "./theme-order.tsx";
 import { ThemeSetup, useTheme } from "./theme-setup.tsx";
 
 /** "none": the page does not know it yet. */
@@ -71,8 +70,8 @@ interface FirstStepsProps {
    * page below the person. The list then stays until the next visit, also when all steps are complete.
    */
   needsSteps: boolean;
-  /** Only while the shoppers get no products because the store has no plan. This is no fault of the theme. */
-  plansUrl: string | undefined;
+  /** Only while the shoppers get no products because of the plan. This is no fault of the theme. */
+  stop: Billing | undefined;
   /** Absent until the server tells it. */
   role: Role | undefined;
   /** Opens a view of the store. */
@@ -88,12 +87,11 @@ interface FirstStepsProps {
  * theme stay, because no view has them.
  */
 export function FirstSteps(props: FirstStepsProps) {
-  const { callServer, shop, needsSteps, plansUrl, role, open, status, changes } = props;
+  const { callServer, shop, needsSteps, stop, role, open, status, changes } = props;
   const [isShown, setIsShown] = useState(needsSteps);
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const place = useRef<HTMLDivElement>(null);
-  const isByOperator = useContext(StoppedBy) === "operator";
 
   const theme = useTheme(callServer);
   const versions = useFact<{ versions: object[] }>(
@@ -119,7 +117,7 @@ export function FirstSteps(props: FirstStepsProps) {
   const connection = stateOf({ data: theme.state, error: theme.error }, () => isConnected);
   const live = stateOf(
     { data: theme.state, error: theme.error },
-    (state) => state === "live" && !plansUrl,
+    (state) => state === "live" && !stop,
   );
   const rules = stateOf(versions, ({ versions }) => versions.length > 0);
   const orders = stateOf(tracking, ({ state }) => state !== "off");
@@ -144,7 +142,7 @@ export function FirstSteps(props: FirstStepsProps) {
   }
 
   const catalogPart = <CatalogImport status={status} />;
-  const themePart = <ThemeSetup {...{ theme, shop }} needsPlan={plansUrl !== undefined} />;
+  const themePart = <ThemeSetup {...{ theme, shop, stop }} />;
   return (
     <div ref={place} tabIndex={-1}>
       {!isShown ? (
@@ -175,13 +173,8 @@ export function FirstSteps(props: FirstStepsProps) {
             </Step>
             <Step state={live}>
               <h3>Show Primrow to your shoppers</h3>
-              {plansUrl ? (
-                <p className="detail">
-                  {isByOperator
-                    ? "Your store has no plan."
-                    : "Your shoppers get Primrow as soon as your store has a plan. You can do all other steps before that."}{" "}
-                  {canEdit && <PlansLink url={plansUrl}>Select a plan</PlansLink>}
-                </p>
+              {stop ? (
+                <PlanStep {...{ stop, canEdit }} />
               ) : (
                 <>
                   <p className="detail">

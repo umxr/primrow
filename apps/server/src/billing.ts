@@ -15,7 +15,14 @@ const time = (description: string) => z.iso.datetime().openapi({ description });
 export const BillingAnswer = z
   .discriminatedUnion("state", [
     z.object({ state: z.literal("off") }),
-    z.object({ state: z.literal("unknown"), url: url.optional() }),
+    z.object({
+      state: z.literal("unknown"),
+      isStopped: z.literal(true).optional().openapi({
+        description:
+          "Only present while shoppers get no products. The store had no plan before the app lost its access, for example through an uninstall. Now the app has access again, and the stop stays until the platform tells a plan",
+      }),
+      url: url.optional(),
+    }),
     z.object({
       state: z.literal("none"),
       stopsAt: time(

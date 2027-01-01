@@ -54,6 +54,25 @@ const statuses = ({ search, publicKey, secretKey }: Shop) =>
       searches.map(async (path) => (await search(path, { q: "shirt" }, key)).status),
     ),
   );
+/** With a secret key, or as a person in the app. */
+const previews = async (shop: Shop, { asPerson = false } = {}) => {
+  const query = "country=GB&locale=en";
+  const unsaved = { rules: [], synonyms: [] };
+  const answers = [];
+  for (const [method, path, body] of [
+    ["GET", `preview/search?q=shirt&${query}`],
+    ["POST", `preview/search?q=shirt&${query}`, unsaved],
+    ["GET", `preview/${PRODUCTS}?${query}`],
+  ] as const) {
+    const init = { method, ...(body && { body: JSON.stringify(body) }) };
+    const answer = await (asPerson
+      ? server.asMerchant(shop.domain, `/v1/${path}`, init)
+      : shop.send(method, path, body));
+    const { total, error } = (await answer.json()) as { total?: number; error?: string };
+    answers.push([answer.status, total ?? error, answer.headers.get("retry-after")]);
+  }
+  return answers;
+};
 const all = (status: number) => Array.from({ length: 2 * searches.length }, () => status);
 /** What the collection page of the theme shows without Primrow. */
 const firstInTheme = ({ source }: Shop) => {
@@ -98,6 +117,15 @@ it("stops one store and starts it again, and all others continue", {
   expect(await answer.json()).toEqual({ error: expect.stringContaining("stopped") });
   expect(Number(answer.headers.get("retry-after"))).toBeGreaterThan(0);
 
+  // A stop is the same for each key. A person in the app prepares the search before the start.
+  const refused = await bad.search("search", { q: "shirt" }, bad.secretKey);
+  const { error } = (await refused.json()) as { error: string };
+  const seen503 = [503, error, refused.headers.get("retry-after")];
+  expect(await previews(bad)).toEqual([seen503, seen503, seen503]);
+  const products = [200, 3, null];
+  expect(await previews(bad, { asPerson: true })).toEqual([products, products, products]);
+  expect(await previews(good)).toEqual([products, products, products]);
+
   // An order after an earlier click is correct, so its event counts.
   const event = { id: randomUUID(), type: "cart", product: gid("Product", 1), quantity: 1 };
   const visit = { consent: true, session: randomUUID(), country: "GB", events: [event] };
@@ -107,9 +135,6 @@ it("stops one store and starts it again, and all others continue", {
   expect(await good.get("store", {}, good.secretKey)).toMatchObject({ isStopped: false });
   // The merchant can correct the rules. They come to the shoppers only after the start.
   await Promise.all([pin(bad, 3), pin(good, 3)]);
-  const path = "preview/search?q=shirt&country=GB&locale=en";
-  const preview = await bad.send("POST", path, { rules: [], synonyms: [] });
-  expect(preview.status, await preview.text()).toBe(200);
 
   // Nobody forgets a stopped store.
   const { code, output } = await server.listStores();
@@ -137,6 +162,7 @@ it("stops one store and starts it again, and all others continue", {
 
   expect((await server.switchStore("start", bad.id)).code).toBe(0);
   await vi.waitFor(async () => expect(await statuses(bad)).toEqual(all(200)), SOON);
+  expect(await previews(bad)).toEqual([products, products, products]);
   await vi.waitFor(() => expect(firstInTheme(bad)).toBe(3), WAIT);
   expect((await server.listStores()).code).toBe(0);
 

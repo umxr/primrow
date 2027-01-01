@@ -499,15 +499,95 @@ it("waits for no lock when it ends the stops", async () => {
   expect(await both()).toEqual([false, false]);
 });
 
-it("accepts an answer after a clock that was ahead", async () => {
+/** The opening starts on a server with a clock that is 30 seconds ahead. */
+async function openAhead(shop: string) {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 30_000 });
+  onTestFinished(() => void vi.useRealTimers());
+  const opening = makeBilling().open({ clientId, shop });
+  const give = await answer(answers.length);
+  vi.useRealTimers();
+  return { opening, give };
+}
+
+it("saves a plan after an answer to a server with a clock that is ahead", async () => {
+  const { shop, storeId } = await addShop();
+  const first = await openAhead(shop);
+  first.give(null);
+  await first.opening;
+  expect(await isStopped(storeId)).toBe(true);
+  const billing = makeBilling();
+  const second = billing.open({ clientId, shop });
+  (await answer(1))(active("New"));
+  await second;
+  expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
+  expect(await isStopped(storeId)).toBe(false);
+});
+
+it("keeps the newer answer when an older one comes to a server with a clock that is ahead", async () => {
+  const { shop, storeId } = await addShop();
+  const first = await openAhead(shop);
+  const billing = makeBilling();
+  const second = billing.open({ clientId, shop });
+  (await answer(1))(active("New"));
+  await second;
+  first.give(null);
+  await first.opening;
+  expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
+});
+
+it("keeps the newer answer when the save of an older one must wait", async () => {
+  const { shop, storeId } = await addShop();
+  const opening = makeBilling().open({ clientId, shop });
+  const giveOld = await answer(0);
+  const different = await pool.connect();
+  try {
+    await different.query("begin");
+    await different.query("select from shopify_billing where shop = $1 for update", [shop]);
+    giveOld(null);
+    await vi.waitFor(async () => {
+      const { rowCount } = await pool.query(
+        "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      );
+      expect(rowCount).toBe(1);
+    }, 10_000);
+    // The time of this answer is after the start of the transaction that waits.
+    await different.query(
+      `update shopify_billing set read_at = clock_timestamp(),
+         subscription = '{"state":"active","handle":"New"}' where shop = $1`,
+      [shop],
+    );
+    await different.query("commit");
+  } finally {
+    different.release(true);
+  }
+  await opening;
+  expect(await makeBilling().read(storeId)).toMatchObject({ state: "active", plan: "New" });
+});
+
+it("replaces an answer that an older version saved with a time in the future", async () => {
   const { shop, storeId } = await stopNow();
-  await pool.query("update shopify_billing set read_at = now() + interval '1 day'");
+  await pool.query("update shopify_billing set read_at = now() + interval '30 seconds'");
   const billing = makeBilling();
   const opening = billing.open({ clientId, shop });
   (await answer(answers.length))(active("New"));
   await opening;
   expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
   expect(await isStopped(storeId)).toBe(false);
+});
+
+it("tells about a stop also while Shopify did not tell the plan", async () => {
+  const { shop, storeId } = await stopNow();
+  await uninstall(shop, paidAppOf(clientId));
+  await pool.query(
+    "update shopify_installation set tokens = '', access_expires_at = now() where shop = $1",
+    [shop],
+  );
+  askShop.mockRejectedValue(new ShopifyError("fault", 503));
+  const billing = makeBilling();
+  await billing.open({ clientId, shop });
+  expect(await billing.read(storeId)).toEqual({ state: "unknown", isStopped: true });
+  const running = await addShop();
+  expect(await billing.read(running.storeId)).toEqual({ state: "unknown" });
 });
 
 it("tries again after 5 minutes when an opening fails after an answer in the background", async () => {

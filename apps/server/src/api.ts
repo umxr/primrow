@@ -849,12 +849,14 @@ export function addApi(
         // person signs out, or until the merchant removes the app. Thus the last check comes after the
         // full body.
         // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
+        // A request that is open during a stop gets the stop too.
         const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
         try {
           if (caller.type === "secret" && isPrivate) {
             const now = await keys.findOwner(token);
             if (!now) return c.json({ error: "The key is not valid" }, 401);
             if (now.hasLeft) return refuseAfterRemoval(c);
+            caller = now;
           }
           if (caller.role && hasBody) {
             const now = await findCaller(c, token, types, client);
@@ -1150,7 +1152,10 @@ export function addApi(
 
   const security = [{ publicKey: [] }, { apiKey: [] }];
   const allowShoppers = allow(["public", "secret"]);
-  /** The page of the storefront then uses the products of its platform, as without an answer. */
+  /**
+   * The page of the storefront then uses the products of its platform, as without an answer. A stop is the
+   * same for each key. Only a key has `isStopped`, because a person prepares the search before the start.
+   */
   const refuseStopped = createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
     if (!c.var.caller.isStopped) return next();
     c.header("Retry-After", String(RETRY_AFTER_S));
@@ -1293,6 +1298,8 @@ export function addApi(
     400: failure("A parameter is not valid"),
     ...merchantRefusals,
   };
+  const PREVIEW_STOP =
+    "While the store is stopped, a secret key gets status 503, as for a search. A person who signed in still gets the products.";
   const { security: merchantSecurity, middleware: allowMerchants } = forMerchants("viewer");
 
   app.openapi(
@@ -1300,9 +1307,9 @@ export function addApi(
       method: "get",
       path: "/v1/preview/search",
       summary: "Search with the draft of the rules",
-      description: `Shows what the shoppers get after the draft is published, and why. ${PREVIEW_COUNT} ${FILTER_RULES}`,
+      description: `Shows what the shoppers get after the draft is published, and why. ${PREVIEW_COUNT} ${PREVIEW_STOP} ${FILTER_RULES}`,
       security: merchantSecurity,
-      middleware: [allowMerchants, readFilters] as const,
+      middleware: [allowMerchants, refuseStopped, readFilters] as const,
       parameters: filterParameters,
       request: { query: SearchPreviewParameters },
       responses: previewed,
@@ -1318,10 +1325,10 @@ export function addApi(
       method: "post",
       path: "/v1/preview/search",
       summary: "Search with rules that nobody saved",
-      description: `Shows what the shoppers would get with only the rules of this request. Without \`filters\`, the answer uses the filters of the draft. The server does not keep the rules, and the draft stays. ${FILTER_RULES}`,
+      description: `Shows what the shoppers would get with only the rules of this request. Without \`filters\`, the answer uses the filters of the draft. The server does not keep the rules, and the draft stays. ${PREVIEW_STOP} ${FILTER_RULES}`,
       security: merchantSecurity,
       // Also a small set of rules needs much memory after its activation.
-      middleware: [allowMerchants, takeTurnBySize, readFilters] as const,
+      middleware: [allowMerchants, refuseStopped, takeTurnBySize, readFilters] as const,
       parameters: filterParameters,
       request: {
         query: SearchPreviewParameters,
@@ -1349,9 +1356,9 @@ export function addApi(
       method: "get",
       path: "/v1/preview/collections/{id}/products",
       summary: "List the products of a collection with the draft of the rules",
-      description: `Shows what the shoppers get after the draft is published, and why. ${PREVIEW_COUNT} ${FILTER_RULES}`,
+      description: `Shows what the shoppers get after the draft is published, and why. ${PREVIEW_COUNT} ${PREVIEW_STOP} ${FILTER_RULES}`,
       security: merchantSecurity,
-      middleware: [allowMerchants, readFilters] as const,
+      middleware: [allowMerchants, refuseStopped, readFilters] as const,
       parameters: filterParameters,
       request: { params: CollectionId, query: CollectionPreviewParameters },
       responses: previewed,
