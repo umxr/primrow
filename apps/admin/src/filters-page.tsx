@@ -375,7 +375,9 @@ export function Filters({ callServer, canEdit, onLost, imports }: FiltersProps) 
     // After an error, the preview can be from before the last change.
     if (errorOfPreview || !market) return [];
     const counted = preview?.filters?.find(({ filter }) => filter === `filter.${name}`);
-    return counted ? describeValues(counted, market.currency) : [];
+    // During an import, the market can have a new currency, and the prices still the old one.
+    const price = preview?.products.find(({ price }) => price)?.price;
+    return counted ? describeValues(counted, price?.currency ?? market.currency) : [];
   };
 
   if (!draft) return bar.error ? <p role="alert">{bar.error}</p> : <p>Reading the filters…</p>;
