@@ -1,7 +1,7 @@
 import type { FilterValues, Product } from "@primrow/sdk";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Form, Link, useLocation, useSubmit } from "react-router";
-import { formatPrice, splitPrice } from "./market.ts";
+import { describeCurrency, formatPrice } from "./market.ts";
 import { PAGE_SIZE, type ShopResults } from "./primrow.ts";
 
 /** Primrow gives the first 10,000 products of a list, and no page after them. */
@@ -140,8 +140,10 @@ export function Filters({
         if (values?.length === 0) return null;
         const title = label ?? LABELS[name] ?? name.replace(/^.*\./, "");
         const number = (text: string, end: "min" | "max", limit = 0) => {
-          const price = name === "filter.price" && currency && splitPrice(limit, currency);
-          const hint = price ? price.number : String(limit);
+          const price = name === "filter.price" && currency && describeCurrency(currency);
+          // The field reads a text in the language of the browser. Chrome and Safari accept a point in
+          // each language.
+          const hint = price ? limit.toFixed(price.decimals) : String(limit);
           return (
             <label>
               {text} {title.toLowerCase()} {price && `(${price.symbol}) `}

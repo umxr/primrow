@@ -10,10 +10,13 @@ const toMoney = (currency: string) =>
 export const formatPrice = (amount: string, currency: string) =>
   toMoney(currency).format(Number(amount));
 
-/** A field for a number cannot show a currency, so the page shows the two parts at different places. */
-export function splitPrice(amount: number, currency: string) {
-  const parts = toMoney(currency).formatToParts(amount);
-  const join = (...types: string[]) =>
-    parts.flatMap(({ type, value }) => (types.includes(type) ? [value] : [])).join("");
-  return { symbol: join("currency"), number: join("integer", "decimal", "fraction") };
+/** What a field for a price needs, because a field for a number cannot show a currency. */
+export function describeCurrency(currency: string) {
+  const money = toMoney(currency);
+  const symbol = money.formatToParts(0).find(({ type }) => type === "currency")?.value ?? "";
+  return {
+    // The escudo has a symbol without a width in Cape Verde.
+    symbol: /[\p{L}\p{S}]/u.test(symbol) ? symbol : currency,
+    decimals: money.resolvedOptions().maximumFractionDigits,
+  };
 }
