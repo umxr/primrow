@@ -104,9 +104,12 @@ function toSubscription(answer: unknown, plans: PaidApp["plans"]): Subscription 
   const nextHandle =
     pendingUpdate === null ? handle : readHandle(readObject(pendingUpdate).items, plans);
   const next = nextHandle !== handle && { next: { handle: nextHandle } };
-  const trialEnd = trialEndsAt === null ? undefined : readTime(trialEndsAt);
   const cycleEnd =
     currentBillingCycle === null ? undefined : readTime(readObject(currentBillingCycle).endTime);
+  const lastTrialEnd = trialEndsAt === null ? undefined : readTime(trialEndsAt);
+  // A trial that is over can still be there. Without a cycle, Shopify did not start the next state yet.
+  const isTrial = lastTrialEnd && (!cycleEnd || new Date(lastTrialEnd) > new Date());
+  const trialEnd = isTrial ? lastTrialEnd : undefined;
   if (cancelAtEndOfCycle) {
     const endsAt = trialEnd ?? cycleEnd;
     if (!endsAt) throw wrongShape();
@@ -119,6 +122,20 @@ function toSubscription(answer: unknown, plans: PaidApp["plans"]): Subscription 
 /** Shopify refuses this shop: it is frozen or closed, or the app has no access. */
 const isShopRefused = (error: unknown) =>
   error instanceof NoAccessError || (error instanceof ShopifyError && error.isRefusal);
+
+/**
+ * Gives an error when the signal ends, but does not stop the work: Shopify possibly gave new tokens
+ * already, and the server must save them.
+ */
+const waitUntil = <T>(signal: AbortSignal, work: Promise<T>) =>
+  Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      const stop = () => reject(new ShopifyError("Shopify did not answer in time"));
+      if (signal.aborted) stop();
+      signal.addEventListener("abort", stop, { once: true });
+    }),
+  ]);
 
 const endOf = (subscription: Subscription) => {
   if (subscription.state === "none") return undefined;
@@ -167,11 +184,13 @@ const WAIT = `update shopify_billing set next_read_at = ${LATER} where shop = $1
 
 /**
  * An older answer can come after a newer one, and also after an uninstall. Shopify can tell the next
- * state some time after an end.
+ * state some minutes after an end. When it does not, the next regular read is sufficient.
  */
 const SAVE = `
   update shopify_billing as billing set subscription = $3, read_at = $4, next_read_at = case
-    when $5::timestamptz <= now() then ${NEXT_TRY} else least($5, ${LATER}) end
+    when $5::timestamptz <= now() - interval '1 hour' then ${LATER}
+    when $5 <= now() then ${NEXT_TRY}
+    else least($5, ${LATER}) end
   from shopify_installation as installation
   where (billing.shop, billing.client_id) = ($1, $2) and (read_at is null or read_at <= $4)
     and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null`;
@@ -237,12 +256,15 @@ export function createBilling(
   /** Also one of each store at most. Each opening before its start can use it. */
   const waiting = new Map<StoreId, Read>();
   let isPausing = false;
+  let wasOpening = false;
 
   function startNext() {
     if (isPausing) return;
     const ready = [...waiting.values()].filter(({ storeId }) => !running.has(storeId));
-    const read = ready.find(({ isOpening }) => isOpening) ?? ready[0];
+    // The openings come first, but after each of them, a background read gets its turn.
+    const read = ready.find(({ isOpening }) => isOpening !== wasOpening) ?? ready[0];
     if (!read) return;
+    wasOpening = read.isOpening;
     const { storeId } = read;
     waiting.delete(storeId);
     running.set(storeId, read);
@@ -308,10 +330,8 @@ export function createBilling(
     const signal = AbortSignal.any([stopping.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
     try {
       const askedAt = new Date();
-      const ids = await connectApi(
-        { shop, clientId },
-        signal,
-      )<Ids>(READ_IDS).catch(async (error) => {
+      const asking = connectApi({ shop, clientId }, signal)<Ids>(READ_IDS);
+      const ids = await waitUntil(signal, asking).catch(async (error) => {
         if (isShopRefused(error)) await pool.query(WAIT, [shop, clientId]);
         throw error;
       });
