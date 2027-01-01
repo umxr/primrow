@@ -12,6 +12,7 @@ import {
   type Product,
   type StoreId,
 } from "../../packages/core/src/index.ts";
+import type { SearchResults } from "../../packages/sdk/src/index.ts";
 import { isSafari, startBrowser } from "./browser.ts";
 import { shareOpenSearch } from "./opensearch.ts";
 import { startPostgres, type TestDatabase } from "./postgres.ts";
@@ -534,7 +535,7 @@ it("sends only values that Primrow accepts", async () => {
   await waitForTitles(socks(1));
   const prices = page.getByRole("group", { name: "Prix" });
   const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
-  expect(await min.getAttribute("placeholder")).toBe("48");
+  expect(await min.getAttribute("placeholder")).toBe("48.00");
   await max.fill("1e2");
   await max.press("Enter");
   await vi.waitFor(() => expect(page.url()).toContain("filter.price.max=100"), WAIT);
@@ -574,6 +575,143 @@ it("sends only values that Primrow accepts", async () => {
   await go(`/collections/summer?${others.slice(1).join("&")}&filter.price.min=1`);
   await page.getByText("Filtres (10)").waitFor();
   expect([await min.isDisabled(), await max.isDisabled()]).toEqual([false, false]);
+});
+
+/** Changes the answers of Primrow. The shopper can also be in a country without a market. */
+const changeAnswers = (change: (answer: SearchResults) => object) =>
+  context.route(`${server.url}/v1/collections/**`, async (route) => {
+    const url = route
+      .request()
+      .url()
+      .replace(/country=\w+/, "country=FR");
+    const response = await route.fetch({ url });
+    const answer = (await response.json()) as SearchResults;
+    await route.fulfill({ response, json: { ...answer, ...change(answer) } });
+  });
+
+it("tells the currency of a price, and its usual decimals", async () => {
+  const prices = page.getByRole("group", { name: "Prix" });
+  const field = (name: string) => prices.getByRole("spinbutton", { name, exact: true });
+  const hintsOf = (fields: Locator) =>
+    fields.evaluateAll((all) => all.map((one) => (one as HTMLInputElement).placeholder));
+  await go("/collections/summer");
+  await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+  // A screen reader says the currency, because it is in the name of the field.
+  const [min, max] = [field("Minimum (€)"), field("Maximum (€)")];
+  expect(await hintsOf(prices.getByRole("spinbutton"))).toEqual(["98.00", "1234.50"]);
+  // The number of the shopper stays as it is, and the address has no currency.
+  await max.fill("98.5");
+  await max.press("Enter");
+  await waitForTitles([ATTACK]);
+  expect(page.url()).toBe(`${shop.url}/collections/summer?filter.price.max=98.5`);
+  expect(await max.inputValue()).toBe("98.5");
+  // No product tells the currency now.
+  await max.fill("1");
+  await max.press("Enter");
+  await page.getByRole("status").getByText("Aucun produit").waitFor();
+  expect([await min.isVisible(), await max.inputValue()]).toEqual([true, "1"]);
+
+  // The yen has no decimals, and the power of a lens has no currency.
+  await changeAnswers(({ products }) => ({
+    products: products.map((one) => ({
+      ...one,
+      price: { min: "1700", max: "1700", currency: "JPY" },
+    })),
+    filters: [
+      { filter: "filter.price", min: 1700, max: 21000 },
+      { filter: "filter.number.power", min: -1.5, max: 4 },
+    ],
+  }));
+  await go("/collections/summer");
+  await field("Minimum (JPY)").waitFor();
+  expect(await hintsOf(prices.getByRole("spinbutton"))).toEqual(["1700", "21000"]);
+  const power = page.getByRole("group", { name: "power" });
+  await power.getByRole("spinbutton", { name: "Minimum", exact: true }).waitFor();
+  expect(await hintsOf(power.getByRole("spinbutton"))).toEqual(["-1.5", "4"]);
+});
+
+it("gives a hint for a price that the shopper can write, in each language of the shop", async () => {
+  // The browser reads a number in its own language, which is English here. A shop can have a comma,
+  // other digits, or a symbol that nobody can see.
+  for (const [language, country, currency, sign] of [
+    ["fr", "FR", "EUR", "€"],
+    ["ar", "EG", "EUR", "€"],
+    ["fa", "IR", "EUR", "€"],
+    ["pt-PT", "CV", "CVE", "CVE"],
+  ] as const) {
+    await changeAnswers(({ products }) => ({
+      products: products.map((one) => ({ ...one, price: one.price && { ...one.price, currency } })),
+    }));
+    Object.assign(theme, { language, country });
+    await go("/collections/summer");
+    await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+    const fields = page.locator("input[type=number]");
+    const names = await fields.evaluateAll((all) =>
+      all.map((one) => (one as HTMLInputElement).labels?.[0]?.textContent?.replace(/^.* /, "")),
+    );
+    expect(names, language).toEqual([`(${sign})`, `(${sign})`]);
+    const hint = await fields.first().getAttribute("placeholder");
+    await fields.last().focus();
+    await page.keyboard.type(hint ?? "");
+    await page.keyboard.press("Enter");
+    await waitForTitles([ATTACK]);
+    expect(page.url(), language).toBe(`${shop.url}/collections/summer?filter.price.max=98`);
+  }
+});
+
+it("starts each part of the filters at the same line, in both directions of a text", async () => {
+  const wrong: string[] = [];
+  for (const direction of ["ltr", "rtl"]) {
+    // Without a space around the page, a part that is too wide makes the page wider.
+    theme.layout = usual.layout
+      .replace("<html", `<html dir="${direction}"`)
+      .replace("</head>", "<style>body { margin: 0; }</style></head>");
+    for (const width of [320, 750, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await go("/collections/summer");
+      await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+      const filters = page.locator("[data-part=filters]");
+      await filters.evaluate((one) => one.setAttribute("open", ""));
+      /** The distance of each part from the start of its column, in pixels. */
+      const starts = await filters.evaluate((all, isLeft) => {
+        const startOf = (one: Element, isText: boolean) => {
+          const range = document.createRange();
+          range.selectNodeContents(one);
+          // The box of a title can have a space before its text.
+          const { left, right } = (isText ? range : one).getBoundingClientRect();
+          return isLeft ? left : -right;
+        };
+        const title = startOf(all.querySelector("summary") as Element, false);
+        const cards = document.querySelectorAll("[data-part=products] > li");
+        return [...all.querySelectorAll("fieldset:not([hidden])")].flatMap((group, at) => {
+          const legend = group.querySelector("legend") as Element;
+          const names = [...group.querySelectorAll("[type=number]")].map(
+            (one) => one.previousElementSibling as Element,
+          );
+          const parts: [string, number][] = [
+            [legend.textContent ?? "", startOf(legend, true)],
+            ...names.map((one): [string, number] => [one.textContent ?? "", startOf(one, true)]),
+            ...[...group.querySelectorAll("input")].map((one): [string, number] => [
+              one.name,
+              startOf(one, false),
+            ]),
+          ];
+          // The first column is below "Filters", and each column is above one of the products.
+          const card = cards[at] ?? group.querySelector("input");
+          const column = at === 0 ? title : startOf(card as Element, false);
+          return parts.map(([name, start]) => `${name}: ${Math.round((start - column) * 10) / 10}`);
+        });
+      }, direction === "ltr");
+      expect(starts.length).toBeGreaterThan(8);
+      const others = starts.filter((one) => !/: -?0$/.test(one));
+      wrong.push(...others.map((one) => `${direction} ${width} ${one}`));
+      const isTooWide = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(isTooWide, `${direction} ${width}`).toBe(false);
+    }
+  }
+  expect(wrong).toEqual([]);
 });
 
 it("shows no title for a filter without values", async () => {

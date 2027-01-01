@@ -120,7 +120,7 @@ export default function Search({ loaderData }: Route.ComponentProps) {
       {partial && <p>No product has all these words. These have some of them:</p>}
       {q && <RulePanel rule={rule} change={change} titleRef={panelTitle} notice={notice()} />}
       <Refine key={q}>
-        <Filters filters={filters} orders={ORDERS} q={q} />
+        <Filters filters={filters} products={products} orders={ORDERS} q={q} />
       </Refine>
       <p role="status">
         {total === 0 ? "No products found" : total === 1 ? "1 product" : `${total} products`}

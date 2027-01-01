@@ -77,14 +77,22 @@ function makeField(properties) {
   return label;
 }
 
+/** A field for a number cannot show a currency, so its name tells it. @param {Intl.NumberFormat} money */
+function symbolOf(money) {
+  const symbol = money.formatToParts(0).find(({ type }) => type === "currency")?.value ?? "";
+  // The escudo has a symbol without a width in Cape Verde.
+  return /[\p{L}\p{S}]/u.test(symbol) ? symbol : money.resolvedOptions().currency;
+}
+
 /**
  * Shows the filters and their selected values.
  *
  * @param {HTMLElement} element The part "filters", with the texts in its attributes.
  * @param {Filter[]} all
  * @param {URL} address
+ * @param {Intl.NumberFormat} [money] It is absent when no product told its currency.
  */
-export function renderFilters(element, all, { searchParams }) {
+export function renderFilters(element, all, { searchParams }, money) {
   const form = element.querySelector("form");
   if (!form) return;
   const texts = element.dataset;
@@ -135,9 +143,14 @@ export function renderFilters(element, all, { searchParams }) {
       } else {
         const address = searchParams.get(input.name) ?? "";
         if (!written.has(input)) input.value = address;
-        input.placeholder = String((index === 0 ? min : max) ?? "");
+        const [end, limit] = index === 0 ? [texts.min, min] : [texts.max, max];
+        const price = name === "filter.price" ? money : undefined;
+        const decimals = price?.resolvedOptions().maximumFractionDigits;
+        // The field reads a text in the language of the browser, and not of the shop. Chrome and Safari
+        // accept a point in each language.
+        input.placeholder = (price ? limit?.toFixed(decimals) : limit?.toString()) ?? "";
         input.disabled = !address && !canAdd;
-        text.textContent = (index === 0 ? texts.min : texts.max) ?? "";
+        text.textContent = (end ?? "") + (price ? ` (${symbolOf(price)})` : "");
       }
     }
     // No product of this list has a value. The filter keeps its place for the next list. A price has

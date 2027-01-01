@@ -206,8 +206,20 @@ it("shows what shoppers get after the publication", async () => {
   await shop.save({ name: COLOR }, { name: "price" });
   await open(shop);
   await waitForPreview("Color", "Navy (1)", "Red (1)", "Sky (1)");
-  await page.getByText("From 10 to 10", { exact: true }).waitFor();
+  await page.getByText("From £10.00 to £10.00", { exact: true }).waitFor();
   await groupsOf("Color").click();
+  // One word alone on the last line is not easy to read.
+  const words = await page.getByText("Shoppers see a group as one value").evaluate((help) => {
+    const text = help.firstChild as Text;
+    const range = document.createRange();
+    const tops = [...text.data.matchAll(/\S+/g)].map(({ index, 0: word }) => {
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      return range.getBoundingClientRect().top;
+    });
+    return tops.filter((top) => top === tops.at(-1)).length;
+  });
+  expect(words).toBeGreaterThan(1);
   await nameField(form(NEW_GROUP)).fill("Blue");
   await valueField(form(NEW_GROUP)).fill("Navy");
   await page.keyboard.press("Enter");
@@ -220,6 +232,30 @@ it("shows what shoppers get after the publication", async () => {
   await button("Merchandising").click();
   await button("Filters").click();
   await waitForPreview("Vendor", "Marlow (2)", "Northfell (1)");
+});
+
+it("shows the prices of the preview in their own currency", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "price" });
+  // An import saves a new currency of the market before the new prices.
+  await page.route("**/v1/store", async (route) => {
+    const response = await route.fetch();
+    const store = (await response.json()) as { markets: object[] };
+    const markets = store.markets.map((market) => ({ ...market, currency: "EUR" }));
+    await route.fulfill({ response, json: { ...store, markets } });
+  });
+  await open(shop);
+  await page.getByText("From £10.00 to £10.00", { exact: true }).waitFor();
+  // The one product of the preview can be without a price.
+  await page.route("**/v1/preview/**", async (route) => {
+    const response = await route.fetch();
+    const preview = (await response.json()) as { products: object[] };
+    const products = preview.products.map((one) => ({ ...one, price: undefined }));
+    await route.fulfill({ response, json: { ...preview, products } });
+  });
+  await button("Merchandising").click();
+  await button("Filters").click();
+  await page.getByText("From €10.00 to €10.00", { exact: true }).waitFor();
 });
 
 it("shows no old values when the preview of a change fails", async () => {

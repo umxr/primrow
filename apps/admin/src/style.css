@@ -30,6 +30,8 @@ h2 {
 p {
   margin: 0.5rem 0;
   max-width: 45rem;
+  /* No word stays alone on the last line. */
+  text-wrap: pretty;
 }
 ul {
   padding: 0;
