@@ -22,7 +22,7 @@ export interface StoreUsage {
 export type Billing =
   /** The operator of the server and the merchant agree the plan. */
   | { state: "off" }
-  /** Shopify did not tell the plan yet. The search can be stopped from before a new installation. */
+  /** Shopify did not tell the plan yet. The search can still have an older stop. */
   | { state: "unknown"; isStopped?: true; url?: string }
   | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }

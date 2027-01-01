@@ -31,7 +31,7 @@ type Subscription =
 export type BillingState =
   /** The merchant does not pay for this store in the shop platform. */
   | { state: "off" }
-  /** The platform never told the plan. A stop from before a new installation stays until it does. */
+  /** The platform did not tell the plan since the app got its access. An older stop stays until it does. */
   | { state: "unknown"; isStopped?: true; url?: string }
   /** `stopsAt` is in the past when Shopify is silent at the end, and the search then continues. */
   | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
@@ -185,15 +185,17 @@ const CLAIM_DUE = `
     where present.next_read_at <= now()
   returning ${CLAIMED}`;
 
-const SAVE_APP = "update shopify_billing set app_handle = $3 where shop = $1 and client_id = $2";
+/** Gives the time of the question. The clocks of the servers can be different, and the database has only one. */
+const SAVE_APP = `
+  update shopify_billing set app_handle = $3 where shop = $1 and client_id = $2
+  returning clock_timestamp() as "askedAt"`;
 const LATER = `now() + ${HOURS_BETWEEN_READS} * interval '1 hour'`;
 const setNextRead = (time: string) =>
   `update shopify_billing set next_read_at = ${time} where shop = $1 and client_id = $2`;
 
 /**
- * An older answer can come after a newer one, and also after an uninstall. When the last answer is from the
- * future, a clock was wrong, and each new answer replaces it. But the clock of a server can be some seconds
- * ahead, and an older answer comes some seconds later at most.
+ * An older answer can come after a newer one, and also after an uninstall. Only an older version saved the
+ * time of its server, which can be in the future. Each new answer replaces such an answer.
  *
  * Shopify can tell the next state some minutes after an end, and a new plan some minutes after the opening
  * that follows it. When it does not, the next regular read is sufficient.
@@ -217,7 +219,7 @@ const SAVE = `
       else least($5, ${LATER}, case when stops_at > now() then stops_at end) end
   from shopify_installation as installation
   where (billing.shop, billing.client_id) = ($1, $2)
-    and (read_at is null or read_at <= $4 or read_at > now() + interval '1 minute')
+    and (read_at is null or read_at <= $4 or read_at > now())
     and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null
   returning coalesce(stops_at <= now(), false) as "isOver"`;
 
@@ -424,7 +426,6 @@ export function createBilling(
     const signal = AbortSignal.any([stopping.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
     let isRefused = false;
     try {
-      const askedAt = new Date();
       const asking = connectApi({ shop, clientId }, signal)<Ids>(READ_IDS);
       const ids = await waitUntil(signal, asking).catch((error) => {
         isRefused = isShopRefused(error);
@@ -432,7 +433,10 @@ export function createBilling(
       });
       const { app } = ids.currentAppInstallation;
       if (!app.handle) throw new ShopifyError("Shopify gave no handle for the paid app", 200);
-      await pool.query(SAVE_APP, [shop, clientId, app.handle]);
+      const saved = await pool.query<{ askedAt: Date }>(SAVE_APP, [shop, clientId, app.handle]);
+      // The shop removed the app during the first question.
+      if (!saved.rows[0]) return;
+      const { askedAt } = saved.rows[0];
       const question = { appId: app.id, shopId: ids.shop.id };
       const answer = await requestPartnerGraphql(partner, READ_SUBSCRIPTION, question, signal);
       const subscription = toSubscription(answer, plans);

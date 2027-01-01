@@ -3101,7 +3101,7 @@ export interface components {
             state: "off";
         } | {
             /**
-             * @description Only present while shoppers get no products. The store had no plan before a new installation, and the stop stays until the platform tells a plan
+             * @description Only present while shoppers get no products. The store had no plan before the app lost its access, for example through an uninstall. Now the app has access again, and the stop stays until the platform tells a plan
              * @enum {boolean}
              */
             isStopped?: true;

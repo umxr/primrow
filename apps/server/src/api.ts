@@ -849,12 +849,14 @@ export function addApi(
         // person signs out, or until the merchant removes the app. Thus the last check comes after the
         // full body.
         // The cache keeps a deleted key for some seconds. The key can then only search as a shopper.
+        // A request that is open during a stop gets the stop too.
         const isPrivate = !types.includes("public") || c.req.query("rules") !== undefined;
         try {
           if (caller.type === "secret" && isPrivate) {
             const now = await keys.findOwner(token);
             if (!now) return c.json({ error: "The key is not valid" }, 401);
             if (now.hasLeft) return refuseAfterRemoval(c);
+            caller = now;
           }
           if (caller.role && hasBody) {
             const now = await findCaller(c, token, types, client);

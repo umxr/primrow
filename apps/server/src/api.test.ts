@@ -772,6 +772,35 @@ it("gives a preview of a stopped store to a person, and refuses each key", async
   }
 });
 
+it("gives the stop, and its end, to a request that is open at that moment", async () => {
+  let isStopped = false;
+  const findOwner = vi.fn<Keys["findOwner"]>(async (key) => {
+    const owner = owners[key];
+    return owner && { ...owner, ...(isStopped && { isStopped }) };
+  });
+  for (const [before, status] of [
+    [false, 503],
+    [true, 200],
+  ] as const) {
+    isStopped = before;
+    findOwner.mockClear();
+    const { app } = start({ findOwner });
+    const body = new TransformStream<Uint8Array, Uint8Array>();
+    const answer = app.request("/v1/preview/search?market=uk&locale=en", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${secretKey}` },
+      body: body.readable,
+      duplex: "half",
+    } as RequestInit);
+    await vi.waitFor(() => expect(findOwner).toHaveBeenCalledOnce());
+    isStopped = !before;
+    const writer = body.writable.getWriter();
+    await writer.write(new TextEncoder().encode('{"rules":[]}'));
+    await writer.close();
+    expect((await answer).status).toBe(status);
+  }
+});
+
 it("refuses a wrong question about the collections and the products", async () => {
   const findCollections = vi.fn(async () => ({ collections: [], total: 0 }));
   const nameProducts = vi.fn(async () => []);

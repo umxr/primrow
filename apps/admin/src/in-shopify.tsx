@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCatalog } from "./catalog.tsx";
 import { FirstSteps } from "./first-steps.tsx";
 import { HelpLink } from "./help.tsx";
-import type { Billing } from "./plan.tsx";
+import { type Billing, isStoppedByPlan } from "./plan.tsx";
 import { type AppBridge, type CallServer, callFromShopify, readSession } from "./server.ts";
 import { Store } from "./store.tsx";
 import type { AskPermission } from "./theme-order.tsx";
@@ -10,7 +10,10 @@ import type { AskPermission } from "./theme-order.tsx";
 interface Connected {
   shop: string;
   needsSteps: boolean;
-  /** Only while the shoppers get no products because of the plan. */
+  /**
+   * Only while the shoppers get no products because of the plan. It is from the opening, so that the page
+   * does not move when the answer about the plan comes. This answer is newer, and replaces it.
+   */
   stop?: Billing;
 }
 
@@ -29,8 +32,11 @@ function ConnectedStore({ shop, needsSteps, stop, changes, ...others }: Connecte
       <p>Connected store: {shop}</p>
       <Store
         {...{ ...others, imports }}
-        top={({ role, open }) => (
-          <FirstSteps {...{ callServer, shop, role, open, status, changes, needsSteps, stop }} />
+        top={({ role, billing = stop, open }) => (
+          <FirstSteps
+            {...{ callServer, shop, role, open, status, changes, needsSteps }}
+            stop={isStoppedByPlan(billing) ? billing : undefined}
+          />
         )}
       />
     </>

@@ -19,7 +19,7 @@ export const BillingAnswer = z
       state: z.literal("unknown"),
       isStopped: z.literal(true).optional().openapi({
         description:
-          "Only present while shoppers get no products. The store had no plan before a new installation, and the stop stays until the platform tells a plan",
+          "Only present while shoppers get no products. The store had no plan before the app lost its access, for example through an uninstall. Now the app has access again, and the stop stays until the platform tells a plan",
       }),
       url: url.optional(),
     }),
