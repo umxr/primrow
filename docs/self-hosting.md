@@ -330,8 +330,8 @@ This is only for a store with the paid app. Without a plan, its shoppers get no 
 - **The effect** is the same as [your stop of one shop](#stop-primrow-for-one-shop), also for the orders that Primrow writes to a theme. But the two stops are separate: `start-store` does not replace a plan, and a plan does not end your stop.
 - **It is not a problem of the store,** so the regular check sends no message. The column `PLAN` in the table of `stores` shows it.
 - **The stop stays after an uninstall** of the paid app. After a new installation, it stays until Shopify tells a plan.
-- **Does the store continue with a different app of yours?** Then the stop ends when the merchant removes the paid app. If the different app gets its access after that, the stop ends approximately one minute later. While the store has both apps and no plan, the stop stays.
-- **Did you start the server without the four settings, or with a different `SHOPIFY_PAID_APP`?** Without them, each stop without a plan ends approximately one minute after the last server with the old settings stopped. With a different app in the setting, this is so for each store that still has one of your other apps. When only one server runs, this takes some seconds.
+- **Does the store continue with a different app of yours?** Then the stop ends when the merchant removes the paid app. If the different app gets its access after that, the stop ends after approximately one minute at most. While the store has both apps and no plan, the stop stays.
+- **Did you start the server without the four settings, or with a different `SHOPIFY_PAID_APP`?** Without them, each stop without a plan ends. When only one server runs, this takes some seconds. When an older server with the old settings still runs, it can stop a search again. The stop then ends approximately one minute at most after the end of the older server. With a different app in the setting, this is so for each store that still has one of your other apps.
 
 **Does the shop use its own storefront, without the blocks of a theme?** It needs its own products for the time without a plan.
 

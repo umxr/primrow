@@ -475,27 +475,28 @@ it.each([
 });
 
 it("waits for no lock when it ends the stops", async () => {
-  const { shop, storeId } = await stopNow();
+  const [withPlan, withStore] = [await stopNow(), await stopNow()];
   const saving = await pool.connect();
-  const isQuick = () => {
-    const late = new Promise((resolve) => setTimeout(resolve, 2000, "late"));
-    return Promise.race([endOldStops(pool, undefined), late]);
-  };
   try {
     // The save of an answer locks the plan first, and then the store.
     await saving.query("begin");
-    await saving.query("update shopify_billing set read_at = now() where shop = $1", [shop]);
-    expect(await isQuick()).not.toBe("late");
-    expect(await isStopped(storeId)).toBe(false);
-    await saving.query("update store set paused_at = now() where id = $1", [storeId]);
-    expect(await isQuick()).not.toBe("late");
+    await saving.query("update shopify_billing set read_at = now() where shop = $1", [
+      withPlan.shop,
+    ]);
+    await saving.query("update store set paused_at = now() where id = $1", [withStore.storeId]);
+    const late = new Promise((resolve) => setTimeout(resolve, 2000, "late"));
+    expect(await Promise.race([endOldStops(pool, undefined), late])).not.toBe("late");
+    expect(await isStopped(withPlan.storeId)).toBe(false);
+    await saving.query("update store set paused_at = now() where id = $1", [withPlan.storeId]);
     await saving.query("commit");
   } finally {
     saving.release(true);
   }
-  expect(await isStopped(storeId)).toBe(true);
+  // The next look finds the stops that were locked.
+  const both = () => Promise.all([withPlan, withStore].map(({ storeId }) => isStopped(storeId)));
+  expect(await both()).toEqual([true, true]);
   await endOldStops(pool, undefined);
-  expect(await isStopped(storeId)).toBe(false);
+  expect(await both()).toEqual([false, false]);
 });
 
 it("accepts an answer after a clock that was ahead", async () => {
