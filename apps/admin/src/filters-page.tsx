@@ -364,8 +364,8 @@ export function Filters({ callServer, canEdit, onLost, imports }: FiltersProps) 
   const unused = names?.filter((name) => !filters.some((filter) => filter.name === name)) ?? [];
 
   const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store", imports);
-  const market = store?.markets[0]?.id;
-  const place = store && market ? { locale: store.locale, market } : undefined;
+  const market = store?.markets[0];
+  const place = store && market ? { locale: store.locale, market: market.id } : undefined;
   const { data: preview, error: errorOfPreview } = useAnswer<Preview>(
     callServer,
     filters.length > 0 ? previewPath(place, "store") : undefined,
@@ -373,9 +373,9 @@ export function Filters({ callServer, canEdit, onLost, imports }: FiltersProps) 
   );
   const valuesOf = (name: string) => {
     // After an error, the preview can be from before the last change.
-    if (errorOfPreview) return [];
+    if (errorOfPreview || !market) return [];
     const counted = preview?.filters?.find(({ filter }) => filter === `filter.${name}`);
-    return counted ? describeValues(counted) : [];
+    return counted ? describeValues(counted, market.currency) : [];
   };
 
   if (!draft) return bar.error ? <p role="alert">{bar.error}</p> : <p>Reading the filters…</p>;

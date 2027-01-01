@@ -1,13 +1,13 @@
 import { type DragEvent, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { Product } from "./list.ts";
+import { formatPrice } from "./money.ts";
 import { ACTION_NAMES, type Action, GROUP_ACTIONS } from "./rules.ts";
 
 const TAGS = { pin: "Pinned", boost: "Boosted", bury: "Buried" };
 
 function priceOf({ min, max, currency }: NonNullable<Product["price"]>) {
-  const format = new Intl.NumberFormat("en", { style: "currency", currency });
-  return `${min === max ? "" : "From "}${format.format(Number(min))}`;
+  return `${min === max ? "" : "From "}${formatPrice(Number(min), currency)}`;
 }
 
 export type Side = "before" | "after";
