@@ -535,8 +535,7 @@ it("sends only values that Primrow accepts", async () => {
   await waitForTitles(socks(1));
   const prices = page.getByRole("group", { name: "Prix" });
   const [min, max] = [prices.getByLabel("Minimum"), prices.getByLabel("Maximum")];
-  // As the price of a product in this country.
-  expect(await min.getAttribute("placeholder")).toBe("48,00");
+  expect(await min.getAttribute("placeholder")).toBe("48.00");
   await max.fill("1e2");
   await max.press("Enter");
   await vi.waitFor(() => expect(page.url()).toContain("filter.price.max=100"), WAIT);
@@ -578,10 +577,14 @@ it("sends only values that Primrow accepts", async () => {
   expect([await min.isDisabled(), await max.isDisabled()]).toEqual([false, false]);
 });
 
-/** Changes the answers of Primrow. */
+/** Changes the answers of Primrow. The shopper can also be in a country without a market. */
 const changeAnswers = (change: (answer: SearchResults) => object) =>
   context.route(`${server.url}/v1/collections/**`, async (route) => {
-    const response = await route.fetch();
+    const url = route
+      .request()
+      .url()
+      .replace(/country=\w+/, "country=FR");
+    const response = await route.fetch({ url });
     const answer = (await response.json()) as SearchResults;
     await route.fulfill({ response, json: { ...answer, ...change(answer) } });
   });
@@ -595,7 +598,7 @@ it("tells the currency of a price, and its usual decimals", async () => {
   await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
   // A screen reader says the currency, because it is in the name of the field.
   const [min, max] = [field("Minimum (€)"), field("Maximum (€)")];
-  expect(await hintsOf(prices.getByRole("spinbutton"))).toEqual(["98,00", "1234,50"]);
+  expect(await hintsOf(prices.getByRole("spinbutton"))).toEqual(["98.00", "1234.50"]);
   // The number of the shopper stays as it is, and the address has no currency.
   await max.fill("98.5");
   await max.press("Enter");
@@ -625,6 +628,35 @@ it("tells the currency of a price, and its usual decimals", async () => {
   const power = page.getByRole("group", { name: "power" });
   await power.getByRole("spinbutton", { name: "Minimum", exact: true }).waitFor();
   expect(await hintsOf(power.getByRole("spinbutton"))).toEqual(["-1.5", "4"]);
+});
+
+it("gives a hint for a price that the shopper can write, in each language of the shop", async () => {
+  // The browser reads a number in its own language, which is English here. A shop can have a comma,
+  // other digits, or a symbol that nobody can see.
+  for (const [language, country, currency, sign] of [
+    ["fr", "FR", "EUR", "€"],
+    ["ar", "EG", "EUR", "€"],
+    ["fa", "IR", "EUR", "€"],
+    ["pt-PT", "CV", "CVE", "CVE"],
+  ] as const) {
+    await changeAnswers(({ products }) => ({
+      products: products.map((one) => ({ ...one, price: one.price && { ...one.price, currency } })),
+    }));
+    Object.assign(theme, { language, country });
+    await go("/collections/summer");
+    await waitForTitles([ATTACK, "Linen shirt", "Linen shirt blue"]);
+    const fields = page.locator("input[type=number]");
+    const names = await fields.evaluateAll((all) =>
+      all.map((one) => (one as HTMLInputElement).labels?.[0]?.textContent?.replace(/^.* /, "")),
+    );
+    expect(names, language).toEqual([`(${sign})`, `(${sign})`]);
+    const hint = await fields.first().getAttribute("placeholder");
+    await fields.last().focus();
+    await page.keyboard.type(hint ?? "");
+    await page.keyboard.press("Enter");
+    await waitForTitles([ATTACK]);
+    expect(page.url(), language).toBe(`${shop.url}/collections/summer?filter.price.max=98`);
+  }
 });
 
 it("starts each part of the filters at the same line, in both directions of a text", async () => {

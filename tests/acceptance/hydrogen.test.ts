@@ -394,9 +394,15 @@ it("does not send a price that Primrow refuses", async () => {
 it("tells the currency of a price, and its usual decimals", async () => {
   await go("/search?q=linen");
   const field = (name: string) => page.getByRole("spinbutton", { name, exact: true });
-  expect(await field("Lowest price (€)").getAttribute("placeholder")).toBe("60,00");
-  expect(await field("Highest price (€)").getAttribute("placeholder")).toBe("2469,00");
+  expect(await field("Lowest price (€)").getAttribute("placeholder")).toBe("60.00");
+  expect(await field("Highest price (€)").getAttribute("placeholder")).toBe("2469.00");
   expect(await field("Lowest warmth").getAttribute("placeholder")).toBe("-5");
+  // The browser is in English, and the shop in French. The shopper can write the hint in both.
+  await field("Highest price (€)").focus();
+  await page.keyboard.type("60.00");
+  await page.keyboard.press("Enter");
+  await waitForTitles("Linen shirt & tie");
+  expect(new URL(page.url()).searchParams.get("filter.price.max")).toBe("60");
   // No product tells the currency now.
   await field("Highest price (€)").fill("1");
   await field("Highest price (€)").press("Enter");

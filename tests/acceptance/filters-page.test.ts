@@ -234,6 +234,30 @@ it("shows what shoppers get after the publication", async () => {
   await waitForPreview("Vendor", "Marlow (2)", "Northfell (1)");
 });
 
+it("shows the prices of the preview in their own currency", async () => {
+  const shop = await newShop();
+  await shop.save({ name: "price" });
+  // An import saves a new currency of the market before the new prices.
+  await page.route("**/v1/store", async (route) => {
+    const response = await route.fetch();
+    const store = (await response.json()) as { markets: object[] };
+    const markets = store.markets.map((market) => ({ ...market, currency: "EUR" }));
+    await route.fulfill({ response, json: { ...store, markets } });
+  });
+  await open(shop);
+  await page.getByText("From £10.00 to £10.00", { exact: true }).waitFor();
+  // The one product of the preview can be without a price.
+  await page.route("**/v1/preview/**", async (route) => {
+    const response = await route.fetch();
+    const preview = (await response.json()) as { products: object[] };
+    const products = preview.products.map((one) => ({ ...one, price: undefined }));
+    await route.fulfill({ response, json: { ...preview, products } });
+  });
+  await button("Merchandising").click();
+  await button("Filters").click();
+  await page.getByText("From €10.00 to €10.00", { exact: true }).waitFor();
+});
+
 it("shows no old values when the preview of a change fails", async () => {
   const shop = await newShop();
   await shop.save({ name: COLOR });
