@@ -8,6 +8,7 @@ import {
   addFilters,
   addSearches,
   addSynonyms,
+  addUse,
   burySoldOut,
   groupBlue,
   numberOf,
@@ -73,8 +74,14 @@ async function draw({ page, database }: App) {
     { text: "rain jacket", all: 190, numbers: [103, 31, 9], price: 130 },
     { text: "rucksack", all: 84, numbers: [0, 0, 0], price: 0 },
   ]);
+  await addUse(database, [
+    [214, 655, 1190],
+    [1386, 4210, 7745],
+    [1142, 3608, 6320],
+  ]);
   await openView(page, "Reports");
   await page.getByRole("table", { name: "Most frequent texts" }).waitFor();
+  await page.getByRole("table", { name: "Use of each month" }).waitFor();
   // The part below the table is only text.
   await page.addStyleTag({
     content: "[aria-labelledby=reports] > :is(p, [role=group]) { display: none }",

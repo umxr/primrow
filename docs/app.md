@@ -163,7 +163,7 @@ A group shows some values as one: "Blue" in place of "Navy" and "Light Blue". Op
 
 ## Reports
 
-![A report of 30 days, with six numbers, a chart of the days, and the most frequent texts](pictures/reports.png)
+![A report of 30 days, with six numbers, a chart of the days, the most frequent texts, and the use of the store in three months](pictures/reports.png)
 
 | Number              | Meaning                                                                    | What to do                                                                              |
 | ------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
