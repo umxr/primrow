@@ -145,7 +145,7 @@ async function newShop(subscription?: FalseSubscription, { hasCustomApp = false 
     async open(user = OWNER) {
       const answer = await server.openApp(domain, user);
       expect(answer.status, server.log.slice(-2000)).toBe(200);
-      return (await answer.json()) as { needsPlan: boolean };
+      return (await answer.json()) as { plansUrl?: string };
     },
     /** Lets the time go by for the billing. */
     age: (hours: number) => driver.ageBilling(database.url, domain, hours),
@@ -205,12 +205,13 @@ async function titlesInTheme({ publicKey }: Shop, path: string) {
 
 it("lets a new merchant prepare all without a plan, and the shoppers get Primrow when the store has one", async () => {
   const shop = await newShop();
-  expect(await shop.open()).toMatchObject({ needsPlan: true });
+  const { plansUrl } = await shop.open();
   const billing = await shop.billing();
   expect(billing).toEqual({
     ...{ state: "none", isStopped: true, stopsAt: expect.any(String) },
     url: expect.stringContaining("/pricing_plans"),
   });
+  expect(plansUrl).toBe(billing.url);
   expect(Math.abs(daysUntil(billing))).toBeLessThan(0.01);
   await waitForStatus(shop, 503);
   const paths = ["/collections/summer", "/search?q=shirt"];
@@ -226,7 +227,7 @@ it("lets a new merchant prepare all without a plan, and the shoppers get Primrow
   expect(await shop.get("store", {}, shop.secretKey)).toMatchObject({ isStopped: false });
 
   shop.select(PLAN);
-  expect(await shop.open()).toMatchObject({ needsPlan: false });
+  expect(await shop.open()).not.toHaveProperty("plansUrl");
   expect(await shop.billing()).toMatchObject({ state: "active", plan: "Large" });
   await waitForStatus(shop, 200);
   const own = ["Shirt 1", "Shirt 2", "Shirt 3"];
@@ -469,6 +470,8 @@ describe("the page", () => {
   }
   const note = () => page.getByRole("note", { name: "Your plan" });
   const link = () => note().getByRole("link", { name: "Select a plan" });
+  const step = () =>
+    page.getByRole("listitem").filter({ hasText: "Show Primrow to your shoppers" });
   const INVITATION = "Your shoppers get Primrow as soon as your store has a plan.";
   async function addPerson({ domain, source, open }: PlanShop, user: string, role: string) {
     source.staff[user] = {
@@ -491,9 +494,14 @@ describe("the page", () => {
     await note().filter({ hasText: INVITATION }).waitFor();
     await link().waitFor();
     expect(await page.getByRole("alert").count()).toBe(0);
-    const step = page.getByRole("listitem").filter({ hasText: "Show Primrow to your shoppers" });
-    await step.getByText(INVITATION).waitFor();
-    expect(await step.textContent()).not.toMatch(/password|search page/);
+    await step().getByText(INVITATION).waitFor();
+    // Only the full window can show the page of Shopify, and not the frame of the app.
+    const inStep = step().getByRole("link", { name: "Select a plan" });
+    const { url } = await shop.billing();
+    expect([await inStep.getAttribute("href"), await inStep.getAttribute("target")]).toEqual([
+      ...[url, "_top"],
+    ]);
+    expect(await step().textContent()).not.toMatch(/password|search page/);
     await page.getByText("Primrow in your Shopify theme").first().click();
     await page.getByText("Your theme is correct").waitFor();
 
@@ -503,9 +511,11 @@ describe("the page", () => {
     ] as const) {
       await openAs(shop, user);
       await note().filter({ hasText: INVITATION }).waitFor();
+      await step().getByText(INVITATION).waitFor();
       if (links) await link().waitFor();
       else await page.getByText("You can only read here.").first().waitFor();
       expect(await link().count()).toBe(links);
+      expect(await step().getByRole("link").count()).toBe(links);
     }
 
     shop.select(PLAN);
@@ -513,6 +523,34 @@ describe("the page", () => {
     await page.getByRole("listitem").filter({ hasText: "password" }).waitFor();
     expect(await page.getByText(INVITATION).count()).toBe(0);
   });
+
+  it.each(["a store without a plan", "a stop by the operator"])(
+    "does not tell after a publication that shoppers get it in some seconds, for %s",
+    async (stop) => {
+      const isByOperator = stop.includes("operator");
+      const shop = await newShop(isByOperator ? PLAN : undefined);
+      if (isByOperator) expect((await server.switchStore("stop", shop.id)).code).toBe(0);
+      for (const id of [1, 2]) await pin(shop, id);
+      await openAs(shop);
+      const view = (name: string) => page.getByRole("button", { name, exact: true }).click();
+      const later = "when Primrow is on for your store.";
+      await view("Filters");
+      await page.getByText(`Published. Shoppers see a change ${later}`, { exact: true }).waitFor();
+      await view("History");
+      await page.getByRole("button", { name: /^Bring version/ }).click();
+      await page.getByText(new RegExp(`^Shoppers then get version \\d+ ${later}$`)).waitFor();
+      expect(await page.getByText("Shoppers have this version").count()).toBe(0);
+
+      if (isByOperator) expect((await server.switchStore("start", shop.id)).code).toBe(0);
+      shop.select(PLAN);
+      await shop.open();
+      await waitForBilling(shop, { state: "active" });
+      await page.reload();
+      await page.getByText("Shoppers have this version").waitFor();
+      await view("Filters");
+      await page.getByText("Published. Shoppers see a change after 10 seconds").waitFor();
+    },
+  );
 
   it("tells the exact end of the 14 days, and then that Primrow is stopped", async () => {
     const shop = await shopWithLostPlan();
