@@ -20,6 +20,7 @@ import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import {
   createShopify,
   deleteRemovedStores,
+  endOldStops,
   hasLeft,
   migrations as shopifyMigrations,
 } from "@primrow/shopify";
@@ -217,6 +218,10 @@ repeat(60, "delete the old events", async () => {
   await events.forgetOld();
   await limitKeptEvents(eventDatabase, config.MAX_KEPT_EVENTS, log);
 });
+// Also without the settings for the paid app, because this server is then the only one that ends the stops.
+repeat(1, "start the search of the stores that need no plan", () =>
+  endOldStops(database, config.SHOPIFY_PAID_APP),
+);
 // Also without `shopify`, because the operator can remove the last app before its store is deleted.
 repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),

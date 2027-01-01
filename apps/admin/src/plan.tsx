@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
 import { useAnswer } from "./answer.ts";
 import type { CallServer } from "./server.ts";
+import { StoppedBy } from "./theme-order.tsx";
 import { timeOf } from "./times.ts";
 
 export interface StoreUsage {
@@ -23,7 +24,7 @@ type Billing =
   | { state: "off" }
   /** Shopify did not tell the plan yet. */
   | { state: "unknown"; url?: string }
-  | { state: "none"; url: string }
+  | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
   | { state: "active"; plan?: string; renewsAt?: string; next?: { plan?: string }; url: string }
   | { state: "ending"; plan?: string; endsAt: string; url: string };
@@ -38,7 +39,7 @@ export function useUsage(callServer: CallServer) {
 const numberOf = (value: number) => value.toLocaleString("en-GB");
 
 /** The frame of the app cannot show the page of Shopify, so it replaces the full window. */
-const PlansLink = ({ url, children }: { url: string; children: string }) => (
+export const PlansLink = ({ url, children }: { url: string; children: string }) => (
   <a href={url} target="_top">
     {children}
   </a>
@@ -46,9 +47,21 @@ const PlansLink = ({ url, children }: { url: string; children: string }) => (
 
 const Ending = ({ plan, endsAt }: { plan?: string; endsAt: string }) => (
   <>
-    Your plan {plan && `${plan} `}is cancelled. It ends on {timeOf(endsAt)}.
+    Your plan {plan && `${plan} `}is cancelled. It ends on {timeOf(endsAt)}. After it, your shoppers
+    keep Primrow for 14 days.
   </>
 );
+
+/** Each new merchant sees this first, so it is an invitation and not a fault. */
+function WithoutPlan({ stopsAt, isStopped }: { stopsAt: string; isStopped: boolean }) {
+  const isByOperator = useContext(StoppedBy) === "operator";
+  if (isByOperator) return "Your store has no plan.";
+  if (isStopped)
+    return "Your shoppers get Primrow as soon as your store has a plan. Until then, your theme shows the products of Shopify. All work in this app is already possible.";
+  // The server stops nothing before Shopify confirms that there is no plan.
+  const time = Date.parse(stopsAt) > Date.now() ? `on ${timeOf(stopsAt)}` : "soon";
+  return `Your store has no plan. Primrow stops for your shoppers ${time}, and your theme then shows the products of Shopify. If your store has a plan before that, nothing changes for them.`;
+}
 
 /** The merchant then has time to decide before the maximum. */
 const NEAR = 0.8;
@@ -68,14 +81,12 @@ function describeNear({ products, plan }: StoreUsage) {
   return `Your store uses ${numbers.join(" and ")} in its plan ${name}.${isAbove ? " This is above the maximum." : ""} Your search does not stop.`;
 }
 
-interface PlanProps {
-  callServer: CallServer;
+interface PlanProps extends ReturnType<typeof useUsage> {
   canEdit: boolean;
 }
 
 /** Tells the most important fact about the plan. Reports shows an error of the server. */
-export function PlanNote({ callServer, canEdit }: PlanProps) {
-  const { usage, billing } = useUsage(callServer);
+export function PlanNote({ usage, billing, canEdit }: PlanProps) {
   const link = (text: string) =>
     canEdit &&
     billing &&
@@ -86,7 +97,7 @@ export function PlanNote({ callServer, canEdit }: PlanProps) {
       {text} {action}
     </p>
   );
-  if (billing?.state === "none") return show("Your store has no plan.", link("Select a plan"));
+  if (billing?.state === "none") return show(<WithoutPlan {...billing} />, link("Select a plan"));
   if (billing?.state === "ending") return show(<Ending {...billing} />, link("Select a plan"));
   const near = usage.data && describeNear(usage.data);
   if (!near) return null;
@@ -143,7 +154,7 @@ export function YourPlan({ plan, billing, canEdit }: YourPlanProps) {
       {!isOff && (
         <p>
           {billing.state === "unknown" && "Shopify did not tell your plan yet. Look again later."}
-          {billing.state === "none" && "Your store has no plan."}
+          {billing.state === "none" && <WithoutPlan {...billing} />}
           {billing.state === "trial" && `Your trial ends on ${timeOf(billing.endsAt)}.`}
           {billing.state === "ending" && <Ending {...billing} />} {describeChange(billing)}{" "}
           {canEdit && billing.url && (

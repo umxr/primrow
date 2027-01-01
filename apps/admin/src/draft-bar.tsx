@@ -7,7 +7,7 @@ export interface DraftBarProps {
   canPublish: boolean;
   publish: () => void;
   error: string | undefined;
-  /** When shoppers get a change. See `timeOfChange`. */
+  /** When shoppers get a change. See `useTimeOfChange`. */
   time: string;
 }
 

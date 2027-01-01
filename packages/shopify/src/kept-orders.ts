@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { inTransaction, type StoreId } from "@primrow/core";
+import { IS_STOPPED, inTransaction, type StoreId } from "@primrow/core";
 import type { Pool } from "pg";
 import { WITH_ACCESS } from "./access.ts";
 import { NoAccessError, ShopifyError } from "./api.ts";
@@ -140,8 +140,8 @@ const CLAIM_NEXT = `
     join shopify_shop on domain = kept.shop
     join store on store.id = store_id ${WITH_ACCESS}
     where due_at <= now() and import.plan is not null and kept.shop <> all($1)
-      -- The merchant can end the order also while the operator stopped Primrow for the store.
-      and (stopped_at is null or not is_wanted)
+      -- The merchant can end the order also while Primrow is stopped for the store.
+      and not (is_wanted and ${IS_STOPPED})
     order by due_at
     limit 1
     for update of kept skip locked

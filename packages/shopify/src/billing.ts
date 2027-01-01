@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { inTransaction, type Plan, type StoreId, setPlan } from "@primrow/core";
+import { inTransaction, type Plan, type StoreId, setPaused, setPlan } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
 import { NoAccessError, type PartnerAccess, requestPartnerGraphql, ShopifyError } from "./api.ts";
 import { describeError } from "./errors.ts";
@@ -33,7 +33,8 @@ export type BillingState =
   | { state: "off" }
   /** The platform never told the plan. */
   | { state: "unknown"; url?: string }
-  | { state: "none"; url: string }
+  /** `stopsAt` is in the past when Shopify is silent at the end, and the search then continues. */
+  | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
   | { state: "active"; plan?: string; renewsAt?: string; next?: { plan?: string }; url: string }
   | { state: "ending"; plan?: string; endsAt: string; url: string };
@@ -47,6 +48,8 @@ export interface Billing {
 const MAX_WAIT_MS = 4000;
 const HOURS_BETWEEN_READS = 6;
 const MINUTES_AFTER_FAILURE = 5;
+/** The shoppers of a store that had a plan, or that has a different app, use Primrow already. */
+const DAYS_WITHOUT_PLAN = 14;
 /** Between the starts of two reads. Shopify permits 4 each second, and two servers share them. */
 const PAUSE_MS = 1000;
 /** The next read of the store waits for the end of this one. */
@@ -180,24 +183,44 @@ const CLAIM_DUE = `
 
 const SAVE_APP = "update shopify_billing set app_handle = $3 where shop = $1 and client_id = $2";
 const LATER = `now() + ${HOURS_BETWEEN_READS} * interval '1 hour'`;
-const WAIT = `update shopify_billing set next_read_at = ${LATER} where shop = $1 and client_id = $2`;
+const setNextRead = (time: string) =>
+  `update shopify_billing set next_read_at = ${time} where shop = $1 and client_id = $2`;
 
 /**
- * An older answer can come after a newer one, and also after an uninstall. Shopify can tell the next
- * state some minutes after an end. When it does not, the next regular read is sufficient.
+ * An older answer can come after a newer one, and also after an uninstall. When the last answer is from the
+ * future, a clock was wrong, and each new answer replaces it.
+ *
+ * Shopify can tell the next state some minutes after an end, and a new plan some minutes after the opening
+ * that follows it. When it does not, the next regular read is sufficient.
+ *
+ * Without a plan, the first answer after an installation stops the search immediately, so that a new
+ * installation gives no new time. At the end of the time of all others, a new answer must confirm it.
  */
 const SAVE = `
-  update shopify_billing as billing set subscription = $3, read_at = $4, next_read_at = case
-    when $5::timestamptz <= now() - interval '1 hour' then ${LATER}
-    when $5 <= now() then ${NEXT_TRY}
-    else least($5, ${LATER}) end
+  update shopify_billing as billing set subscription = $3, read_at = $4,
+    stops_at = case
+      when $3::jsonb->>'state' <> 'none' then null
+      when stops_at is not null then stops_at
+      when subscription is not null or exists (
+        select from shopify_installation as other
+        where other.shop = $1 and other.client_id <> $2 and other.tokens is not null
+      ) then now() + ${DAYS_WITHOUT_PLAN} * interval '1 day'
+      else now() end,
+    next_read_at = case
+      when $5::timestamptz <= now() - interval '1 hour' then ${LATER}
+      when $5 <= now() or $6 then ${NEXT_TRY}
+      else least($5, ${LATER}, case when stops_at > now() then stops_at end) end
   from shopify_installation as installation
-  where (billing.shop, billing.client_id) = ($1, $2) and (read_at is null or read_at <= $4)
-    and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null`;
+  where (billing.shop, billing.client_id) = ($1, $2)
+    and (read_at is null or read_at <= $4 or read_at > now())
+    and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null
+  returning coalesce(stops_at <= now(), false) as "isOver"`;
 
 const FIND = `
-  select shop, app_handle as "appHandle", subscription
+  select shop, app_handle as "appHandle", subscription, paused_at is not null as "isStopped",
+    coalesce(paused_at, stops_at) as "stopsAt"
   from shopify_shop
+  join store on store.id = store_id
   join shopify_installation on shop = domain
   left join shopify_billing using (shop, client_id)
   where store_id = $1 and client_id = $2 and tokens is not null`;
@@ -205,6 +228,9 @@ interface Found {
   shop: string;
   appHandle: string | null;
   subscription: Subscription | null;
+  isStopped: boolean;
+  /** Each store without a plan has it. */
+  stopsAt: Date | null;
 }
 
 const FORGET = `
@@ -216,7 +242,8 @@ const FORGET = `
 
 /**
  * For an app that lost its access to a shop. After the first answer about the paid app, the maximums of
- * the store are from Shopify. Before it, they are the ones of the operator, and stay.
+ * the store are from Shopify. Before it, they are the ones of the operator, and stay. They also stay on a
+ * server with a different paid app, because its operator possibly gave new ones.
  */
 export async function forgetPlan(
   client: PoolClient,
@@ -225,6 +252,57 @@ export async function forgetPlan(
 ) {
   const { rows } = await client.query<{ storeId: StoreId }>(FORGET, [shop, clientId]);
   if (rows[0] && clientId === paidApp?.clientId) await setPlan(client, rows[0].storeId, undefined);
+  await endOldStops(client, paidApp?.clientId);
+}
+
+/**
+ * The only rule for the end of a stop without an answer of Shopify. Without a paid app, each stop ends.
+ * With one, a stop ends when a different app has access to the shop, and Shopify did not tell that the
+ * paid app has no plan. So a stop stays after an uninstall, and until the first answer for a new
+ * installation.
+ *
+ * Each server must look regularly: an older one with other settings can stop a store again. The stores
+ * read their plan again, because the operator can bring the settings back.
+ *
+ * It waits for no lock, because the save of an answer has the opposite order of locks. The next look finds
+ * the rows that it leaves out.
+ */
+export const endOldStops = (database: Pool | PoolClient, paidClientId: string | undefined) =>
+  database.query(
+    `with old as (
+       select store.id, domain from store join shopify_shop on store_id = store.id
+       where paused_at is not null and ($1::text is null or exists (
+         select from shopify_installation
+         where shop = domain and client_id <> $1 and tokens is not null
+       ) and not exists (
+         select from shopify_billing
+         where shop = domain and client_id = $1 and stops_at is not null
+       ))
+       for no key update of store skip locked
+     ), started as (
+       update store set paused_at = null from old where store.id = old.id
+     ), present as (
+       select shop, client_id from shopify_billing join old on shop = domain
+       for update of shopify_billing skip locked
+     )
+     update shopify_billing as billing set next_read_at = now() from present
+     where (billing.shop, billing.client_id) = (present.shop, present.client_id)`,
+    [paidClientId],
+  );
+
+export interface StopWithoutPlan {
+  at: Date;
+  isStopped: boolean;
+}
+/** For the operator. Gives only the stores that have the paid app and no plan. */
+export async function readStopsWithoutPlan(pool: Pool, paidClientId: string) {
+  const { rows } = await pool.query<StopWithoutPlan & { id: StoreId }>(
+    `select store.id, coalesce(paused_at, stops_at) as at, paused_at is not null as "isStopped"
+     from shopify_billing join shopify_shop on domain = shop join store on store.id = store_id
+     where client_id = $1 and stops_at is not null`,
+    [paidClientId],
+  );
+  return new Map<StoreId, StopWithoutPlan>(rows.map(({ id, ...stop }) => [id, stop]));
 }
 
 /** Shopify shows the plans there, and then brings the merchant back to the app. */
@@ -232,6 +310,8 @@ const urlOf = (shop: string, appHandle: string) =>
   `https://admin.shopify.com/store/${shop.replace(/\.myshopify\.com$/, "")}/charges/${appHandle}/pricing_plans`;
 
 export interface BillingOfShops extends Billing {
+  /** As `read`, but waits for no answer of Shopify. */
+  readNow(storeId: StoreId): Promise<BillingState>;
   /**
    * Reads the plan again, because the merchant comes back from the page with the plans through an
    * opening. Waits some seconds when the plan can be new. Never rejects, so the app always opens.
@@ -259,6 +339,11 @@ export function createBilling(
   let wasOpening = false;
 
   function startNext() {
+    if (stopping.signal.aborted) {
+      // The background waits for the end of its read, also when the read does not start.
+      for (const { end } of waiting.values()) end();
+      waiting.clear();
+    }
     if (isPausing) return;
     const ready = [...waiting.values()].filter(({ storeId }) => !running.has(storeId));
     // The openings come first, but after each of them, a background read gets its turn.
@@ -299,11 +384,14 @@ export function createBilling(
     return plan && { plan: plan.name };
   };
 
-  function describe({ shop, appHandle, subscription }: Found): BillingState {
+  function describe({ shop, appHandle, subscription, isStopped, stopsAt }: Found): BillingState {
     if (!appHandle) return { state: "unknown" };
     const url = urlOf(shop, appHandle);
     if (!subscription) return { state: "unknown", url };
-    if (subscription.state === "none") return { state: "none", url };
+    if (subscription.state === "none") {
+      if (!stopsAt) throw new Error("A store without a plan has no time for the stop");
+      return { state: "none", stopsAt: stopsAt.toISOString(), isStopped, url };
+    }
     if (subscription.state === "ending") {
       const { handle, ...facts } = subscription;
       return { ...facts, ...nameOf(handle), url };
@@ -326,13 +414,15 @@ export function createBilling(
   }
 
   /** Never rejects. Without a correct answer, the last one stays. */
-  async function refresh({ shop, storeId }: Claimed) {
+  async function refresh(read: Read) {
+    const { shop, storeId } = read;
     const signal = AbortSignal.any([stopping.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
+    let isRefused = false;
     try {
       const askedAt = new Date();
       const asking = connectApi({ shop, clientId }, signal)<Ids>(READ_IDS);
-      const ids = await waitUntil(signal, asking).catch(async (error) => {
-        if (isShopRefused(error)) await pool.query(WAIT, [shop, clientId]);
+      const ids = await waitUntil(signal, asking).catch((error) => {
+        isRefused = isShopRefused(error);
         throw error;
       });
       const { app } = ids.currentAppInstallation;
@@ -341,24 +431,28 @@ export function createBilling(
       const question = { appId: app.id, shopId: ids.shop.id };
       const answer = await requestPartnerGraphql(partner, READ_SUBSCRIPTION, question, signal);
       const subscription = toSubscription(answer, plans);
-      const end = endOf(subscription);
-      const values = [shop, clientId, JSON.stringify(subscription), askedAt, end];
+      const isNone = subscription.state === "none";
+      const facts = [JSON.stringify(subscription), askedAt, endOf(subscription)];
+      const values = [shop, clientId, ...facts, isNone && read.isOpening];
       await inTransaction(pool, async (client) => {
-        const { rowCount } = await client.query(SAVE, values);
-        if (rowCount === 0) return;
-        const plan = subscription.state === "none" ? undefined : planOf(subscription.handle);
-        await setPlan(client, storeId, plan);
+        const { rows } = await client.query<{ isOver: boolean }>(SAVE, values);
+        if (!rows[0]) return;
+        await setPlan(client, storeId, isNone ? undefined : planOf(subscription.handle));
+        await setPaused(client, storeId, rows[0].isOver);
       });
       warnAboutPlans(storeId, subscription);
     } catch (error) {
       if (stopping.signal.aborted) return;
       log(`The server did not read the plan of store ${storeId}: ${describeError(error)}`);
+      // A different read possibly moved the time by hours. Without the database, the time of the claim stays.
+      const next = setNextRead(isRefused ? LATER : `least(next_read_at, ${NEXT_TRY})`);
+      await pool.query(next, [shop, clientId]).catch(() => {});
     }
   }
 
-  async function find(storeId: StoreId) {
+  async function readNow(storeId: StoreId): Promise<BillingState> {
     const { rows } = await pool.query<Found>(FIND, [storeId, clientId]);
-    return rows[0];
+    return rows[0] ? describe(rows[0]) : { state: "off" };
   }
 
   return {
@@ -366,9 +460,9 @@ export function createBilling(
       // The merchant possibly comes back with a new plan, and must not see the old one.
       const last = waiting.get(storeId) ?? running.get(storeId);
       if (last?.isOpening) await waitFor(last);
-      const found = await find(storeId);
-      return found ? describe(found) : { state: "off" };
+      return readNow(storeId);
     },
+    readNow,
     async open(installation) {
       if (installation.clientId !== clientId) return;
       try {

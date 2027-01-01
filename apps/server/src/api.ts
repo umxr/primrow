@@ -453,7 +453,7 @@ const StoreAnswer = z
     locale: z.string().openapi({ description: "The default language", example: "en" }),
     isStopped: z.boolean().openapi({
       description:
-        "The operator of the server stopped Primrow for this store, so shoppers get no products from it",
+        "The operator of the server stopped Primrow for this store, so shoppers get no products from it. `/v1/billing` tells the stop of a store without a plan",
     }),
     markets: z
       .array(
@@ -1154,7 +1154,8 @@ export function addApi(
   const refuseStopped = createMiddleware<{ Variables: { caller: Caller } }>(async (c, next) => {
     if (!c.var.caller.isStopped) return next();
     c.header("Retry-After", String(RETRY_AFTER_S));
-    return c.json({ error: "The operator of this server stopped Primrow for this store" }, 503);
+    // All shoppers can read it, so it does not tell if the merchant pays.
+    return c.json({ error: "This server stopped Primrow for this store" }, 503);
   });
   const failures = {
     400: failure("A parameter is not valid"),

@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { NOBODY_LEFT, type StoreCondition, type StoreId, UnknownStoreError } from "./model.ts";
 import { type Login, requireOwner } from "./people.ts";
 import type { Author } from "./rule-sets.ts";
+import { IS_STOPPED } from "./stopped-stores.ts";
 import { inTransaction } from "./transaction.ts";
 
 /** The pages of a storefront show a public key to all people. A secret key can change the store. */
@@ -31,7 +32,7 @@ export interface KeyOwner {
   isLive: boolean;
   /** Refuse the key, because its merchant left the platform. Only a secret key can have it. */
   hasLeft?: true;
-  /** Give the shoppers no products, because the operator stopped Primrow for the store. */
+  /** Give the shoppers no products. See `IS_STOPPED`. */
   isStopped?: true;
 }
 
@@ -138,7 +139,7 @@ export function createKeys(pool: Pool, hasLeft: StoreCondition = NOBODY_LEFT): K
       const { rows } = await pool.query<Row>(
         `select id, type, store_id as "storeId", live_at is not null as "isLive",
            case type when 'secret' then ${hasLeft("api_key.store_id")} else false end as "hasLeft",
-           (select stopped_at is not null from store where store.id = store_id) as "isStopped"
+           (select ${IS_STOPPED} from store where store.id = store_id) as "isStopped"
          from api_key where hash = $1`,
         [hashOf(key)],
       );

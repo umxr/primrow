@@ -1,4 +1,5 @@
-// A merchant pays for a plan in Shopify, and Primrow shows it. Nothing stops. All plans are invented.
+// A merchant pays for a plan in Shopify, and Primrow shows it. The stop of a store without a plan is in
+// billing-stop.test.ts. All plans are invented.
 import { randomBytes } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -23,6 +24,8 @@ import type { TestStore } from "./shopify-store.ts";
 export interface BillingDriver {
   /** Makes the last answer of Shopify about the plan older. */
   ageBilling(databaseUrl: string, shop: string, hours: number): Promise<void>;
+  /** The time of the last answer that the server saved. Null before the first one. */
+  readBillingTime(databaseUrl: string, shop: string): Promise<Date | null>;
 }
 
 const PAID = { id: "app-id", secret: "app-secret" };
@@ -39,6 +42,9 @@ const STORE: TestStore = {
   products: [{ id: 1, title: "Linen shirt" }],
   collections: [],
 };
+
+/** What the API tells of it. The time is the one at which the search stops or stopped. */
+const NO_PLAN = { state: "none", stopsAt: expect.any(String) };
 
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const active = (handle: string | null, endTime = inDays(20)): FalseSubscription => ({
@@ -182,7 +188,7 @@ describe("the plan of a merchant", () => {
     const shop = newShop();
     const { url } = shop;
     await shop.open();
-    expect(await shop.billing()).toEqual({ state: "none", url });
+    expect(await shop.billing()).toEqual({ ...NO_PLAN, isStopped: true, url });
     expect(await shop.maximums()).toBeUndefined();
     expect(shop.questions()[0]).toMatchObject({ appId: appGid(PAID.id), shopId: shop.source.id });
 
@@ -219,7 +225,7 @@ describe("the plan of a merchant", () => {
     expect(await shop.maximums()).toEqual(TINY);
     shop.select(undefined);
     await shop.open();
-    expect(await shop.billing()).toEqual({ state: "none", url });
+    expect(await shop.billing()).toEqual({ ...NO_PLAN, isStopped: false, url });
     expect(await shop.maximums()).toBeUndefined();
   });
 
@@ -243,7 +249,7 @@ describe("the plan of a merchant", () => {
     expect((await server.uninstall(shop.domain)).status).toBe(200);
     shop.select(undefined);
     await shop.open();
-    expect(await shop.billing()).toEqual({ state: "none", url: shop.url });
+    expect(await shop.billing()).toEqual({ ...NO_PLAN, isStopped: true, url: shop.url });
     shop.select(active("tiny"));
     await shop.open();
     expect(await shop.billing()).toMatchObject({ state: "active", plan: "Tiny" });
@@ -730,8 +736,8 @@ describe("the page", () => {
   it("leads a merchant without a plan to the plans, and comes back with the plan", async () => {
     const shop = newShop();
     await openReports(shop);
-    await note().filter({ hasText: "Your store has no plan." }).waitFor();
-    await inReports().filter({ hasText: "Your store has no plan." }).waitFor();
+    await note().filter({ hasText: "as soon as your store has a plan" }).waitFor();
+    await inReports().filter({ hasText: "as soon as your store has a plan" }).waitFor();
     await expectLink(note(), "Select a plan", shop.url);
     await expectLink(inReports(), "Select a plan", shop.url);
 
@@ -807,8 +813,8 @@ describe("the page", () => {
     await shop.open();
     await shop.addViewer();
     await openReports(shop, VIEWER);
-    await note().filter({ hasText: "Your store has no plan." }).waitFor();
-    await inReports().filter({ hasText: "Your store has no plan." }).waitFor();
+    await note().filter({ hasText: "as soon as your store has a plan" }).waitFor();
+    await inReports().filter({ hasText: "as soon as your store has a plan" }).waitFor();
     // The page knows the role now.
     await page.getByText("You can only read here.").first().waitFor();
     expect(await page.getByRole("link", { name: "Select a plan" }).count()).toBe(0);

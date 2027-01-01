@@ -231,13 +231,13 @@ scripts/server.sh stores
 
 This command shows one line for each store. The stores with a problem are first, and below the table you find each problem and the first thing to do. A monitor can use the exit code: 0 means that all stores are good, 1 that a store has a problem, and 2 that nobody can know it, for example because the server does not run.
 
-| Column          | Meaning                                                                                             |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `IMPORT`        | The last import of the catalog. `failed` also gives the reason                                      |
-| `OLDEST CHANGE` | How long the oldest change waits that shoppers do not see yet. `-` means that no change waits       |
-| `COMPARED`      | The time since the last full comparison with Shopify, with the prices. There is one every 5 minutes |
-| `INDEX`         | `ready` is correct. Without a `ready` index, the search of the store does not operate               |
-| `PLAN`          | Only when a store has [a plan](#give-a-store-a-plan): how much of it the store uses                 |
+| Column          | Meaning                                                                                                                                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IMPORT`        | The last import of the catalog. `failed` also gives the reason                                                                                                                                                                 |
+| `OLDEST CHANGE` | How long the oldest change waits that shoppers do not see yet. `-` means that no change waits                                                                                                                                  |
+| `COMPARED`      | The time since the last full comparison with Shopify, with the prices. There is one every 5 minutes                                                                                                                            |
+| `INDEX`         | `ready` is correct. Without a `ready` index, the search of the store does not operate                                                                                                                                          |
+| `PLAN`          | Only when a store has [a plan](#give-a-store-a-plan): how much of it the store uses. `none (stopped)` and `none (stops 2040-01-11)` are for a store that [pays in Shopify and has no plan](#a-store-without-a-plan-in-shopify) |
 
 A store has a problem in these cases:
 
@@ -282,7 +282,7 @@ Do you operate Primrow for other shops, and did you agree a maximum with each me
 scripts/server.sh set-plan ID-OF-THE-STORE Small 2000 10000
 ```
 
-- **Nothing stops:** a store above its plan keeps its search. Primrow itself takes no payment. It changes a plan only for a merchant who [pays in Shopify](#let-merchants-pay-in-shopify).
+- **Nothing stops:** a store above its plan keeps its search, and so does a store to which you gave no plan. Primrow itself takes no payment. It changes a plan only for a merchant who [pays in Shopify](#let-merchants-pay-in-shopify).
 - **The merchant** sees the plan at the end of **Reports**. When the store has 80% of a maximum, the app shows a note above all views, and tells the merchant to ask you for a larger plan.
 - **You** see the column `PLAN` in the table of `stores`. It has the number that is nearer to its maximum: `Small 85%` can be 1,700 products or 8,500 searches in this month. More than 100% is above the plan. This is not a problem of the store, so the regular check sends no message.
 - **What counts:** [the search pages of a month in UTC](reports.md#see-how-much-your-store-uses-primrow), and all products, also the ones that shoppers cannot see. A search by a program with the public key counts too, so look at the reports together with the merchant before you ask for more money.
@@ -307,11 +307,33 @@ Write these four settings into `.env`, and start Primrow again as in step 3. Set
 | `SHOPIFY_PLANS`         | `handle:name:products:searches` for each plan, with a comma between two plans. For example `small:Small:1000:5000,large:Large:20000:100000`. The handle is the one in Shopify, and the searches are for each month |
 
 - **The merchant** sees the plan at the end of **Reports**, and a link to the page of Shopify with all plans. A note above all views tells when the store has no plan, when the plan is cancelled, and when the store has 80% of a maximum.
-- **Nothing stops:** a store without a plan, or above its plan, keeps its search.
+- **A store above its plan** keeps its search.
+- **A store without a plan** gets no search for its shoppers. [The next part](#a-store-without-a-plan-in-shopify) tells when.
 - **Primrow asks Shopify** each time a person opens the app, each 6 hours, and at the end of a trial or a cycle. When Shopify gives no correct answer, the last plan stays.
 - **A plan that is not in `SHOPIFY_PLANS`** has no maximum. The log of the server tells its handle. After a change of this setting, a store gets its new maximums when a person opens the app, or after 6 hours at most.
-- **A store with the paid app** gets its maximums only from Shopify. The first correct answer of Shopify replaces a plan that you gave with `set-plan`. Without a plan in Shopify, the store has no maximum.
-- **When the merchant removes the paid app,** the maximums from Shopify go away. If the store continues with a different app, use `set-plan` again. A store that never had the paid app keeps the plan that you gave.
+- **A store with the paid app** gets its maximums only from Shopify. The first correct answer of Shopify replaces a plan that you gave with `set-plan`.
+- **When the merchant removes the paid app,** the maximums from Shopify go away, but [a stop without a plan stays](#a-store-without-a-plan-in-shopify). If the store continues with a different app, use `set-plan` again. A store that never had the paid app keeps the plan that you gave.
+
+#### A store without a plan in Shopify
+
+This is only for a store with the paid app. Without a plan, its shoppers get no products from Primrow, so the theme shows the products of Shopify. The merchant can do all work in the app, such as the import, the rules, the filters and the previews. A note above all views has the link to the plans.
+
+| Store                                                                 | When its search stops                                               |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| A new store                                                           | Immediately, until the merchant selects a plan                      |
+| A store that had a plan                                               | 14 days after Shopify tells that it has no plan                     |
+| A store that also has a different app of yours at the first answer    | 14 days after this answer, because its shoppers use Primrow already |
+| A store that installs the app again, has no plan and no different app | Immediately, also when it had a plan before                         |
+
+- **Only a correct answer of Shopify stops a search.** At the end of the 14 days, Primrow asks again. When Shopify gives an error or no answer, the search continues, and Primrow asks again after 5 minutes. A search that is stopped also stays stopped during an error.
+- **A new plan starts the search again** some seconds after the merchant comes back to the app. Sometimes Shopify tells the plan later. So Primrow asks one more time 5 minutes after the opening, and then each 6 hours.
+- **The effect** is the same as [your stop of one shop](#stop-primrow-for-one-shop), also for the orders that Primrow writes to a theme. But the two stops are separate: `start-store` does not replace a plan, and a plan does not end your stop.
+- **It is not a problem of the store,** so the regular check sends no message. The column `PLAN` in the table of `stores` shows it.
+- **The stop stays after an uninstall** of the paid app. After a new installation, it stays until Shopify tells a plan.
+- **Does the store continue with a different app of yours?** Then the stop ends when the merchant removes the paid app. If the different app gets its access after that, the stop ends after approximately one minute at most. While the store has both apps and no plan, the stop stays.
+- **Did you start the server without the four settings, or with a different `SHOPIFY_PAID_APP`?** Without them, each stop without a plan ends. When only one server runs, this takes some seconds. When an older server with the old settings still runs, it can stop a search again. The stop then ends approximately one minute at most after the end of the older server. With a different app in the setting, this is so for each store that still has one of your other apps.
+
+**Does the shop use its own storefront, without the blocks of a theme?** It needs its own products for the time without a plan.
 
 ## Tell the server about your proxy
 

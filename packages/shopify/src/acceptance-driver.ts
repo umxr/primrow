@@ -52,10 +52,23 @@ export const driver: ShopifyDriver & ComparisonDriver & TimeDriver & BillingDriv
       await pool.query(
         `update shopify_billing set
            read_at = read_at - $2 * interval '1 hour',
-           next_read_at = next_read_at - $2 * interval '1 hour'
+           next_read_at = next_read_at - $2 * interval '1 hour',
+           stops_at = stops_at - $2 * interval '1 hour'
          where shop = $1`,
         [shop, hours],
       );
+    } finally {
+      await pool.end();
+    }
+  },
+  async readBillingTime(databaseUrl, shop) {
+    const pool = new Pool({ connectionString: databaseUrl });
+    try {
+      const { rows } = await pool.query<{ readAt: Date | null }>(
+        'select read_at as "readAt" from shopify_billing where shop = $1',
+        [shop],
+      );
+      return rows[0]?.readAt ?? null;
     } finally {
       await pool.end();
     }

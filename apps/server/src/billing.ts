@@ -16,7 +16,17 @@ export const BillingAnswer = z
   .discriminatedUnion("state", [
     z.object({ state: z.literal("off") }),
     z.object({ state: z.literal("unknown"), url: url.optional() }),
-    z.object({ state: z.literal("none"), url }),
+    z.object({
+      state: z.literal("none"),
+      stopsAt: time(
+        "When the search for shoppers stops or stopped. It continues after this time while the platform does not confirm that the store has no plan",
+      ),
+      isStopped: z.boolean().openapi({
+        description:
+          "True when shoppers get no products now because the store has no plan. The search starts again with a plan",
+      }),
+      url,
+    }),
     z.object({
       state: z.literal("trial"),
       plan,

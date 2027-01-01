@@ -7,6 +7,7 @@
 import { text } from "node:stream/consumers";
 import { readPlanUses } from "@primrow/core";
 import { createOpenSearchEngine } from "@primrow/search";
+import { readStopsWithoutPlan } from "@primrow/shopify";
 import { loadConfig } from "./config.ts";
 import { connectDatabase } from "./database.ts";
 import { findNews, parseMemory } from "./store-alerts.ts";
@@ -55,7 +56,12 @@ if (isAlert) {
   const { memory, lines } = findNews(stores, parseMemory(await text(process.stdin)), Date.now());
   console.log([JSON.stringify(memory), ...lines].join("\n"));
 } else {
-  console.log(formatStores(stores, await readPlanUses(database).catch(databaseFailed)));
+  const { SHOPIFY_PAID_APP: paidApp } = config;
+  const [plans, stops] = await Promise.all([
+    readPlanUses(database),
+    paidApp ? readStopsWithoutPlan(database, paidApp) : undefined,
+  ]).catch(databaseFailed);
+  console.log(formatStores(stores, plans, stops));
   if (engineError) console.error(`The search engine does not answer: ${engineError.message}`);
   process.exitCode = engineError ? 2 : stores.some(hasProblem) ? 1 : 0;
 }
