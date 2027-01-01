@@ -2,7 +2,7 @@
 // Only a correct answer of Shopify stops a search. All plans are invented.
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { driver } from "../../packages/shopify/src/acceptance-driver.ts";
 import { buildPages, openInShopify, startBrowser } from "./browser.ts";
@@ -147,7 +147,7 @@ async function newShop(subscription?: FalseSubscription, { hasCustomApp = false 
     async open(user = OWNER) {
       const answer = await server.openApp(domain, user);
       expect(answer.status, server.log.slice(-2000)).toBe(200);
-      return (await answer.json()) as { plansUrl?: string };
+      return (await answer.json()) as { stop?: Billing };
     },
     /** Lets the time go by for the billing. */
     age: (hours: number) => driver.ageBilling(database.url, domain, hours),
@@ -217,29 +217,33 @@ async function titlesInTheme({ publicKey }: Shop, path: string) {
 
 it("lets a new merchant prepare all without a plan, and the shoppers get Primrow when the store has one", async () => {
   const shop = await newShop();
-  const { plansUrl } = await shop.open();
+  const { stop } = await shop.open();
   const billing = await shop.billing();
   expect(billing).toEqual({
     ...{ state: "none", isStopped: true, stopsAt: expect.any(String) },
     url: expect.stringContaining("/pricing_plans"),
   });
-  expect(plansUrl).toBe(billing.url);
+  expect(stop).toEqual(billing);
   expect(Math.abs(daysUntil(billing))).toBeLessThan(0.01);
   await waitForStatus(shop, 503);
   const paths = ["/collections/summer", "/search?q=shirt"];
   for (const path of paths) expect(await titlesInTheme(shop, path)).toEqual(["Shirt of Shopify"]);
 
   await pin(shop, 2);
-  const preview = await shop.send("POST", "preview/search?q=shirt&country=GB&locale=en", {
-    rules: [],
-    synonyms: [],
+  // The merchant sees the products in the app, and a stop is the same for each key.
+  const preview = "preview/search?q=shirt&country=GB&locale=en";
+  const unsaved = { rules: [], synonyms: [] };
+  const inApp = await server.asMerchant(shop.domain, `/v1/${preview}`, {
+    method: "POST",
+    body: JSON.stringify(unsaved),
   });
-  expect(await preview.json()).toMatchObject({ total: 3 });
+  expect(await inApp.json()).toMatchObject({ total: 3 });
+  expect((await shop.send("POST", preview, unsaved)).status).toBe(503);
   // This one is for the stop by the operator, so the app shows one note and not two.
   expect(await shop.get("store", {}, shop.secretKey)).toMatchObject({ isStopped: false });
 
   shop.select(PLAN);
-  expect(await shop.open()).not.toHaveProperty("plansUrl");
+  expect(await shop.open()).not.toHaveProperty("stop");
   expect(await shop.billing()).toMatchObject({ state: "active", plan: "Large" });
   await waitForStatus(shop, 200);
   const own = ["Shirt 1", "Shirt 2", "Shirt 3"];
@@ -592,6 +596,57 @@ describe("the page", () => {
       await place.getByRole("link", { name: "Select a plan" }).waitFor();
     }
     expect(await page.getByText("as soon as your store has a plan").count()).toBe(0);
+  });
+
+  it("tells about the stop while Shopify does not tell the plan of a new installation", async () => {
+    const shop = await newShop();
+    await pin(shop, 1);
+    const { url } = await shop.billing();
+    expect((await server.uninstall(shop.domain)).status).toBe(200);
+    shop.select(PLAN);
+    partners.fault = (response) => response.destroy();
+    await openAs(shop);
+    const WAITS = "waits for the answer of Shopify about your plan";
+    await note().getByText(WAITS).waitFor();
+    expect(await shop.billing()).toEqual({ state: "unknown", isStopped: true, url });
+    expect(await publicStatuses(shop)).toEqual(searches.map(() => 503));
+    const link = (place: Locator) => place.getByRole("link", { name: "See the plans" });
+    await link(note()).waitFor();
+
+    await step().getByText(WAITS).waitFor();
+    expect(await link(step()).getAttribute("href")).toBe(url);
+    expect(await step().textContent()).not.toMatch(/password|search page/);
+    await page.getByText("Primrow in your Shopify theme").first().click();
+    await page.getByText("so the blocks show the products of Shopify").waitFor();
+
+    const view = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    const later = "when Primrow is on for your store.";
+    await view("Filters");
+    await page.getByText(`Published. Shoppers see a change ${later}`, { exact: true }).waitFor();
+    await view("History");
+    await page.getByRole("heading", { name: "Version 1" }).waitFor();
+    expect(await page.getByText("Shoppers have this version").count()).toBe(0);
+    await view("Reports");
+    await page.getByRole("group", { name: "Your plan" }).getByText(WAITS).waitFor();
+    // Nobody knows this yet.
+    expect(await page.getByText("Your store has no plan").count()).toBe(0);
+    expect(await page.getByText(INVITATION).count()).toBe(0);
+
+    // With both stops, a plan does not start the search.
+    expect((await server.switchStore("stop", shop.id)).code).toBe(0);
+    await page.reload();
+    for (const place of [note(), step()])
+      await place.getByText("Shopify did not tell your plan yet.").waitFor();
+    expect(await page.getByText(WAITS).count()).toBe(0);
+    expect((await server.switchStore("start", shop.id)).code).toBe(0);
+
+    partners.fault = undefined;
+    await ageAndRead(shop, SOME_MINUTES);
+    await waitForStatus(shop, 200);
+    await page.reload();
+    await view("History");
+    await page.getByText("Shoppers have this version").waitFor();
+    expect(await note().count()).toBe(0);
   });
 
   it("tells the exact end of the 14 days, and then that Primrow is stopped", async () => {
