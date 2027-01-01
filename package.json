@@ -27,6 +27,7 @@
     "speed": "./scripts/start-docker.sh && node tests/speed/speed.ts",
     "smoke": "./scripts/smoke.sh",
     "ci:local": "./scripts/ci.sh",
+    "listing": "./scripts/start-docker.sh && node tests/pictures/listing.ts",
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
