@@ -226,7 +226,7 @@ export async function addSearches(database: TestDatabase, texts: SearchText[]) {
   }
 }
 
-/** For all shoppers, so the numbers are higher than those of the report. The first month is the newest. */
+/** For all shoppers. The first month is the newest, and has the numbers of its first days. */
 export async function addUse(database: TestDatabase, months: [number, number, number][]) {
   for (const [ago, numbers] of months.entries()) {
     await database.run(
