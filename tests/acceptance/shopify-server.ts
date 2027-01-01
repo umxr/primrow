@@ -60,6 +60,10 @@ export interface FalseShop extends AppOfShop {
   throttled: number;
   /** The time in milliseconds before each answer to a query. */
   latency: number;
+  /** The time in milliseconds before Shopify gives new tokens for a refresh token. */
+  refreshMs: number;
+  /** The number of the requests with a refresh token. */
+  refreshes: number;
   /** While it is true, no bulk operation completes. Its file has the data from its start. */
   isHeld: boolean;
   /** The number of the next bulk operations that fail. */
@@ -440,6 +444,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       const clientId = wanted.get("client_id") ?? undefined;
       const old = wanted.get("refresh_token");
       if (old && !alive.has(old)) return reply(401, { error: "invalid_grant" });
+      if (old) {
+        shop.refreshes++;
+        if (shop.refreshMs > 0) await sleep(shop.refreshMs, undefined, { ref: false });
+      }
       const [accessToken, refreshToken] = [secret("shpat_"), secret("shprt_")];
       if (clientId) owners.set(accessToken, clientId);
       for (const token of [accessToken, refreshToken]) alive.set(token, `${clientId} ${domain}`);
@@ -532,6 +540,8 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         refusals: [],
         throttled: 0,
         latency: 0,
+        refreshMs: 0,
+        refreshes: 0,
         isHeld: false,
         failures: 0,
         refusesPrices: false,

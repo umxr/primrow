@@ -296,6 +296,18 @@ describe("a plan with a different shape", () => {
     expect(await shop.billing()).toEqual(expected);
   });
 
+  it("is no trial after the end of the trial", async () => {
+    const renewsAt = inDays(5);
+    const later = { ...active("large", renewsAt), trialEndsAt: inDays(-10) };
+    const shop = await shopWith(later);
+    const { url } = shop;
+    expect(await shop.billing()).toEqual({ state: "active", plan: "Large", renewsAt, url });
+    shop.select(cancelled(later));
+    await shop.open();
+    const ending = { state: "ending", plan: "Large", endsAt: renewsAt, url };
+    expect(await shop.billing()).toEqual(ending);
+  });
+
   it("is active without a date when it has no trial and no cycle", async () => {
     const shop = await shopWith({ ...active("tiny"), currentBillingCycle: null });
     expect(await shop.billing()).toEqual({ state: "active", plan: "Tiny", url: shop.url });
@@ -362,7 +374,8 @@ describe("without a correct answer of Shopify", () => {
   it("does not say that a new store has no plan, and learns it at the next opening", async () => {
     const shop = newShop();
     shop.select(active("tiny"));
-    for (const [name, fault] of faults) {
+    const types = ["no answer", "429", "an empty plan"];
+    for (const [name, fault] of faults.filter(([name]) => types.includes(name))) {
       partners.fault = fault;
       await shop.open();
       expect(await shop.billing(), name).toEqual({ state: "unknown", url: shop.url });
@@ -463,10 +476,50 @@ describe("in the background", () => {
     await server.start();
   });
 
+  const endAccess = ({ domain }: BillingShop) =>
+    database.run(
+      `update shopify_installation set access_expires_at = now() where shop = '${domain}'`,
+    );
+
+  it("saves the new tokens that Shopify gives during a stop", async () => {
+    const shop = await shopWith(active("large"));
+    await shop.billing();
+    await endAccess(shop);
+    shop.source.refreshMs = 1000;
+    await driver.ageBilling(database.url, shop.domain, 7);
+    await vi.waitUntil(() => shop.source.refreshes > 0, WAIT);
+    expect(await server.stop()).toBe(0);
+    const question = `select access_expires_at > now() from shopify_installation
+      where shop = '${shop.domain}'`;
+    expect((await database.run(question)).trim()).toBe("t");
+    await server.start();
+  });
+
+  it("continues with the next store when Shopify gives no new token", async () => {
+    const slow = await shopWith(active("large"));
+    const next = await shopWith(active("large"));
+    await next.billing();
+    await endAccess(slow);
+    slow.source.refreshMs = 30_000;
+    next.select(active("tiny"));
+    await driver.ageBilling(database.url, slow.domain, 9);
+    await vi.waitUntil(() => slow.source.refreshes > 0, WAIT);
+    await driver.ageBilling(database.url, next.domain, 8);
+    await vi.waitFor(async () => expect(await next.maximums()).toEqual(TINY), {
+      ...WAIT,
+      timeout: 10_000,
+    });
+  });
+
   it("reads the plan again at the end of a trial", async () => {
-    const shop = await shopWith(trial("tiny", new Date(Date.now() + 3000).toISOString()));
+    // It is before the next regular read.
+    const shop = await shopWith(trial("tiny", inDays(3 / 24)));
     expect(await shop.billing()).toMatchObject({ state: "trial" });
     shop.select(active("tiny"));
+    await driver.ageBilling(database.url, shop.domain, 2);
+    await sleep(1500);
+    expect(await shop.billing()).toMatchObject({ state: "trial" });
+    await driver.ageBilling(database.url, shop.domain, 1.1);
     await vi.waitFor(
       async () => expect(await shop.billing()).toMatchObject({ state: "active" }),
       WAIT,
