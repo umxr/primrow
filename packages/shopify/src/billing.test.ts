@@ -66,6 +66,16 @@ const makeBilling = (database = pool) =>
     { clientId, partner: { id: "1", token: "hidden" }, plans },
     () => {},
   );
+/** Starts the background of one server, and gives its stop. It also stops when the test fails. */
+function startBackground(billing = makeBilling()) {
+  const stopping = new AbortController();
+  onTestFinished(() => stopping.abort());
+  const work = billing.run({ signal: stopping.signal, log: () => {} });
+  return () => {
+    stopping.abort();
+    return work;
+  };
+}
 const active = (handle: string) => ({
   cancelAtEndOfCycle: false,
   trialEndsAt: null,
@@ -94,19 +104,27 @@ const addRead = (shop: string, minutes: number) =>
     [shop, clientId, minutes],
   );
 
+async function minutesToRead(shop: string) {
+  const { rows } = await pool.query<{ minutes: number }>(
+    `select round(extract(epoch from next_read_at - now()) / 60)::int as minutes
+     from shopify_billing where shop = $1`,
+    [shop],
+  );
+  return rows[0]?.minutes;
+}
+
 it("does not read a plan that a different server takes at the same moment", async () => {
   const { shop } = await addShop();
   await addRead(shop, 0);
   const different = await pool.connect();
-  const stop = new AbortController();
-  let work: Promise<void> | undefined;
+  let stop: (() => Promise<void>) | undefined;
   try {
     await different.query("begin");
     await different.query(
       "update shopify_billing set next_read_at = now() + interval '5 minutes' where shop = $1",
       [shop],
     );
-    work = makeBilling().run({ signal: stop.signal, log: () => {} });
+    stop = startBackground();
     // This server saw that the plan is due, and waits for the row.
     await vi.waitFor(async () => {
       const { rowCount } = await pool.query(
@@ -119,8 +137,7 @@ it("does not read a plan that a different server takes at the same moment", asyn
     expect(asked).toEqual([]);
   } finally {
     different.release(true);
-    stop.abort();
-    await work;
+    await stop?.();
   }
 });
 
@@ -185,31 +202,45 @@ it("saves no answer for an app that is not installed", async () => {
   expect(rows).toEqual([]);
 });
 
-it("reads the plan of a person who opens the app before the plans in the background", async () => {
+it("lets the openings and the background take turns", async () => {
   const early = [];
-  for (let count = 0; count < 4; count++) early.push(await addShop());
-  const due = await addShop();
-  const late = await addShop();
-  await addRead(late.shop, 60);
+  for (let count = 0; count < 6; count++) early.push((await addShop()).shop);
+  const due = [(await addShop()).shop, (await addShop()).shop];
   askShop.mockRejectedValue(new ShopifyError("fault", 503));
   const billing = makeBilling();
-  const openings = early.map(({ shop }) => billing.open({ clientId, shop }));
-  await vi.waitFor(() => expect(asked.length).toBeGreaterThan(0), 10_000);
-  await addRead(due.shop, 0);
-  const stop = new AbortController();
-  const work = billing.run({ signal: stop.signal, log: () => {} });
+  const openings = early.map((shop) => billing.open({ clientId, shop }));
   await vi.waitFor(async () => {
-    const { rows } = await pool.query(
-      "select next_read_at > now() as claimed from shopify_billing where shop = $1",
-      [due.shop],
-    );
-    expect(rows).toEqual([{ claimed: true }]);
+    const { rows } = await pool.query("select count(*)::int as openings from shopify_billing");
+    expect(rows).toEqual([{ openings: early.length }]);
   }, 10_000);
-  openings.push(billing.open({ clientId, shop: late.shop }));
-  await vi.waitFor(() => expect(asked).toContain(due.shop), 10_000);
-  expect(asked.slice(-2)).toEqual([late.shop, due.shop]);
-  stop.abort();
-  await Promise.all([work, ...openings]);
+  for (const shop of due) await addRead(shop, 0);
+  const stop = startBackground(billing);
+  await vi.waitFor(() => expect(asked.length).toBe(early.length + due.length), 15_000);
+  const [first = 0, second = 0] = due.map((shop) => asked.indexOf(shop)).sort((a, b) => a - b);
+  // A background read does not wait for all openings, and each opening waits for one of them at most.
+  expect(first).toBeLessThan(early.length);
+  expect(second - first).toBeGreaterThan(1);
+  await Promise.all([stop(), ...openings]);
+});
+
+it("continues with the next store, and stops, while a store gets no new token", async () => {
+  const silent = await addShop();
+  const next = await addShop();
+  await addRead(silent.shop, -60);
+  await addRead(next.shop, 0);
+  askShop.mockReturnValue(new Promise(() => {}));
+  const stop = startBackground();
+  await vi.waitFor(() => expect(asked).toEqual([silent.shop, next.shop]), 10_000);
+  const late = new Promise((resolve) => setTimeout(resolve, 1000, "late"));
+  expect(await Promise.race([stop(), late])).toBeUndefined();
+});
+
+it("lets a person wait 4 seconds at most", async () => {
+  const { shop } = await addShop();
+  const late = new Promise((resolve) => setTimeout(resolve, 4700, "late"));
+  const opening = makeBilling().open({ clientId, shop });
+  await answer(0);
+  expect(await Promise.race([opening, late])).toBeUndefined();
 });
 
 it.each([
@@ -221,14 +252,21 @@ it.each([
   askShop.mockRejectedValue(error);
   const billing = makeBilling();
   await billing.open({ clientId, shop });
-  const { rows } = await pool.query(
-    `select round(extract(epoch from next_read_at - now()) / 60)::int as minutes
-     from shopify_billing where shop = $1`,
-    [shop],
-  );
-  expect(rows).toEqual([{ minutes }]);
+  expect(await minutesToRead(shop)).toBe(minutes);
   await billing.open({ clientId, shop });
   expect(asked.length).toBe(2);
+});
+
+it.each([
+  ["some minutes", 10, 5],
+  ["hours", 120, 360],
+])("looks for the next state when the end was %s ago", async (_, ago, minutes) => {
+  const { shop } = await addShop();
+  const opening = makeBilling().open({ clientId, shop });
+  const trialEndsAt = new Date(Date.now() - ago * 60_000).toISOString();
+  (await answer(0))({ ...active("Old"), trialEndsAt, currentBillingCycle: null });
+  await opening;
+  expect(await minutesToRead(shop)).toBe(minutes);
 });
 
 it("does not wait long when only the Partner API refuses", async () => {
@@ -236,11 +274,7 @@ it("does not wait long when only the Partner API refuses", async () => {
   const opening = makeBilling().open({ clientId, shop });
   (await answer(0))(null, 403);
   await opening;
-  const { rows } = await pool.query(
-    "select next_read_at < now() + interval '6 minutes' as soon from shopify_billing where shop = $1",
-    [shop],
-  );
-  expect(rows).toEqual([{ soon: true }]);
+  expect(await minutesToRead(shop)).toBe(5);
 });
 
 it("starts one read for all openings that come during a read of the store, and after its end", async () => {
@@ -255,7 +289,9 @@ it("starts one read for all openings that come during a read of the store, and a
   giveOld(null);
   await first;
   (await answer(1))(active("New"));
-  await Promise.all(others);
+  // They end with this read, and not after the longest wait.
+  const late = new Promise((resolve) => setTimeout(resolve, 1500, "late"));
+  expect(await Promise.race([Promise.all(others), late])).not.toBe("late");
   expect(await billing.read(storeId)).toMatchObject({ plan: "New" });
   expect(answers.length).toBe(2);
 });
