@@ -160,15 +160,14 @@ async function ageAndRead(shop: PlanShop, hours: number) {
   const before = shop.questions();
   const failures = () => server.log.split(`did not read the plan of store ${shop.id}`).length;
   const failuresBefore = failures();
-  const startedAt = new Date();
+  const readTime = async () =>
+    (await driver.readBillingTime(database.url, shop.domain))?.getTime() ?? 0;
+  const lastTime = await readTime();
   await shop.age(hours);
   await vi.waitFor(async () => {
     expect(shop.questions()).toBe(before + 1);
     if (partners.fault) expect(failures()).toBe(failuresBefore + 1);
-    else {
-      const savedAt = await driver.readBillingTime(database.url, shop.domain);
-      expect(savedAt?.getTime()).toBeGreaterThanOrEqual(startedAt.getTime());
-    }
+    else expect(await readTime()).toBeGreaterThan(lastTime);
   }, SOON);
 }
 /** The server starts one read each second, so an answer can come after the end of the opening. */
@@ -646,6 +645,29 @@ describe("the page", () => {
     await page.reload();
     await view("History");
     await page.getByText("Shoppers have this version").waitFor();
+    expect(await note().count()).toBe(0);
+  });
+
+  it("tells about no stop in the first steps when Shopify tells the plan after the opening", async () => {
+    const shop = await newShop();
+    expect((await server.uninstall(shop.domain)).status).toBe(200);
+    shop.select(PLAN);
+    // An opening waits 4 seconds for the plan, and the server 5.
+    partners.fault = (response) =>
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ data: { activeSubscription: PLAN } }));
+      }, 4500);
+    const session = context.waitForEvent("response", (answer) =>
+      answer.url().endsWith("/shopify/session"),
+    );
+    await openAs(shop);
+    expect(await (await session).json()).toMatchObject({ stop: { state: "unknown" } });
+    await step().getByText("password").waitFor();
+    expect(await shop.billing()).toMatchObject({ state: "active" });
+    await page.getByText("Primrow in your Shopify theme").first().click();
+    await page.getByText("These links open the theme editor").waitFor();
+    expect(await page.getByText("so the blocks show the products of Shopify").count()).toBe(0);
     expect(await note().count()).toBe(0);
   });
 
