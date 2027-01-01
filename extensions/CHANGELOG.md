@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/umxr/primrow/compare/extensions-v0.1.0...extensions-v0.1.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **storefront:** show the currency of a price filter, and put the filters on one line ([#271](https://github.com/umxr/primrow/issues/271)) ([58fd1de](https://github.com/umxr/primrow/commit/58fd1de7c67b8778f42b2b13fac94f74ab567f50))
+
 ## 0.1.0 (2026-12-30)
 
 

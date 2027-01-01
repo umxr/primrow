@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/umxr/primrow/compare/core-v0.1.0...core-v0.2.0) (2027-01-01)
+
+
+### Features
+
+* **shopify:** read and show the plan that a merchant selects in Shopify ([#269](https://github.com/umxr/primrow/issues/269)) ([2eade56](https://github.com/umxr/primrow/commit/2eade560ce6229a7117983c525395deed318a797))
+* **shopify:** stop the search of a store without a plan ([#273](https://github.com/umxr/primrow/issues/273)) ([50a1d96](https://github.com/umxr/primrow/commit/50a1d9646a490a04b947fac478385009a72b555e))
+
 ## 0.1.0 (2026-12-30)
 
 

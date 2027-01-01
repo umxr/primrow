@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0](https://github.com/umxr/primrow/compare/admin-v0.1.3...admin-v0.2.0) (2027-01-01)
+
+
+### Features
+
+* **shopify:** read and show the plan that a merchant selects in Shopify ([#269](https://github.com/umxr/primrow/issues/269)) ([2eade56](https://github.com/umxr/primrow/commit/2eade560ce6229a7117983c525395deed318a797))
+* **shopify:** stop the search of a store without a plan ([#273](https://github.com/umxr/primrow/issues/273)) ([50a1d96](https://github.com/umxr/primrow/commit/50a1d9646a490a04b947fac478385009a72b555e))
+
+
+### Bug Fixes
+
+* **shopify:** tell about each stop in the app, and make a stop the same for each key ([#276](https://github.com/umxr/primrow/issues/276)) ([da7c107](https://github.com/umxr/primrow/commit/da7c1074955810c07a0410da5df109dcaa327bd8))
+* **storefront:** show the currency of a price filter, and put the filters on one line ([#271](https://github.com/umxr/primrow/issues/271)) ([58fd1de](https://github.com/umxr/primrow/commit/58fd1de7c67b8778f42b2b13fac94f74ab567f50))
+
 ## [0.1.3](https://github.com/umxr/primrow/compare/admin-v0.1.2...admin-v0.1.3) (2026-12-31)
 
 

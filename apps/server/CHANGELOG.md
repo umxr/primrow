@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.0](https://github.com/umxr/primrow/compare/server-v0.1.1...server-v0.2.0) (2027-01-01)
+
+
+### Features
+
+* **shopify:** read and show the plan that a merchant selects in Shopify ([#269](https://github.com/umxr/primrow/issues/269)) ([2eade56](https://github.com/umxr/primrow/commit/2eade560ce6229a7117983c525395deed318a797))
+* **shopify:** stop the search of a store without a plan ([#273](https://github.com/umxr/primrow/issues/273)) ([50a1d96](https://github.com/umxr/primrow/commit/50a1d9646a490a04b947fac478385009a72b555e))
+
+
+### Bug Fixes
+
+* **shopify:** tell about each stop in the app, and make a stop the same for each key ([#276](https://github.com/umxr/primrow/issues/276)) ([da7c107](https://github.com/umxr/primrow/commit/da7c1074955810c07a0410da5df109dcaa327bd8))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/core bumped to 0.2.0
+    * @primrow/search bumped to 0.1.1
+    * @primrow/shopify bumped to 0.2.0
+
 ## [0.1.1](https://github.com/umxr/primrow/compare/server-v0.1.0...server-v0.1.1) (2026-12-30)
 
 
