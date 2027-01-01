@@ -72,6 +72,8 @@ To fill a database with that store, set `DATABASE_URL` and run `bun run --filter
 
 `apps/site` makes the home page and the documentation with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). To see them while you write, run `bun run --filter @primrow/site develop`. The search needs a build: run `bun run --filter @primrow/site build`, and then `bun run astro preview` in `apps/site`. The texts are in `docs/`. They stay plain Markdown without settings, because people also read them on GitHub. Add a new page to the menu in `apps/site/astro.config.ts`.
 
+After a change of the app, run `node tests/pictures/pictures.ts` to make the pictures of the guide in `docs/pictures` again. `bun run listing` makes the pictures for the Shopify App Store in `tests/pictures/listing`, and shows a text for each one. Git ignores that folder, because no page uses them.
+
 Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the repository also contains a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `.claude/`.
 
 ## Versions

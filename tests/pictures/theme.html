@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Search</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- An invented theme for the picture of the search. The products come from the theme block. -->
+    <style>
+      body {
+        margin: 0;
+        color: #26221d;
+        background: #fff;
+        font: 14px / 1.4 system-ui, sans-serif;
+      }
+      header {
+        display: flex;
+        gap: 1.75rem;
+        align-items: center;
+        padding: 0.3rem 1.5rem;
+        border-bottom: 1px solid #e6e1da;
+      }
+      header strong { font: 600 1.35rem Georgia, serif; }
+      header input {
+        width: 15rem;
+        margin-left: auto;
+        padding: 0.4rem 0.9rem;
+        border: 1px solid #a59c90;
+        border-radius: 2rem;
+        color: inherit;
+        font: inherit;
+      }
+      main { padding: 0 1.5rem; }
+      h1 { margin: 0.35rem 0 0; font: 600 1.5rem Georgia, serif; }
+      legend { font-weight: 600; }
+      select, input[type="number"] { border-color: #a59c90; border-radius: 0.4rem; background: #fff; }
+      input[type="checkbox"] { accent-color: #26221d; }
+      /* A developer can change these variables of the block. */
+      main > primrow-results { --primrow-column: 11em; --primrow-gap: 0.8em; }
+      .primrow-card__image { border-radius: 0.5rem; }
+      .primrow-card__title { font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>General Store</strong>
+      <span>Clothes</span>
+      <span>Home</span>
+      <span>Outdoor</span>
+      <input type="search" aria-label="Search" value="coffee">
+    </header>
+    <main>
+      <h1>Results for “coffee”</h1>
+      {block}
+    </main>
+  </body>
+</html>
