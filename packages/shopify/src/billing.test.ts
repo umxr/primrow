@@ -242,3 +242,20 @@ it("does not wait long when only the Partner API refuses", async () => {
   );
   expect(rows).toEqual([{ soon: true }]);
 });
+
+it("starts one read for all openings that come during a read of the store, and after its end", async () => {
+  const { shop, storeId } = await addShop();
+  const billing = makeBilling();
+  const open = () => billing.open({ clientId, shop });
+  const first = open();
+  const giveOld = await answer(0);
+  const others = [open(), open(), open()];
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(answers.length).toBe(1);
+  giveOld(null);
+  await first;
+  (await answer(1))(active("New"));
+  await Promise.all(others);
+  expect(await billing.read(storeId)).toMatchObject({ plan: "New" });
+  expect(answers.length).toBe(2);
+});
