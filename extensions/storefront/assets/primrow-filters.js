@@ -77,22 +77,11 @@ function makeField(properties) {
   return label;
 }
 
-/**
- * A field for a number cannot show a currency, so its name tells it.
- *
- * @param {Intl.NumberFormat} money
- * @param {number | undefined} amount
- */
-function splitMoney(money, amount) {
-  const parts = money.formatToParts(amount ?? 0);
-  /** @param {string[]} types */
-  const join = (...types) =>
-    parts.flatMap(({ type, value }) => (types.includes(type) ? [value] : [])).join("");
-  return {
-    currency: ` (${join("currency")})`,
-    // A field accepts no space or comma between the thousands.
-    number: amount === undefined ? "" : join("integer", "decimal", "fraction"),
-  };
+/** A field for a number cannot show a currency, so its name tells it. @param {Intl.NumberFormat} money */
+function symbolOf(money) {
+  const symbol = money.formatToParts(0).find(({ type }) => type === "currency")?.value ?? "";
+  // The escudo has a symbol without a width in Cape Verde.
+  return /[\p{L}\p{S}]/u.test(symbol) ? symbol : money.resolvedOptions().currency;
 }
 
 /**
@@ -155,13 +144,13 @@ export function renderFilters(element, all, { searchParams }, money) {
         const address = searchParams.get(input.name) ?? "";
         if (!written.has(input)) input.value = address;
         const [end, limit] = index === 0 ? [texts.min, min] : [texts.max, max];
-        const { currency, number } =
-          money && name === "filter.price"
-            ? splitMoney(money, limit)
-            : { currency: "", number: String(limit ?? "") };
-        input.placeholder = number;
+        const price = name === "filter.price" ? money : undefined;
+        const decimals = price?.resolvedOptions().maximumFractionDigits;
+        // The field reads a text in the language of the browser, and not of the shop. Chrome and Safari
+        // accept a point in each language.
+        input.placeholder = (price ? limit?.toFixed(decimals) : limit?.toString()) ?? "";
         input.disabled = !address && !canAdd;
-        text.textContent = `${end ?? ""}${currency}`;
+        text.textContent = (end ?? "") + (price ? ` (${symbolOf(price)})` : "");
       }
     }
     // No product of this list has a value. The filter keeps its place for the next list. A price has
