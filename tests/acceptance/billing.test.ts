@@ -24,6 +24,8 @@ import type { TestStore } from "./shopify-store.ts";
 export interface BillingDriver {
   /** Makes the last answer of Shopify about the plan older. */
   ageBilling(databaseUrl: string, shop: string, hours: number): Promise<void>;
+  /** The time of the last answer that the server saved. Null before the first one. */
+  readBillingTime(databaseUrl: string, shop: string): Promise<Date | null>;
 }
 
 const PAID = { id: "app-id", secret: "app-secret" };

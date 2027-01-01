@@ -28,6 +28,8 @@ const SOME_MINUTES = 0.1;
 /** The server keeps the state of a store for 5 seconds. */
 const SOON = { timeout: 15_000, interval: 200 };
 const WAIT = { timeout: 40_000, interval: 200 };
+/** Each server looks one time each minute for the stops that must end. */
+const MINUTE = { timeout: 75_000, interval: 500 };
 const COLLECTION = gid("Collection", 1);
 const PRODUCTS = `collections/${encodeURIComponent(COLLECTION)}/products`;
 const ORDER = `collection-orders/${encodeURIComponent(COLLECTION)}`;
@@ -104,6 +106,8 @@ const statuses = ({ search, publicKey, secretKey }: Shop) =>
       searches.map(async (path) => (await search(path, { q: "shirt" }, key)).status),
     ),
   );
+const publicStatuses = ({ search }: Shop) =>
+  Promise.all(searches.map(async (path) => (await search(path, { q: "shirt" })).status));
 const all = (status: number) => Array.from({ length: 2 * searches.length }, () => status);
 const waitForStatus = (shop: Shop, status: number) =>
   vi.waitFor(async () => expect(await statuses(shop)).toEqual(all(status)), SOON);
@@ -153,11 +157,21 @@ async function newShop(subscription?: FalseSubscription, { hasCustomApp = false 
   };
 }
 type PlanShop = Awaited<ReturnType<typeof newShop>>;
-/** Waits until the background asked Shopify again after the time went by. */
+/** Waits until the background asked Shopify again after the time went by, and saved the answer. */
 async function ageAndRead(shop: PlanShop, hours: number) {
   const before = shop.questions();
+  const failures = () => server.log.split(`did not read the plan of store ${shop.id}`).length;
+  const failuresBefore = failures();
+  const startedAt = new Date();
   await shop.age(hours);
-  await vi.waitFor(() => expect(shop.questions()).toBe(before + 1), SOON);
+  await vi.waitFor(async () => {
+    expect(shop.questions()).toBe(before + 1);
+    if (partners.fault) expect(failures()).toBe(failuresBefore + 1);
+    else {
+      const savedAt = await driver.readBillingTime(database.url, shop.domain);
+      expect(savedAt?.getTime()).toBeGreaterThanOrEqual(startedAt.getTime());
+    }
+  }, SOON);
 }
 /** The server starts one read each second, so an answer can come after the end of the opening. */
 const waitForBilling = (shop: PlanShop, facts: Partial<Billing>) =>
@@ -314,6 +328,33 @@ describe.concurrent("a store that lost its plan", () => {
     await waitForBilling(shop, { state: "none", isStopped: true });
     await waitForStatus(shop, 503);
   });
+
+  it("stays stopped after an uninstall, and until Shopify tells a plan for a new installation", async () => {
+    const shop = await newShop();
+    await waitForStatus(shop, 503);
+    expect((await server.uninstall(shop.domain)).status).toBe(200);
+    await sleep(6000);
+    expect(await publicStatuses(shop)).toEqual(searches.map(() => 503));
+    await shop.open();
+    await waitForBilling(shop, { state: "none", isStopped: true });
+    expect(await statuses(shop)).toEqual(all(503));
+    shop.select(PLAN);
+    await shop.open();
+    await waitForStatus(shop, 200);
+  });
+
+  it("gets its search back in about one minute when a different app replaces the paid one", async () => {
+    const [moved, both] = [await newShop(), await newShop()];
+    await Promise.all([moved, both].map((shop) => waitForStatus(shop, 503)));
+    expect((await server.uninstall(moved.domain)).status).toBe(200);
+    for (const { domain } of [moved, both])
+      expect((await server.of(CUSTOM).openApp(domain)).status).toBe(200);
+    await vi.waitFor(async () => expect(await statuses(moved)).toEqual(all(200)), MINUTE);
+    // The paid app is still there, and its last answer was "no plan".
+    expect(await statuses(both)).toEqual(all(503));
+    expect((await server.uninstall(both.domain)).status).toBe(200);
+    await waitForStatus(both, 200);
+  }, 120_000);
 
   it("keeps the stop by the operator and the one without a plan separate", async () => {
     const shop = await newShop();
@@ -503,7 +544,9 @@ describe("the page", () => {
     ]);
     expect(await step().textContent()).not.toMatch(/password|search page/);
     await page.getByText("Primrow in your Shopify theme").first().click();
-    await page.getByText("Your theme is correct").waitFor();
+    await page.getByText("Your store has no plan now").waitFor();
+    // The app does not know this.
+    expect(await page.getByText("Your theme is correct").count()).toBe(0);
 
     for (const [user, links] of [
       [EDITOR, 1],
@@ -551,6 +594,20 @@ describe("the page", () => {
       await page.getByText("Published. Shoppers see a change after 10 seconds").waitFor();
     },
   );
+
+  it("promises nothing with a plan while the operator also stopped the store", async () => {
+    const shop = await newShop();
+    expect((await server.switchStore("stop", shop.id)).code).toBe(0);
+    await openAs(shop);
+    await page.getByRole("alert").filter({ hasText: "Primrow is stopped" }).waitFor();
+    await page.getByRole("button", { name: "Reports", exact: true }).click();
+    const inReports = page.getByRole("group", { name: "Your plan" });
+    for (const place of [note(), step(), inReports]) {
+      await place.getByText("Your store has no plan.").waitFor();
+      await place.getByRole("link", { name: "Select a plan" }).waitFor();
+    }
+    expect(await page.getByText("as soon as your store has a plan").count()).toBe(0);
+  });
 
   it("tells the exact end of the 14 days, and then that Primrow is stopped", async () => {
     const shop = await shopWithLostPlan();
