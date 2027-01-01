@@ -119,8 +119,8 @@ jobs:
       # It changes the computer of CI, so it is after the test with containers.
       - run: ./infra/store/protect-test.sh
 
-  # The rules of `main` know only this name. Without `always()`, GitHub skips this job after a failure, and
-  # a skipped job counts as passed.
+  # Of these four jobs, the rules of `main` know only this one. Without `always()`, GitHub skips it after a
+  # failure, and a skipped job counts as passed.
   smoke:
     needs: [smoke-system, smoke-server, smoke-store]
     if: always()
