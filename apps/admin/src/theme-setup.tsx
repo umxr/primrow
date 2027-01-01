@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { HelpLink } from "./help.tsx";
+import type { Billing } from "./plan.tsx";
 import type { CallServer } from "./server.ts";
 
 type State = "live" | "connected" | "waiting" | "no_address" | "too_many_keys";
@@ -105,11 +106,12 @@ export function useTheme(callServer: CallServer) {
 interface ThemeSetupProps {
   theme: ReturnType<typeof useTheme>;
   shop: string;
-  needsPlan: boolean;
+  /** Only while the shoppers get no products because of the plan. */
+  stop: Billing | undefined;
 }
 
 /** Tells if the theme can use Primrow, and opens the theme editor at the correct place. */
-export function ThemeSetup({ theme, shop, needsPlan }: ThemeSetupProps) {
+export function ThemeSetup({ theme, shop, stop }: ThemeSetupProps) {
   const { state, error, isOpen, setIsOpen } = theme;
   const problem = error ?? (state && PROBLEMS[state]);
   const links = editorLinks(shop);
@@ -129,10 +131,11 @@ export function ThemeSetup({ theme, shop, needsPlan }: ThemeSetupProps) {
         {state === "waiting" &&
           "Primrow connects your theme approximately 5 minutes after the import of the catalog. You can add the blocks now. Until then, they show the products of Shopify."}
       </p>
-      {needsPlan && (
+      {stop && (
         <p>
-          Your store has no plan now, so the blocks show the products of Shopify. You can add the
-          blocks before you select a plan.
+          {stop.state === "unknown"
+            ? "Shopify did not tell your plan yet, so the blocks show the products of Shopify. You can add the blocks now."
+            : "Your store has no plan now, so the blocks show the products of Shopify. You can add the blocks before you select a plan."}
         </p>
       )}
       <p>

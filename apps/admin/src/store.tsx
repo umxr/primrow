@@ -7,7 +7,7 @@ import { type ApiKey, ApiKeys } from "./keys.tsx";
 import type { StoreFacts } from "./list.ts";
 import { Merchandising } from "./merchandising.tsx";
 import { type Message, People, type Person, type Role } from "./people.tsx";
-import { PlanNote, useUsage } from "./plan.tsx";
+import { isStoppedByPlan, PlanNote, useUsage } from "./plan.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import { useList } from "./server-list.ts";
@@ -72,7 +72,6 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   const [webhooks, readWebhooks, changeWebhooks] = useList<Webhook>(callServer, "webhooks");
   const { data: store } = useAnswer<StoreFacts>(callServer, "/v1/store");
   const plan = useUsage(callServer);
-  const isWithoutPlan = plan.billing?.state === "none" && plan.billing.isStopped;
   const [error, setError] = useState<string>();
   /** Not in the view, because the owner can open a different view before all is done. */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -112,8 +111,9 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   }
   const onLostIn = (view: ViewName) => (message: string) =>
     setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
+  const stoppedByPlan = isStoppedByPlan(plan.billing) ? "plan" : undefined;
   return (
-    <StoppedBy value={store?.isStopped ? "operator" : isWithoutPlan ? "plan" : undefined}>
+    <StoppedBy value={store?.isStopped ? "operator" : stoppedByPlan}>
       {store?.isStopped && (
         <p role="alert">
           Primrow is stopped for your store, so shoppers get no products from Primrow now. A Shopify

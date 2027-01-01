@@ -31,8 +31,8 @@ type Subscription =
 export type BillingState =
   /** The merchant does not pay for this store in the shop platform. */
   | { state: "off" }
-  /** The platform never told the plan. */
-  | { state: "unknown"; url?: string }
+  /** The platform never told the plan. A stop from before a new installation stays until it does. */
+  | { state: "unknown"; isStopped?: true; url?: string }
   /** `stopsAt` is in the past when Shopify is silent at the end, and the search then continues. */
   | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
@@ -48,7 +48,11 @@ export interface Billing {
 const MAX_WAIT_MS = 4000;
 const HOURS_BETWEEN_READS = 6;
 const MINUTES_AFTER_FAILURE = 5;
-/** The shoppers of a store that had a plan, or that has a different app, use Primrow already. */
+/**
+ * For a store that had a plan, or that also has a different app at the first answer: its shoppers use
+ * Primrow already. A store that had the paid app before the operator turned the settings on does not get
+ * this time.
+ */
 const DAYS_WITHOUT_PLAN = 14;
 /** Between the starts of two reads. Shopify permits 4 each second, and two servers share them. */
 const PAUSE_MS = 1000;
@@ -188,7 +192,8 @@ const setNextRead = (time: string) =>
 
 /**
  * An older answer can come after a newer one, and also after an uninstall. When the last answer is from the
- * future, a clock was wrong, and each new answer replaces it.
+ * future, a clock was wrong, and each new answer replaces it. But the clock of a server can be some seconds
+ * ahead, and an older answer comes some seconds later at most.
  *
  * Shopify can tell the next state some minutes after an end, and a new plan some minutes after the opening
  * that follows it. When it does not, the next regular read is sufficient.
@@ -212,7 +217,7 @@ const SAVE = `
       else least($5, ${LATER}, case when stops_at > now() then stops_at end) end
   from shopify_installation as installation
   where (billing.shop, billing.client_id) = ($1, $2)
-    and (read_at is null or read_at <= $4 or read_at > now())
+    and (read_at is null or read_at <= $4 or read_at > now() + interval '1 minute')
     and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null
   returning coalesce(stops_at <= now(), false) as "isOver"`;
 
@@ -385,9 +390,9 @@ export function createBilling(
   };
 
   function describe({ shop, appHandle, subscription, isStopped, stopsAt }: Found): BillingState {
-    if (!appHandle) return { state: "unknown" };
-    const url = urlOf(shop, appHandle);
-    if (!subscription) return { state: "unknown", url };
+    const url = appHandle ? urlOf(shop, appHandle) : undefined;
+    if (!subscription || !url)
+      return { state: "unknown", ...(isStopped && { isStopped }), ...(url && { url }) };
     if (subscription.state === "none") {
       if (!stopsAt) throw new Error("A store without a plan has no time for the stop");
       return { state: "none", stopsAt: stopsAt.toISOString(), isStopped, url };

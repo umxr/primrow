@@ -747,6 +747,31 @@ it("tells the action of each product in a preview, and never to a shopper", asyn
   expect(markRules).toHaveBeenCalledOnce();
 });
 
+it("gives a preview of a stopped store to a person, and refuses each key", async () => {
+  const findOwner: Keys["findOwner"] = async (key) => {
+    const owner = owners[key];
+    return owner && { ...owner, isStopped: true };
+  };
+  const { app } = start({ findOwner });
+  const place = "market=uk&locale=en";
+  for (const [method, path] of [
+    ["GET", `/v1/preview/search?${place}`],
+    ["POST", `/v1/preview/search?${place}`],
+    ["GET", `/v1/preview/collections/1/products?${place}`],
+  ] as const) {
+    const ask = (headers: Record<string, string>) =>
+      app.request(path, {
+        method,
+        headers: { "content-type": "application/json", ...headers },
+        ...(method === "POST" && { body: JSON.stringify({ rules: [] }) }),
+      });
+    const refused = await ask({ authorization: `Bearer ${secretKey}` });
+    expect([refused.status, refused.headers.get("retry-after")], path).toEqual([503, "5"]);
+    expect(await refused.json()).toEqual({ error: expect.stringContaining("stopped") });
+    expect((await ask(person)).status, path).toBe(200);
+  }
+});
+
 it("refuses a wrong question about the collections and the products", async () => {
   const findCollections = vi.fn(async () => ({ collections: [], total: 0 }));
   const nameProducts = vi.fn(async () => []);

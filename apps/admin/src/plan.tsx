@@ -19,11 +19,11 @@ export interface StoreUsage {
 }
 
 /** The plan for which the merchant pays in Shopify. Without a name, the server does not know it. */
-type Billing =
+export type Billing =
   /** The operator of the server and the merchant agree the plan. */
   | { state: "off" }
-  /** Shopify did not tell the plan yet. */
-  | { state: "unknown"; url?: string }
+  /** Shopify did not tell the plan yet. The search can be stopped from before a new installation. */
+  | { state: "unknown"; isStopped?: true; url?: string }
   | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
   | { state: "active"; plan?: string; renewsAt?: string; next?: { plan?: string }; url: string }
@@ -38,8 +38,11 @@ export function useUsage(callServer: CallServer) {
 
 const numberOf = (value: number) => value.toLocaleString("en-GB");
 
+export const isStoppedByPlan = (billing: Billing | undefined) =>
+  billing !== undefined && "isStopped" in billing && billing.isStopped === true;
+
 /** The frame of the app cannot show the page of Shopify, so it replaces the full window. */
-export const PlansLink = ({ url, children }: { url: string; children: string }) => (
+const PlansLink = ({ url, children }: { url: string; children: string }) => (
   <a href={url} target="_top">
     {children}
   </a>
@@ -61,6 +64,32 @@ function WithoutPlan({ stopsAt, isStopped }: { stopsAt: string; isStopped: boole
   // The server stops nothing before Shopify confirms that there is no plan.
   const time = Date.parse(stopsAt) > Date.now() ? `on ${timeOf(stopsAt)}` : "soon";
   return `Your store has no plan. Primrow stops for your shoppers ${time}, and your theme then shows the products of Shopify. If your store has a plan before that, nothing changes for them.`;
+}
+
+/** A plan possibly exists, so this does not tell that the store has none. */
+function WithoutAnswer() {
+  const isByOperator = useContext(StoppedBy) === "operator";
+  return isByOperator
+    ? "Shopify did not tell your plan yet."
+    : "Primrow is stopped for your shoppers, and waits for the answer of Shopify about your plan. If your store has a plan, your shoppers get Primrow after the answer. Until then, your theme shows the products of Shopify. All work in this app is already possible.";
+}
+
+/** In the first steps, in place of the work in the theme, which shows nothing during the stop. */
+export function PlanStep({ stop, canEdit }: { stop: Billing; canEdit: boolean }) {
+  const isByOperator = useContext(StoppedBy) === "operator";
+  const isUnknown = stop.state === "unknown";
+  const reason = isUnknown ? "Shopify did not tell your plan yet." : "Your store has no plan.";
+  const next = isUnknown
+    ? "Primrow is stopped for your shoppers, and waits for the answer of Shopify about your plan."
+    : "Your shoppers get Primrow as soon as your store has a plan.";
+  return (
+    <p className="detail">
+      {isByOperator ? reason : `${next} You can do all other steps before that.`}{" "}
+      {canEdit && "url" in stop && stop.url && (
+        <PlansLink url={stop.url}>{LINKS[stop.state]}</PlansLink>
+      )}
+    </p>
+  );
 }
 
 /** The merchant then has time to decide before the maximum. */
@@ -98,6 +127,8 @@ export function PlanNote({ usage, billing, canEdit }: PlanProps) {
     </p>
   );
   if (billing?.state === "none") return show(<WithoutPlan {...billing} />, link("Select a plan"));
+  if (billing?.state === "unknown" && billing.isStopped)
+    return show(<WithoutAnswer />, link("See the plans"));
   if (billing?.state === "ending") return show(<Ending {...billing} />, link("Select a plan"));
   const near = usage.data && describeNear(usage.data);
   if (!near) return null;
@@ -153,7 +184,12 @@ export function YourPlan({ plan, billing, canEdit }: YourPlanProps) {
       )}
       {!isOff && (
         <p>
-          {billing.state === "unknown" && "Shopify did not tell your plan yet. Look again later."}
+          {billing.state === "unknown" &&
+            (billing.isStopped ? (
+              <WithoutAnswer />
+            ) : (
+              "Shopify did not tell your plan yet. Look again later."
+            ))}
           {billing.state === "none" && <WithoutPlan {...billing} />}
           {billing.state === "trial" && `Your trial ends on ${timeOf(billing.endsAt)}.`}
           {billing.state === "ending" && <Ending {...billing} />} {describeChange(billing)}{" "}

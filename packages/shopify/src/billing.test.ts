@@ -510,6 +510,35 @@ it("accepts an answer after a clock that was ahead", async () => {
   expect(await isStopped(storeId)).toBe(false);
 });
 
+it("keeps the newer answer while the clock of the server is some seconds ahead", async () => {
+  const { shop, storeId } = await addShop();
+  const first = makeBilling().open({ clientId, shop });
+  const giveOld = await answer(0);
+  const billing = makeBilling();
+  const second = billing.open({ clientId, shop });
+  (await answer(1))(active("New"));
+  await second;
+  await pool.query("update shopify_billing set read_at = now() + interval '30 seconds'");
+  giveOld(null);
+  await first;
+  expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
+});
+
+it("tells about a stop also while Shopify did not tell the plan", async () => {
+  const { shop, storeId } = await stopNow();
+  await uninstall(shop, paidAppOf(clientId));
+  await pool.query(
+    "update shopify_installation set tokens = '', access_expires_at = now() where shop = $1",
+    [shop],
+  );
+  askShop.mockRejectedValue(new ShopifyError("fault", 503));
+  const billing = makeBilling();
+  await billing.open({ clientId, shop });
+  expect(await billing.read(storeId)).toEqual({ state: "unknown", isStopped: true });
+  const running = await addShop();
+  expect(await billing.read(running.storeId)).toEqual({ state: "unknown" });
+});
+
 it("tries again after 5 minutes when an opening fails after an answer in the background", async () => {
   const { shop } = await addShop();
   await addRead(shop, 0);
