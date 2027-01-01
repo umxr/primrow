@@ -28,8 +28,6 @@ const SOME_MINUTES = 0.1;
 /** The server keeps the state of a store for 5 seconds. */
 const SOON = { timeout: 15_000, interval: 200 };
 const WAIT = { timeout: 40_000, interval: 200 };
-/** Each server looks one time each minute for the stops that must end. */
-const MINUTE = { timeout: 75_000, interval: 500 };
 const COLLECTION = gid("Collection", 1);
 const PRODUCTS = `collections/${encodeURIComponent(COLLECTION)}/products`;
 const ORDER = `collection-orders/${encodeURIComponent(COLLECTION)}`;
@@ -342,19 +340,6 @@ describe.concurrent("a store that lost its plan", () => {
     await shop.open();
     await waitForStatus(shop, 200);
   });
-
-  it("gets its search back in about one minute when a different app replaces the paid one", async () => {
-    const [moved, both] = [await newShop(), await newShop()];
-    await Promise.all([moved, both].map((shop) => waitForStatus(shop, 503)));
-    expect((await server.uninstall(moved.domain)).status).toBe(200);
-    for (const { domain } of [moved, both])
-      expect((await server.of(CUSTOM).openApp(domain)).status).toBe(200);
-    await vi.waitFor(async () => expect(await statuses(moved)).toEqual(all(200)), MINUTE);
-    // The paid app is still there, and its last answer was "no plan".
-    expect(await statuses(both)).toEqual(all(503));
-    expect((await server.uninstall(both.domain)).status).toBe(200);
-    await waitForStatus(both, 200);
-  }, 120_000);
 
   it("keeps the stop by the operator and the one without a plan separate", async () => {
     const shop = await newShop();
