@@ -601,7 +601,8 @@ describe("the page", () => {
     await openReports(shop, VIEWER);
     await note().filter({ hasText: "Your store has no plan." }).waitFor();
     await inReports().filter({ hasText: "Your store has no plan." }).waitFor();
-    await page.waitForLoadState("networkidle");
+    // The page knows the role now.
+    await page.getByText("You can only read here.").first().waitFor();
     expect(await page.getByRole("link", { name: "Select a plan" }).count()).toBe(0);
   });
 
@@ -609,7 +610,7 @@ describe("the page", () => {
     partners.fault = (response) => response.destroy();
     const shop = newShop();
     await openReports(shop);
-    await inReports().filter({ hasText: "Primrow does not know your plan now." }).waitFor();
+    await inReports().filter({ hasText: "Shopify did not tell your plan yet." }).waitFor();
     await expectLink(inReports(), "See the plans", shop.url);
     expect(await note().count()).toBe(0);
   });
