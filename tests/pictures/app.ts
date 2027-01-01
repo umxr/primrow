@@ -225,3 +225,17 @@ export async function addSearches(database: TestDatabase, texts: SearchText[]) {
     }
   }
 }
+
+/** For all shoppers, so the numbers are higher than those of the report. The first month is the newest. */
+export async function addUse(database: TestDatabase, months: [number, number, number][]) {
+  for (const [ago, numbers] of months.entries()) {
+    await database.run(
+      `insert into store_usage (store_id, month, searches, collections, suggestions)
+       select store_id, date_trunc('month', now() at time zone 'UTC') - ${ago} * interval '1 month',
+         ${numbers.join(", ")}
+       from shopify_shop where domain = '${SHOP}'
+       on conflict (store_id, month) do update set (searches, collections, suggestions) =
+         (excluded.searches, excluded.collections, excluded.suggestions)`,
+    );
+  }
+}
