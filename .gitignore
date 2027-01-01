@@ -11,3 +11,5 @@ dist
 .terragrunt-cache/
 # The configuration of the app of a merchant has the name of the merchant.
 shopify.app.*.toml
+# `bun run listing` makes these pictures, and no page uses them.
+tests/pictures/listing/

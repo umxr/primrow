@@ -80,21 +80,16 @@ jobs:
       - run: git fetch --depth=1 origin +main:refs/remotes/origin/main
       - run: bun scripts/check-lockfile.ts
 
-  smoke:
+  # The full system and its servers, in three parts, because one computer needs 11 minutes for all.
+  smoke-system:
     # As the servers of infra/.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: ./scripts/smoke.sh
-      # A server that saves its data, loses it, and gets good and bad updates.
-      - run: ./scripts/server-test.sh
       # The public demo and its server, without an AWS account.
       - run: ./infra/demo/test.sh
-      # A server for real stores, with a false S3.
-      - run: ./infra/store/test.sh
-      # It changes the computer of CI, so it is after the other tests with containers.
-      - run: ./infra/store/protect-test.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.14.5
@@ -105,6 +100,36 @@ jobs:
       - run: terraform -chdir=infra/modules/store test
       - run: terraform -chdir=infra/modules/access init -lockfile=readonly
       - run: terraform -chdir=infra/modules/access test
+
+  # A server that saves its data, loses it, and gets good and bad updates.
+  smoke-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/server-test.sh
+
+  # A server for real stores, with a false S3.
+  smoke-store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./infra/store/test.sh
+      # It changes the computer of CI, so it is after the test with containers.
+      - run: ./infra/store/protect-test.sh
+
+  # Of these four jobs, the rules of `main` know only this one. Without `always()`, GitHub skips it after a
+  # failure, and a skipped job counts as passed.
+  smoke:
+    needs: [smoke-system, smoke-server, smoke-store]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
 
   # Not in scripts/ci.sh: it needs some minutes, and other work on the computer changes its result.
   speed:

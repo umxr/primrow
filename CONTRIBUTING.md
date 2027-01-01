@@ -51,7 +51,7 @@ To stop `bun run dev`, press Ctrl-C. A signal to only its process ID stops Bun, 
 | `bun run check`    | Install, lint, type checks, tests and build    |
 | `bun run smoke`    | Start the full system in Docker and examine it |
 | `bun run speed`    | Search in 250,000 products. Fails above 50 ms  |
-| `bun run ci:local` | All CI jobs but `speed` and `safari`           |
+| `bun run ci:local` | `check`, `smoke` and the security job          |
 | `bun run format`   | Correct the format of all files                |
 
 GitHub also runs the tests of the shopper pages in WebKit, the engine of Safari and of each browser on an iPhone. To run them on your computer, download WebKit one time:
@@ -71,6 +71,8 @@ To fill a database with that store, set `DATABASE_URL` and run `bun run --filter
 `apps/demo` also has pages where a visitor changes a rule and sees the result. Only that visitor sees the rule, and no server saves it. To start them, start the server, copy `apps/demo/.env.example` to `apps/demo/.env`, write the three values into it, and run `bun run --filter @primrow/demo build` and `bun run --filter @primrow/demo start`. To put them on a public address, see [the guide](apps/demo/README.md).
 
 `apps/site` makes the home page and the documentation with [Astro](https://astro.build) and [Starlight](https://starlight.astro.build). To see them while you write, run `bun run --filter @primrow/site develop`. The search needs a build: run `bun run --filter @primrow/site build`, and then `bun run astro preview` in `apps/site`. The texts are in `docs/`. They stay plain Markdown without settings, because people also read them on GitHub. Add a new page to the menu in `apps/site/astro.config.ts`.
+
+After a change of the app, run `node tests/pictures/pictures.ts` to make the pictures of the guide in `docs/pictures` again. `bun run listing` makes the pictures for the Shopify App Store in `tests/pictures/listing`, and shows a text for each one. Git ignores that folder, because no page uses them.
 
 Do you use an agent? [AGENTS.md](AGENTS.md) has the rules. For Claude Code, the repository also contains a `verify` skill, a Stop hook and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT licence), which gives the way of work for each change. See `.claude/`.
 
