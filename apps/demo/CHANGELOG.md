@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.3](https://github.com/umxr/primrow/compare/demo-v0.1.2...demo-v0.1.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* **storefront:** show the currency of a price filter, and put the filters on one line ([#271](https://github.com/umxr/primrow/issues/271)) ([58fd1de](https://github.com/umxr/primrow/commit/58fd1de7c67b8778f42b2b13fac94f74ab567f50))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/core bumped to 0.2.0
+    * @primrow/example-hydrogen bumped to 0.1.3
+    * @primrow/sdk bumped to 0.2.0
+    * @primrow/server bumped to 0.2.0
+
 ## [0.1.2](https://github.com/umxr/primrow/compare/demo-v0.1.1...demo-v0.1.2) (2026-12-30)
 
 

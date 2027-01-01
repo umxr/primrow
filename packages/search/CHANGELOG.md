@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1](https://github.com/umxr/primrow/compare/search-v0.1.0...search-v0.1.1) (2027-01-01)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @primrow/core bumped to 0.2.0
+
 ## 0.1.0 (2026-12-30)
 
 
