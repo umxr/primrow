@@ -391,6 +391,19 @@ it("does not send a price that Primrow refuses", async () => {
   expect(new URL(page.url()).searchParams.get("filter.price.max")).toBe("3000");
 });
 
+it("tells the currency of a price, and its usual decimals", async () => {
+  await go("/search?q=linen");
+  const field = (name: string) => page.getByRole("spinbutton", { name, exact: true });
+  expect(await field("Lowest price (€)").getAttribute("placeholder")).toBe("60,00");
+  expect(await field("Highest price (€)").getAttribute("placeholder")).toBe("2469,00");
+  expect(await field("Lowest warmth").getAttribute("placeholder")).toBe("-5");
+  // No product tells the currency now.
+  await field("Highest price (€)").fill("1");
+  await field("Highest price (€)").press("Enter");
+  await page.getByText("No products found").waitFor();
+  expect(await field("Highest price (€)").inputValue()).toBe("1");
+});
+
 it("filters by a negative number that is not a price", async () => {
   await go("/search?q=linen");
   await page.getByRole("spinbutton", { name: "Highest warmth" }).fill("-3");
