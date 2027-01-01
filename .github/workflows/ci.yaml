@@ -115,7 +115,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: "false"
+      - run: ./infra/store/test.sh
       # It changes the computer of CI, so it is after the test with containers.
       - run: ./infra/store/protect-test.sh
 
