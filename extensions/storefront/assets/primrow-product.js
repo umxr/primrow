@@ -22,7 +22,7 @@ function fillImage(element, { url, alt = "" }, at) {
 }
 
 /** @param {string} currency @param {DOMStringMap} data */
-function toMoney(currency, { locale = "en", country }) {
+export function toMoney(currency, { locale = "en", country }) {
   const region = new Intl.Locale(locale, country ? { region: country } : {});
   return new Intl.NumberFormat(region, { style: "currency", currency });
 }

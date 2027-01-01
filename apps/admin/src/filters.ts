@@ -1,4 +1,5 @@
 import type { Preview } from "./list.ts";
+import { formatPrice } from "./money.ts";
 import { AVAILABILITY } from "./rules.ts";
 import { PageRefusal } from "./server.ts";
 
@@ -70,9 +71,14 @@ export function changeGroup(groups: Group[], value: string, edit: (group: Group)
 const MAX_SHOWN = 20;
 type Counted = NonNullable<Preview["filters"]>[number];
 
-/** The values of a filter, as the shoppers see them. */
-export function describeValues({ filter, values, min, max }: Counted): string[] {
-  if (!values) return min === undefined ? [] : [`From ${min} to ${max}`];
+/** The values of a filter, as the shoppers see them. The currency is that of the prices. */
+export function describeValues({ filter, values, min, max }: Counted, currency: string): string[] {
+  if (!values) {
+    if (min === undefined || max === undefined) return [];
+    const show = (limit: number) =>
+      filter === "filter.price" ? formatPrice(limit, currency) : String(limit);
+    return [`From ${show(min)} to ${show(max)}`];
+  }
   const names = filter === "filter.available" ? AVAILABILITY : {};
   const texts = values
     .slice(0, MAX_SHOWN)

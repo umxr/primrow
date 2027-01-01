@@ -71,9 +71,11 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   min-width: 0;
   /* A filter can have 100 values. */
   max-height: 15em;
-  margin: 0;
-  /* The scroll cuts the focus frame of the theme without this space. */
+  /* The scroll cuts the focus frame of the theme without this space. It is outside of the column, so
+     that the titles start below "Filters". */
   padding: 0 0.4em 0.4em;
+  margin: 0;
+  margin-inline-start: -0.4em;
   overflow: auto;
   border: 0;
 }
@@ -85,6 +87,10 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+/* A browser gives a title and a checkbox their own space at the start. */
+.primrow-filters legend {
+  padding: 0;
+}
 .primrow-filters label {
   display: block;
   padding: 0.25em 0;
@@ -94,7 +100,7 @@ primrow-results[data-state="ready"][aria-busy="true"] [data-part="products"] {
   scroll-margin-block: 0.6em;
 }
 .primrow-filters input[type="checkbox"] {
-  margin-inline-end: 0.5em;
+  margin-inline: 0 0.5em;
 }
 .primrow-filters input[type="number"] {
   width: 100%;
