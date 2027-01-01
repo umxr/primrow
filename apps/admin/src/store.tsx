@@ -137,7 +137,7 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
         </HelpLink>
       </nav>
       {/* Below the buttons, because it comes late and must not move them. */}
-      <PlanNote callServer={callServer} />
+      <PlanNote {...{ callServer, canEdit }} />
       {error && <p role="alert">{error}</p>}
       {lost && <p role="alert">{lost}</p>}
       {view === "merchandising" && (

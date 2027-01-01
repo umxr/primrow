@@ -30,6 +30,63 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the plans that merchants pay for in Shopify", () => {
+    const settings = {
+      SHOPIFY_APPS: "public-app:app-secret,other-app:other-secret",
+      ENCRYPTION_KEY: key,
+      SHOPIFY_PAID_APP: "public-app",
+      SHOPIFY_PARTNER_ID: "1234",
+      SHOPIFY_PARTNER_TOKEN: "hidden-token",
+      SHOPIFY_PLANS: "tiny:Tiny:3:10, big-1:Big shop+:2147483647:1",
+    };
+    const NAMES = [
+      "SHOPIFY_PAID_APP",
+      "SHOPIFY_PARTNER_ID",
+      "SHOPIFY_PARTNER_TOKEN",
+      "SHOPIFY_PLANS",
+    ];
+    const load = (changes: object) => loadConfig({ ...valid, ...settings, ...changes });
+
+    it("reads the plans by their handles", () => {
+      expect([...(load({}).SHOPIFY_PLANS ?? [])]).toEqual([
+        ["tiny", { name: "Tiny", maxProducts: 3, maxSearches: 10 }],
+        ["big-1", { name: "Big shop+", maxProducts: 2_147_483_647, maxSearches: 1 }],
+      ]);
+    });
+
+    it("needs all of them or none", () => {
+      const none = Object.fromEntries(NAMES.map((name) => [name, ""]));
+      expect(load(none).SHOPIFY_PLANS).toBeUndefined();
+      for (const name of NAMES) {
+        expect(() => load({ [name]: "" }), name).toThrow(`${name}: Necessary, because SHOPIFY_`);
+      }
+      const withoutApps = { SHOPIFY_APPS: "", ENCRYPTION_KEY: "" };
+      expect(() => load(withoutApps)).toThrow("SHOPIFY_APPS: Necessary, because SHOPIFY_PAID_APP");
+    });
+
+    it.each([
+      ["SHOPIFY_PAID_APP", "hidden"],
+      ["SHOPIFY_PARTNER_ID", "hidden"],
+      ["SHOPIFY_PARTNER_ID", "12/hidden"],
+      ["SHOPIFY_PARTNER_TOKEN", "hidden token"],
+      ["SHOPIFY_PARTNER_TOKEN", "hidden\ntoken"],
+      ["SHOPIFY_PLANS", "hidden"],
+      ["SHOPIFY_PLANS", "hidden:Hidden:1"],
+      ["SHOPIFY_PLANS", "hidden:Hidden:1:2:3"],
+      ["SHOPIFY_PLANS", "hidden:Hidden:0:2"],
+      ["SHOPIFY_PLANS", "hidden:Hidden:1:2147483648"],
+      ["SHOPIFY_PLANS", "hidden:Hidden:1.5:2"],
+      ["SHOPIFY_PLANS", "hidden::1:2"],
+      ["SHOPIFY_PLANS", ":Hidden:1:2"],
+      ["SHOPIFY_PLANS", `hidden:${"H".repeat(41)}:1:2`],
+      ["SHOPIFY_PLANS", "hidden:Hidden:1:2,"],
+      ["SHOPIFY_PLANS", "hidden:Hidden:1:2,hidden:Other:3:4"],
+    ])("refuses a wrong %s and shows no value: %j", (name, value) => {
+      expect(() => load({ [name]: value })).toThrow(`${name}: Use`);
+      expect(() => load({ [name]: value })).not.toThrow(/hidden/i);
+    });
+  });
+
   it("knows the number of proxies only when the owner tells it", () => {
     const read = (TRUSTED_PROXIES: string) => loadConfig({ ...valid, TRUSTED_PROXIES });
     expect(["", "0", "2"].map((text) => read(text).TRUSTED_PROXIES)).toEqual([undefined, 0, 2]);

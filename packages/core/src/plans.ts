@@ -1,7 +1,7 @@
-import { DatabaseError, type Pool } from "pg";
+import { DatabaseError, type Pool, type PoolClient } from "pg";
 import type { StoreId } from "./model.ts";
 
-/** The maximums that the operator agreed with a merchant. They stop nothing. */
+/** The maximums that the operator agreed with a merchant, or that the merchant pays for. They stop nothing. */
 export interface Plan {
   name: string;
   maxProducts: number;
@@ -23,16 +23,20 @@ export interface PlanUse extends PlanWithSearches {
 const isWithoutStore = (error: unknown) => error instanceof DatabaseError && error.code === "23503";
 
 /** Without a plan, the store has no maximum. Gives false when the store does not exist. */
-export async function setPlan(pool: Pool, id: StoreId, plan: Plan | undefined): Promise<boolean> {
+export async function setPlan(
+  database: Pool | PoolClient,
+  id: StoreId,
+  plan: Plan | undefined,
+): Promise<boolean> {
   if (!plan) {
-    const { rowCount } = await pool.query(
+    const { rowCount } = await database.query(
       `with old as (delete from store_plan where store_id = $1)
        select from store where id = $1`,
       [id],
     );
     return rowCount === 1;
   }
-  const insert = pool.query(
+  const insert = database.query(
     `insert into store_plan (store_id, name, max_products, max_searches)
      select id, $2, $3, $4 from store where id = $1
      on conflict (store_id) do update

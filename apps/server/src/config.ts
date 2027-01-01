@@ -1,5 +1,7 @@
+import type { Plan } from "@primrow/core";
 import type { AppRegistration } from "@primrow/shopify";
 import { z } from "zod";
+import { isPlanName, readMaximum } from "./plan-limits.ts";
 
 /** Docker Compose gives an empty text for a setting that does not exist. */
 const optional = <T extends z.ZodType>(type: T) =>
@@ -17,6 +19,30 @@ const shopifyApps = z.string().transform((text, context): AppRegistration[] => {
     context.addIssue("Use clientId:secret, with a comma between two apps");
   }
   return apps;
+});
+
+const PLAN_HANDLE = /^[\w-]{1,100}$/;
+
+/** By the handle of each plan in Shopify. */
+const shopifyPlans = z.string().transform((text, context) => {
+  const plans = new Map<string, Plan>();
+  for (const entry of text.split(",")) {
+    const [handle = "", name = "", products = "", searches = "", ...others] = entry
+      .trim()
+      .split(":");
+    const [maxProducts, maxSearches] = [readMaximum(products), readMaximum(searches)];
+    const isComplete = PLAN_HANDLE.test(handle) && isPlanName(name) && others.length === 0;
+    if (!isComplete || !maxProducts || !maxSearches) {
+      context.addIssue("Use handle:name:products:searches, with a comma between two plans");
+      return z.NEVER;
+    }
+    if (plans.has(handle)) {
+      context.addIssue("Use each handle only one time");
+      return z.NEVER;
+    }
+    plans.set(handle, { name, maxProducts, maxSearches });
+  }
+  return plans;
 });
 
 const encryptionKey = z.string().transform((text, context) => {
@@ -49,6 +75,14 @@ const NOT_ONLY_FOR_SIGN_IN = ["PUBLIC_URL", "TRUSTED_PROXIES"];
 
 const GOOGLE = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const;
 
+/** The app of the App Store, for which Shopify takes the payment. */
+const BILLING = [
+  "SHOPIFY_PAID_APP",
+  "SHOPIFY_PARTNER_ID",
+  "SHOPIFY_PARTNER_TOKEN",
+  "SHOPIFY_PLANS",
+] as const;
+
 const schema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -59,6 +93,15 @@ const schema = z
     /** Absent on a server that does not use Shopify. */
     SHOPIFY_APPS: optional(shopifyApps),
     ENCRYPTION_KEY: optional(encryptionKey),
+    /** The client ID of one of the apps. */
+    SHOPIFY_PAID_APP: optional(z.string()),
+    SHOPIFY_PARTNER_ID: optional(
+      z.string().regex(/^\d{1,20}$/, "Use the number of the organization"),
+    ),
+    SHOPIFY_PARTNER_TOKEN: optional(
+      z.string().regex(/^[\x21-\x7e]+$/, "Use the access token, without a space"),
+    ),
+    SHOPIFY_PLANS: optional(shopifyPlans),
     /** The number of proxies in front of the server. Absent when the owner did not tell it. */
     TRUSTED_PROXIES: optional(z.coerce.number().int().min(0).max(10)),
     /** For one store and one day in UTC. */
@@ -105,6 +148,20 @@ const schema = z
       path: [missing],
       message: `Necessary, because ${present} has a value`,
     });
+  })
+  .superRefine((settings, context) => {
+    const reason = BILLING.find((name) => settings[name] !== undefined);
+    if (!reason) return;
+    const { SHOPIFY_APPS: apps, SHOPIFY_PAID_APP: paidApp } = settings;
+    for (const name of [...BILLING, "SHOPIFY_APPS"] as const) {
+      if (settings[name] !== undefined) continue;
+      const message = `Necessary, because ${reason} has a value`;
+      context.addIssue({ code: "custom", path: [name], message });
+    }
+    if (apps && paidApp && !apps.some(({ clientId }) => clientId === paidApp)) {
+      const message = "Use the client ID of an app in SHOPIFY_APPS";
+      context.addIssue({ code: "custom", path: ["SHOPIFY_PAID_APP"], message });
+    }
   });
 
 export type Config = z.infer<typeof schema>;

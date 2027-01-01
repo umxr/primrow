@@ -27,7 +27,7 @@ export const StoreUsage = z
       .optional()
       .openapi({
         description:
-          "What the operator of the server agreed with the merchant. The search does not stop above it. Absent for a store without a maximum",
+          "What the operator of the server agreed with the merchant, or the plan for which the merchant pays. The search does not stop above it. Absent for a store without a maximum",
       }),
   })
   .openapi("StoreUsage");

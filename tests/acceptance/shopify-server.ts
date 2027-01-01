@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { appGid } from "./partner-server.ts";
 import { type Entity, execute, executeBulk, Refusal } from "./shopify-graphql.ts";
 import { gid, listMembers, type TestCollection, type TestStore, toRoot } from "./shopify-store.ts";
 
@@ -44,6 +45,8 @@ interface AppOfShop {
  * the store also has the parts of this app.
  */
 export interface FalseShop extends AppOfShop {
+  /** Such as "gid://shopify/Shop/1". */
+  id: string;
   store: TestStore;
   /** By user ID. The user "1" owns the account. */
   staff: Record<string, StaffMember>;
@@ -57,6 +60,10 @@ export interface FalseShop extends AppOfShop {
   throttled: number;
   /** The time in milliseconds before each answer to a query. */
   latency: number;
+  /** The time in milliseconds before Shopify gives new tokens for a refresh token. */
+  refreshMs: number;
+  /** The number of the requests with a refresh token. */
+  refreshes: number;
   /** While it is true, no bulk operation completes. Its file has the data from its start. */
   isHeld: boolean;
   /** The number of the next bulk operations that fail. */
@@ -309,7 +316,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     ...EVENT_SCOPES.filter((scope) => canReadEvents === true || canReadEvents === scope),
   ];
 
-  function toOperations(shop: FalseShop, app: AppOfShop): Entity {
+  function toOperations(shop: FalseShop, app: AppOfShop, clientId = ""): Entity {
     const find = ({ id }: Record<string, unknown>) => {
       const refusal = shop.refusals.shift();
       if (refusal) throw new Refusal("The test wants this", refusal);
@@ -320,6 +327,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     return {
       currentAppInstallation: () => ({
         id: INSTALLATION,
+        app: { id: appGid(clientId), handle: clientId },
         accessScopes: scopesOf(app).map((handle) => ({ handle })),
         metafield: ({ namespace, key }: Record<string, unknown>) => {
           shop.metafieldReads++;
@@ -436,6 +444,10 @@ export async function startFalseShopify(): Promise<FalseShopify> {
       const clientId = wanted.get("client_id") ?? undefined;
       const old = wanted.get("refresh_token");
       if (old && !alive.has(old)) return reply(401, { error: "invalid_grant" });
+      if (old) {
+        shop.refreshes++;
+        if (shop.refreshMs > 0) await sleep(shop.refreshMs, undefined, { ref: false });
+      }
       const [accessToken, refreshToken] = [secret("shpat_"), secret("shprt_")];
       if (clientId) owners.set(accessToken, clientId);
       for (const token of [accessToken, refreshToken]) alive.set(token, `${clientId} ${domain}`);
@@ -472,11 +484,12 @@ export async function startFalseShopify(): Promise<FalseShopify> {
           hold = shop.onCollectionPage?.();
         },
       );
-      const operations = toOperations(shop, app);
+      const operations = toOperations(shop, app, owners.get(token));
       const node = ({ id }: { id: string }) =>
         (id.includes("BulkOperation") ? operations : store).node;
       const root = {
         ...store,
+        shop: { ...(store.shop as Entity), id: shop.id },
         ...operations,
         ...toCollectionChanges(shop, app),
         ...toPixelChanges(app),
@@ -511,6 +524,7 @@ export async function startFalseShopify(): Promise<FalseShopify> {
     mistakes,
     addShop(domain, store) {
       const shop: FalseShop = {
+        id: gid("Shop", shops.size + 1),
         store,
         staff: {
           "1": {
@@ -526,6 +540,8 @@ export async function startFalseShopify(): Promise<FalseShopify> {
         refusals: [],
         throttled: 0,
         latency: 0,
+        refreshMs: 0,
+        refreshes: 0,
         isHeld: false,
         failures: 0,
         refusesPrices: false,

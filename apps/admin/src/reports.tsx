@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useAnswer } from "./answer.ts";
 import { labelOf, type StoreFacts } from "./list.ts";
 import { OrderTracking, type OrderTrackingProps } from "./order-tracking.tsx";
-import type { StoreUsage } from "./plan.tsx";
+import { type StoreUsage, useUsage, YourPlan } from "./plan.tsx";
 
 interface Numbers {
   searches: number;
@@ -221,13 +221,6 @@ function StoreUse({ data, error }: { data?: StoreUsage; error?: string }) {
           Primrow. This number also has the products that shoppers cannot see, such as drafts.
         </p>
       )}
-      {data?.plan && (
-        <p>
-          Your plan is {data.plan.name}, for {numberOf(data.plan.maxProducts)} products and{" "}
-          {numberOf(data.plan.maxSearches)} searches each month. Only the search pages count for the
-          plan. Your search does not stop above it.
-        </p>
-      )}
       {data?.months.length === 0 && <p>Primrow has not counted a search yet.</p>}
       {data && data.months.length > 0 && (
         <div className="wide">
@@ -264,7 +257,7 @@ function StoreUse({ data, error }: { data?: StoreUsage; error?: string }) {
 
 /** Here a person sees what the shoppers search, and what each search brings. */
 export function Reports(props: OrderTrackingProps) {
-  const { callServer } = props;
+  const { callServer, canEdit } = props;
   const [store, setStore] = useState<StoreFacts>();
   const [storeError, setStoreError] = useState<string>();
   const [time, setTime] = useState(30);
@@ -285,7 +278,7 @@ export function Reports(props: OrderTrackingProps) {
   const wanted = `/v1/reports/searches?${query}`;
   const { data, error, path } = useAnswer<Report>(callServer, wanted);
   const isReading = path !== wanted;
-  const usage = useAnswer<StoreUsage>(callServer, "/v1/usage");
+  const { usage, billing } = useUsage(callServer);
   const markets = store?.markets ?? [];
   const problem = (isReading ? undefined : error) ?? storeError;
   return (
@@ -337,6 +330,7 @@ export function Reports(props: OrderTrackingProps) {
         opened from a search or a suggestion. A text with 0 searches is a suggestion that a shopper
         opened.
       </p>
+      {usage.path && <YourPlan plan={usage.data?.plan} {...{ billing, canEdit }} />}
       <StoreUse {...usage} />
       {/* The answers above move it down, and a button that moves during a press gets no click. */}
       {path && usage.path && <OrderTracking {...props} />}
