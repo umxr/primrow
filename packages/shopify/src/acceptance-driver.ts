@@ -52,7 +52,8 @@ export const driver: ShopifyDriver & ComparisonDriver & TimeDriver & BillingDriv
       await pool.query(
         `update shopify_billing set
            read_at = read_at - $2 * interval '1 hour',
-           next_read_at = next_read_at - $2 * interval '1 hour'
+           next_read_at = next_read_at - $2 * interval '1 hour',
+           stops_at = stops_at - $2 * interval '1 hour'
          where shop = $1`,
         [shop, hours],
       );

@@ -1,4 +1,5 @@
-// Gives one store the maximums of a plan, or removes them. They stop nothing. See docs/self-hosting.md.
+// Gives one store the maximums of a plan, or removes them. A store above them, or without them, keeps its
+// search. See docs/self-hosting.md.
 //   node apps/server/src/store-plan.ts set <store ID> <name> <products> <searches each month>
 //   node apps/server/src/store-plan.ts remove <store ID>
 // The exit code is 0 after the change, 1 when the server has no store with this ID, and 2 for a wrong

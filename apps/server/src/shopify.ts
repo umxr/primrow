@@ -28,6 +28,9 @@ const Session = z
       description:
         "False when the necessary first steps are complete, or when this person closed the list",
     }),
+    needsPlan: z.boolean().openapi({
+      description: "True when shoppers get no products from Primrow because the store has no plan",
+    }),
   })
   .openapi("ShopifySession");
 const ImportCount = z.object({
@@ -155,7 +158,11 @@ export function addShopifyRoutes(
   app.openapi(sessionRoute, async (c) => {
     try {
       const { shop } = await shopify.openApp(idTokenOf(c));
-      return c.json({ shop, needsSteps: await shopify.needsSteps(idTokenOf(c)) }, 200);
+      const [needsSteps, needsPlan] = await Promise.all([
+        shopify.needsSteps(idTokenOf(c)),
+        shopify.needsPlan(idTokenOf(c)),
+      ]);
+      return c.json({ shop, needsSteps, needsPlan }, 200);
     } catch (error) {
       return refuseIdToken(c, error);
     }

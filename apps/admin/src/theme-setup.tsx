@@ -105,10 +105,11 @@ export function useTheme(callServer: CallServer) {
 interface ThemeSetupProps {
   theme: ReturnType<typeof useTheme>;
   shop: string;
+  needsPlan: boolean;
 }
 
 /** Tells if the theme can use Primrow, and opens the theme editor at the correct place. */
-export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
+export function ThemeSetup({ theme, shop, needsPlan }: ThemeSetupProps) {
   const { state, error, isOpen, setIsOpen } = theme;
   const problem = error ?? (state && PROBLEMS[state]);
   const links = editorLinks(shop);
@@ -128,6 +129,12 @@ export function ThemeSetup({ theme, shop }: ThemeSetupProps) {
         {state === "waiting" &&
           "Primrow connects your theme approximately 5 minutes after the import of the catalog. You can add the blocks now. Until then, they show the products of Shopify."}
       </p>
+      {needsPlan && (
+        <p>
+          Your store has no plan now, so the blocks show the products of Shopify. Your theme is
+          correct. You can add the blocks before you select a plan.
+        </p>
+      )}
       <p>
         These links open the theme editor for the theme that your shoppers see. Nothing changes for
         them before you click “Save” there. Add the products only one time to each page, because

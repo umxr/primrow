@@ -10,7 +10,7 @@ A new store shows the list **First steps** above the views. A check mark shows t
 
 1. **The catalog.** Primrow imports your products and collections. You can close the page.
 2. **Primrow in your Shopify theme.** See [Add Primrow to your theme](#add-primrow-to-your-theme).
-3. **Show Primrow to your shoppers.** After you save the theme, open the search page of your shop one time.
+3. **Show Primrow to your shoppers.** After you save the theme, open the search page of your shop one time. Did you install Primrow from the Shopify App Store? Then first [select a plan](#your-plan). Without a plan, the theme shows the products of Shopify, and this is correct.
 4. **Publish your first rule.** Click **Select a collection or a search**, and continue with [Merchandising](#merchandising).
 5. **Count the orders.** This step is optional. See [Reports](#reports).
 
@@ -180,9 +180,14 @@ The numbers have only the shoppers who permit the analytics. A new search is in 
 
 **Use of your store** has different numbers: each page that Primrow gave to any shopper, for each month. [The guide](reports.md#see-how-much-your-store-uses-primrow) tells what counts.
 
-**Your plan:** if your store has a plan, this part shows its maximum number of products and of searches for each month. When your store has 80% of a maximum, a note above all views tells you. Your search does not stop above the maximum.
+### Your plan
 
-- **Did you install Primrow from the Shopify App Store?** Then you select and pay the plan in Shopify. Click **Select a plan** or **Change the plan**. Shopify shows all plans, and then opens Primrow again. This part also shows the end of a trial, the end of a cancelled plan, and a smaller plan that starts later. After you uninstall the app and install it again, select the plan again. A viewer sees the plan, but not the link.
+If your store has a plan, the end of **Reports** shows its maximum number of products and of searches for each month. When your store has 80% of a maximum, a note above all views tells you. Your search does not stop above the maximum.
+
+- **Did you install Primrow from the Shopify App Store?** Then you select and pay the plan in Shopify. Click **Select a plan** or **Change the plan**. Shopify shows all plans, and then opens Primrow again. This part also shows the end of a trial, the end of a cancelled plan, and a smaller plan that starts later. A viewer sees the plan, but not the link.
+  - **A new store** can prepare all in Primrow before it has a plan: the rules, the filters and the theme. Shoppers see the products of Shopify until you select a plan, and then get Primrow some seconds later. Sometimes Shopify needs some minutes more.
+  - **When your plan ends,** your shoppers keep Primrow for 14 days. The note above all views tells the exact end. After it, your theme shows the products of Shopify, until you select a plan again. Your rules and filters stay.
+  - **After you uninstall the app** and install it again, select the plan again. There are no 14 days then.
 - **If not,** the operator of your Primrow server gives your store its plan. For a larger plan, ask the operator.
 
 Does the view tell that Primrow did not count all searches of a day? Then your store reached [its maximum number of events](reports.md#tell-primrow-what-the-shoppers-do). Ask the operator of your Primrow server to examine the events. The cause can also be [false events](reports.md#see-what-the-shoppers-search).
@@ -268,6 +273,7 @@ The list shows who made each key. It shows nothing for a key that Primrow made i
 - **"The search engine of Primrow does not operate."** Your theme shows the products of Shopify in that time. Tell the person who operates the server.
 - **"The database of Primrow does not operate."** You cannot save your work. Shoppers can search for one hour at most, so tell the person who operates the server immediately.
 - **"Primrow is stopped for your store."** The person who operates the server stopped Primrow for your store. Your theme shows the products of Shopify in that time. Ask this person for the reason. After the start, load the page again.
+- **"Your shoppers get Primrow as soon as your store has a plan."** This is no fault. [Select a plan](#your-plan) when you are ready.
 - **"The server does not answer."** Your theme then shows the products of Shopify. Load the page again after some minutes. If the message stays, tell the person who operates the server.
 - **"Your last changes can be lost."** The app does not know if it saved them. Look for your last changes on the page, and make them again if they are not there.
 

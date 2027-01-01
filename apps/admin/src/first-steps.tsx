@@ -69,6 +69,8 @@ interface FirstStepsProps {
    * page below the person. The list then stays until the next visit, also when all steps are complete.
    */
   needsSteps: boolean;
+  /** The shoppers get no products because the store has no plan. This is no fault of the theme. */
+  needsPlan: boolean;
   /** Absent until the server tells it. */
   role: Role | undefined;
   /** Opens a view of the store. */
@@ -84,7 +86,7 @@ interface FirstStepsProps {
  * theme stay, because no view has them.
  */
 export function FirstSteps(props: FirstStepsProps) {
-  const { callServer, shop, needsSteps, role, open, status, changes } = props;
+  const { callServer, shop, needsSteps, needsPlan, role, open, status, changes } = props;
   const [isShown, setIsShown] = useState(needsSteps);
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
@@ -112,7 +114,10 @@ export function FirstSteps(props: FirstStepsProps) {
   );
   const isConnected = theme.state === "connected" || theme.state === "live";
   const connection = stateOf({ data: theme.state, error: theme.error }, () => isConnected);
-  const live = stateOf({ data: theme.state, error: theme.error }, (state) => state === "live");
+  const live = stateOf(
+    { data: theme.state, error: theme.error },
+    (state) => state === "live" && !needsPlan,
+  );
   const rules = stateOf(versions, ({ versions }) => versions.length > 0);
   const orders = stateOf(tracking, ({ state }) => state !== "off");
   const cannotCount = tracking.error instanceof ServerError && tracking.error.status === 501;
@@ -136,7 +141,7 @@ export function FirstSteps(props: FirstStepsProps) {
   }
 
   const catalogPart = <CatalogImport status={status} />;
-  const themePart = <ThemeSetup theme={theme} shop={shop} />;
+  const themePart = <ThemeSetup {...{ theme, shop, needsPlan }} />;
   return (
     <div ref={place} tabIndex={-1}>
       {!isShown ? (
@@ -167,22 +172,31 @@ export function FirstSteps(props: FirstStepsProps) {
             </Step>
             <Step state={live}>
               <h3>Show Primrow to your shoppers</h3>
-              <p className="detail">
-                Add the products to your theme, and save it. Then open the{" "}
-                <a href={`https://${shop}/search`} target="_blank" rel="noreferrer">
-                  search page of your shop
-                </a>{" "}
-                one time. A page in the theme editor or in the preview of a different theme does not
-                count.
-              </p>
-              <p className="detail">
-                Does your shop ask for a password? In the Shopify admin, open “Online Store” and
-                click “Preview store”. Then open the search page there.
-              </p>
-              <p className="detail">
-                Do you have your own storefront and no theme? Primrow cannot complete this step for
-                it. Close this list when your storefront shows the products.
-              </p>
+              {needsPlan ? (
+                <p className="detail">
+                  Your shoppers get Primrow as soon as your store has a plan. The note below this
+                  list tells more. You can do all other steps before that.
+                </p>
+              ) : (
+                <>
+                  <p className="detail">
+                    Add the products to your theme, and save it. Then open the{" "}
+                    <a href={`https://${shop}/search`} target="_blank" rel="noreferrer">
+                      search page of your shop
+                    </a>{" "}
+                    one time. A page in the theme editor or in the preview of a different theme does
+                    not count.
+                  </p>
+                  <p className="detail">
+                    Does your shop ask for a password? In the Shopify admin, open “Online Store” and
+                    click “Preview store”. Then open the search page there.
+                  </p>
+                  <p className="detail">
+                    Do you have your own storefront and no theme? Primrow cannot complete this step
+                    for it. Close this list when your storefront shows the products.
+                  </p>
+                </>
+              )}
             </Step>
             <Step state={rules}>
               <h3>Publish your first rule</h3>

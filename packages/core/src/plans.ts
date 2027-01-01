@@ -1,7 +1,7 @@
 import { DatabaseError, type Pool, type PoolClient } from "pg";
 import type { StoreId } from "./model.ts";
 
-/** The maximums that the operator agreed with a merchant, or that the merchant pays for. They stop nothing. */
+/** The maximums that the operator agreed with a merchant, or that the merchant pays for. A store above them keeps its search. */
 export interface Plan {
   name: string;
   maxProducts: number;

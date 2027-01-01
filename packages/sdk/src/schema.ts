@@ -3105,8 +3105,15 @@ export interface components {
             /** @description The page of the shop platform where the merchant selects or changes the plan */
             url?: string;
         } | {
+            /** @description True when shoppers get no products now because the store has no plan. The search starts again with a plan */
+            isStopped: boolean;
             /** @enum {string} */
             state: "none";
+            /**
+             * Format: date-time
+             * @description When the search for shoppers stops or stopped. It continues after this time while the platform does not confirm that the store has no plan
+             */
+            stopsAt: string;
             /** @description The page of the shop platform where the merchant selects or changes the plan */
             url: string;
         } | {
@@ -3748,7 +3755,7 @@ export interface components {
             total: number;
         };
         Store: {
-            /** @description The operator of the server stopped Primrow for this store, so shoppers get no products from it */
+            /** @description The operator of the server stopped Primrow for this store, so shoppers get no products from it. `/v1/billing` tells the stop of a store without a plan */
             isStopped: boolean;
             /**
              * @description The default language

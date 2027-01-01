@@ -20,6 +20,7 @@ import { createOpenSearchEngine, runIndexer } from "@primrow/search";
 import {
   createShopify,
   deleteRemovedStores,
+  endOldStops,
   hasLeft,
   migrations as shopifyMigrations,
 } from "@primrow/shopify";
@@ -53,6 +54,7 @@ const eventDatabase = connect({ max: 3, connectionTimeoutMillis: 1000 });
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)
   .then(() => migrate(database, shopifyMigrations))
+  .then(() => endOldStops(database, config.SHOPIFY_PAID_APP))
   .catch((error) => {
     // Show the reason only. The details of a database error can contain data. A refused connection
     // to more than one address has a code and no message.

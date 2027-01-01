@@ -23,7 +23,7 @@ type Billing =
   | { state: "off" }
   /** Shopify did not tell the plan yet. */
   | { state: "unknown"; url?: string }
-  | { state: "none"; url: string }
+  | { state: "none"; stopsAt: string; isStopped: boolean; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
   | { state: "active"; plan?: string; renewsAt?: string; next?: { plan?: string }; url: string }
   | { state: "ending"; plan?: string; endsAt: string; url: string };
@@ -46,9 +46,19 @@ const PlansLink = ({ url, children }: { url: string; children: string }) => (
 
 const Ending = ({ plan, endsAt }: { plan?: string; endsAt: string }) => (
   <>
-    Your plan {plan && `${plan} `}is cancelled. It ends on {timeOf(endsAt)}.
+    Your plan {plan && `${plan} `}is cancelled. It ends on {timeOf(endsAt)}. After it, your shoppers
+    keep Primrow for 14 days.
   </>
 );
+
+/** Each new merchant sees this first, so it is an invitation and not a fault. */
+function WithoutPlan({ stopsAt, isStopped }: { stopsAt: string; isStopped: boolean }) {
+  if (isStopped)
+    return "Your shoppers get Primrow as soon as your store has a plan. Until then, your theme shows the products of Shopify. All work in this app is already possible.";
+  // The server stops nothing before Shopify confirms that there is no plan.
+  const time = Date.parse(stopsAt) > Date.now() ? `on ${timeOf(stopsAt)}` : "soon";
+  return `Your store has no plan. Primrow stops for your shoppers ${time}, and your theme then shows the products of Shopify. If your store has a plan before that, nothing changes for them.`;
+}
 
 /** The merchant then has time to decide before the maximum. */
 const NEAR = 0.8;
@@ -86,7 +96,7 @@ export function PlanNote({ callServer, canEdit }: PlanProps) {
       {text} {action}
     </p>
   );
-  if (billing?.state === "none") return show("Your store has no plan.", link("Select a plan"));
+  if (billing?.state === "none") return show(<WithoutPlan {...billing} />, link("Select a plan"));
   if (billing?.state === "ending") return show(<Ending {...billing} />, link("Select a plan"));
   const near = usage.data && describeNear(usage.data);
   if (!near) return null;
@@ -143,7 +153,7 @@ export function YourPlan({ plan, billing, canEdit }: YourPlanProps) {
       {!isOff && (
         <p>
           {billing.state === "unknown" && "Shopify did not tell your plan yet. Look again later."}
-          {billing.state === "none" && "Your store has no plan."}
+          {billing.state === "none" && <WithoutPlan {...billing} />}
           {billing.state === "trial" && `Your trial ends on ${timeOf(billing.endsAt)}.`}
           {billing.state === "ending" && <Ending {...billing} />} {describeChange(billing)}{" "}
           {canEdit && billing.url && (

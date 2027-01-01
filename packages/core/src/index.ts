@@ -99,7 +99,7 @@ export {
   type Session,
   type SignIn,
 } from "./sign-in.ts";
-export { findStoppedStores, setStopped } from "./stopped-stores.ts";
+export { findStoppedStores, IS_STOPPED, setPaused, setStopped } from "./stopped-stores.ts";
 export type { StoreProblem } from "./store-problem.ts";
 export { inTransaction, inTransactionOf } from "./transaction.ts";
 export { createUsage, type StoreUsage, type Usage, type Use } from "./usage.ts";

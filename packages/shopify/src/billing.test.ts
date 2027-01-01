@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createCatalog, migrate } from "@primrow/core";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
-import { createBilling } from "./billing.ts";
+import { createBilling, endOldStops } from "./billing.ts";
 import { migrations } from "./index.ts";
 
 const clientId = "paid";
@@ -312,4 +312,84 @@ it("starts one read for all openings that come during a read of the store, and a
   expect(await Promise.race([Promise.all(others), late])).not.toBe("late");
   expect(await billing.read(storeId)).toMatchObject({ plan: "New" });
   expect(answers.length).toBe(2);
+});
+
+it.each([
+  ["5 minutes after an opening", true, 5],
+  ["6 hours after a read in the background", false, 360],
+])("asks again for a plan that is absent %s", async (_, isOpening, minutes) => {
+  const { shop } = await addShop();
+  const billing = makeBilling();
+  let stop: (() => Promise<void>) | undefined;
+  const opening = isOpening && billing.open({ clientId, shop });
+  if (!isOpening) {
+    await addRead(shop, 0);
+    stop = startBackground(billing);
+  }
+  (await answer(0))(null);
+  await opening;
+  await vi.waitFor(async () => {
+    const { rowCount } = await pool.query(
+      "select from shopify_billing where shop = $1 and subscription is not null",
+      [shop],
+    );
+    expect(rowCount).toBe(1);
+  }, 10_000);
+  expect(await minutesToRead(shop)).toBe(minutes);
+  await stop?.();
+});
+
+/** The table as it was before the stop existed. */
+async function removeStops(client: PoolClient) {
+  await client.query(`
+    alter table shopify_billing drop column stops_at;
+    delete from migration where name like '%0013_stop_without_plan.sql'`);
+}
+
+it("gives a store the full time when an older version saved that it has no plan", async () => {
+  const [without, paying] = [await addShop(), await addShop()];
+  const client = await pool.connect();
+  try {
+    await removeStops(client);
+    for (const [shop, state] of [
+      [without.shop, "none"],
+      [paying.shop, "active"],
+    ]) {
+      await client.query(
+        `insert into shopify_billing values ($1, $2, 'paid-app', $3, now(), now() + interval '1 h')`,
+        [shop, clientId, JSON.stringify({ state, handle: "Old" })],
+      );
+    }
+  } finally {
+    client.release();
+  }
+  await migrate(pool, migrations);
+  const billing = makeBilling();
+  const stopsAt = async () => {
+    const state = await billing.read(without.storeId);
+    return state.state === "none" && !state.isStopped ? Date.parse(state.stopsAt) : 0;
+  };
+  const end = await stopsAt();
+  expect((end - Date.now()) / 86_400_000).toBeCloseTo(14, 2);
+  const opening = billing.open({ clientId, shop: without.shop });
+  (await answer(0))(null);
+  await opening;
+  expect(await stopsAt()).toBe(end);
+  expect(await billing.read(paying.storeId)).toMatchObject({ state: "active", plan: "Old" });
+});
+
+it("ends at the start only the stops that the present paid app did not make", async () => {
+  const { shop, storeId } = await addShop();
+  const billing = makeBilling();
+  const opening = billing.open({ clientId, shop });
+  (await answer(0))(null);
+  await opening;
+  const isStopped = async () => {
+    const { rows } = await pool.query("select paused_at from store where id = $1", [storeId]);
+    return rows[0]?.paused_at !== null;
+  };
+  await endOldStops(pool, clientId);
+  expect([await isStopped(), await minutesToRead(shop)]).toEqual([true, 5]);
+  await endOldStops(pool, "different");
+  expect([await isStopped(), await minutesToRead(shop)]).toEqual([false, 0]);
 });

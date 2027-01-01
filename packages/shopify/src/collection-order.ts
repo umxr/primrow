@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { tryLock } from "@primrow/core";
+import { IS_STOPPED, tryLock } from "@primrow/core";
 import type { Pool, PoolClient } from "pg";
 import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
 import { isSortOrder, type SortOrder } from "./items.ts";
@@ -125,7 +125,7 @@ async function isWanted(database: Database, shop: string, id: string) {
   const { rowCount } = await database.query(
     `select from shopify_collection_order join shopify_shop on domain = shop
      join store on store.id = store_id
-     where shop = $1 and collection_id = $2 and is_wanted and stopped_at is null`,
+     where shop = $1 and collection_id = $2 and is_wanted and not ${IS_STOPPED}`,
     [shop, id],
   );
   return rowCount === 1;
