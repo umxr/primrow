@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { inTransaction, type Plan, type StoreId, setPlan } from "@primrow/core";
-import type { Pool } from "pg";
-import { type PartnerAccess, requestPartnerGraphql, ShopifyError } from "./api.ts";
+import type { Pool, PoolClient } from "pg";
+import { NoAccessError, type PartnerAccess, requestPartnerGraphql, ShopifyError } from "./api.ts";
 import { describeError } from "./errors.ts";
 import { type RunOptions, repeat } from "./repeat.ts";
 import type { ConnectApi, Installation } from "./shopify.ts";
@@ -22,7 +22,8 @@ type Subscription =
   | { state: "none" }
   /** `next` is the plan that replaces this one later. */
   | { state: "trial"; handle: Handle; endsAt: string; next?: { handle: Handle } }
-  | { state: "active"; handle: Handle; renewsAt: string; next?: { handle: Handle } }
+  /** Without a time when Shopify told none, for example for a plan without a payment. */
+  | { state: "active"; handle: Handle; renewsAt?: string; next?: { handle: Handle } }
   /** Cancelled, but still there until the end. */
   | { state: "ending"; handle: Handle; endsAt: string };
 
@@ -34,7 +35,7 @@ export type BillingState =
   | { state: "unknown"; url?: string }
   | { state: "none"; url: string }
   | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
-  | { state: "active"; plan?: string; renewsAt: string; next?: { plan?: string }; url: string }
+  | { state: "active"; plan?: string; renewsAt?: string; next?: { plan?: string }; url: string }
   | { state: "ending"; plan?: string; endsAt: string; url: string };
 
 export interface Billing {
@@ -46,9 +47,10 @@ export interface Billing {
 const MAX_WAIT_MS = 4000;
 const HOURS_BETWEEN_READS = 6;
 const MINUTES_AFTER_FAILURE = 5;
-/** Shopify permits 4 requests each second. Two servers and the openings of the app share them. */
+/** Between the starts of two reads. Shopify permits 4 each second, and two servers share them. */
 const PAUSE_MS = 1000;
-const PARTNER_TIMEOUT_MS = 30_000;
+/** The next read of the store waits for the end of this one. */
+const READ_TIMEOUT_MS = 5000;
 
 const READ_IDS = "{ shop { id } currentAppInstallation { app { id handle } } }";
 interface Ids {
@@ -79,29 +81,44 @@ function readTime(value: unknown): string {
   return time.toISOString();
 }
 
-function readHandle(items: unknown): Handle {
-  if (!Array.isArray(items)) throw wrongShape();
-  const handles = items.map((item) => readObject(item).handle);
-  return handles.find((handle) => typeof handle === "string") ?? null;
+/** An item can also be an event that the merchant pays for, so a plan of the settings is first. */
+function readHandle(items: unknown, plans: PaidApp["plans"]): Handle {
+  if (!Array.isArray(items) || items.length === 0) throw wrongShape();
+  const handles = items.map((item): Handle => {
+    const { handle } = readObject(item);
+    if (handle !== null && typeof handle !== "string") throw wrongShape();
+    return handle;
+  });
+  const isKnown = (handle: Handle) => handle !== null && plans.has(handle);
+  return handles.find(isKnown) ?? handles.find((handle) => handle !== null) ?? null;
 }
 
 /** Only a correct answer with null is "no plan". Each other answer without a plan throws. */
-function toSubscription(answer: unknown): Subscription {
+function toSubscription(answer: unknown, plans: PaidApp["plans"]): Subscription {
   const { activeSubscription } = readObject(answer);
   if (activeSubscription === null) return { state: "none" };
   const { cancelAtEndOfCycle, trialEndsAt, currentBillingCycle, items, pendingUpdate } =
     readObject(activeSubscription);
   if (typeof cancelAtEndOfCycle !== "boolean") throw wrongShape();
-  const handle = readHandle(items);
-  const isTrial = currentBillingCycle === null;
-  const end = readTime(isTrial ? trialEndsAt : readObject(currentBillingCycle).endTime);
-  if (cancelAtEndOfCycle) return { state: "ending", handle, endsAt: end };
-  const nextHandle = pendingUpdate ? readHandle(readObject(pendingUpdate).items) : handle;
+  const handle = readHandle(items, plans);
+  const nextHandle =
+    pendingUpdate === null ? handle : readHandle(readObject(pendingUpdate).items, plans);
   const next = nextHandle !== handle && { next: { handle: nextHandle } };
-  return isTrial
-    ? { state: "trial", handle, endsAt: end, ...next }
-    : { state: "active", handle, renewsAt: end, ...next };
+  const trialEnd = trialEndsAt === null ? undefined : readTime(trialEndsAt);
+  const cycleEnd =
+    currentBillingCycle === null ? undefined : readTime(readObject(currentBillingCycle).endTime);
+  if (cancelAtEndOfCycle) {
+    const endsAt = trialEnd ?? cycleEnd;
+    if (!endsAt) throw wrongShape();
+    return { state: "ending", handle, endsAt };
+  }
+  if (trialEnd) return { state: "trial", handle, endsAt: trialEnd, ...next };
+  return { state: "active", handle, ...(cycleEnd && { renewsAt: cycleEnd }), ...next };
 }
+
+/** Shopify refuses this shop: it is frozen or closed, or the app has no access. */
+const isShopRefused = (error: unknown) =>
+  error instanceof NoAccessError || (error instanceof ShopifyError && error.isRefusal);
 
 const endOf = (subscription: Subscription) => {
   if (subscription.state === "none") return undefined;
@@ -114,46 +131,81 @@ interface Claimed {
   /** The last answer. */
   subscription: Subscription | null;
 }
+interface Read extends Claimed {
+  /** A person waits for it. */
+  isOpening: boolean;
+  /** Never rejects. */
+  ended: Promise<void>;
+  end: () => void;
+}
 /** The next read in the background, for the case that the present one fails. */
 const NEXT_TRY = `now() + ${MINUTES_AFTER_FAILURE} * interval '1 minute'`;
 const CLAIMED = `shop, subscription,
   (select store_id from shopify_shop where domain = present.shop) as "storeId"`;
 /** For an opening, which always reads the plan. */
 const CLAIM = `
-  insert into shopify_billing as present (shop, next_read_at) values ($1, ${NEXT_TRY})
-  on conflict (shop) do update set next_read_at = excluded.next_read_at
+  insert into shopify_billing as present (shop, client_id, next_read_at)
+  select shop, client_id, ${NEXT_TRY}
+  from shopify_installation where shop = $1 and client_id = $2 and tokens is not null
+  on conflict (shop, client_id) do update set next_read_at = excluded.next_read_at
   returning ${CLAIMED}`;
 /** Gives no row to the second one of two servers, because it sees the time of the first one. */
 const CLAIM_DUE = `
-  insert into shopify_billing as present (shop, next_read_at)
-  select shop, ${NEXT_TRY}
-  from shopify_installation left join shopify_billing using (shop)
+  insert into shopify_billing as present (shop, client_id, next_read_at)
+  select shop, client_id, ${NEXT_TRY}
+  from shopify_installation left join shopify_billing using (shop, client_id)
   where client_id = $1 and tokens is not null and coalesce(next_read_at <= now(), true)
   order by next_read_at nulls first
   limit 1
-  on conflict (shop) do update set next_read_at = excluded.next_read_at
+  on conflict (shop, client_id) do update set next_read_at = excluded.next_read_at
     where present.next_read_at <= now()
   returning ${CLAIMED}`;
 
-const SAVE_APP = "update shopify_billing set app_handle = $2 where shop = $1";
+const SAVE_APP = "update shopify_billing set app_handle = $3 where shop = $1 and client_id = $2";
+const LATER = `now() + ${HOURS_BETWEEN_READS} * interval '1 hour'`;
+const WAIT = `update shopify_billing set next_read_at = ${LATER} where shop = $1 and client_id = $2`;
 
-/** An older answer can come after a newer one. Shopify can tell the next state some time after an end. */
+/**
+ * An older answer can come after a newer one, and also after an uninstall. Shopify can tell the next
+ * state some time after an end.
+ */
 const SAVE = `
-  update shopify_billing set subscription = $2, read_at = $3, next_read_at = case
-    when $4::timestamptz <= now() then ${NEXT_TRY}
-    else least($4, now() + ${HOURS_BETWEEN_READS} * interval '1 hour') end
-  where shop = $1 and (read_at is null or read_at <= $3)`;
+  update shopify_billing as billing set subscription = $3, read_at = $4, next_read_at = case
+    when $5::timestamptz <= now() then ${NEXT_TRY} else least($5, ${LATER}) end
+  from shopify_installation as installation
+  where (billing.shop, billing.client_id) = ($1, $2) and (read_at is null or read_at <= $4)
+    and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null`;
 
 const FIND = `
   select shop, app_handle as "appHandle", subscription
   from shopify_shop
   join shopify_installation on shop = domain
-  left join shopify_billing using (shop)
+  left join shopify_billing using (shop, client_id)
   where store_id = $1 and client_id = $2 and tokens is not null`;
 interface Found {
   shop: string;
   appHandle: string | null;
   subscription: Subscription | null;
+}
+
+const FORGET = `
+  with old as (
+    delete from shopify_billing where shop = $1 and client_id = $2 returning shop, subscription
+  )
+  select store_id as "storeId" from old join shopify_shop on domain = shop
+  where subscription is not null`;
+
+/**
+ * For an app that lost its access to a shop. After the first answer about the paid app, the maximums of
+ * the store are from Shopify. Before it, they are the ones of the operator, and stay.
+ */
+export async function forgetPlan(
+  client: PoolClient,
+  { shop, clientId }: Installation,
+  paidApp: PaidApp | undefined,
+) {
+  const { rows } = await client.query<{ storeId: StoreId }>(FORGET, [shop, clientId]);
+  if (rows[0] && clientId === paidApp?.clientId) await setPlan(client, rows[0].storeId, undefined);
 }
 
 /** Shopify shows the plans there, and then brings the merchant back to the app. */
@@ -176,10 +228,48 @@ export function createBilling(
   { clientId, partner, plans }: PaidApp,
   log: (message: string) => void,
 ): BillingOfShops {
-  /** The last read of each shop that an opening started. These promises never reject. */
-  const openings = new Map<string, Promise<void>>();
-  const waitFor = (reading: Promise<void>) =>
-    Promise.race([reading, sleep(MAX_WAIT_MS, undefined, { ref: false })]);
+  const stopping = new AbortController();
+  const pause = (ms: number) => sleep(ms, undefined, { signal: stopping.signal }).catch(() => {});
+  const waitFor = ({ ended }: Read) => Promise.race([ended, pause(MAX_WAIT_MS)]);
+
+  /** One read of each store at most. The next one of a store starts after the end of this one. */
+  const running = new Map<StoreId, Read>();
+  /** Also one of each store at most. Each opening before its start can use it. */
+  const waiting = new Map<StoreId, Read>();
+  let isPausing = false;
+
+  function startNext() {
+    if (isPausing) return;
+    const ready = [...waiting.values()].filter(({ storeId }) => !running.has(storeId));
+    const read = ready.find(({ isOpening }) => isOpening) ?? ready[0];
+    if (!read) return;
+    const { storeId } = read;
+    waiting.delete(storeId);
+    running.set(storeId, read);
+    isPausing = true;
+    void pause(PAUSE_MS).then(() => {
+      isPausing = false;
+      startNext();
+    });
+    void refresh(read).then(() => {
+      running.delete(storeId);
+      read.end();
+      startNext();
+    });
+  }
+
+  function queue(claimed: Claimed, { isOpening }: { isOpening: boolean }): Read {
+    const present = waiting.get(claimed.storeId);
+    if (present) {
+      present.isOpening ||= isOpening;
+      return present;
+    }
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const read = { ...claimed, isOpening, ended: promise, end: resolve };
+    waiting.set(claimed.storeId, read);
+    startNext();
+    return read;
+  }
 
   const planOf = (handle: Handle) => (handle === null ? undefined : plans.get(handle));
   const nameOf = (handle: Handle) => {
@@ -214,21 +304,25 @@ export function createBilling(
   }
 
   /** Never rejects. Without a correct answer, the last one stays. */
-  async function refresh({ shop, storeId }: Claimed, signal: AbortSignal) {
+  async function refresh({ shop, storeId }: Claimed) {
+    const signal = AbortSignal.any([stopping.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
     try {
       const askedAt = new Date();
-      const ids = await connectApi({ shop, clientId }, signal)<Ids>(READ_IDS);
+      const ids = await connectApi(
+        { shop, clientId },
+        signal,
+      )<Ids>(READ_IDS).catch(async (error) => {
+        if (isShopRefused(error)) await pool.query(WAIT, [shop, clientId]);
+        throw error;
+      });
       const { app } = ids.currentAppInstallation;
       if (!app.handle) throw new ShopifyError("Shopify gave no handle for the paid app", 200);
-      await pool.query(SAVE_APP, [shop, app.handle]);
-      const answer = await requestPartnerGraphql(
-        partner,
-        READ_SUBSCRIPTION,
-        { appId: app.id, shopId: ids.shop.id },
-        AbortSignal.any([signal, AbortSignal.timeout(PARTNER_TIMEOUT_MS)]),
-      );
-      const subscription = toSubscription(answer);
-      const values = [shop, JSON.stringify(subscription), askedAt, endOf(subscription)];
+      await pool.query(SAVE_APP, [shop, clientId, app.handle]);
+      const question = { appId: app.id, shopId: ids.shop.id };
+      const answer = await requestPartnerGraphql(partner, READ_SUBSCRIPTION, question, signal);
+      const subscription = toSubscription(answer, plans);
+      const end = endOf(subscription);
+      const values = [shop, clientId, JSON.stringify(subscription), askedAt, end];
       await inTransaction(pool, async (client) => {
         const { rowCount } = await client.query(SAVE, values);
         if (rowCount === 0) return;
@@ -237,7 +331,7 @@ export function createBilling(
       });
       warnAboutPlans(storeId, subscription);
     } catch (error) {
-      if (signal.aborted) return;
+      if (stopping.signal.aborted) return;
       log(`The server did not read the plan of store ${storeId}: ${describeError(error)}`);
     }
   }
@@ -249,33 +343,26 @@ export function createBilling(
 
   return {
     async read(storeId) {
-      const found = await find(storeId);
-      if (!found) return { state: "off" };
-      const reading = openings.get(found.shop);
-      if (!reading) return describe(found);
       // The merchant possibly comes back with a new plan, and must not see the old one.
-      await waitFor(reading);
-      return describe((await find(storeId)) ?? found);
+      const last = waiting.get(storeId) ?? running.get(storeId);
+      if (last?.isOpening) await waitFor(last);
+      const found = await find(storeId);
+      return found ? describe(found) : { state: "off" };
     },
     async open(installation) {
-      const { shop } = installation;
       if (installation.clientId !== clientId) return;
       try {
-        const { rows } = await pool.query<Claimed>(CLAIM, [shop]);
+        const { rows } = await pool.query<Claimed>(CLAIM, [installation.shop, clientId]);
         if (!rows[0]) return;
+        const read = queue(rows[0], { isOpening: true });
         const { subscription } = rows[0];
-        // Not one read for two openings: the earlier one possibly started before the merchant paid.
-        const reading = refresh(rows[0], new AbortController().signal).then(() => {
-          if (openings.get(shop) === reading) openings.delete(shop);
-        });
-        openings.set(shop, reading);
-        const isKnown = subscription !== null && subscription.state !== "none";
-        if (!isKnown) await waitFor(reading);
+        if (!subscription || subscription.state === "none") await waitFor(read);
       } catch (error) {
         log(`The server cannot read a plan at an opening: ${describeError(error)}`);
       }
     },
     async run({ signal, log }) {
+      signal.addEventListener("abort", () => stopping.abort(), { once: true });
       let isReading = false;
       await repeat({ signal, log }, "plans", async (track) => {
         if (isReading) return;
@@ -283,11 +370,9 @@ export function createBilling(
         if (!rows[0]) return;
         isReading = true;
         track(
-          refresh(rows[0], signal)
-            .then(() => sleep(PAUSE_MS, undefined, { signal }).catch(() => {}))
-            .finally(() => {
-              isReading = false;
-            }),
+          queue(rows[0], { isOpening: false }).ended.then(() => {
+            isReading = false;
+          }),
         );
       });
     },

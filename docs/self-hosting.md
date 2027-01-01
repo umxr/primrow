@@ -303,14 +303,15 @@ Write these four settings into `.env`, and start Primrow again as in step 3. Set
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `SHOPIFY_PAID_APP`      | The client ID of the public app. [`SHOPIFY_APPS`](shopify.md) must also have this app                                                                                                                              |
 | `SHOPIFY_PARTNER_ID`    | The number of your Partner organization                                                                                                                                                                            |
-| `SHOPIFY_PARTNER_TOKEN` | The access token of a client of the Partner API. It can read data of your full organization, so keep it secret                                                                                                     |
+| `SHOPIFY_PARTNER_TOKEN` | The access token of a client of the Partner API with the permission **Manage apps**. It can read data of your full organization, so keep it secret                                                                 |
 | `SHOPIFY_PLANS`         | `handle:name:products:searches` for each plan, with a comma between two plans. For example `small:Small:1000:5000,large:Large:20000:100000`. The handle is the one in Shopify, and the searches are for each month |
 
 - **The merchant** sees the plan at the end of **Reports**, and a link to the page of Shopify with all plans. A note above all views tells when the store has no plan, when the plan is cancelled, and when the store has 80% of a maximum.
 - **Nothing stops:** a store without a plan, or above its plan, keeps its search.
 - **Primrow asks Shopify** each time a person opens the app, each 6 hours, and at the end of a trial or a cycle. When Shopify gives no correct answer, the last plan stays.
 - **A plan that is not in `SHOPIFY_PLANS`** has no maximum. The log of the server tells its handle. After a change of this setting, a store gets its new maximums when a person opens the app, or after 6 hours at most.
-- **A store with the paid app** gets its maximums only from Shopify. They replace a plan that you gave with `set-plan`. Without a plan in Shopify, the store has no maximum. A store that has only a different app keeps the plan that you gave.
+- **A store with the paid app** gets its maximums only from Shopify. The first correct answer of Shopify replaces a plan that you gave with `set-plan`. Without a plan in Shopify, the store has no maximum.
+- **When the merchant removes the paid app,** the maximums from Shopify go away. If the store continues with a different app, use `set-plan` again. A store that never had the paid app keeps the plan that you gave.
 
 ## Tell the server about your proxy
 

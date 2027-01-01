@@ -27,7 +27,9 @@ export const BillingAnswer = z
     z.object({
       state: z.literal("active"),
       plan,
-      renewsAt: time("The end of the present cycle. A change of the plan can wait until then"),
+      renewsAt: time(
+        "The end of the present cycle. A change of the plan can wait until then. Absent when the platform told no time",
+      ).optional(),
       next,
       url,
     }),

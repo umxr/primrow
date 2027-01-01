@@ -3148,9 +3148,9 @@ export interface components {
             plan?: string;
             /**
              * Format: date-time
-             * @description The end of the present cycle. A change of the plan can wait until then
+             * @description The end of the present cycle. A change of the plan can wait until then. Absent when the platform told no time
              */
-            renewsAt: string;
+            renewsAt?: string;
             /** @enum {string} */
             state: "active";
             /** @description The page of the shop platform where the merchant selects or changes the plan */

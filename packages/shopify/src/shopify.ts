@@ -20,7 +20,7 @@ import {
   requestGraphql,
   ShopifyError,
 } from "./api.ts";
-import { type Billing, createBilling, type PaidApp } from "./billing.ts";
+import { type Billing, createBilling, forgetPlan, type PaidApp } from "./billing.ts";
 import { markChange, runChanges } from "./changes.ts";
 import { type CollectionOrders, createCollectionOrders } from "./collection-order.ts";
 import { runComparisons } from "./compare.ts";
@@ -370,11 +370,12 @@ export function createShopify({
     { clientId, shop }: Installation,
     uninstalledAt: Date | "infinity" = "infinity",
   ) {
-    await client.query(
+    const { rowCount } = await client.query(
       `update shopify_installation set tokens = null, access_expires_at = null
        where shop = $1 and client_id = $2 and confirmed_at <= $3`,
       [shop, clientId, uninstalledAt],
     );
+    if (rowCount) await forgetPlan(client, { shop, clientId }, paidApp);
   }
 
   /**
