@@ -92,9 +92,9 @@ The settings are in `/opt/primrow/.env`. Change them with `sudo nano /opt/primro
 cd /opt/primrow && sudo docker compose up --detach --wait
 ```
 
-**Do you have a public app in the Shopify App Store, for which merchants pay?** First add it with `add-app.sh`. Then write [the four settings for the payment](../../docs/self-hosting.md#let-merchants-pay-in-shopify) into this file, and start Primrow again. You do this one time. `add-app.sh` cannot send them. Keep a copy of them together with the `ENCRYPTION_KEY`, because they are not in the copies of the data.
+**Do you have a public app in the Shopify App Store, for which merchants pay?** The server needs a version after `v0.5.0`, because older versions ignore these settings. First add the app with `add-app.sh`. Then write [the four settings for the payment](../../docs/self-hosting.md#let-merchants-pay-in-shopify) into this file, and start Primrow again. `add-app.sh` cannot send them, but it keeps them. Keep a copy of them together with the `ENCRYPTION_KEY`, because they are not in the copies of the data.
 
-To remove an app, delete its part of `SHOPIFY_APPS`. But [first look if its store still has data](../../docs/shopify.md#when-a-store-leaves).
+To remove an app, delete its part of `SHOPIFY_APPS`. But [first look if its store still has data](../../docs/shopify.md#when-a-store-leaves). If merchants pay for this app, also delete the four settings for the payment. If you do not, the server does not start.
 
 ### Use Terraform yourself
 
@@ -437,7 +437,7 @@ An older copy also [brings back old access](../../docs/self-hosting.md#6-save-yo
 
 3. [Make the server](#release-it) with `make.sh` and the same address. Press Return when it asks for an app.
 
-4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server, and also `MAX_EVENTS_PER_DAY` and `MAX_KEPT_EVENTS` if you changed them. If merchants pay in Shopify, also write the four settings for it. If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
+4. Write the old `SHOPIFY_APPS` and `ENCRYPTION_KEY` into `/opt/primrow/.env` on the new server, and also `MAX_EVENTS_PER_DAY` and `MAX_KEPT_EVENTS` if you changed them. If merchants pay in Shopify, also write [the four settings for the payment](../../docs/self-hosting.md#let-merchants-pay-in-shopify). If you send emails, also write `SMTP_URL` and `EMAIL_FROM`.
 
 5. On your computer, look at the copies. **The newest one is from the new server and is empty.** Select the newest one from before the loss, and use its name in the second command. It makes a link that operates for 10 minutes:
 
