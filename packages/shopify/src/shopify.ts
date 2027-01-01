@@ -20,6 +20,7 @@ import {
   requestGraphql,
   ShopifyError,
 } from "./api.ts";
+import { type Billing, createBilling, type PaidApp } from "./billing.ts";
 import { markChange, runChanges } from "./changes.ts";
 import { type CollectionOrders, createCollectionOrders } from "./collection-order.ts";
 import { runComparisons } from "./compare.ts";
@@ -77,6 +78,8 @@ export interface ShopifyOptions {
   publicUrl?: string | undefined;
   /** Without it, the server does not keep the order of the collections on Shopify. */
   orderOf?: OrderOf | undefined;
+  /** One of `apps`. Without it, no merchant pays in Shopify, and the server asks for no plan. */
+  paidApp?: PaidApp | undefined;
   /** Gets only IDs and times. */
   log: (message: string) => void;
 }
@@ -138,6 +141,8 @@ export interface Shopify extends CollectionOrders {
   collectionOrders: KeptOrders;
   /** Absent when the server does not know its public address, because the pixel needs it. */
   orderTracking: OrderTracking | undefined;
+  /** Absent when no app of this server has plans in Shopify. */
+  billing: Billing | undefined;
   /** Gives undefined when the shop never had an import, or when the app is not installed on it. */
   readImport(installation: Installation): Promise<ImportStatus | undefined>;
   /**
@@ -251,6 +256,7 @@ export function createShopify({
   encryptionKey,
   publicUrl,
   orderOf,
+  paidApp,
   log,
 }: ShopifyOptions): Shopify {
   const catalog = createCatalog(pool);
@@ -260,6 +266,7 @@ export function createShopify({
   const vault = createVault(encryptionKey);
   const imports = createImports(pool, catalog, connectApi);
   const orders = createCollectionOrders(pool, connectApi);
+  const billing = paidApp && createBilling(pool, connectApi, paidApp, log);
 
   /** The last work of each shop in this process. These promises never reject. */
   const queues = new Map<string, Promise<unknown>>();
@@ -789,6 +796,7 @@ export function createShopify({
       const installation = await connect(idToken);
       await welcome(idToken);
       await queueImportAfterFailure(pool, installation);
+      await billing?.open(installation);
       return installation;
     },
     async needsSteps(idToken) {
@@ -846,6 +854,7 @@ export function createShopify({
     ...orders,
     collectionOrders: createKeptOrders(webhookPool, readScopes),
     orderTracking: publicUrl ? createOrderTracking(publicUrl) : undefined,
+    billing,
     async readImport(installation) {
       const access = await readAccess(pool, installation);
       return access && imports.readStatus(installation.shop);
@@ -871,6 +880,7 @@ export function createShopify({
         runChanges(options, pool, catalog, connectApi),
         runComparisons(options, pool, connectApi, publicUrl),
         orderOf && runKeptOrders(options, pool, orders, orderOf),
+        billing?.run(options),
       ]);
     },
   };

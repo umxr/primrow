@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useAnswer } from "./answer.ts";
 import type { CallServer } from "./server.ts";
 
@@ -15,28 +16,137 @@ export interface StoreUsage {
   };
 }
 
+/** The plan for which the merchant pays in Shopify. Without a name, the server does not know it. */
+type Billing =
+  /** The operator of the server and the merchant agree the plan. */
+  | { state: "off" }
+  /** Shopify did not tell the plan yet. */
+  | { state: "unknown"; url?: string }
+  | { state: "none"; url: string }
+  | { state: "trial"; plan?: string; endsAt: string; next?: { plan?: string }; url: string }
+  | { state: "active"; plan?: string; renewsAt: string; next?: { plan?: string }; url: string }
+  | { state: "ending"; plan?: string; endsAt: string; url: string };
+
+const OFF: Billing = { state: "off" };
+
+/** The server knows the new maximums of a store when it knows its plan, so the use comes second. */
+export function useUsage(callServer: CallServer) {
+  const billing = useAnswer<Billing>(callServer, "/v1/billing");
+  const usage = useAnswer<StoreUsage>(callServer, billing.path && "/v1/usage");
+  return { usage, billing: billing.data ?? OFF };
+}
+
+const numberOf = (value: number) => value.toLocaleString("en-GB");
+const dayOf = (time: string) => new Date(time).toLocaleDateString("en-GB", { dateStyle: "long" });
+
+/** The frame of the app cannot show the page of Shopify, so it replaces the full window. */
+const PlansLink = ({ url, children }: { url: string; children: string }) => (
+  <a href={url} target="_top">
+    {children}
+  </a>
+);
+
+const Ending = ({ plan, endsAt }: { plan?: string; endsAt: string }) => (
+  <>
+    Your plan {plan && `${plan} `}is cancelled. Its last day is {dayOf(endsAt)}.
+  </>
+);
+
 /** The merchant then has time to decide before the maximum. */
 const NEAR = 0.8;
 
-/** Tells when the store comes near a maximum of its plan. Reports shows an error of the server. */
-export function PlanNote({ callServer }: { callServer: CallServer }) {
-  const { data } = useAnswer<StoreUsage>(callServer, "/v1/usage");
-  if (!data?.plan) return null;
-  const { name, maxProducts, maxSearches, searches } = data.plan;
+function describeNear({ products, plan }: StoreUsage) {
+  if (!plan) return undefined;
+  const { name, maxProducts, maxSearches, searches } = plan;
   const near = [
-    { used: data.products, max: maxProducts, what: "products" },
+    { used: products, max: maxProducts, what: "products" },
     { used: searches, max: maxSearches, what: "searches of this month" },
   ].filter(({ used, max }) => used >= NEAR * max);
-  if (near.length === 0) return null;
+  if (near.length === 0) return undefined;
   const numbers = near.map(
-    ({ used, max, what }) =>
-      `${used.toLocaleString("en-GB")} of the ${max.toLocaleString("en-GB")} ${what}`,
+    ({ used, max, what }) => `${numberOf(used)} of the ${numberOf(max)} ${what}`,
   );
-  return (
+  const isAbove = near.some(({ used, max }) => used > max);
+  return `Your store uses ${numbers.join(" and ")} in its plan ${name}.${isAbove ? " This is above the maximum." : ""} Your search does not stop.`;
+}
+
+interface PlanProps {
+  callServer: CallServer;
+  canEdit: boolean;
+}
+
+/** Tells the most important fact about the plan. Reports shows an error of the server. */
+export function PlanNote({ callServer, canEdit }: PlanProps) {
+  const { usage, billing } = useUsage(callServer);
+  const link = (text: string) =>
+    canEdit && "url" in billing && billing.url && <PlansLink url={billing.url}>{text}</PlansLink>;
+  const show = (text: ReactNode, action: ReactNode) => (
     <p role="note" aria-label="Your plan" className="note">
-      Your store uses {numbers.join(" and ")} in its plan {name}.
-      {near.some(({ used, max }) => used > max) && " This is above the maximum."} Your search does
-      not stop. For a larger plan, ask the person who operates this Primrow server.
+      {text} {action}
     </p>
+  );
+  if (billing.state === "none") return show("Your store has no plan.", link("Select a plan"));
+  if (billing.state === "ending") return show(<Ending {...billing} />, link("Select a plan"));
+  const near = usage.data && describeNear(usage.data);
+  if (!near) return null;
+  return show(
+    near,
+    billing.state === "off"
+      ? "For a larger plan, ask the person who operates this Primrow server."
+      : link("Change the plan"),
+  );
+}
+
+function describeChange(billing: Billing) {
+  if (!("next" in billing) || !billing.next) return undefined;
+  const to = billing.next.plan ? ` to ${billing.next.plan}` : "";
+  const on = billing.state === "active" ? ` on ${dayOf(billing.renewsAt)}` : " later";
+  return `Your plan changes${to}${on}.`;
+}
+
+const LINKS = {
+  unknown: "See the plans",
+  none: "Select a plan",
+  ending: "Select a plan",
+  trial: "Change the plan",
+  active: "Change the plan",
+};
+
+interface YourPlanProps {
+  plan: StoreUsage["plan"];
+  billing: Billing;
+  canEdit: boolean;
+}
+
+/** The part of Reports about the plan, for a store that has one or can select one. */
+export function YourPlan({ plan, billing, canEdit }: YourPlanProps) {
+  if (!plan && billing.state === "off") return null;
+  const isPaid = ["trial", "active", "ending"].includes(billing.state);
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: A section is a card, and this is a part of one.
+    <div role="group" aria-labelledby="your-plan">
+      <h3 id="your-plan">Your plan</h3>
+      {plan && (
+        <p>
+          Your plan is {plan.name}, for {numberOf(plan.maxProducts)} products and{" "}
+          {numberOf(plan.maxSearches)} searches each month. Only the search pages count for the
+          plan. Your search does not stop above it.
+        </p>
+      )}
+      {!plan && isPaid && (
+        <p>Your store has a plan, but this Primrow server does not know its maximums.</p>
+      )}
+      {billing.state !== "off" && (
+        <p>
+          {billing.state === "unknown" && "Shopify did not tell your plan yet. Look again later."}
+          {billing.state === "none" && "Your store has no plan."}
+          {billing.state === "trial" && `The last day of your trial is ${dayOf(billing.endsAt)}.`}
+          {billing.state === "ending" && <Ending {...billing} />} {describeChange(billing)}{" "}
+          {canEdit && billing.url && (
+            <PlansLink url={billing.url}>{LINKS[billing.state]}</PlansLink>
+          )}
+        </p>
+      )}
+    </div>
   );
 }

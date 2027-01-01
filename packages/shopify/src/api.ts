@@ -8,6 +8,9 @@ import {
 } from "./signature.ts";
 
 const API_VERSION = "2026-10";
+/** The Partner API has its own versions. */
+const PARTNER_API_VERSION = "2027-01";
+const PARTNER_HOST = "partners.shopify.com";
 const TIMEOUT_MS = 5000;
 const RETRY_DELAYS_MS = [200, 1000];
 /** The codes of a refused query that Shopify can accept later. */
@@ -85,14 +88,14 @@ export const parseJson = (text: string) =>
   NEEDS_REPAIR.test(text) ? JSON.parse(text, repair) : JSON.parse(text);
 
 async function post(
-  shop: ShopDomain,
+  host: ShopDomain | typeof PARTNER_HOST,
   path: string,
   body: string | URLSearchParams,
   headers: Record<string, string> = {},
   signal = AbortSignal.timeout(TIMEOUT_MS),
 ): Promise<{ status: number; body: unknown }> {
   try {
-    const response = await fetch(`https://${shop}${path}`, {
+    const response = await fetch(`https://${host}${path}`, {
       method: "POST",
       headers: { accept: "application/json", ...headers },
       body,
@@ -242,16 +245,17 @@ export function refreshGrant(
 export const refusedQuery = (codes: readonly string[]) =>
   new ShopifyError(`Shopify refused a query: ${codes.join(", ")}`, 200, undefined, codes);
 
-export async function requestGraphql<T>(
-  shop: ShopDomain,
+async function askGraphql<T>(
+  host: ShopDomain | typeof PARTNER_HOST,
+  path: string,
   accessToken: string,
   query: string,
   variables: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<T> {
   const { status, body } = await post(
-    shop,
-    `/admin/api/${API_VERSION}/graphql.json`,
+    host,
+    path,
     JSON.stringify({ query, variables }),
     { "content-type": "application/json", "x-shopify-access-token": accessToken },
     signal,
@@ -265,3 +269,35 @@ export async function requestGraphql<T>(
   }
   return data;
 }
+
+export const requestGraphql = <T>(
+  shop: ShopDomain,
+  accessToken: string,
+  query: string,
+  variables?: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<T> =>
+  askGraphql(shop, `/admin/api/${API_VERSION}/graphql.json`, accessToken, query, variables, signal);
+
+/** The token gives access to the full organization, so it is as secret as the secrets of the apps. */
+export interface PartnerAccess {
+  /** The number of the organization. */
+  id: string;
+  token: string;
+}
+
+/** Gives the `data` of an answer of the Partner API, which has no known shape yet. */
+export const requestPartnerGraphql = (
+  { id, token }: PartnerAccess,
+  query: string,
+  variables: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<unknown> =>
+  askGraphql(
+    PARTNER_HOST,
+    `/${id}/api/${PARTNER_API_VERSION}/graphql.json`,
+    token,
+    query,
+    variables,
+    signal,
+  );

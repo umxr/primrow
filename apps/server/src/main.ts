@@ -70,6 +70,8 @@ const turns = createTurns(limitsFor(4), MAX_WAIT_MS);
 const log = (message: string) => console.log(message);
 
 const { SHOPIFY_APPS: apps, ENCRYPTION_KEY: encryptionKey } = config;
+const { SHOPIFY_PAID_APP: clientId, SHOPIFY_PLANS: plans } = config;
+const { SHOPIFY_PARTNER_ID: partnerId, SHOPIFY_PARTNER_TOKEN: partnerToken } = config;
 const shopify =
   apps && encryptionKey
     ? createShopify({
@@ -84,6 +86,10 @@ const shopify =
           engine: search,
           turns,
         }),
+        paidApp:
+          clientId && plans && partnerId && partnerToken
+            ? { clientId, plans, partner: { id: partnerId, token: partnerToken } }
+            : undefined,
         log,
       })
     : undefined;
@@ -133,6 +139,7 @@ const app = createApp({
     webhooks,
     collectionOrders: shopify?.collectionOrders,
     orderTracking: shopify?.orderTracking,
+    billing: shopify?.billing,
     webhooksToPrivate: config.WEBHOOKS_TO_PRIVATE_ADDRESSES === "true",
     trustedProxies: config.TRUSTED_PROXIES,
     maxEventsPerDay: config.MAX_EVENTS_PER_DAY,

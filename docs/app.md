@@ -180,7 +180,10 @@ The numbers have only the shoppers who permit the analytics. A new search is in 
 
 **Use of your store** has different numbers: each page that Primrow gave to any shopper, for each month. [The guide](reports.md#see-how-much-your-store-uses-primrow) tells what counts.
 
-**Your plan:** if the operator of your Primrow server gave your store a plan, this part shows its maximum number of products and of searches for each month. When your store has 80% of a maximum, a note above all views tells you. Your search does not stop above the maximum. For a larger plan, ask the operator.
+**Your plan:** if your store has a plan, this part shows its maximum number of products and of searches for each month. When your store has 80% of a maximum, a note above all views tells you. Your search does not stop above the maximum.
+
+- **Did you install Primrow from the Shopify App Store?** Then you select and pay the plan in Shopify. Click **Select a plan** or **Change the plan**. Shopify shows all plans, and then opens Primrow again. This part also shows the end of a trial, the end of a cancelled plan, and a smaller plan that starts later. After you uninstall the app and install it again, select the plan again. A viewer sees the plan, but not the link.
+- **If not,** the operator of your Primrow server gives your store its plan. For a larger plan, ask the operator.
 
 Does the view tell that Primrow did not count all searches of a day? Then your store reached [its maximum number of events](reports.md#tell-primrow-what-the-shoppers-do). Ask the operator of your Primrow server to examine the events. The cause can also be [false events](reports.md#see-what-the-shoppers-search).
 

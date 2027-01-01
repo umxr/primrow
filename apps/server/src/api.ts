@@ -47,6 +47,7 @@ import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
+import { BILLING_DESCRIPTION, BillingAnswer } from "./billing.ts";
 import { createBodyReader, LARGE_REQUESTS, MAX_SMALL_BODY_BYTES, readBody } from "./body-reader.ts";
 import { CheckError, createCheckedCache, keep, WrongKeysError } from "./checked-cache.ts";
 import { clientOfRequest, siteOf } from "./client-address.ts";
@@ -164,6 +165,8 @@ export interface ApiDependencies {
   collectionOrders?: CollectionOrders | undefined;
   /** Absent as above, and when the server does not know its public address. */
   orderTracking?: OrderTracking | undefined;
+  /** Absent when no merchant pays through a shop platform. */
+  billing?: Billing | undefined;
   /** Absent when the server has no key to encrypt the secrets. */
   webhooks?: Webhooks | undefined;
   /** Permits an address in the private network of the server. */
@@ -202,6 +205,11 @@ interface CollectionOrders {
   read(storeId: StoreId): Promise<z.infer<typeof KeptOrders>>;
   start(storeId: StoreId, collectionId: string): Promise<"started" | "not_permitted" | "too_many">;
   stop(storeId: StoreId, collectionId: string): Promise<boolean>;
+}
+
+/** The plan that a merchant pays for in the shop platform. */
+interface Billing {
+  read(storeId: StoreId): Promise<BillingAnswer>;
 }
 
 const Tracking = z
@@ -712,6 +720,7 @@ export function addApi(
     turns,
     collectionOrders,
     orderTracking,
+    billing,
     webhooks,
     webhooksToPrivate = false,
     trustedProxies,
@@ -1654,6 +1663,28 @@ export function addApi(
     async (c) => {
       try {
         return c.json(await usage.read(c.var.caller.storeId), 200);
+      } catch (error) {
+        return databaseFailed(c, error);
+      }
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/billing",
+      summary: "Read the plan that the merchant pays for in the shop platform",
+      description: BILLING_DESCRIPTION,
+      ...forMerchants("viewer"),
+      responses: {
+        200: { description: "The last known state", content: content(BillingAnswer) },
+        ...merchantRefusals,
+      },
+    }),
+    async (c) => {
+      if (!billing) return c.json({ state: "off" as const }, 200);
+      try {
+        return c.json(await billing.read(c.var.caller.storeId), 200);
       } catch (error) {
         return databaseFailed(c, error);
       }

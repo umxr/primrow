@@ -173,6 +173,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the plan that the merchant pays for in the shop platform
+         * @description The shop platform takes the payment, and this is what it told last. Without a new answer of the platform, the last one stays. The maximums of the plan are in `/v1/usage`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The last known state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Billing"];
+                    };
+                };
+                /** @description The key is not valid, or a secret key is in the address */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description A public key cannot use this endpoint, the role of the person does not permit it, or the merchant removed Primrow from the store */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description Too many requests, or too many searches, saves or large requests at the same time. Wait for the seconds in Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+                /** @description The service is not available now. Wait for the seconds in Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Failure"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/collection-orders": {
         parameters: {
             query?: never;
@@ -3020,6 +3095,82 @@ export interface components {
              */
             partial?: true;
         };
+        /** @description "off": the merchant does not pay for Primrow in a shop platform. "unknown": the platform did not tell the plan yet. "none": the merchant has no plan. "trial", "active" and "ending": the merchant has a plan, and "ending" is a plan that the merchant cancelled */
+        Billing: {
+            /** @enum {string} */
+            state: "off";
+        } | {
+            /** @enum {string} */
+            state: "unknown";
+            /** @description The page of the shop platform where the merchant selects or changes the plan */
+            url?: string;
+        } | {
+            /** @enum {string} */
+            state: "none";
+            /** @description The page of the shop platform where the merchant selects or changes the plan */
+            url: string;
+        } | {
+            /**
+             * Format: date-time
+             * @description The end of the trial
+             */
+            endsAt: string;
+            /** @description The plan that replaces this one later. Absent when the merchant selected no other */
+            next?: {
+                /**
+                 * @description The name of the plan. Absent when the server does not know this plan
+                 * @example Basic
+                 */
+                plan?: string;
+            };
+            /**
+             * @description The name of the plan. Absent when the server does not know this plan
+             * @example Basic
+             */
+            plan?: string;
+            /** @enum {string} */
+            state: "trial";
+            /** @description The page of the shop platform where the merchant selects or changes the plan */
+            url: string;
+        } | {
+            /** @description The plan that replaces this one later. Absent when the merchant selected no other */
+            next?: {
+                /**
+                 * @description The name of the plan. Absent when the server does not know this plan
+                 * @example Basic
+                 */
+                plan?: string;
+            };
+            /**
+             * @description The name of the plan. Absent when the server does not know this plan
+             * @example Basic
+             */
+            plan?: string;
+            /**
+             * Format: date-time
+             * @description The end of the present cycle. A change of the plan can wait until then
+             */
+            renewsAt: string;
+            /** @enum {string} */
+            state: "active";
+            /** @description The page of the shop platform where the merchant selects or changes the plan */
+            url: string;
+        } | {
+            /**
+             * Format: date-time
+             * @description The end of the plan that the merchant cancelled
+             */
+            endsAt: string;
+            /**
+             * @description The name of the plan. Absent when the server does not know this plan
+             * @example Basic
+             */
+            plan?: string;
+            /** @enum {string} */
+            state: "ending";
+            /** @description The page of the shop platform where the merchant selects or changes the plan */
+            url: string;
+        };
         Collection: {
             id: string;
             /** @description Also counts the drafts */
@@ -3641,7 +3792,7 @@ export interface components {
                 /** @description The answers with suggestions while a shopper writes */
                 suggestions: number;
             }[];
-            /** @description What the operator of the server agreed with the merchant. The search does not stop above it. Absent for a store without a maximum */
+            /** @description What the operator of the server agreed with the merchant, or the plan for which the merchant pays. The search does not stop above it. Absent for a store without a maximum */
             plan?: {
                 /** @description The maximum number of products */
                 maxProducts: number;
