@@ -1,7 +1,7 @@
 import type { FilterValues, Product } from "@primrow/sdk";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Form, Link, useLocation, useSubmit } from "react-router";
-import { formatPrice } from "./market.ts";
+import { formatPrice, splitPrice } from "./market.ts";
 import { PAGE_SIZE, type ShopResults } from "./primrow.ts";
 
 /** Primrow gives the first 10,000 products of a list, and no page after them. */
@@ -31,7 +31,7 @@ export function ProductList({ results, orders, q }: Props) {
       {isFromShopify ? (
         <p>The filters and the order do not operate now. These are the first products:</p>
       ) : (
-        <Filters key={pathname} filters={filters} orders={orders} q={q} />
+        <Filters key={pathname} {...{ filters, products, orders, q }} />
       )}
       <p role="status">
         {total === 0 ? "No products found" : total === 1 ? "1 product" : `${total} products`}
@@ -64,13 +64,18 @@ function hasCorrectNumbers(form: HTMLFormElement) {
  */
 export function Filters({
   filters,
+  products,
   orders,
   q,
-}: Omit<Props, "results"> & { filters: FilterValues[] }) {
+}: Omit<Props, "results"> & { filters: FilterValues[]; products: Product[] }) {
   const submit = useSubmit();
   const form = useRef<HTMLFormElement>(null);
   const location = useLocation();
   const address = new URLSearchParams(location.search);
+  /** A list without products tells no currency, but the last one stays correct. */
+  const [currency, setCurrency] = useState<string>();
+  const newest = products.find(({ price }) => price)?.price?.currency;
+  if (newest && newest !== currency) setCurrency(newest);
   /** The address that agrees with the fields. */
   const shown = useRef(address.toString());
 
@@ -134,20 +139,24 @@ export function Filters({
         // No product of this list has a value.
         if (values?.length === 0) return null;
         const title = label ?? LABELS[name] ?? name.replace(/^.*\./, "");
-        const number = (text: string, end: "min" | "max", limit = 0) => (
-          <label>
-            {text} {title.toLowerCase()}{" "}
-            <input
-              type="number"
-              name={`${name}.${end}`}
-              // Other numbers can be negative, for example the power of a lens.
-              min={name === "filter.price" ? "0" : undefined}
-              step="any"
-              defaultValue={address.get(`${name}.${end}`) ?? ""}
-              placeholder={limit ? String(limit) : undefined}
-            />
-          </label>
-        );
+        const number = (text: string, end: "min" | "max", limit = 0) => {
+          const price = name === "filter.price" && currency && splitPrice(limit, currency);
+          const hint = price ? price.number : String(limit);
+          return (
+            <label>
+              {text} {title.toLowerCase()} {price && `(${price.symbol}) `}
+              <input
+                type="number"
+                name={`${name}.${end}`}
+                // Other numbers can be negative, for example the power of a lens.
+                min={name === "filter.price" ? "0" : undefined}
+                step="any"
+                defaultValue={address.get(`${name}.${end}`) ?? ""}
+                placeholder={limit ? hint : undefined}
+              />
+            </label>
+          );
+        };
         return (
           <fieldset key={name}>
             <legend>{title}</legend>
