@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the jobs of ci.yaml on this computer, at the same time. Only GitHub runs the jobs "speed" and
-# "safari".
+# Runs the checks, the smoke test and the security job on this computer, at the same time. Only GitHub runs
+# the other tests of ci.yaml, such as "speed", "safari" and the tests of the servers.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

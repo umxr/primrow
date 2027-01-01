@@ -51,7 +51,7 @@ To stop `bun run dev`, press Ctrl-C. A signal to only its process ID stops Bun, 
 | `bun run check`    | Install, lint, type checks, tests and build    |
 | `bun run smoke`    | Start the full system in Docker and examine it |
 | `bun run speed`    | Search in 250,000 products. Fails above 50 ms  |
-| `bun run ci:local` | All CI jobs but `speed` and `safari`           |
+| `bun run ci:local` | `check`, `smoke` and the security job          |
 | `bun run format`   | Correct the format of all files                |
 
 GitHub also runs the tests of the shopper pages in WebKit, the engine of Safari and of each browser on an iPhone. To run them on your computer, download WebKit one time:
