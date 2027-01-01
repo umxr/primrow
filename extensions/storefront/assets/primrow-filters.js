@@ -78,13 +78,32 @@ function makeField(properties) {
 }
 
 /**
+ * A field for a number cannot show a currency, so its name tells it.
+ *
+ * @param {Intl.NumberFormat} money
+ * @param {number | undefined} amount
+ */
+function splitMoney(money, amount) {
+  const parts = money.formatToParts(amount ?? 0);
+  /** @param {string[]} types */
+  const join = (...types) =>
+    parts.flatMap(({ type, value }) => (types.includes(type) ? [value] : [])).join("");
+  return {
+    currency: ` (${join("currency")})`,
+    // A field accepts no space or comma between the thousands.
+    number: amount === undefined ? "" : join("integer", "decimal", "fraction"),
+  };
+}
+
+/**
  * Shows the filters and their selected values.
  *
  * @param {HTMLElement} element The part "filters", with the texts in its attributes.
  * @param {Filter[]} all
  * @param {URL} address
+ * @param {Intl.NumberFormat} [money] It is absent when no product told its currency.
  */
-export function renderFilters(element, all, { searchParams }) {
+export function renderFilters(element, all, { searchParams }, money) {
   const form = element.querySelector("form");
   if (!form) return;
   const texts = element.dataset;
@@ -135,9 +154,14 @@ export function renderFilters(element, all, { searchParams }) {
       } else {
         const address = searchParams.get(input.name) ?? "";
         if (!written.has(input)) input.value = address;
-        input.placeholder = String((index === 0 ? min : max) ?? "");
+        const [end, limit] = index === 0 ? [texts.min, min] : [texts.max, max];
+        const { currency, number } =
+          money && name === "filter.price"
+            ? splitMoney(money, limit)
+            : { currency: "", number: String(limit ?? "") };
+        input.placeholder = number;
         input.disabled = !address && !canAdd;
-        text.textContent = (index === 0 ? texts.min : texts.max) ?? "";
+        text.textContent = `${end ?? ""}${currency}`;
       }
     }
     // No product of this list has a value. The filter keeps its place for the next list. A price has

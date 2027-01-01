@@ -1,7 +1,7 @@
 // The products of a search or a collection. The Liquid block "results" gives the texts and the parts.
 import { Connection, tell } from "./primrow-api.js";
 import { applyFilter, forgetText, isNumber, keepText, renderFilters } from "./primrow-filters.js";
-import { fillProduct, translate } from "./primrow-product.js";
+import { fillProduct, toMoney, translate } from "./primrow-product.js";
 
 /** @typedef {import("../../../packages/sdk/src/index.ts").Product} Product */
 /** @typedef {import("./primrow-api.js").SearchResults} SearchResults */
@@ -78,6 +78,12 @@ export class PrimrowResults extends HTMLElement {
    * @type {Search | undefined}
    */
   #search;
+  /**
+   * The format of the last price. A list without products has none, but its filters stay.
+   *
+   * @type {Intl.NumberFormat | undefined}
+   */
+  #money;
   /** @type {WeakMap<Element, Click>} */
   #clicks = new WeakMap();
 
@@ -212,7 +218,9 @@ export class PrimrowResults extends HTMLElement {
     if (sort instanceof HTMLSelectElement) sort.value = address.searchParams.get("sort") ?? "";
 
     const filterPart = this.piece("filters");
-    if (filterPart) renderFilters(filterPart, filters, address);
+    const currency = products.find(({ price }) => price)?.price?.currency;
+    if (currency) this.#money = toMoney(currency, this.dataset);
+    if (filterPart) renderFilters(filterPart, filters, address, this.#money);
 
     const text = address.searchParams.get("q");
     const isFiltered = [...address.searchParams].some(
