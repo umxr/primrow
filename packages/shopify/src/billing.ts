@@ -219,7 +219,7 @@ const SAVE = `
       else least($5, ${LATER}, case when stops_at > now() then stops_at end) end
   from shopify_installation as installation
   where (billing.shop, billing.client_id) = ($1, $2)
-    and (read_at is null or read_at <= $4 or read_at > now())
+    and (read_at is null or read_at <= $4 or read_at > clock_timestamp())
     and (installation.shop, installation.client_id) = ($1, $2) and tokens is not null
   returning coalesce(stops_at <= now(), false) as "isOver"`;
 

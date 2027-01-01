@@ -535,6 +535,35 @@ it("keeps the newer answer when an older one comes to a server with a clock that
   expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
 });
 
+it("keeps the newer answer when the save of an older one must wait", async () => {
+  const { shop, storeId } = await addShop();
+  const opening = makeBilling().open({ clientId, shop });
+  const giveOld = await answer(0);
+  const different = await pool.connect();
+  try {
+    await different.query("begin");
+    await different.query("select from shopify_billing where shop = $1 for update", [shop]);
+    giveOld(null);
+    await vi.waitFor(async () => {
+      const { rowCount } = await pool.query(
+        "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      );
+      expect(rowCount).toBe(1);
+    }, 10_000);
+    // The time of this answer is after the start of the transaction that waits.
+    await different.query(
+      `update shopify_billing set read_at = clock_timestamp(),
+         subscription = '{"state":"active","handle":"New"}' where shop = $1`,
+      [shop],
+    );
+    await different.query("commit");
+  } finally {
+    different.release(true);
+  }
+  await opening;
+  expect(await makeBilling().read(storeId)).toMatchObject({ state: "active", plan: "New" });
+});
+
 it("replaces an answer that an older version saved with a time in the future", async () => {
   const { shop, storeId } = await stopNow();
   await pool.query("update shopify_billing set read_at = now() + interval '30 seconds'");
