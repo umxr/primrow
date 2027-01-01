@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { createCatalog, migrate } from "@primrow/core";
+import { createCatalog, inTransaction, migrate } from "@primrow/core";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { startPostgres, type TestDatabase } from "../../../tests/acceptance/postgres.ts";
 import { type Graphql, NoAccessError, ShopifyError } from "./api.ts";
-import { createBilling, endOldStops } from "./billing.ts";
+import { createBilling, endOldStops, forgetPlan, type PaidApp } from "./billing.ts";
 import { migrations } from "./index.ts";
 
 const clientId = "paid";
@@ -378,18 +378,157 @@ it("gives a store the full time when an older version saved that it has no plan"
   expect(await billing.read(paying.storeId)).toMatchObject({ state: "active", plan: "Old" });
 });
 
-it("ends at the start only the stops that the present paid app did not make", async () => {
+async function stopNow() {
   const { shop, storeId } = await addShop();
+  const opening = makeBilling().open({ clientId, shop });
+  (await answer(answers.length))(null);
+  await opening;
+  expect(await isStopped(storeId)).toBe(true);
+  return { shop, storeId };
+}
+async function isStopped(storeId: string) {
+  const { rows } = await pool.query("select paused_at from store where id = $1", [storeId]);
+  return rows[0]?.paused_at !== null;
+}
+const addApp = (shop: string, { hasAccess = true } = {}) =>
+  pool.query(
+    `insert into shopify_installation (shop, client_id, tokens, access_expires_at, scopes,
+       scopes_at, confirmed_at)
+     values ($1, 'custom', $2, case when $2::bytea is not null then now() end, '{}', now(), now())`,
+    [shop, hasAccess ? "" : null],
+  );
+/** As the server does it at an uninstall. */
+async function uninstall(shop: string, paidApp: PaidApp | undefined) {
+  await pool.query(
+    "update shopify_installation set tokens = null, access_expires_at = null where shop = $1 and client_id = $2",
+    [shop, clientId],
+  );
+  await inTransaction(pool, (client) => forgetPlan(client, { shop, clientId }, paidApp));
+}
+const paidAppOf = (clientId: string): PaidApp => ({
+  clientId,
+  partner: { id: "1", token: "hidden" },
+  plans,
+});
+
+it("ends only the stops for which the present paid app is not the reason", async () => {
+  const { shop, storeId } = await stopNow();
+  await endOldStops(pool, clientId);
+  expect([await isStopped(storeId), await minutesToRead(shop)]).toEqual([true, 5]);
+  // A different app does not replace the plan while the paid app is there.
+  await addApp(shop);
+  await endOldStops(pool, clientId);
+  expect(await isStopped(storeId)).toBe(true);
+  // For a server with a different paid app, the row of this one counts for nothing.
+  await endOldStops(pool, "different");
+  expect([await isStopped(storeId), await minutesToRead(shop)]).toEqual([false, 0]);
+});
+
+it("ends each stop of this connector on a server without a paid app, and no other one", async () => {
+  const { storeId } = await stopNow();
+  const other = await createCatalog(pool).createStore({ defaultLocale: "en" });
+  await pool.query("update store set paused_at = now() where id = $1", [other]);
+  await endOldStops(pool, undefined);
+  expect([await isStopped(storeId), await isStopped(other)]).toEqual([false, true]);
+});
+
+it("keeps a stop after an uninstall until a different app has access", async () => {
+  const { shop, storeId } = await stopNow();
+  await addApp(shop, { hasAccess: false });
+  await uninstall(shop, paidAppOf(clientId));
+  await endOldStops(pool, clientId);
+  expect(await isStopped(storeId)).toBe(true);
+  await pool.query(
+    "update shopify_installation set tokens = '', access_expires_at = now() where shop = $1 and client_id = 'custom'",
+    [shop],
+  );
+  await endOldStops(pool, clientId);
+  expect(await isStopped(storeId)).toBe(false);
+});
+
+it("keeps a stop during a new installation until the first answer", async () => {
+  const { shop, storeId } = await stopNow();
+  await uninstall(shop, paidAppOf(clientId));
+  await pool.query(
+    "update shopify_installation set tokens = '', access_expires_at = now() where shop = $1",
+    [shop],
+  );
   const billing = makeBilling();
   const opening = billing.open({ clientId, shop });
+  const give = await answer(answers.length);
+  await endOldStops(pool, clientId);
+  expect(await isStopped(storeId)).toBe(true);
+  give(active("New"));
+  await opening;
+  expect(await isStopped(storeId)).toBe(false);
+});
+
+it.each([
+  ["the same settings", paidAppOf(clientId)],
+  ["a different paid app", paidAppOf("different")],
+  ["no paid app", undefined],
+])("ends a stop at the uninstall when a different app has access, with %s", async (_, paidApp) => {
+  const { shop, storeId } = await stopNow();
+  await addApp(shop);
+  await uninstall(shop, paidApp);
+  expect(await isStopped(storeId)).toBe(false);
+});
+
+it("waits for no lock when it ends the stops", async () => {
+  const { shop, storeId } = await stopNow();
+  const saving = await pool.connect();
+  const isQuick = () => {
+    const late = new Promise((resolve) => setTimeout(resolve, 2000, "late"));
+    return Promise.race([endOldStops(pool, undefined), late]);
+  };
+  try {
+    // The save of an answer locks the plan first, and then the store.
+    await saving.query("begin");
+    await saving.query("update shopify_billing set read_at = now() where shop = $1", [shop]);
+    expect(await isQuick()).not.toBe("late");
+    expect(await isStopped(storeId)).toBe(false);
+    await saving.query("update store set paused_at = now() where id = $1", [storeId]);
+    expect(await isQuick()).not.toBe("late");
+    await saving.query("commit");
+  } finally {
+    saving.release(true);
+  }
+  expect(await isStopped(storeId)).toBe(true);
+  await endOldStops(pool, undefined);
+  expect(await isStopped(storeId)).toBe(false);
+});
+
+it("accepts an answer after a clock that was ahead", async () => {
+  const { shop, storeId } = await stopNow();
+  await pool.query("update shopify_billing set read_at = now() + interval '1 day'");
+  const billing = makeBilling();
+  const opening = billing.open({ clientId, shop });
+  (await answer(answers.length))(active("New"));
+  await opening;
+  expect(await billing.read(storeId)).toMatchObject({ state: "active", plan: "New" });
+  expect(await isStopped(storeId)).toBe(false);
+});
+
+it("tries again after 5 minutes when an opening fails after an answer in the background", async () => {
+  const { shop } = await addShop();
+  await addRead(shop, 0);
+  const stop = startBackground();
+  const giveBackground = await answer(0);
+  const opening = makeBilling().open({ clientId, shop });
+  const giveOpening = await answer(1);
+  giveBackground(null);
+  await vi.waitFor(async () => expect(await minutesToRead(shop)).toBe(360), 10_000);
+  giveOpening(null, 503);
+  await opening;
+  expect(await minutesToRead(shop)).toBe(5);
+  await stop();
+});
+
+it("gives no time to a store whose different app is gone", async () => {
+  const { shop, storeId } = await addShop();
+  await addApp(shop, { hasAccess: false });
+  const opening = makeBilling().open({ clientId, shop });
   (await answer(0))(null);
   await opening;
-  const isStopped = async () => {
-    const { rows } = await pool.query("select paused_at from store where id = $1", [storeId]);
-    return rows[0]?.paused_at !== null;
-  };
-  await endOldStops(pool, clientId);
-  expect([await isStopped(), await minutesToRead(shop)]).toEqual([true, 5]);
-  await endOldStops(pool, "different");
-  expect([await isStopped(), await minutesToRead(shop)]).toEqual([false, 0]);
+  expect(await isStopped(storeId)).toBe(true);
 });

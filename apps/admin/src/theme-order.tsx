@@ -21,10 +21,13 @@ const isOn = ({ state }: CollectionOrder) => state !== "ending";
 /** A server without a connection to Shopify has none. Without an answer, the page does not know them. */
 export type KeptOrders = CollectionOrders | "none" | "unknown";
 
-/** The shoppers get no products from Primrow now. A note above the views tells the reason. */
-export const IsStopped = createContext(false);
+/**
+ * Why the shoppers get no products from Primrow now. With both reasons, it is the operator, because a plan
+ * then changes nothing. A note above the views tells it.
+ */
+export const StoppedBy = createContext<"operator" | "plan" | undefined>(undefined);
 export const useTimeOfChange = (orders: KeptOrders | undefined) =>
-  useContext(IsStopped) ? "when Primrow is on for your store." : timeOfChange(orders);
+  useContext(StoppedBy) ? "when Primrow is on for your store." : timeOfChange(orders);
 
 /** When shoppers get a change of the rules. Primrow writes the order for a theme to Shopify later. */
 function timeOfChange(orders: KeptOrders | undefined): string {

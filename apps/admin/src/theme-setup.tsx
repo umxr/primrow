@@ -131,8 +131,8 @@ export function ThemeSetup({ theme, shop, needsPlan }: ThemeSetupProps) {
       </p>
       {needsPlan && (
         <p>
-          Your store has no plan now, so the blocks show the products of Shopify. Your theme is
-          correct. You can add the blocks before you select a plan.
+          Your store has no plan now, so the blocks show the products of Shopify. You can add the
+          blocks before you select a plan.
         </p>
       )}
       <p>

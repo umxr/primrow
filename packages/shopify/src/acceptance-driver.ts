@@ -61,4 +61,16 @@ export const driver: ShopifyDriver & ComparisonDriver & TimeDriver & BillingDriv
       await pool.end();
     }
   },
+  async readBillingTime(databaseUrl, shop) {
+    const pool = new Pool({ connectionString: databaseUrl });
+    try {
+      const { rows } = await pool.query<{ readAt: Date | null }>(
+        'select read_at as "readAt" from shopify_billing where shop = $1',
+        [shop],
+      );
+      return rows[0]?.readAt ?? null;
+    } finally {
+      await pool.end();
+    }
+  },
 };

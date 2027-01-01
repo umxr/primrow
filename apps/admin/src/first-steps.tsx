@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { CatalogImport, type CatalogStatus } from "./catalog.tsx";
 import type { Role } from "./people.tsx";
 import { PlansLink } from "./plan.tsx";
 import { type CallServer, ServerError } from "./server.ts";
 import type { ViewName } from "./store.tsx";
+import { StoppedBy } from "./theme-order.tsx";
 import { ThemeSetup, useTheme } from "./theme-setup.tsx";
 
 /** "none": the page does not know it yet. */
@@ -92,6 +93,7 @@ export function FirstSteps(props: FirstStepsProps) {
   const [error, setError] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
   const place = useRef<HTMLDivElement>(null);
+  const isByOperator = useContext(StoppedBy) === "operator";
 
   const theme = useTheme(callServer);
   const versions = useFact<{ versions: object[] }>(
@@ -175,8 +177,9 @@ export function FirstSteps(props: FirstStepsProps) {
               <h3>Show Primrow to your shoppers</h3>
               {plansUrl ? (
                 <p className="detail">
-                  Your shoppers get Primrow as soon as your store has a plan. You can do all other
-                  steps before that.{" "}
+                  {isByOperator
+                    ? "Your store has no plan."
+                    : "Your shoppers get Primrow as soon as your store has a plan. You can do all other steps before that."}{" "}
                   {canEdit && <PlansLink url={plansUrl}>Select a plan</PlansLink>}
                 </p>
               ) : (

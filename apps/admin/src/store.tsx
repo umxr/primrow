@@ -11,7 +11,7 @@ import { PlanNote, useUsage } from "./plan.tsx";
 import { Reports } from "./reports.tsx";
 import type { CallServer } from "./server.ts";
 import { useList } from "./server-list.ts";
-import { type AskPermission, IsStopped } from "./theme-order.tsx";
+import { type AskPermission, StoppedBy } from "./theme-order.tsx";
 import { type Webhook, Webhooks } from "./webhooks.tsx";
 import { Words } from "./words.tsx";
 
@@ -113,7 +113,7 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
   const onLostIn = (view: ViewName) => (message: string) =>
     setLost(`Your last work in “${VIEWS[view]}” is not complete. ${message}`);
   return (
-    <IsStopped value={store?.isStopped || isWithoutPlan}>
+    <StoppedBy value={store?.isStopped ? "operator" : isWithoutPlan ? "plan" : undefined}>
       {store?.isStopped && (
         <p role="alert">
           Primrow is stopped for your store, so shoppers get no products from Primrow now. A Shopify
@@ -175,6 +175,6 @@ export function Store({ callServer, hasSignIn, askPermission, imports, top }: St
           )}
         </>
       )}
-    </IsStopped>
+    </StoppedBy>
   );
 }

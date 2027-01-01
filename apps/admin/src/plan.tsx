@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useContext } from "react";
 import { useAnswer } from "./answer.ts";
 import type { CallServer } from "./server.ts";
+import { StoppedBy } from "./theme-order.tsx";
 import { timeOf } from "./times.ts";
 
 export interface StoreUsage {
@@ -53,6 +54,8 @@ const Ending = ({ plan, endsAt }: { plan?: string; endsAt: string }) => (
 
 /** Each new merchant sees this first, so it is an invitation and not a fault. */
 function WithoutPlan({ stopsAt, isStopped }: { stopsAt: string; isStopped: boolean }) {
+  const isByOperator = useContext(StoppedBy) === "operator";
+  if (isByOperator) return "Your store has no plan.";
   if (isStopped)
     return "Your shoppers get Primrow as soon as your store has a plan. Until then, your theme shows the products of Shopify. All work in this app is already possible.";
   // The server stops nothing before Shopify confirms that there is no plan.

@@ -15,7 +15,7 @@ import { labelOf, type StoreFacts } from "./list.ts";
 import type { Person } from "./people.tsx";
 import type { Draft } from "./rules.ts";
 import { type CallServer, isStale } from "./server.ts";
-import { IsStopped, type KeptOrders, readKeptOrders, useTimeOfChange } from "./theme-order.tsx";
+import { type KeptOrders, readKeptOrders, StoppedBy, useTimeOfChange } from "./theme-order.tsx";
 import { timeOf } from "./times.ts";
 import { allSaved, askBeforeClose, useLost } from "./unsaved.ts";
 
@@ -138,7 +138,7 @@ export function History({ callServer, canEdit, people, onLost }: HistoryProps) {
   }, [load]);
 
   const time = useTimeOfChange(selected?.orders);
-  const isStopped = useContext(IsStopped);
+  const isStopped = useContext(StoppedBy) !== undefined;
   const nameOf = (author: Author) => nameOfAuthor(author, people, keys);
 
   /** The button with the focus goes away with its version. */

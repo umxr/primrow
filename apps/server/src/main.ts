@@ -54,7 +54,6 @@ const eventDatabase = connect({ max: 3, connectionTimeoutMillis: 1000 });
 // A self-hosted installation has no other moment to change the tables.
 await migrate(database)
   .then(() => migrate(database, shopifyMigrations))
-  .then(() => endOldStops(database, config.SHOPIFY_PAID_APP))
   .catch((error) => {
     // Show the reason only. The details of a database error can contain data. A refused connection
     // to more than one address has a code and no message.
@@ -219,6 +218,10 @@ repeat(60, "delete the old events", async () => {
   await events.forgetOld();
   await limitKeptEvents(eventDatabase, config.MAX_KEPT_EVENTS, log);
 });
+// Also without the settings for the paid app, because this server is then the only one that ends the stops.
+repeat(1, "start the search of the stores that need no plan", () =>
+  endOldStops(database, config.SHOPIFY_PAID_APP),
+);
 // Also without `shopify`, because the operator can remove the last app before its store is deleted.
 repeat(60, "delete the stores without the app", () =>
   deleteRemovedStores(shopifyDatabase, { signal: stopping.signal, log }),

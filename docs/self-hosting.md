@@ -312,7 +312,7 @@ Write these four settings into `.env`, and start Primrow again as in step 3. Set
 - **Primrow asks Shopify** each time a person opens the app, each 6 hours, and at the end of a trial or a cycle. When Shopify gives no correct answer, the last plan stays.
 - **A plan that is not in `SHOPIFY_PLANS`** has no maximum. The log of the server tells its handle. After a change of this setting, a store gets its new maximums when a person opens the app, or after 6 hours at most.
 - **A store with the paid app** gets its maximums only from Shopify. The first correct answer of Shopify replaces a plan that you gave with `set-plan`.
-- **When the merchant removes the paid app,** the maximums from Shopify go away. If the store continues with a different app, use `set-plan` again. A store that never had the paid app keeps the plan that you gave.
+- **When the merchant removes the paid app,** the maximums from Shopify go away, but [a stop without a plan stays](#a-store-without-a-plan-in-shopify). If the store continues with a different app, use `set-plan` again. A store that never had the paid app keeps the plan that you gave.
 
 #### A store without a plan in Shopify
 
@@ -329,7 +329,9 @@ This is only for a store with the paid app. Without a plan, its shoppers get no 
 - **A new plan starts the search again** some seconds after the merchant comes back to the app. Sometimes Shopify tells the plan later. So Primrow asks one more time 5 minutes after the opening, and then each 6 hours.
 - **The effect** is the same as [your stop of one shop](#stop-primrow-for-one-shop), also for the orders that Primrow writes to a theme. But the two stops are separate: `start-store` does not replace a plan, and a plan does not end your stop.
 - **It is not a problem of the store,** so the regular check sends no message. The column `PLAN` in the table of `stores` shows it.
-- **The stop also ends** when the merchant removes the paid app, and when you start the server without the four settings or with a different `SHOPIFY_PAID_APP`.
+- **The stop stays after an uninstall** of the paid app. After a new installation, it stays until Shopify tells a plan.
+- **Does the store continue with a different app of yours?** Then the stop ends when the merchant removes the paid app. If the different app gets its access after that, the stop ends approximately one minute later. While the store has both apps and no plan, the stop stays.
+- **Did you start the server without the four settings, or with a different `SHOPIFY_PAID_APP`?** Without them, each stop without a plan ends approximately one minute after the last server with the old settings stopped. With a different app in the setting, this is so for each store that still has one of your other apps. When only one server runs, this takes some seconds.
 
 **Does the shop use its own storefront, without the blocks of a theme?** It needs its own products for the time without a plan.
 

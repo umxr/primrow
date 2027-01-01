@@ -269,7 +269,7 @@ export interface CollectionOrders {
    * Gives a collection on Shopify this order. The products that are not in the list go to the end.
    * Before the first change, it saves the order of the merchant, and the import continues to use that
    * one. Gives false when a different process changes the order of this collection now, when the
-   * merchant does not want our order, or when the operator stopped the store.
+   * merchant does not want our order, or when the store is stopped.
    */
   orderCollection(
     installation: Installation,
@@ -364,8 +364,7 @@ export function createCollectionOrders(pool: Pool, connectApi: ConnectApi): Coll
       withLock(installation, id, signal, async (tools) => {
         const { client, writer } = tools;
         const { shop } = installation;
-        // The merchant can turn our order off, or the operator stop the store, while the caller
-        // calculates it.
+        // The merchant can turn our order off, or the store can stop, while the caller calculates it.
         if (!(await isWanted(client, shop, id))) return false;
         let isFirst = false;
         /** The first change is the one that takes the order of the merchant away. */
