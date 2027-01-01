@@ -652,15 +652,16 @@ describe("the page", () => {
     const shop = await newShop();
     expect((await server.uninstall(shop.domain)).status).toBe(200);
     shop.select(PLAN);
-    // An opening waits 4 seconds for the plan, and the server 5.
-    partners.fault = (response) =>
-      setTimeout(() => {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ data: { activeSubscription: PLAN } }));
-      }, 4500);
-    const session = context.waitForEvent("response", (answer) =>
-      answer.url().endsWith("/shopify/session"),
-    );
+    // An opening waits 4 seconds for the plan, and the server 5. So the answer comes between them.
+    const { promise: opened, resolve: endOpening } = Promise.withResolvers<void>();
+    partners.fault = async (response) => {
+      await opened;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ data: { activeSubscription: PLAN } }));
+    };
+    const session = context
+      .waitForEvent("response", (answer) => answer.url().endsWith("/shopify/session"))
+      .finally(endOpening);
     await openAs(shop);
     expect(await (await session).json()).toMatchObject({ stop: { state: "unknown" } });
     await step().getByText("password").waitFor();
